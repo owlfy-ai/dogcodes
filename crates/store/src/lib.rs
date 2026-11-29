@@ -48,7 +48,12 @@ impl SqliteStore {
                 let reader =
                     Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
                         .map_err(storage_error)?;
-                check_database(&reader)?;
+                check_format(&reader)?;
+                // Preparing a schema query makes SQLite parse the catalog
+                // without scanning conversation and artifact data pages.
+                reader
+                    .prepare("SELECT name FROM sqlite_schema")
+                    .map_err(storage_error)?;
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(_) => {
@@ -76,7 +81,8 @@ impl SqliteStore {
     }
 
     fn from_connection(mut connection: Connection) -> Result<Self, RepositoryError> {
-        check_database(&connection)?;
+        // Recheck the format on the writer before changing its journal settings.
+        check_format(&connection)?;
         connection
             .pragma_update(None, "journal_mode", "WAL")
             .map_err(storage_error)?;
@@ -138,33 +144,6 @@ fn has_user_objects(connection: &Connection) -> Result<bool, RepositoryError> {
             |row| row.get(0),
         )
         .map_err(storage_error)
-}
-
-fn check_database(connection: &Connection) -> Result<(), RepositoryError> {
-    check_format(connection)?;
-    check_database_with_budget(connection, std::time::Duration::from_secs(5))
-}
-
-fn check_database_with_budget(
-    connection: &Connection,
-    budget: std::time::Duration,
-) -> Result<(), RepositoryError> {
-    connection
-        .busy_timeout(std::time::Duration::from_secs(5))
-        .map_err(storage_error)?;
-    let started = std::time::Instant::now();
-    connection.progress_handler(1_000, Some(move || started.elapsed() >= budget));
-    let result =
-        connection.query_row::<String, _, _>("PRAGMA quick_check(1)", [], |row| row.get(0));
-    connection.progress_handler(0, None::<fn() -> bool>);
-    let result = result
-        .map_err(|_| RepositoryError::Unavailable("database integrity check unavailable".into()))?;
-    if result != "ok" {
-        return Err(RepositoryError::Unavailable(
-            "database integrity check failed".into(),
-        ));
-    }
-    Ok(())
 }
 
 // Initialize an empty database. Existing current-format stores receive no DDL,

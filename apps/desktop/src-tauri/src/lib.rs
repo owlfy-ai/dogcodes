@@ -154,12 +154,13 @@ fn prepare_desktop_storage(
 ) -> Result<(SqliteStore, std::path::PathBuf), StartupFailureCode> {
     std::fs::create_dir_all(app_data)
         .map_err(|_| StartupFailureCode::StorageDirectoryUnavailable)?;
-    let store = SqliteStore::open(app_data.join("app-v5.db")).map_err(|error| {
-        if error.to_string().contains(agent_store::NEWER_FORMAT_ERROR) {
+    let store = SqliteStore::open(app_data.join("app-v5.db")).map_err(|error| match error {
+        agent_core::RepositoryError::Unavailable(reason)
+            if reason == agent_store::NEWER_FORMAT_ERROR =>
+        {
             StartupFailureCode::DatabaseFromNewerVersion
-        } else {
-            StartupFailureCode::DatabaseCheckFailed
         }
+        _ => StartupFailureCode::DatabaseCheckFailed,
     })?;
     let scratch = app_data.join("scratch");
     std::fs::create_dir_all(&scratch)

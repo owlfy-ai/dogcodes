@@ -1983,8 +1983,8 @@ async fn run_service(directory: PathBuf, owned: bool) -> Result<(), String> {
     let _lease = acquire_host_lease(&directory)
         .map_err(|_| "Core service already owns this directory or lease unavailable")?;
     let storage = StartupTiming::new(&directory, "service.open_database");
-    let (store, scratch) =
-        prepare_desktop_storage(&directory).map_err(|_| "service storage unavailable")?;
+    let (store, scratch) = prepare_desktop_storage(&directory)
+        .map_err(|code| format!("service storage unavailable: {code:?}"))?;
     drop(storage);
     let core = Arc::new(crate::computer_use::configure(
         Core::with_workspace_context(
