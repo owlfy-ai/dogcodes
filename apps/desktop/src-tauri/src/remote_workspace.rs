@@ -303,6 +303,7 @@ mod tests {
                 preferred_executor: ExecutorRef {
                     provider_id: ProviderId::parse("fake").unwrap(),
                     installation_id: None,
+                    account_id: None,
                 },
             },
         )))
@@ -373,6 +374,7 @@ mod tests {
         let local = ExecutorRef {
             provider_id: ProviderId::parse("fake").unwrap(),
             installation_id: None,
+            account_id: None,
         };
         assert!(
             facts

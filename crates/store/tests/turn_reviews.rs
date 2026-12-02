@@ -329,6 +329,7 @@ async fn fixture_with_capture(capture: bool) -> Fixture {
     let executor = ExecutorRef {
         provider_id: agent_domain::ProviderId::parse("review-fixture").unwrap(),
         installation_id: Some(installation.installation_id.to_string()),
+        account_id: None,
     };
     let driver = Arc::new(Reviewer {
         executor: executor.clone(),
@@ -1026,6 +1027,7 @@ async fn existing_agents_reuse_session_apis_without_a_readonly_capability_gate()
         let executor = ExecutorRef {
             provider_id: agent_domain::ProviderId::parse(provider).unwrap(),
             installation_id: Some(installation.installation_id.to_string()),
+            account_id: None,
         };
         let driver = Arc::new(ExistingAgent {
             executor: executor.clone(),

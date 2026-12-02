@@ -97,6 +97,8 @@ pub(crate) fn method_access(method: &str) -> Option<MethodAccess> {
         | "is_idle"
         | "workspace_lease"
         | "scan_agent"
+        | "agent_accounts"
+        | "refresh_agent_accounts"
         | "project_run_open"
         | "terminal_start_on_target"
         | "terminal_release_target"

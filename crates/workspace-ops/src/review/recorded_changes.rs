@@ -136,6 +136,7 @@ mod tests {
                 preferred_executor: ExecutorRef {
                     provider_id: agent_domain::ProviderId::parse("fake").unwrap(),
                     installation_id: None,
+                    account_id: None,
                 },
             },
         )))

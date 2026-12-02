@@ -213,6 +213,7 @@ async fn scoped_target_check_preserves_local_remote_and_missing_row_behavior() {
     let executor = ExecutorRef {
         provider_id: ProviderId::parse("fake").unwrap(),
         installation_id: Some(installation.to_string()),
+        account_id: None,
     };
     assert!(
         store

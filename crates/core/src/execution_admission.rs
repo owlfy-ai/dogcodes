@@ -146,6 +146,7 @@ mod tests {
             let executor = |provider| ExecutorRef {
                 provider_id: ProviderId::parse(provider).unwrap(),
                 installation_id: None,
+                account_id: None,
             };
             *repository.task_override.lock().await = Some(TaskSummary {
                 task_id: task_id.clone(),

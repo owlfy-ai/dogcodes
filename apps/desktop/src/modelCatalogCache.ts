@@ -1,5 +1,7 @@
 import type { ExecutorRef, ModelCatalog, TaskId } from "@dogcodes/protocol";
 const FAILURE_TTL_MS = 30_000;
+/** Managed accounts of one installation may offer different models. */
+const accountInstallation = (executor: ExecutorRef) => executor.accountId ? `${executor.installationId ?? ""}#${executor.accountId}` : executor.installationId;
 export interface ModelCatalogScope { model?: string | null; taskId?: TaskId }
 interface Priority { foreground: boolean }
 /** Successful scopes last for the Core lifetime; refresh keeps visible values. */
@@ -17,7 +19,7 @@ export class ModelCatalogCache {
     private retryDelays: readonly number[] = [1500, 4000], private now: () => number = Date.now,
   ) {}
   key(executor: ExecutorRef, version: string | null, scope: ModelCatalogScope = {}) {
-    return JSON.stringify([executor.providerId, executor.installationId, version, scope.model ?? null]);
+    return JSON.stringify([executor.providerId, accountInstallation(executor), version, scope.model ?? null]);
   }
   subscribe = (listener: () => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; };
   private notify() { this.listeners.forEach(listener => listener()); }
@@ -72,7 +74,7 @@ export class ModelCatalogCache {
         return old && option.id !== (scope.model ?? catalog.defaultModel) && !option.thinkingOptions.length
           ? { ...option, thinkingOptions: old.thinkingOptions, defaultThinking: old.defaultThinking } : option;
       }) };
-      const prefix = JSON.stringify([executor.providerId, executor.installationId, version]).slice(0, -1) + ',';
+      const prefix = JSON.stringify([executor.providerId, accountInstallation(executor), version]).slice(0, -1) + ',';
       this.values.forEach((_, stored) => { if (stored.startsWith(prefix)) this.values.set(stored, merged); });
       this.values.set(baseKey, merged); this.values.set(key, merged);
       this.dirty.delete(baseKey); this.dirty.delete(key); this.notify();

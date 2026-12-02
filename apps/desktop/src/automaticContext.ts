@@ -6,7 +6,7 @@ import { translate as t } from "./i18n";
 /** Main-Agent choices made in the composer that the core applies on the next submission. */
 export const PendingExecutorContext = createContext<Record<string, ExecutorRef>>({});
 
-const sameExecutor = (a: ExecutorRef, b: ExecutorRef) => a.providerId === b.providerId && a.installationId === b.installationId;
+import { sameExecutor } from "./agentOptions";
 
 /** Hand the frozen history to `target` when it differs from the task's current executor. */
 export async function switchExecutorWithAutomaticContext(client: CoreClient, taskId: TaskId, target: ExecutorRef): Promise<TaskSummary> {

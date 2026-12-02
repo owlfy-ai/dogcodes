@@ -1,5 +1,6 @@
 //! Bounded, structured child-process execution for agent probes and runtimes.
 
+mod account;
 mod electron;
 mod environment;
 mod external_path;
@@ -18,6 +19,9 @@ pub use target::{
     write_target_file,
 };
 
+pub use account::{
+    AccountEnvironment, CLAUDE_ACCOUNT, CODEX_ACCOUNT, account_environment, with_account,
+};
 pub use electron::{electron_node_executable, electron_resources_directory};
 pub use environment::{apply_platform_environment, inherited_variable};
 pub use external_path::{agent_command, background_command, external_path};

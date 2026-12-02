@@ -13,7 +13,7 @@ export const reviewLabels = {
   get performance() { return t("turnActions.review.performance"); },
 };
 export const reviewKinds = ["code", "security", "performance"] as const;
-const executorKey = (executor: ExecutorRef) => `${executor.providerId}:${executor.installationId ?? ""}`;
+import { executorKey } from "./agentOptions";
 
 export function ActionIcon({ name }: { name: string }) {
   const paths: Record<string, string> = {

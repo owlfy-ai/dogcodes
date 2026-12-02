@@ -1162,6 +1162,7 @@ impl ZcodeDriver {
                         })?
                         .to_string(),
                 ),
+                account_id: None,
             },
             launch,
             native_version,

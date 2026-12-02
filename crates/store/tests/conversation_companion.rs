@@ -32,6 +32,7 @@ async fn setup(store: Arc<SqliteStore>) -> (Arc<Core>, TaskId) {
             preferred_executor: ExecutorRef {
                 provider_id: agent_domain::ProviderId::parse("codex").unwrap(),
                 installation_id: None,
+                account_id: None,
             },
         },
     )))

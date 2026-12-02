@@ -72,14 +72,14 @@ async function mount(client: CoreClient) {
 describe("welcome scan workflow", () => {
   it("explains CLI-only support before the agent is installed", async () => {
     await mount({ scanAgent: async () => ({ installations: [] }), quotaSnapshots: async () => [] } as unknown as CoreClient);
-    for (const name of ["Cursor", "Antigravity", "CodeBuddy", "Kimi Code", "Grok Build", "Pi", "Kiro"]) {
+    for (const name of ["Cursor", "Antigravity", "CodeBuddy", "Kimi Code", "Grok Build", "Pi", "Kiro", "Qoder"]) {
       const card = container.querySelector(`article[aria-label="${name}"]`)!;
       expect(card.querySelector('[data-runtime-support="cli"]')?.textContent).toBe("支持 CLI");
       expect(card.querySelector('[data-runtime-support="cli"]')?.getAttribute("data-tooltip")).toContain("仅安装桌面客户端无法使用");
       expect(card.textContent).toContain("未检测到 CLI");
       expect(card.querySelector("a")?.textContent).toContain("安装 CLI");
     }
-    for (const name of ["Claude Code", "Codex", "OpenCode", "DeepSeek Harness"]) {
+    for (const name of ["Claude Code", "Codex", "OpenCode", "DeepSeek Harness", "Qoder CN"]) {
       expect(container.querySelector(`article[aria-label="${name}"] [data-runtime-support="desktop-cli"]`)?.textContent).toBe("支持桌面端和 CLI");
     }
     expect(container.querySelector('article[aria-label="ZCode"] [data-runtime-support="desktop"]')?.textContent).toBe("支持桌面端");

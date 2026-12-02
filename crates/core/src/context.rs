@@ -705,10 +705,12 @@ mod tests {
             source_executor: agent_domain::ExecutorRef {
                 provider_id: agent_domain::ProviderId::parse("fake").unwrap(),
                 installation_id: None,
+                account_id: None,
             },
             target_executor: agent_domain::ExecutorRef {
                 provider_id: agent_domain::ProviderId::parse("fake-peer").unwrap(),
                 installation_id: None,
+                account_id: None,
             },
             objective: "Implement deterministic handoff".into(),
             user_constraints: vec!["Do not call a hidden model".into()],

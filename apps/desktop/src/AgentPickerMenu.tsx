@@ -5,14 +5,17 @@ import type { ExecutorRef, QuotaSnapshotView } from "@dogcodes/protocol";
 import { AgentIcon, providerLabel } from "./agentPresentation";
 import { AgentQuotaContext, AgentQuotaRing } from "./AgentQuotaRing";
 import { FloatingPopover } from "./FloatingPopover";
+import { executorKey, quotaBelongsTo } from "./agentOptions";
 import "./agentPicker.css";
 import { translate as t } from "./i18n";
 
-export const agentChoiceKey = (executor: ExecutorRef | null | undefined) => executor ? `${executor.providerId}:${executor.installationId ?? ""}` : "";
+export const agentChoiceKey = executorKey;
 export interface AgentPickerOption {
   key: string;
   executor: ExecutorRef;
   quota?: QuotaSnapshotView["quota"];
+  /** Which managed account this is; absent for the agent's own login. */
+  detail?: string | null;
 }
 
 /** The same menu for conversation, review, commit messages and run analysis.
@@ -34,16 +37,16 @@ export function AgentPickerMenu({ options, selectedKey, onSelect, title, label, 
   const cachedQuotas = useContext(AgentQuotaContext);
   const readings = quotas ?? cachedQuotas;
   const visibleOptions = enabledAgents(options, option => option.executor.providerId, useAgentPreferences());
-  const quotaOf = (option: AgentPickerOption) => option.quota !== undefined ? option.quota : readings.find(view => view.providerId === option.executor.providerId && view.installationId === option.executor.installationId)?.quota ?? null;
+  const quotaOf = (option: AgentPickerOption) => option.quota !== undefined ? option.quota : readings.find(view => quotaBelongsTo(view, option.executor))?.quota ?? null;
   const showsWindows = !loading && visibleOptions.some(option => quotaOf(option)?.windows.length);
   return <FloatingPopover className="agent-picker-menu" data-agent-picker role={role} aria-label={label} placement={placement}>
     <header><span>{title}</span>{showsWindows && <span className="agent-picker-columns" aria-hidden="true"><span>{t("quota.columnRemaining")}</span><span>{t("quota.columnReset")}</span></span>}</header>
     {loading ? <LoadingStatus>{t("agentPicker.loading")}</LoadingStatus> : visibleOptions.map(option => {
       const chosen = option.key === selectedKey;
             const quota = quotaOf(option);
-      return <button type="button" key={option.key} aria-label={providerLabel(option.executor.providerId)} className={`agent-picker-option${chosen ? " active" : ""}`} aria-pressed={chosen} onClick={() => onSelect(option)}>
+      return <button type="button" key={option.key} aria-label={option.detail ? `${providerLabel(option.executor.providerId)} · ${option.detail}` : providerLabel(option.executor.providerId)} className={`agent-picker-option${chosen ? " active" : ""}`} aria-pressed={chosen} onClick={() => onSelect(option)}>
         <AgentIcon providerId={option.executor.providerId} size="small"/>
-        <span className="agent-option-label"><b>{providerLabel(option.executor.providerId)}</b></span>
+        <span className="agent-option-label"><b>{providerLabel(option.executor.providerId)}</b>{option.detail && <span className="agent-option-account" data-tooltip-overflow="">{option.detail}</span>}</span>
         <AgentQuotaRing quota={quota} providerId={option.executor.providerId} model={option.executor.providerId === "antigravity" ? antigravityModels?.[option.executor.installationId ?? ""] ?? null : null}/>
       </button>;
     })}

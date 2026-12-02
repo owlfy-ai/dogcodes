@@ -10,6 +10,7 @@ fn executor() -> ExecutorRef {
     ExecutorRef {
         provider_id: ProviderId::parse("fake").unwrap(),
         installation_id: None,
+        account_id: None,
     }
 }
 async fn creation(core: &Arc<Core>) -> CommandEnvelope<CoreCommand> {
@@ -213,6 +214,7 @@ async fn retiring_context_confirmation_does_not_build_or_switch_context() {
                 target_executor: ExecutorRef {
                     provider_id: ProviderId::parse("another").unwrap(),
                     installation_id: None,
+                    account_id: None,
                 },
                 after_sequence: 0,
                 through_sequence: 2,

@@ -98,6 +98,18 @@ export class TauriCoreClient implements CoreClient {
   async setAgentPreferences(preferences: import("@dogcodes/protocol").AgentPreferences, expectedRevision: number, operationId: string): Promise<void> {
     await this.execute({ type: "set_agent_preferences", data: { ...preferences } }, expectedRevision, operationId);
   }
+  agentAccounts(): Promise<import("@dogcodes/protocol").AgentAccountsView> {
+    return invoke("core_agent_accounts");
+  }
+  async setAgentAccounts(accounts: import("@dogcodes/protocol").AgentAccounts, expectedRevision: number, operationId: string): Promise<void> {
+    await this.execute({ type: "set_agent_accounts", data: { accounts: accounts.accounts.map(({ accountId, providerId, label }) => label ? { accountId, providerId, label } : { accountId, providerId }) } }, expectedRevision, operationId);
+  }
+  refreshAgentAccounts(providerId: string, replace = false): Promise<import("@dogcodes/protocol").AgentAccountsView> {
+    return invoke("core_refresh_agent_accounts", { providerId, replace });
+  }
+  openAgentLogin(installationId: string, accountId?: string | null): Promise<void> {
+    return invoke("open_agent_login", { installationId, accountId: accountId ?? null });
+  }
   reviewRepair(call: import("@dogcodes/protocol").ReviewRepairCall): Promise<import("@dogcodes/protocol").ReviewRepairEntry | null> {
     return invoke("core_review_repair", { call });
   }

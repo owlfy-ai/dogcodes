@@ -1,3 +1,4 @@
+mod agent_accounts;
 mod agent_login;
 mod agent_scan;
 mod agent_updates;
@@ -624,6 +625,31 @@ async fn core_history_preferences(
 }
 
 #[tauri::command]
+async fn core_agent_accounts(
+    state: tauri::State<'_, DesktopState>,
+) -> Result<agent_accounts::AgentAccountsView, String> {
+    state.core.agent_accounts().await
+}
+
+#[tauri::command]
+async fn core_refresh_agent_accounts(
+    app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
+    state: tauri::State<'_, DesktopState>,
+    provider_id: String,
+    replace: Option<bool>,
+) -> Result<agent_accounts::AgentAccountsView, String> {
+    require_main_artifact_window(window.label())?;
+    let view = state
+        .core
+        .refresh_agent_accounts(&provider_id, replace.unwrap_or(false))
+        .await?;
+    // Accounts that started now have quota to read and can take conversations.
+    let _ = app.emit("quota-provider-ready", ());
+    Ok(view)
+}
+
+#[tauri::command]
 async fn core_agent_preferences(
     state: tauri::State<'_, DesktopState>,
 ) -> Result<agent_protocol::AgentPreferencesSnapshot, String> {
@@ -1196,6 +1222,7 @@ pub fn run() {
                     None => app_data,
                 };
                 service_diagnostics::install(&app_data);
+                agent_accounts::install(&app_data);
                 app.manage(service_diagnostics::DiagnosticDirectory(app_data.clone()));
                 app.manage(StartupExportGate(tokio::sync::Mutex::new(())));
                 let service = Arc::new(daemon::lifecycle::BackgroundService::new(app_data.clone()));
@@ -1227,6 +1254,7 @@ pub fn run() {
                 let app_data = review_acceptance::new_data_directory()?;
                 #[cfg(feature = "review-acceptance")]
                 app.manage(review_acceptance::AcceptanceDirectory(app_data.clone()));
+                agent_accounts::install(&app_data);
                 // Recovery may finalize abandoned turns only while this host owns
                 // the database's lifetime lease. A second app must not recover a live host.
                 app.manage(service_diagnostics::DiagnosticDirectory(app_data.clone()));
@@ -1425,6 +1453,8 @@ pub fn run() {
             core_startup_trace,
             core_bootstrap,
             core_agent_preferences,
+            core_agent_accounts,
+            core_refresh_agent_accounts,
             core_history_preferences,
             core_computer_use,
             computer_notice::core_computer_notice,
@@ -1533,11 +1563,13 @@ async fn ensure_initial_conversation(core: Arc<Core>, scratch_path: std::path::P
                 .map(|provider_id| ExecutorRef {
                     provider_id,
                     installation_id: Some(installation.installation_id.to_string()),
+                    account_id: None,
                 })
         })
         .unwrap_or_else(|| ExecutorRef {
             provider_id: ProviderId::parse("fake").expect("fake provider id is valid"),
             installation_id: None,
+            account_id: None,
         });
 
     let project_id = if let Some(project) = snapshot.projects.first() {
@@ -1796,6 +1828,7 @@ fn provider_account_monitor(
     let executor = ExecutorRef {
         provider_id: agent_domain::ProviderId::parse(&installation.provider_id).ok()?,
         installation_id: Some(installation.installation_id.to_string()),
+        account_id: None,
     };
     provider_quota::AccountMonitor::new(executor, executable, installation.version.clone(), session)
         .map(Arc::new)
@@ -2029,6 +2062,8 @@ async fn register_ready_claude_drivers(
                 .await;
             }
         }
+        // Accounts sign in on their own, so they run even when the default login does not.
+        agent_accounts::register_account_drivers(&core, installation, false).await;
     }
 }
 
@@ -2092,6 +2127,8 @@ async fn register_ready_codex_drivers(core: Arc<Core>, discovered_paths: &BTreeS
                 .await;
             }
         }
+        // Accounts sign in on their own, so they run even when the default login does not.
+        agent_accounts::register_account_drivers(&core, installation, false).await;
     }
 }
 
@@ -2559,6 +2596,7 @@ esac
                     preferred_executor: ExecutorRef {
                         provider_id: ProviderId::parse("fake").unwrap(),
                         installation_id: None,
+                        account_id: None,
                     },
                 },
             )))

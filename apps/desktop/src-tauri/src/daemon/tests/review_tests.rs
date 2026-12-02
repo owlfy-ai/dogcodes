@@ -64,6 +64,7 @@ async fn register(f: &Fixture, path: &Path) -> (ProjectId, TaskId) {
                 preferred_executor: ExecutorRef {
                     provider_id: ProviderId::parse("fake").unwrap(),
                     installation_id: None,
+                    account_id: None,
                 },
             },
         )))

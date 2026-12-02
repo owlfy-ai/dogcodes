@@ -861,6 +861,7 @@ impl FakeDriver {
         Ok(Self::with_executor(ExecutorRef {
             provider_id: ProviderId::parse(provider_id)?,
             installation_id: None,
+            account_id: None,
         }))
     }
 

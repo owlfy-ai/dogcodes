@@ -233,6 +233,7 @@ impl NewEvent {
 #[serde(tag = "type", content = "data", rename_all = "snake_case")]
 pub enum CoreCommand {
     SetAgentPreferences(AgentPreferences),
+    SetAgentAccounts(AgentAccounts),
     SetHistoryPreferences(HistoryPreferences),
     SetExecutionTargets(ExecutionTargets),
     RegisterProject(RegisterProject),
@@ -384,6 +385,35 @@ pub struct AgentPreferencesSnapshot {
     /// Atomic event head for a gap-free subscription after this snapshot.
     pub last_sequence: u64,
     pub preferences: AgentPreferences,
+}
+
+/// Extra sign-ins of an agent product on this host. Each account runs its agent with its
+/// own native config directory, which the service derives from the IDs below; credentials
+/// stay in that directory and never enter this document.
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AgentAccounts {
+    pub accounts: Vec<AgentAccount>,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AgentAccount {
+    /// `acc_` followed by 32 lowercase hex digits.
+    pub account_id: String,
+    pub provider_id: String,
+    /// A name the person chose; the signed-in email is read from the account itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentAccountsSnapshot {
+    /// Zero means no account has been added on this host yet.
+    pub revision: u64,
+    pub last_sequence: u64,
+    pub accounts: AgentAccounts,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]

@@ -82,6 +82,7 @@ async fn analysis_driver(core: &Arc<Core>) -> (ExecutorRef, Arc<driver_api::Fake
     let executor = ExecutorRef {
         provider_id: ProviderId::parse("analysis-test").unwrap(),
         installation_id: Some(installation.installation_id.to_string()),
+        account_id: None,
     };
     let driver = Arc::new(FakeDriver::with_executor(executor.clone()));
     core.register_driver(driver.clone()).await;

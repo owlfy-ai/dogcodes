@@ -141,6 +141,7 @@ pub(super) async fn run(service: String, directory: PathBuf) -> Result<(), Strin
     let executor = ExecutorRef {
         provider_id: agent_domain::ProviderId::parse("fake").map_err(failure)?,
         installation_id: Some(installed.installation_id.to_string()),
+        account_id: None,
     };
     let driver = Arc::new(ApprovalDriver {
         fake: FakeDriver::with_executor(executor.clone()),

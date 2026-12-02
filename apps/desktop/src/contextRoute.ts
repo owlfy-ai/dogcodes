@@ -5,6 +5,7 @@ import type {
   ExecutorRef,
   TaskSummary,
 } from "@dogcodes/protocol";
+import { sameExecutor } from "./agentOptions";
 
 export function contextPreviewRequest(
   snapshot: BootstrapSnapshot,
@@ -14,8 +15,7 @@ export function contextPreviewRequest(
 ): ContextPreviewRequest {
   const resumableTarget = snapshot.sessionMaps.find((mapping) =>
     mapping.taskId === task.taskId
-    && mapping.executor.providerId === targetExecutor.providerId
-    && mapping.executor.installationId === targetExecutor.installationId
+    && sameExecutor(mapping.executor, targetExecutor)
     && (mapping.status === "resumable" || mapping.status === "active")
     && mapping.resumeCapability === "supported"
   );

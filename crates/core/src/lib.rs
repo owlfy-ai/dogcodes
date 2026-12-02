@@ -3,6 +3,7 @@
 pub use agent_protocol::workspace_context::{
     WorkspaceContextProvider, WorkspaceContextSnapshot, WorkspaceDiffCapture, WorkspaceTurnCapture,
 };
+pub mod agent_accounts;
 pub mod agent_preferences;
 mod approval_details;
 pub mod approval_receipts;
@@ -112,6 +113,9 @@ use tokio::sync::{RwLock, broadcast};
 pub struct QuotaSnapshotView {
     pub provider_id: String,
     pub installation_id: String,
+    /// The managed sign-in this reading belongs to; absent for the agent's own login.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account_id: Option<String>,
     pub quota: Option<driver_api::QuotaSnapshot>,
     pub diagnostic: Option<String>,
 }
@@ -311,6 +315,13 @@ pub trait CoreRepository: Send + Sync {
     ) -> Result<agent_protocol::AgentPreferencesSnapshot, RepositoryError> {
         Err(RepositoryError::Unavailable(
             "shared agent preferences are unsupported".into(),
+        ))
+    }
+    async fn agent_accounts(
+        &self,
+    ) -> Result<agent_protocol::AgentAccountsSnapshot, RepositoryError> {
+        Err(RepositoryError::Unavailable(
+            "agent accounts are unsupported".into(),
         ))
     }
     async fn execution_targets(
@@ -1122,6 +1133,7 @@ impl Core {
         let _agent_availability_guard = if matches!(
             &envelope.payload,
             CoreCommand::SetAgentPreferences(_)
+                | CoreCommand::SetAgentAccounts(_)
                 | CoreCommand::RecordInstallationProbe(_)
                 | CoreCommand::ReconcileMissingInstallation(_)
         ) {
@@ -1167,6 +1179,9 @@ impl Core {
             }
             CoreCommand::SetAgentPreferences(preferences) => {
                 agent_preferences::validate(preferences, &envelope)?;
+            }
+            CoreCommand::SetAgentAccounts(accounts) => {
+                agent_accounts::validate(accounts, &envelope)?;
             }
             CoreCommand::SetExecutionTargets(targets) => {
                 execution_targets::validate(targets, &envelope)?;
@@ -1798,6 +1813,9 @@ impl Core {
                         core.cancel_turn(command, cancel_control).await;
                     });
                 }
+                CoreCommand::SetAgentAccounts(accounts) => {
+                    self.retire_removed_accounts(&accounts).await;
+                }
                 CoreCommand::RespondToApproval(command) => {
                     let accepted_turn = outcome
                         .events
@@ -2382,6 +2400,14 @@ impl Core {
                 },
                 agent_preferences::EVENT_TYPE,
                 to_value(preferences)?,
+            ),
+            CoreCommand::SetAgentAccounts(accounts) => (
+                StreamRef {
+                    stream_type: StreamType::System,
+                    stream_id: agent_accounts::STREAM_ID.into(),
+                },
+                agent_accounts::EVENT_TYPE,
+                to_value(accounts)?,
             ),
             CoreCommand::RegisterProject(command) => (
                 StreamRef {
@@ -3086,6 +3112,7 @@ impl Core {
                 QuotaSnapshotView {
                     provider_id: executor.provider_id.to_string(),
                     installation_id: executor.installation_id.unwrap_or_default(),
+                    account_id: executor.account_id,
                     quota,
                     diagnostic,
                 }
@@ -5262,6 +5289,7 @@ mod tests {
         ExecutorRef {
             provider_id: ProviderId::parse(provider_id).unwrap(),
             installation_id: None,
+            account_id: None,
         }
     }
 
@@ -5292,6 +5320,7 @@ mod tests {
         let value = serde_json::to_value(QuotaSnapshotView {
             provider_id: "codex".into(),
             installation_id: "ins_fixture".into(),
+            account_id: None,
             quota: None,
             diagnostic: None,
         })
@@ -6293,6 +6322,7 @@ mod tests {
                 preferred_executor: ExecutorRef {
                     provider_id: ProviderId::parse("fake").unwrap(),
                     installation_id: None,
+                    account_id: None,
                 },
             },
         )))
@@ -6387,6 +6417,7 @@ mod tests {
                 preferred_executor: ExecutorRef {
                     provider_id: ProviderId::parse("fake").expect("provider should parse"),
                     installation_id: None,
+                    account_id: None,
                 },
             },
         )))
@@ -6504,6 +6535,7 @@ mod tests {
                 preferred_executor: ExecutorRef {
                     provider_id: ProviderId::parse("fake").unwrap(),
                     installation_id: None,
+                    account_id: None,
                 },
             },
         )))

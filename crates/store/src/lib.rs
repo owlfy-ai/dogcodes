@@ -121,6 +121,22 @@ pub const NEWER_FORMAT_ERROR: &str = "database written by a newer dogcodes versi
 pub const UNSUPPORTED_FORMAT_ERROR: &str =
     "database format is unsupported; no data migration is provided";
 
+/// Session maps are keyed per sign-in without a schema change: an account's sessions live
+/// under `<installation>#<account>`, the agent's own login under the bare installation.
+fn session_installation_key(executor: &ExecutorRef) -> String {
+    let installation = executor.installation_id.as_deref().unwrap_or_default();
+    match &executor.account_id {
+        Some(account) => format!("{installation}#{account}"),
+        None => installation.to_owned(),
+    }
+}
+
+fn session_account_id(installation_key: &str) -> Option<String> {
+    installation_key
+        .split_once('#')
+        .map(|(_, account)| account.to_owned())
+}
+
 fn check_format(connection: &Connection) -> Result<i64, RepositoryError> {
     let format: i64 = connection
         .query_row("PRAGMA user_version", [], |row| row.get(0))
@@ -219,6 +235,19 @@ impl CoreRepository for SqliteStore {
         &self,
     ) -> Result<agent_protocol::AgentPreferencesSnapshot, RepositoryError> {
         self.read_agent_preferences()
+    }
+    async fn agent_accounts(
+        &self,
+    ) -> Result<agent_protocol::AgentAccountsSnapshot, RepositoryError> {
+        let (revision, last_sequence, accounts) = self.read_preferences(
+            agent_core::agent_accounts::STREAM_ID,
+            agent_core::agent_accounts::EVENT_TYPE,
+        )?;
+        Ok(agent_protocol::AgentAccountsSnapshot {
+            revision,
+            last_sequence,
+            accounts,
+        })
     }
     async fn execution_targets(
         &self,
@@ -1930,7 +1959,8 @@ fn apply_projection(
                      AND EXISTS (SELECT 1 FROM tasks t WHERE t.task_id = ?2
                        AND t.active_turn_id = ?3 AND t.active_run_id IS NOT NULL
                        AND json_extract(t.active_executor_json, '$.providerId') = provider_id
-                       AND COALESCE(json_extract(t.active_executor_json, '$.installationId'), '') = installation_key)",
+                       AND COALESCE(json_extract(t.active_executor_json, '$.installationId'), '')
+                         || COALESCE('#' || json_extract(t.active_executor_json, '$.accountId'), '') = installation_key)",
                     params![native_id, task_id, turn_id, provider],
                 ).map_err(storage_error)?;
             }
@@ -1951,7 +1981,7 @@ fn apply_projection(
             let created_at = parse_payload_time(event, "createdAt")?;
             let resume_capability = payload_string(event, "resumeCapability")?;
             let status = payload_string(event, "status")?;
-            let installation_key = executor.installation_id.clone().unwrap_or_default();
+            let installation_key = session_installation_key(&executor);
             transaction
                 .execute(
                     "INSERT INTO agent_session_maps(
@@ -2434,7 +2464,7 @@ fn apply_projection(
                         completed_at.timestamp_millis(),
                         task_id,
                         executor.provider_id.to_string(),
-                        executor.installation_id.as_deref().unwrap_or_default(),
+                        session_installation_key(&executor),
                     ],
                 )
                 .map_err(storage_error)?;
@@ -2692,7 +2722,7 @@ fn update_active_session_checkpoint(
                     status,
                     event.stream.stream_id,
                     executor.provider_id.to_string(),
-                    executor.installation_id.as_deref().unwrap_or_default(),
+                    session_installation_key(&executor),
                 ],
             )
             .map_err(storage_error)?;
@@ -2945,7 +2975,7 @@ fn load_session_maps(
             "SELECT session_map_id, task_id, provider_id, installation_id,
                     native_session_id, last_native_turn_id, workspace_locator,
                     driver_version, native_agent_version, created_at, last_used_at,
-                    resume_capability, status, last_seen_sequence, model, thinking
+                    resume_capability, status, last_seen_sequence, model, thinking, installation_key
              FROM agent_session_maps WHERE (?1 IS NULL OR task_id = ?1) ORDER BY task_id, provider_id, installation_key",
         )
         .map_err(storage_error)?;
@@ -2962,6 +2992,7 @@ fn load_session_maps(
                     provider_id: ProviderId::parse(row.get::<_, String>(2)?)
                         .map_err(|error| sql_conversion_error(error.to_string()))?,
                     installation_id: row.get(3)?,
+                    account_id: session_account_id(&row.get::<_, String>(16)?),
                 },
                 native_session_id: row.get(4)?,
                 last_native_turn_id: row.get(5)?,
@@ -8351,6 +8382,7 @@ mod streaming_read_tests {
                 preferred_executor: ExecutorRef {
                     provider_id: ProviderId::parse("fake").unwrap(),
                     installation_id: None,
+                    account_id: None,
                 },
             },
         )))

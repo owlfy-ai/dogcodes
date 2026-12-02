@@ -100,6 +100,7 @@ mod tests {
         let agent = ExecutorRef {
             provider_id: agent_domain::ProviderId::parse("antigravity").unwrap(),
             installation_id: Some("a".into()),
+            account_id: None,
         };
         let other = ExecutorRef {
             installation_id: Some("b".into()),

@@ -1,4 +1,5 @@
 //! Open authentication in the user's native client, never in a background probe.
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, PartialEq, Eq)]
@@ -68,6 +69,63 @@ fn login_target(
     Ok(LoginTarget::Cli(executable.into(), args))
 }
 
+/// A login for one managed account: the CLI signs in inside the account's own directory,
+/// with nothing in the environment that could stand in for that login.
+pub(crate) struct AccountLogin {
+    environment: agent_runtime::AccountEnvironment,
+    directory: PathBuf,
+}
+
+#[cfg(unix)]
+fn with_account_environment(
+    command: String,
+    account: Option<&AccountLogin>,
+) -> Result<String, String> {
+    let Some(account) = account else {
+        return Ok(command);
+    };
+    let directory = account.directory.to_str().ok_or("backendText.ma627abbe")?;
+    if directory.chars().any(char::is_control) {
+        return Err("backendText.m8a8abc7a".into());
+    }
+    let unset =
+        account
+            .environment
+            .overriding_credentials
+            .iter()
+            .fold(String::new(), |mut unset, name| {
+                let _ = write!(unset, "-u {name} ");
+                unset
+            });
+    // `env` keeps this valid in bash, zsh, sh and fish alike.
+    Ok(format!(
+        "env {unset}{}={} {command}",
+        account.environment.directory_variable,
+        shell_quote(directory)
+    ))
+}
+
+#[cfg(windows)]
+fn windows_account_environment(account: &AccountLogin) -> String {
+    let quote = |value: &str| format!("'{}'", value.replace('\'', "''"));
+    let mut script = account.environment.overriding_credentials.iter().fold(
+        String::new(),
+        |mut script, name| {
+            let _ = write!(
+                script,
+                "Remove-Item Env:{name} -ErrorAction SilentlyContinue; "
+            );
+            script
+        },
+    );
+    script.push_str(&format!(
+        "$env:{}={}; ",
+        account.environment.directory_variable,
+        quote(&account.directory.to_string_lossy())
+    ));
+    script
+}
+
 #[cfg(unix)]
 fn shell_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\''"))
@@ -130,7 +188,7 @@ async fn launch(mut command: tokio::process::Command) -> Result<(), String> {
 }
 
 #[cfg(target_os = "macos")]
-async fn open_target(target: LoginTarget) -> Result<(), String> {
+async fn open_target(target: LoginTarget, account: Option<&AccountLogin>) -> Result<(), String> {
     use std::io::Write;
     use std::os::unix::fs::PermissionsExt;
     let mut open = tokio::process::Command::new("/usr/bin/open");
@@ -140,7 +198,7 @@ async fn open_target(target: LoginTarget) -> Result<(), String> {
             launch(open).await
         }
         target @ (LoginTarget::Cli(..) | LoginTarget::NodeScript(..)) => {
-            let command = unix_login_command(target)?;
+            let command = with_account_environment(unix_login_command(target)?, account)?;
             let context = agent_registry::DiscoveryContext::from_current_process();
             let shell = crate::terminal_installation::user_shell(&context)
                 .await
@@ -179,8 +237,8 @@ async fn open_target(target: LoginTarget) -> Result<(), String> {
 #[cfg(all(unix, not(target_os = "macos")))]
 // Same async signature as the macOS and Windows variants the caller awaits.
 #[allow(clippy::unused_async)]
-async fn open_target(target: LoginTarget) -> Result<(), String> {
-    let command = unix_login_command(target)?;
+async fn open_target(target: LoginTarget, account: Option<&AccountLogin>) -> Result<(), String> {
+    let command = with_account_environment(unix_login_command(target)?, account)?;
     let script = format!(
         "cd \"$HOME\" && {command}; printf '\\nLogin finished. Return to dog.codes and detect again. Press Enter to close.'; read reply"
     );
@@ -214,7 +272,7 @@ fn windows_cli_command(executable: &Path, args: &[&str]) -> String {
 }
 
 #[cfg(windows)]
-async fn open_target(target: LoginTarget) -> Result<(), String> {
+async fn open_target(target: LoginTarget, account: Option<&AccountLogin>) -> Result<(), String> {
     use base64::Engine;
     let (environment, command) = match target {
         LoginTarget::Cli(executable, args) => ("", windows_cli_command(&executable, args)),
@@ -230,7 +288,8 @@ async fn open_target(target: LoginTarget) -> Result<(), String> {
         }
         LoginTarget::App(_) => return Err("backendText.m63ce5eae".into()),
     };
-    let script = format!("Set-Location $HOME; {environment}& {command}");
+    let account = account.map(windows_account_environment).unwrap_or_default();
+    let script = format!("Set-Location $HOME; {account}{environment}& {command}");
     let encoded = base64::engine::general_purpose::STANDARD.encode(
         script
             .encode_utf16()
@@ -254,6 +313,7 @@ pub async fn open_agent_login(
     window: tauri::WebviewWindow,
     state: tauri::State<'_, crate::DesktopState>,
     installation_id: String,
+    account_id: Option<String>,
 ) -> Result<(), String> {
     crate::require_main_artifact_window(window.label())?;
     // The renderer provides only an ID, never a path or an arbitrary command.
@@ -275,7 +335,38 @@ pub async fn open_agent_login(
         Path::new(&installation.executable),
         context.home_dir.as_deref(),
     )?;
-    open_target(target).await
+    let account = match account_id {
+        Some(account_id) => {
+            Some(account_login(&state, &installation.provider_id, account_id).await?)
+        }
+        None => None,
+    };
+    open_target(target, account.as_ref()).await
+}
+
+/// Only an account the service lists, in the directory the service derives for it.
+async fn account_login(
+    state: &crate::DesktopState,
+    provider_id: &str,
+    account_id: String,
+) -> Result<AccountLogin, String> {
+    let listed = state
+        .core
+        .agent_accounts()
+        .await?
+        .accounts
+        .into_iter()
+        .any(|account| account.account_id == account_id && account.provider_id == provider_id);
+    let environment = agent_runtime::account_environment(provider_id);
+    let (true, Some(environment)) = (listed, environment) else {
+        return Err("agentUi.accountGone".into());
+    };
+    let directory = crate::agent_accounts::ensure_home(provider_id, &account_id)
+        .map_err(|_| "agentUi.accountUnavailable")?;
+    Ok(AccountLogin {
+        environment,
+        directory,
+    })
 }
 
 #[cfg(test)]

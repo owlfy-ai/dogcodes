@@ -785,6 +785,7 @@ mod tests {
             executor: ExecutorRef {
                 provider_id: agent_domain::ProviderId::parse("catalog-test").unwrap(),
                 installation_id: Some("installation".into()),
+                account_id: None,
             },
             generation: 1,
             model: Some(model.into()),

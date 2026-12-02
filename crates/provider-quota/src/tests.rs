@@ -37,6 +37,7 @@ fn monitor_of(provider: &str, root: &Path, executable: &str) -> AccountMonitor {
         ExecutorRef {
             provider_id: agent_domain::ProviderId::parse(provider).unwrap(),
             installation_id: Some("ins_test".into()),
+            account_id: None,
         },
         &TargetExecutable::local(executable),
         Some("2.2.5".into()),
@@ -496,6 +497,7 @@ async fn live_readonly_provider_accounts() {
             ExecutorRef {
                 provider_id: agent_domain::ProviderId::parse(provider).unwrap(),
                 installation_id: Some("live-check".into()),
+                account_id: None,
             },
             &TargetExecutable::local(executable),
             None,

@@ -1,0 +1,23 @@
+.agent-accounts { margin-top: 20px; padding-top: 14px; border-top: 1px solid color-mix(in srgb, currentColor 9%, transparent); }
+.agent-accounts-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.agent-accounts-heading h4 { margin: 0; font-size: calc(12px * var(--ui-scale, 1)); font-weight: 600; color: var(--muted); }
+.agent-accounts-hint { margin: 6px 0 0; color: var(--muted); font-size: calc(11px * var(--ui-scale, 1)); line-height: 1.5; }
+.agent-accounts-error { margin: 8px 0 0; color: #b94436; font-size: calc(11px * var(--ui-scale, 1)); }
+.agent-account-list { display: grid; gap: 10px; margin: 10px 0 0; padding: 0; list-style: none; }
+.agent-account { display: grid; gap: 10px; min-width: 0; padding: 10px 12px; border-radius: 10px; background: var(--panel-raised); }
+.agent-account-row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; min-width: 0; }
+.agent-account-identity { display: grid; flex: 1 1 140px; min-width: 0; }
+.agent-account-identity > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agent-account-identity span { color: var(--muted); font-size: calc(11px * var(--ui-scale, 1)); }
+.agent-account-status { flex: none; font-size: calc(11px * var(--ui-scale, 1)); color: var(--muted); }
+.agent-account-status[data-state="ready"] { color: var(--green); }
+.agent-account-actions { display: flex; flex-wrap: wrap; gap: 4px; }
+.agent-account-action { padding: 3px 8px; border: 0; border-radius: 6px; background: transparent; color: inherit; font: inherit; font-size: calc(11px * var(--ui-scale, 1)); cursor: pointer; }
+.agent-account-action:hover:not(:disabled) { background: color-mix(in srgb, currentColor 10%, transparent); }
+.agent-account-action:focus-visible { outline: 2px solid currentColor; outline-offset: 1px; }
+.agent-account-action:disabled { cursor: default; opacity: .55; }
+.agent-account-action[data-tone="danger"] { color: #b94436; }
+.agent-account-action .loading-status { padding: 0; gap: 4px; color: inherit; font: inherit; animation: none; }
+.agent-account .agent-quota-windows { gap: 12px 18px; }
+.agent-account .agent-quota-notice { margin: 0; }
+.agent-account-label-input { width: 100%; box-sizing: border-box; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: inherit; font: inherit; }

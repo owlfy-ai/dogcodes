@@ -579,6 +579,7 @@ impl AntigravityDriver {
                         })?
                         .to_string(),
                 ),
+                account_id: None,
             },
             executable,
             native_version,

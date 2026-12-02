@@ -45,6 +45,7 @@ fn executor() -> ExecutorRef {
     ExecutorRef {
         provider_id: ProviderId::parse("codex").unwrap(),
         installation_id: None,
+        account_id: None,
     }
 }
 fn request(task: &TaskId, kind: &str, payload: Value, version: Option<u64>) -> AppendRequest {

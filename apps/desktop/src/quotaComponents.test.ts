@@ -21,16 +21,16 @@ const quota: NonNullable<QuotaSnapshotView["quota"]> = {
 describe("quota components", () => {
   it("identifies CLI-only agents in the uninstalled management list", () => {
     const html = renderToStaticMarkup(createElement(components.QuotaPanel, { management: true, views: [], installations: [] }));
-    expect(html.match(/data-runtime-support="cli"/g)).toHaveLength(7);
+    expect(html.match(/data-runtime-support="cli"/g)).toHaveLength(8);
     expect(html).toContain("仅安装桌面客户端无法使用");
-    for (const name of ["Cursor", "Antigravity", "CodeBuddy", "Kimi Code", "Grok Build", "Pi", "Kiro"]) {
+    for (const name of ["Cursor", "Antigravity", "CodeBuddy", "Kimi Code", "Grok Build", "Pi", "Kiro", "Qoder"]) {
       const row = html.slice(html.indexOf(`<li aria-label="${name}"`)).split("</li>")[0];
       expect(row).toContain('data-runtime-support="cli"');
       expect(row).toContain("安装 CLI");
     }
     const desktopRow = html.slice(html.indexOf('<li aria-label="DeepSeek Harness"')).split("</li>")[0];
     expect(desktopRow).not.toContain('data-runtime-support="cli"');
-    for (const name of ["Claude Code", "Codex", "OpenCode", "DeepSeek Harness"]) {
+    for (const name of ["Claude Code", "Codex", "OpenCode", "DeepSeek Harness", "Qoder CN"]) {
       const row = html.slice(html.indexOf(`<li aria-label="${name}"`)).split("</li>")[0];
       expect(row).toContain('data-runtime-support="desktop-cli"');
       expect(row).toContain("支持桌面端和 CLI");

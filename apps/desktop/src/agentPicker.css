@@ -70,3 +70,7 @@
 }
 :root[data-theme="light"] .agent-picker-menu { --agent-menu-bg: #fff; --agent-menu-fg: #3a3a36; --agent-menu-muted: #8d8d87; --agent-menu-border: #e4e4df; --agent-menu-hover: #f3f3f0; --agent-menu-shadow: #0000002e; --agent-menu-accent: #6a8a1f; --agent-menu-track: #0000000f; }
 :root[data-theme="dark"] .agent-picker-menu { --agent-menu-bg: #252624; --agent-menu-fg: #d5d7cf; --agent-menu-muted: #8e9289; --agent-menu-border: #3e423b; --agent-menu-hover: #30332e; --agent-menu-shadow: #000a; --agent-menu-accent: #a9c46c; --agent-menu-track: #ffffff14; }
+
+/* A managed account under its agent's name; long emails stay on one line. */
+.agent-picker-menu[data-agent-picker] .agent-option-account { max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--agent-menu-muted); font-size: calc(11.5px * var(--ui-scale, 1)); line-height: 1.3; }
+.agent-picker summary .agent-account-detail { max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted, currentColor); opacity: .75; font-size: calc(12px * var(--ui-scale, 1)); }

@@ -871,6 +871,7 @@ impl AcpDriver {
                         })?
                         .to_string(),
                 ),
+                account_id: None,
             },
             native_version,
             resume_capability,
