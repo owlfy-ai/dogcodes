@@ -12,6 +12,7 @@
 | Claude 原生安装 | 官方 GCS 发布频道；读取用户 autoUpdatesChannel | 当前安装的 `update` |
 | Kimi 原生安装 | code.kimi.com/kimi-code/latest | 已核实 0.42.0 的原生 `__update_download VERSION --manual`；先检查子命令能力，然后扫描启动入口以应用已暂存更新 |
 | CodeBuddy / Codex / Claude / Kimi npm 全局安装 | 官方 npm registry 对应包的 latest | 用该安装的 Node 和 npm-cli.js，在原 prefix 安装精确目标版本 |
+| Codex 官方独立安装（macOS / Linux） | 官方 npm registry 的 latest | 当前选中版本的 `codex update`；沿 `packages/standalone/current` 定位新版本 |
 | 已识别的 Homebrew 安装 | 官方 formula/cask 元数据 | 原 Homebrew 安装的 `brew upgrade` |
 | ZCode 桌面内置 CLI | `/api/v1/releases/electron/manifest`，比较 Info.plist 的宿主版本 | 提供打开应用入口，在 ZCode 内完成升级 |
 | ChatGPT/Codex 桌面内置 CLI | 当前只识别宿主管理方式，尚未接入其桌面发布检查 | 未确认新版时隐藏入口；需在宿主内检查及升级 |

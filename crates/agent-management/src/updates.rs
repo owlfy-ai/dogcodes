@@ -7,6 +7,7 @@
     clippy::wildcard_imports
 )]
 pub mod codex_host;
+pub mod codex_standalone;
 pub mod electron_host;
 pub mod kiro;
 pub mod managed_cli;
@@ -246,6 +247,9 @@ pub fn plan(i: &InstallationSummary) -> Plan {
         }
     }
     match i.provider_id.as_str() {
+        "codex" if codex_standalone::install(&real).is_some() => {
+            Plan::Native("Codex {agentUi.nativeUpdater}")
+        }
         "cursor" => Plan::Native("Cursor CLI"),
         "grok" => Plan::Native("Grok {agentUi.nativeUpdater}"),
         "antigravity" => Plan::Native("Antigravity CLI"),
@@ -283,6 +287,11 @@ pub fn stable_launcher(i: &InstallationSummary) -> PathBuf {
             .and_then(|p| new_agents::pi_managed_root(&p))
     {
         return new_agents::pi_launcher(&root);
+    }
+    if i.provider_id == "codex"
+        && let Some(install) = codex_standalone::install(&original)
+    {
+        return install.launcher;
     }
     let Some(home) = std::env::var_os("HOME")
         .or_else(|| std::env::var_os("USERPROFILE"))
@@ -683,6 +692,7 @@ pub async fn inspect(i: &InstallationSummary, p: &Plan) -> Result<AgentUpdate, S
                 "antigravity"=> {let os=if cfg!(target_os="macos"){"darwin"}else if cfg!(windows){"windows"}else{"linux"};let arch=if cfg!(target_arch="aarch64"){"arm64"}else{"amd64"};let suffix=if cfg!(target_env="musl"){"_musl"}else{""};field(&json(&get(&format!("https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/{os}_{arch}{suffix}.json")).await?)?,"version")?},
                 "kimi"=>get("https://code.kimi.com/kimi-code/latest").await?.trim().to_string(),
                 "pi"=>field(&json(&get("https://pi.dev/api/latest-version").await?)?,"version")?,
+                "codex"=>field(&json(&get("https://registry.npmjs.org/@openai/codex/latest").await?)?,"version")?,
                 "opencode"=>field(&json(&get("https://registry.npmjs.org/opencode-ai/latest").await?)?,"version")?,
                 "kiro"=>if kiro::bundle(Path::new(&i.executable)).is_some() { kiro::latest(i).await? } else { kiro::latest_from_check(&command(spec(Path::new(&i.executable), vec!["update".into(), "--check".into()], false)).await?)? },
                 "claude-code"=>get(&format!("https://storage.googleapis.com/claude-code-dist-86c565f3-f756-42ad-8dfa-d59b1c096819/claude-code-releases/{}",claude_channel())).await?.trim().to_string(),
@@ -731,6 +741,12 @@ pub fn install_spec(
             }
             args.push((*package).into());
             Ok(spec(executable, args, true))
+        }
+        Plan::Native(_) if i.provider_id == "codex" => {
+            let executable = Path::new(&i.executable);
+            let install =
+                codex_standalone::install(executable).ok_or("backendText.updatePathChanged")?;
+            codex_standalone::configure(&install, spec(executable, vec!["update".into()], true))
         }
         Plan::Native(_) => {
             let args = match i.provider_id.as_str() {
