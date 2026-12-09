@@ -1,6 +1,7 @@
 export const agentUiEn = {
   "cliSupported": "CLI supported",
   "cliOnlyHint": "For CLI-only agents, install and sign in to the CLI, then scan again. Installing the desktop app alone is not sufficient.",
+  "minimaxCliHint": "Install the CLI, then scan again; the MiniMax Code desktop app can't be connected directly. If you're signed in to the desktop app, the CLI uses that account without signing in again.",
   "desktopSupported": "Desktop app supported",
   "desktopCliSupported": "Desktop app & CLI supported",
   "desktopOnlyHint": "This agent ships only inside its desktop app. Install the desktop app, then scan again.",
@@ -236,6 +237,7 @@ export type AgentUiMessages = { [K in keyof typeof agentUiEn]: string };
 export const agentUiZh: AgentUiMessages = {
   "cliSupported": "支持 CLI",
   "cliOnlyHint": "仅支持 CLI 的 Agent 需单独安装并登录 CLI 后重新检测；仅安装桌面客户端无法使用。",
+  "minimaxCliHint": "需单独安装 CLI 后重新检测，MiniMax Code 桌面端无法直接接入；已登录桌面端时，CLI 会直接使用该账号，无需再次登录。",
   "desktopSupported": "支持桌面端",
   "desktopCliSupported": "支持桌面端和 CLI",
   "desktopOnlyHint": "该 Agent 仅随桌面应用提供，需安装桌面应用后重新检测。",

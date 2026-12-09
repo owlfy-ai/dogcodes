@@ -306,6 +306,32 @@ async fn reverting_live_full_access_restores_confirmations_and_reports_the_actua
 }
 
 #[tokio::test]
+async fn minimax_conversation_catalog_retains_ask_in_both_read_paths() {
+    let core = Arc::new(Core::new(Arc::new(SqliteStore::open_in_memory().unwrap())));
+    for (provider, default) in [("minimax-code", "default"), ("cursor", "full-access")] {
+        let executor = installations::probe(&core, provider).await;
+        core.register_driver(Arc::new(ApprovalDriver {
+            executor: executor.clone(),
+            question: false,
+            pause: None,
+            decision: Arc::default(),
+            replies: Mutex::default(),
+            interrupts: std::sync::atomic::AtomicUsize::default(),
+        }))
+        .await;
+        for catalog in [
+            core.permission_catalog(&executor, None).await.unwrap(),
+            core.cached_permission_catalog(&executor, None, false)
+                .await
+                .unwrap(),
+        ] {
+            assert_eq!(catalog.default_mode_id.as_deref(), Some(default));
+            assert_eq!(catalog.review_mode().as_deref(), Some("full-access"));
+        }
+    }
+}
+
+#[tokio::test]
 async fn full_access_never_answers_questions_or_claims_to_restrict_a_force_started_process() {
     let (core, driver, task) = setup(true, None).await;
     start(&core, &task, Some("full-access")).await;

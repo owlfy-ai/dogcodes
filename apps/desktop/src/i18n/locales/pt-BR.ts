@@ -6,6 +6,7 @@ export const ptBR: TranslationDict = {
   agentUi: {
     "cliSupported": "Suporte a CLI",
     "cliOnlyHint": "Para agentes com suporte apenas a CLI, instale a CLI separadamente, entre na conta e detecte novamente. Apenas o aplicativo desktop não é suficiente.",
+    "minimaxCliHint": "Instale a CLI e detecte novamente; o aplicativo desktop do MiniMax Code não pode ser conectado diretamente. Se você entrou no aplicativo desktop, a CLI usa essa conta sem novo login.",
     "desktopSupported": "Suporte ao app desktop",
     "desktopCliSupported": "Suporte a app desktop e CLI",
     "desktopOnlyHint": "Este agente é distribuído apenas com o aplicativo desktop. Instale o aplicativo e detecte novamente.",

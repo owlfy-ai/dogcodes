@@ -52,7 +52,7 @@ impl AccountMonitor {
     ) -> Option<Self> {
         if !matches!(
             executor.provider_id.as_str(),
-            "opencode" | "pi" | "deepseek-harness"
+            "opencode" | "pi" | "deepseek-harness" | "minimax-code"
         ) {
             return None;
         }
@@ -111,7 +111,10 @@ impl AccountMonitor {
         if let Some((go, deepseek)) = &self.endpoints {
             credential.endpoint = match credential.kind {
                 Kind::Go => go.clone(),
-                Kind::DeepSeek | Kind::DeepSeekPlatform => deepseek.clone(),
+                Kind::DeepSeek
+                | Kind::DeepSeekPlatform
+                | Kind::MiniMaxCode
+                | Kind::MiniMaxPlanKey => deepseek.clone(),
                 Kind::Sub2Api => credential.endpoint,
             };
         }
@@ -170,7 +173,7 @@ fn snapshot(readings: Vec<Reading>) -> Result<QuotaSnapshot, DriverError> {
     let mut windows = Vec::new();
     let mut balances = Vec::new();
     let mut last_error = None;
-    let mut go = false;
+    let mut parser_version = "provider-balance-v1";
     for reading in readings {
         let projected =
             reading
@@ -182,13 +185,24 @@ fn snapshot(readings: Vec<Reading>) -> Result<QuotaSnapshot, DriverError> {
                     Kind::DeepSeekPlatform => {
                         Ok((Vec::new(), projection::deepseek_platform(&payload)?))
                     }
+                    Kind::MiniMaxCode | Kind::MiniMaxPlanKey => {
+                        let windows =
+                            projection::minimax(&payload, reading.kind == Kind::MiniMaxPlanKey)?;
+                        Ok((windows, Vec::new()))
+                    }
                     Kind::Sub2Api => {
                         Ok((Vec::new(), projection::sub2api(&payload, &reading.label)?))
                     }
                 });
         match projected {
             Ok((w, b)) => {
-                go |= !w.is_empty();
+                if !w.is_empty() {
+                    parser_version = match reading.kind {
+                        Kind::Go => "opencode-go-usage-v1",
+                        Kind::MiniMaxCode | Kind::MiniMaxPlanKey => "minimax-plan-v1",
+                        _ => parser_version,
+                    };
+                }
                 windows.extend(w);
                 balances.extend(b);
             }
@@ -206,12 +220,7 @@ fn snapshot(readings: Vec<Reading>) -> Result<QuotaSnapshot, DriverError> {
         stale_after_unix_ms: now + 60_000,
         source: "provider_api".into(),
         confidence: "provider_reported".into(),
-        parser_version: if go {
-            "opencode-go-usage-v1"
-        } else {
-            "provider-balance-v1"
-        }
-        .into(),
+        parser_version: parser_version.into(),
         ..Default::default()
     })
 }
@@ -245,14 +254,19 @@ impl QuotaProvider for AccountMonitor {
         id: Option<&str>,
         force: bool,
     ) -> Result<QuotaSnapshot, DriverError> {
-        let mut quota = self.accounts(force).await?;
+        let mut quota = self.accounts(force).await;
         if let Some(session) = &self.session
             && id.is_some()
+            && (quota.is_ok() || self.agent.provider == "minimax-code")
             && let Ok(native) = session.read_quota(id).await
         {
-            quota.context = native.context;
+            if let Ok(quota) = &mut quota {
+                quota.context = native.context;
+            } else if native.context.is_some() {
+                return Ok(native);
+            }
         }
-        Ok(quota)
+        quota
     }
     async fn read_session_usage(
         &self,

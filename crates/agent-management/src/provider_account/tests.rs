@@ -30,6 +30,66 @@ async fn discovered(provider: &str, env: &Environment) -> Vec<Credential> {
         .unwrap()
 }
 
+#[tokio::test]
+async fn minimax_uses_the_selected_profile_and_never_falls_back_to_another_login() {
+    let root = tempfile::tempdir().unwrap();
+    let mut env = environment(root.path());
+    env.insert("MINIMAX_PROFILE".into(), "team".into());
+    let namespace = ".minimax-team/auth/prod/en/mcode-public";
+    let state_path = format!("{namespace}/auth-state.json");
+    let auth_path = format!("{namespace}/auth.json");
+    let mut state = json!({"status":"authenticated", "storeKind":"file", "clientId":"mcode-public",
+        "buildEnv":"prod", "region":"en", "generation":3});
+    write(root.path(), &state_path, &state);
+    write(
+        root.path(),
+        &auth_path,
+        &json!({"schemaVersion":1, "records":{
+            "com.minimax.mcode.oauth.prod.en\u{0}fixture": {"accessToken":"access-private", "refreshToken":"refresh-private",
+            "clientId":"mcode-public", "expiresAtMs":4_102_444_800_000_u64, "generation":3}
+        }}),
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(
+            root.path().join(&auth_path),
+            std::fs::Permissions::from_mode(0o600),
+        )
+        .unwrap();
+    }
+    let accounts = discovered("minimax-code", &env).await;
+    assert_eq!(accounts[0].kind, Kind::MiniMaxCode);
+    assert_eq!(
+        accounts[0].endpoint,
+        "https://platform.minimax.io/v1/api/openplatform/coding_plan/remains"
+    );
+    assert_eq!(accounts[0].key, "access-private");
+
+    state["generation"] = json!(4);
+    write(root.path(), &state_path, &state);
+    assert!(
+        credentials::discover(&agent("minimax-code"), &env)
+            .await
+            .is_err()
+    );
+
+    let plan_key = tempfile::NamedTempFile::new_in(root.path()).unwrap();
+    std::fs::write(plan_key.path(), "plan-private\n").unwrap();
+    env.insert(
+        "MINIMAX_PLAN_API_KEY_FILE".into(),
+        plan_key.path().to_string_lossy().into(),
+    );
+    env.insert("MINIMAX_PLAN_REGION".into(), "cn".into());
+    let accounts = discovered("minimax-code", &env).await;
+    assert_eq!(accounts[0].kind, Kind::MiniMaxPlanKey);
+    assert_eq!(
+        accounts[0].endpoint,
+        "https://www.minimax.cn/v1/token_plan/remains"
+    );
+    assert_eq!(accounts[0].key, "plan-private");
+}
+
 #[cfg(unix)]
 mod opencode {
     use super::*;

@@ -27,9 +27,10 @@ export const supportedAgents = [
   { id: "kiro", installUrl: "https://kiro.dev/downloads/", name: "Kiro" },
   { id: "qoder-cn", installUrl: "https://qoder.com.cn/", name: "Qoder CN" },
   { id: "qoder", installUrl: "https://docs.qoder.com/cli/installation", name: "Qoder" },
+  { id: "minimax-code", installUrl: "https://code.minimax.cn/docs/cli/quick-start", name: "MiniMax Code" },
 ] as const;
 const withoutQuota = new Set(["codebuddy"]);
-const independentAccounts = new Set(["pi", "opencode", "deepseek-harness"]);
+const independentAccounts = new Set(["pi", "opencode", "deepseek-harness", "minimax-code"]);
 const canReadQuota = (installation: InstallationSummary) => !withoutQuota.has(installation.providerId)
   && installation.status !== "unsupported_version";
 

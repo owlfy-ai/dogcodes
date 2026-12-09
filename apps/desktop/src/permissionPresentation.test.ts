@@ -1,0 +1,11 @@
+import { expect, it } from "vitest";
+import { permissionKind, permissionPresentation } from "./permissionPresentation";
+
+it("presents MiniMax Code's policies by what they actually confirm", () => {
+  const mode = (id: string, dangerous = false) => ({ id, label: id, description: "", dangerous });
+  // MiniMax Code's Ask confirms only sensitive actions; Auto asks only at high risk.
+  expect(permissionKind("minimax-code", mode("default"))).toBe("onRequest");
+  expect(permissionKind("minimax-code", mode("auto"))).toBe("auto");
+  expect(permissionKind("minimax-code", mode("bypassPermissions", true))).toBe("bypass");
+  expect(permissionPresentation("minimax-code", mode("default")).description).toContain("敏感操作");
+});

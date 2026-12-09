@@ -6,6 +6,7 @@ export const ko: TranslationDict = {
   agentUi: {
     "cliSupported": "CLI 지원",
     "cliOnlyHint": "CLI만 지원하는 Agent는 CLI를 별도로 설치하고 로그인한 후 다시 검색하세요. 데스크톱 앱만 설치해서는 사용할 수 없습니다.",
+    "minimaxCliHint": "CLI를 설치한 후 다시 검색하세요. MiniMax Code 데스크톱 앱에는 직접 연결할 수 없습니다. 데스크톱 앱에 로그인되어 있으면 CLI가 해당 계정을 그대로 사용합니다.",
     "desktopSupported": "데스크톱 앱 지원",
     "desktopCliSupported": "데스크톱 앱·CLI 지원",
     "desktopOnlyHint": "이 Agent는 데스크톱 앱에만 포함되어 있습니다. 데스크톱 앱을 설치한 후 다시 검색하세요.",

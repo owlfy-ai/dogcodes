@@ -18,6 +18,8 @@ opencode.png  2f2d5687a641f7fc1c3931072249a5984660375c091064fe8b374e4e43a8656c
 
 `kiro.svg` is the unmodified SVG supplied by the user for the Kiro logo.
 
+`minimax-code.png` is the MiniMax Code application icon (`icon.icns` in the installed MiniMax Code 3.1.24 desktop app), converted to a 128×128 PNG with `sips`. This product mark belongs to its owner.
+
 `deepseek-harness.png` is the unmodified DSH logo from the [GitHub avatar URL supplied by the user](https://avatars.githubusercontent.com/u/148330874?s=60&v=4). These product marks belong to their respective owners.
 
 The Kiro and DSH statements above record how the files were supplied; permission and immutable upstream evidence have not yet been established by this inventory. The remaining Agent artwork (`antigravity.svg`, `chatgpt.svg`, `claude-code.svg`, `codebuddy.svg`, `cursor.svg`, `grok.svg`, `kimi.svg`, and `zcode.svg`) also needs a recorded origin and applicable terms before release. Visual similarity or a matching SVG path alone is not treated as proof of origin. `agentPresentation.tsx` additionally creates light-theme color variants for ChatGPT, Cursor, Grok and ZCode at runtime.

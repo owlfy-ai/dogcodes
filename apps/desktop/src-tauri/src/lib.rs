@@ -2365,7 +2365,13 @@ mod tests {
     #[tokio::test]
     async fn provider_account_monitors_register_before_an_execution_driver_is_ready() {
         let core = Arc::new(Core::new(Arc::new(SqliteStore::open_in_memory().unwrap())));
-        for provider in ["opencode", "pi", "deepseek-harness", "codebuddy"] {
+        for provider in [
+            "opencode",
+            "pi",
+            "deepseek-harness",
+            "minimax-code",
+            "codebuddy",
+        ] {
             let mut command = CommandEnvelope::local(CoreCommand::RecordInstallationProbe(
                 RecordInstallationProbe {
                     target_id: None,
@@ -2934,6 +2940,7 @@ esac
             include_str!("../../../../drivers/manifests/kiro.toml"),
             include_str!("../../../../drivers/manifests/qoder-cn.toml"),
             include_str!("../../../../drivers/manifests/qoder.toml"),
+            include_str!("../../../../drivers/manifests/minimax-code.toml"),
         ] {
             ProviderManifest::parse_toml(source).unwrap();
         }

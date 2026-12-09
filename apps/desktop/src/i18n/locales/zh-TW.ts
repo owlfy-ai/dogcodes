@@ -6,6 +6,7 @@ export const zhTW: TranslationDict = {
   agentUi: {
     "cliSupported": "支援 CLI",
     "cliOnlyHint": "僅支援 CLI 的 Agent 需另行安裝並登入 CLI 後重新偵測；僅安裝桌面用戶端無法使用。",
+    "minimaxCliHint": "需另行安裝 CLI 後重新偵測，MiniMax Code 桌面端無法直接接入；已登入桌面端時，CLI 會直接使用該帳號，無需再次登入。",
     "desktopSupported": "支援桌面端",
     "desktopCliSupported": "支援桌面端和 CLI",
     "desktopOnlyHint": "此 Agent 僅隨桌面應用程式提供，需安裝桌面應用程式後重新偵測。",

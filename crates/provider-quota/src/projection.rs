@@ -30,6 +30,83 @@ pub(super) fn go(payload: &Value) -> Result<Vec<QuotaWindow>, DriverError> {
     Ok(windows)
 }
 
+pub(super) fn minimax(payload: &Value, api_key: bool) -> Result<Vec<QuotaWindow>, DriverError> {
+    match payload["base_resp"]["status_code"].as_i64() {
+        Some(0) => {}
+        Some(1004 | 2049) => {
+            let reason = if api_key {
+                "driver_not_configured"
+            } else {
+                "authentication_failed"
+            };
+            return Err(DriverError::NotConfigured(reason.into()));
+        }
+        Some(2057 | 2062) => {
+            return Err(DriverError::NotConfigured("subscription_required".into()));
+        }
+        Some(429) => return Err(DriverError::Protocol("agent_rate_limited".into())),
+        _ => return Err(invalid()),
+    }
+
+    let rows = payload["model_remains"].as_array().ok_or_else(invalid)?;
+    // Current plans report the shared text pool as `general`. Older Coding Plans
+    // report it under a text-model name. Video and other modality rows are separate.
+    let row = rows
+        .iter()
+        .find(|row| row["model_name"] == "general")
+        .or_else(|| {
+            rows.iter().find(|row| {
+                row["model_name"].as_str().is_some_and(|name| {
+                    name.starts_with("MiniMax-M") || name.starts_with("coding-plan")
+                })
+            })
+        })
+        .ok_or_else(invalid)?;
+    let windows: Vec<_> = [
+        ("current_interval", "end_time", "minimax-5h", 300),
+        (
+            "current_weekly",
+            "weekly_end_time",
+            "minimax-weekly",
+            10_080,
+        ),
+    ]
+    .into_iter()
+    .filter_map(|(prefix, reset, id, minutes)| {
+        if row[format!("{prefix}_status")] == 3 {
+            return None;
+        }
+        let percent = row[format!("{prefix}_remaining_percent")]
+            .as_f64()
+            .or_else(|| {
+                let total = row[format!("{prefix}_total_count")]
+                    .as_f64()
+                    .filter(|v| *v > 0.0)?;
+                // Despite its name, the old usage_count field holds remaining requests.
+                let remaining = row[format!("{prefix}_usage_count")].as_f64()?;
+                Some(remaining / total * 100.0)
+            })
+            .filter(|v| (0.0..=100.0).contains(v))?;
+        Some(QuotaWindow {
+            // Credits or a custom model can keep working after the included pool is empty.
+            scope: Some("included".into()),
+            id: id.into(),
+            window_minutes: minutes,
+            used_percent: Some(100.0 - percent),
+            resets_at_unix: row[reset]
+                .as_i64()
+                .filter(|ms| *ms >= 1000)
+                .and_then(chrono::DateTime::from_timestamp_millis)
+                .map(|time| time.timestamp()),
+        })
+    })
+    .collect();
+    if windows.is_empty() {
+        return Err(invalid());
+    }
+    Ok(windows)
+}
+
 fn amount(value: &Value) -> Option<f64> {
     value
         .as_f64()

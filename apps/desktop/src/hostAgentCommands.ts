@@ -7,7 +7,7 @@ export const runsOnServers = (providerId: string) => !NOT_ON_SERVERS.has(provide
 const LOGIN: Record<string, string[]> = {
   codex: ["login"], cursor: ["login"], grok: ["login"], kimi: ["login"], kiro: ["login"],
   "claude-code": ["auth", "login"], opencode: ["auth", "login"],
-  qoder: ["login"], "qoder-cn": ["login"],
+  qoder: ["login"], "qoder-cn": ["login"], "minimax-code": ["login"],
 };
 const quoted = (value: string) => /^[\w./:=@%+-]+$/.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`;
 /** Agents without a login command sign in from their own interface, so that's what starts. */

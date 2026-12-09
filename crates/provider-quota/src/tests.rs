@@ -18,6 +18,13 @@ fn go_payload() -> Value {
         "monthly":{"status":"ok","percent":47,"resetsAt":"2099-11-08T15:22:22Z"}
     }})
 }
+fn minimax_payload() -> Value {
+    json!({"base_resp":{"status_code":0}, "model_remains":[
+        {"model_name":"video", "current_interval_remaining_percent":100},
+        {"model_name":"general", "current_interval_remaining_percent":0, "end_time": 4_102_444_800_000_u64,
+         "current_weekly_remaining_percent":70, "weekly_end_time": 4_103_049_600_000_u64}
+    ]})
+}
 fn environment(root: &Path) -> HashMap<String, String> {
     HashMap::from([
         ("HOME".into(), root.to_string_lossy().into()),
@@ -121,6 +128,62 @@ fn go_projects_all_three_native_windows_without_a_global_model_gate() {
         let mut bad = go_payload();
         bad["usage"]["weekly"]["percent"] = value;
         assert!(projection::go(&bad).is_err());
+    }
+}
+
+#[tokio::test]
+async fn minimax_monitor_reads_both_shared_plan_windows_and_preserves_zero() {
+    let root = tempfile::tempdir().unwrap();
+    let mut monitor = monitor("minimax-code", root.path());
+    let plan_key = tempfile::NamedTempFile::new_in(root.path()).unwrap();
+    std::fs::write(plan_key.path(), "plan-private\n").unwrap();
+    monitor.environment.as_mut().unwrap().insert(
+        "MINIMAX_PLAN_API_KEY_FILE".into(),
+        plan_key.path().to_string_lossy().into(),
+    );
+    let (url, task) = server(vec![(200, minimax_payload().to_string())]).await;
+    monitor.endpoints = Some((url.clone(), url));
+    let reading = monitor.read_quota(None).await.unwrap();
+    assert_eq!(reading.parser_version, "minimax-plan-v1");
+    assert_eq!(reading.windows.len(), 2);
+    assert_eq!(reading.windows[0].used_percent, Some(100.0));
+    assert_eq!(reading.windows[0].resets_at_unix, Some(4_102_444_800));
+    assert_eq!(reading.windows[1].used_percent, Some(30.0));
+    assert_eq!(reading.windows[1].window_minutes, 10_080);
+    assert!(
+        reading
+            .windows
+            .iter()
+            .all(|row| row.scope.as_deref() == Some("included"))
+    );
+    assert!(
+        task.await.unwrap()[0]
+            .to_ascii_lowercase()
+            .contains("authorization: bearer plan-private")
+    );
+}
+
+#[test]
+fn minimax_handles_weekly_only_plans_and_business_failures() {
+    let mut payload = minimax_payload();
+    let plan = &mut payload["model_remains"][1];
+    plan["current_interval_status"] = json!(3);
+    plan["current_weekly_remaining_percent"] = Value::Null;
+    plan["current_weekly_total_count"] = json!(1000);
+    plan["current_weekly_usage_count"] = json!(250);
+    let windows = projection::minimax(&payload, false).unwrap();
+    assert_eq!(windows.len(), 1);
+    assert_eq!(windows[0].id, "minimax-weekly");
+    assert_eq!(windows[0].used_percent, Some(75.0));
+    for (status, key, diagnostic) in [
+        (1004, false, "quota_login_required"),
+        (1004, true, "quota_not_configured"),
+        (2062, false, "quota_subscription_required"),
+        (429, false, "quota_rate_limited"),
+    ] {
+        payload["base_resp"]["status_code"] = json!(status);
+        let error = projection::minimax(&payload, key).unwrap_err();
+        assert_eq!(driver_api::failure::quota_diagnostic(&error), diagnostic);
     }
 }
 

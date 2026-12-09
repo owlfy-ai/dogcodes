@@ -23,11 +23,9 @@ pub(super) fn catalog(state: &Value) -> PermissionCatalog {
             .collect();
         return PermissionCatalog {
             modes,
-            default_mode_id: if mode["id"] == "autopilot" {
-                Some("off".into())
-            } else {
-                mode["currentValue"].as_str().map(Into::into)
-            },
+            default_mode_id: supervised_default(mode)
+                .or_else(|| mode["currentValue"].as_str())
+                .map(Into::into),
         };
     }
     let native = permissions::acp(state);
@@ -55,7 +53,7 @@ pub(super) async fn select(
     if let Some(config) = mode_config(state) {
         // Kiro's modes select workflows; autopilot is the actual permission
         // control. Default to supervised, independently of its CLI default.
-        let mode = mode.or_else(|| (config["id"] == "autopilot").then_some("off"));
+        let mode = mode.or_else(|| supervised_default(config));
         if let Some(mode) = mode {
             catalog(state).validate(Some(mode))?;
             let confirmed = models::raw(
@@ -118,6 +116,38 @@ pub(super) fn meta(params: &mut Value, mode: Option<&str>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn minimax_code_starts_in_ask_instead_of_its_auto_policy() {
+        // Shape reported by MiniMax Code 0.8.5 for `session/new`.
+        let state = json!({
+            "modes":{"currentModeId":"default","availableModes":[{"id":"default","name":"Default"},{"id":"plan","name":"Plan"}]},
+            "configOptions":[
+                {"type":"select","id":"permissionMode","category":"_permission","currentValue":"auto","options":[
+                    {"value":"default","name":"Ask"},{"value":"auto","name":"Auto"},{"value":"bypassPermissions","name":"Full access"}
+                ]},
+                {"type":"select","id":"model","category":"model","currentValue":"minimax/MiniMax-M3#thinking","options":[]}
+            ]
+        });
+        let catalog = catalog(&state);
+        assert_eq!(catalog.default_mode_id.as_deref(), Some("default"));
+        let ids: Vec<_> = catalog
+            .modes
+            .iter()
+            .map(|m| (m.id.as_str(), m.dangerous))
+            .collect();
+        assert_eq!(
+            ids,
+            [
+                ("default", false),
+                ("auto", false),
+                ("bypassPermissions", true)
+            ]
+        );
+        // Plan is a work mode, not an approval policy.
+        assert!(catalog.validate(Some("plan")).is_err());
+        assert_eq!(catalog.analysis_mode().unwrap().as_deref(), Some("default"));
+        assert_eq!(catalog.review_mode().as_deref(), Some("bypassPermissions"));
+    }
     #[test]
     fn kiro_uses_supervised_autopilot_policy_instead_of_workflow_modes() {
         let state = json!({"configOptions":[
@@ -298,11 +328,25 @@ mod cursor_tests {
     }
 }
 
+/// The approval policy a session starts in when the user has not chosen one:
+/// supervised, whatever the CLI itself defaults to. `MiniMax Code` starts new
+/// sessions in its risk-based "auto" policy; its "default" is Ask.
+fn supervised_default(config: &Value) -> Option<&'static str> {
+    match config["id"].as_str()? {
+        "autopilot" => Some("off"),
+        "permissionMode" => Some("default"),
+        _ => None,
+    }
+}
+
 fn mode_config(state: &Value) -> Option<&Value> {
     let options = state["configOptions"].as_array()?;
     options
         .iter()
-        .find(|option| option["id"] == "autopilot" && option["type"] == "select")
+        .find(|option| {
+            matches!(option["id"].as_str(), Some("autopilot" | "permissionMode"))
+                && option["type"] == "select"
+        })
         .or_else(|| {
             options
                 .iter()

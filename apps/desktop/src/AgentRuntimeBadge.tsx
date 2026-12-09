@@ -15,7 +15,9 @@ export function AgentAccessSupportBadge({ providerId }: { providerId: string }) 
   const support = agentAccessSupport(providerId);
   if (!support) return null;
   const copy = supportCopy[support];
-  return <span className="agent-runtime-badge" data-runtime-support={support} data-tooltip={t(copy.hint)}>
+  // MiniMax Code's desktop app has no CLI to connect, but it signs the CLI in.
+  const hint = providerId === "minimax-code" ? "agentUi.minimaxCliHint" : copy.hint;
+  return <span className="agent-runtime-badge" data-runtime-support={support} data-tooltip={t(hint)}>
     {t(copy.label)}
   </span>;
 }

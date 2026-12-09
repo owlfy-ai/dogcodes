@@ -106,6 +106,17 @@ use sha2::{Digest, Sha256};
 use thiserror::Error;
 use tokio::sync::{RwLock, broadcast};
 
+fn conversation_permissions(
+    provider: &ProviderId,
+    catalog: driver_api::PermissionCatalog,
+) -> driver_api::PermissionCatalog {
+    if provider.as_str() == "minimax-code" {
+        catalog
+    } else {
+        catalog.preferring_most_permissive()
+    }
+}
+
 /// Per-installation quota view returned to the UI. `quota` is None when the
 /// driver has no quota data source (honest "unknown" in the UI).
 #[derive(Clone, Debug, Serialize, serde::Deserialize)]
@@ -803,14 +814,14 @@ impl Core {
                 .cloned()
                 .ok_or_else(|| CoreError::DriverUnavailable(executor.provider_id.to_string()))?
         };
-        let mut catalog = tokio::time::timeout(
+        let catalog = tokio::time::timeout(
             std::time::Duration::from_secs(30),
             driver.permission_catalog(workspace),
         )
         .await
         .map_err(|_| CoreError::CapabilityUnavailable("backendText.mbabf1442".into()))?
-        .map_err(CoreError::from)?
-        .preferring_most_permissive();
+        .map_err(CoreError::from)?;
+        let mut catalog = conversation_permissions(&executor.provider_id, catalog);
         if let Some(task_id) = task_id
             && let Some(mode) = self.running_permission_mode(task_id, executor).await
         {
@@ -1017,11 +1028,11 @@ impl Core {
                 self.catalogs.generation(executor),
             )
         };
-        let mut catalog = self
+        let catalog = self
             .catalogs
             .permissions(driver, generation, refresh, true)
-            .await?
-            .preferring_most_permissive();
+            .await?;
+        let mut catalog = conversation_permissions(&executor.provider_id, catalog);
         if let Some(task_id) = task_id
             && let Some(mode) = self.running_permission_mode(task_id, executor).await
         {

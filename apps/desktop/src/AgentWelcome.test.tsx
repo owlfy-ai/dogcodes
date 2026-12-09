@@ -19,7 +19,7 @@ let container: HTMLDivElement;
 afterEach(async () => { if (root) await act(async () => root?.unmount()); root = undefined; container?.remove(); vi.useRealTimers(); vi.mocked(isTauri).mockReturnValue(false); vi.mocked(invoke).mockReset(); vi.unstubAllGlobals(); });
 
 describe("welcome account states", () => {
-  it("lists the fourteen supported products", () => expect(supportedAgents).toHaveLength(14));
+  it("lists the fifteen supported products", () => expect(supportedAgents).toHaveLength(15));
   it("does not mistake network failure, stale quota or a ready handshake for valid credentials", () => {
     expect(welcomeStatus({ installation, failed: true }).label).toBe("检测失败");
     expect(welcomeStatus({ installation }).label).toBe("授权待确认");
@@ -208,6 +208,21 @@ describe("welcome scan workflow", () => {
     const card = container.querySelector(`[aria-label="${supportedAgents.find(agent => agent.id === providerId)!.name}"]`)!;
     expect(card.textContent).toContain("12.50");
     expect(card.querySelector(".welcome-status")?.textContent).toBe("未配置");
+  });
+
+  it("shows the two MiniMax plan windows including an exhausted five-hour window", async () => {
+    const native = { ...installation, providerId: "minimax-code", installationId: "ins_minimax" };
+    const q = { ...quota(), windows: [
+      { ...quota().windows[0], id: "minimax-5h", scope: "included", usedPercent: 100 },
+      { id: "minimax-weekly", scope: "included", windowMinutes: 10_080, usedPercent: 25, resetsAtUnix: null },
+    ] };
+    const quotaSnapshots = vi.fn(async () => [{ providerId: native.providerId, installationId: native.installationId, quota: q }]);
+    await mount({ scanAgent: async (id: string) => ({ installations: id === native.providerId ? [native] : [] }), quotaSnapshots } as unknown as CoreClient);
+    expect(quotaSnapshots).toHaveBeenCalledWith(null, native.installationId);
+    const rings = container.querySelectorAll('[aria-label="MiniMax Code"] .welcome-ring');
+    expect(rings).toHaveLength(2);
+    expect(rings[0].getAttribute("aria-label")).toContain("0%");
+    expect(rings[1].getAttribute("aria-label")).toContain("75%");
   });
 
   it("shows missing Go credentials and unavailable Pi balances instead of an obsolete unsupported message", async () => {

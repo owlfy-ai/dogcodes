@@ -26,7 +26,9 @@ fn login_target(
     home: Option<&Path>,
 ) -> Result<LoginTarget, String> {
     let args: &[&str] = match provider {
-        "codex" | "cursor" | "grok" | "kimi" | "kiro" | "qoder" | "qoder-cn" => &["login"],
+        "codex" | "cursor" | "grok" | "kimi" | "kiro" | "qoder" | "qoder-cn" | "minimax-code" => {
+            &["login"]
+        }
         "claude-code" | "opencode" => &["auth", "login"],
         "antigravity" | "zcode" | "codebuddy" | "pi" | "deepseek-harness" => &[],
         _ => return Err("backendText.mb577082e".into()),

@@ -6,6 +6,7 @@ export const ja: TranslationDict = {
   agentUi: {
     "cliSupported": "CLI 対応",
     "cliOnlyHint": "CLI のみに対応する Agent は、CLI を別途インストールしてログイン後、再検出してください。デスクトップアプリだけでは利用できません。",
+    "minimaxCliHint": "CLI をインストールしてから再検出してください。MiniMax Code デスクトップアプリには直接接続できません。デスクトップアプリにログイン済みなら、CLI はそのアカウントをそのまま使います。",
     "desktopSupported": "デスクトップアプリ対応",
     "desktopCliSupported": "デスクトップアプリ・CLI 対応",
     "desktopOnlyHint": "この Agent はデスクトップアプリにのみ同梱されています。デスクトップアプリをインストール後、再検出してください。",

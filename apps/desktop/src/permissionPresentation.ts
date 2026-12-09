@@ -36,6 +36,10 @@ const providerModes: Record<string, Record<string, Known>> = {
     "dangerously-skip-permissions": ["bypass", "antigravitySkip"],
   },
   pi: { native: ["full", "piNative"] },
+  "minimax-code": {
+    // Ask only confirms sensitive actions; routine workspace work runs (verified with 0.8.5).
+    default: ["onRequest", "minimaxAsk"], auto: ["auto", "minimaxAuto"], bypassPermissions: ["bypass", "minimaxFullAccess"],
+  },
 };
 
 // Kinds for modes other ACP agents report natively; their own text is kept.
