@@ -912,6 +912,7 @@ mod tests {
         let target = ExecutorRef {
             provider_id: ProviderId::parse("fake").unwrap(),
             installation_id: Some(installation.installation_id.to_string()),
+            account_id: None,
         };
         core.register_driver(Arc::new(driver_api::FakeDriver::with_executor(
             target.clone(),
@@ -1729,6 +1730,7 @@ mod tests {
         let executor = ExecutorRef {
             provider_id: ProviderId::parse(provider).unwrap(),
             installation_id: Some(installation.installation_id.to_string()),
+            account_id: None,
         };
         core.register_driver(Arc::new(driver_api::FakeDriver::with_executor(
             executor.clone(),

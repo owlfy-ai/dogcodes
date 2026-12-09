@@ -1590,6 +1590,7 @@ mod tests {
                 preferred_executor: agent_domain::ExecutorRef {
                     provider_id: agent_domain::ProviderId::parse("kimi").unwrap(),
                     installation_id: None,
+                    account_id: None,
                 },
             },
         )))
@@ -1644,6 +1645,7 @@ mod tests {
                     preferred_executor: agent_domain::ExecutorRef {
                         provider_id: agent_domain::ProviderId::parse("kimi").unwrap(),
                         installation_id: Some(installation.installation_id.to_string()),
+                        account_id: None,
                     },
                 },
             )))

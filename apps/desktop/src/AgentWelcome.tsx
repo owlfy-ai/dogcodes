@@ -8,7 +8,7 @@ import { quotaRequestTimeoutMs } from "./quotaRefresh";
 import { quotaShowsLastReading, withLastReading } from "./quotaFallback";
 import { AgentLogin, agentAccountIssue, needsAgentLogin } from "./AgentLogin";
 import { WelcomeHerd } from "./WelcomeHerd";
-import { AgentCliSupportBadge, AgentRuntimeBadge } from "./AgentRuntimeBadge";
+import { AgentAccessSupportBadge, AgentRuntimeBadge } from "./AgentRuntimeBadge";
 import { agentRequiresCli } from "./agentRuntimeSource";
 import "./agentWelcome.css";
 
@@ -25,11 +25,12 @@ export const supportedAgents = [
   { id: "opencode", installUrl: "https://opencode.ai/docs/", name: "OpenCode" },
   { id: "deepseek-harness", installUrl: "https://github.com/deepseek-ai/deepseek-harness#run", name: "DeepSeek Harness" },
   { id: "kiro", installUrl: "https://kiro.dev/downloads/", name: "Kiro" },
-  { id: "qoder", installUrl: "https://qoder.com/", name: "Qoder" },
   { id: "qoder-cn", installUrl: "https://qoder.com.cn/", name: "Qoder CN" },
+  { id: "qoder", installUrl: "https://docs.qoder.com/cli/installation", name: "Qoder" },
+  { id: "minimax-code", installUrl: "https://code.minimax.cn/docs/cli/quick-start", name: "MiniMax Code" },
 ] as const;
 const withoutQuota = new Set(["codebuddy"]);
-const independentAccounts = new Set(["pi", "opencode", "deepseek-harness"]);
+const independentAccounts = new Set(["pi", "opencode", "deepseek-harness", "minimax-code"]);
 const canReadQuota = (installation: InstallationSummary) => !withoutQuota.has(installation.providerId)
   && installation.status !== "unsupported_version";
 
@@ -258,7 +259,7 @@ export function AgentWelcome({ client, onContinue, renderIcon, onDetected }: {
 
   const renderCard = ({ agent, reading, scanning, failed, uninstalled, state }: typeof cards[number], index: number) => {
     if (uninstalled) return <article className="welcome-agent-card uninstalled" key={agent.id} aria-label={agent.name} style={{ "--stagger": index } as CSSProperties}>
-      <header><span className="welcome-agent-icon">{renderIcon(agent.id)}</span><div><h2><span className="agent-runtime-name">{agent.name}</span><AgentCliSupportBadge providerId={agent.id} /></h2><small>{t(agentRequiresCli(agent.id) ? "agentUi.cliNotDetected" : "agentUi.notInstalled", undefined, lang)}</small></div></header>
+      <header><span className="welcome-agent-icon">{renderIcon(agent.id)}</span><div><h2><span className="agent-runtime-name">{agent.name}</span><AgentAccessSupportBadge providerId={agent.id} /></h2><small>{t(agentRequiresCli(agent.id) ? "agentUi.cliNotDetected" : "agentUi.notInstalled", undefined, lang)}</small></div></header>
       <InstallationLink url={agent.installUrl} name={agent.name} cli={agentRequiresCli(agent.id)} />
     </article>;
     const quota = reading?.view?.quota;

@@ -18,6 +18,7 @@ fn executor() -> ExecutorRef {
     ExecutorRef {
         provider_id: ProviderId::parse("kimi").unwrap(),
         installation_id: Some("kimi-1".into()),
+        account_id: None,
     }
 }
 

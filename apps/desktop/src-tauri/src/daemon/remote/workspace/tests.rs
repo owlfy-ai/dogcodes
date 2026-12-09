@@ -120,6 +120,7 @@ impl Fixture {
                 preferred_executor: ExecutorRef {
                     provider_id: ProviderId::parse("fake").unwrap(),
                     installation_id: None,
+                    account_id: None,
                 },
             },
         )))

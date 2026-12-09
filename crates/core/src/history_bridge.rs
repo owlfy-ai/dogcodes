@@ -765,6 +765,7 @@ mod tests {
         let executor = agent_domain::ExecutorRef {
             provider_id: agent_domain::ProviderId::parse("fixture").unwrap(),
             installation_id: None,
+            account_id: None,
         };
         let lease = core
             .history_lease(&first, &executor)

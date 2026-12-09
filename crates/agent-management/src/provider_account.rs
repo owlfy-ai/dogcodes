@@ -1,4 +1,4 @@
-//! Read-only monitoring of the accounts behind `OpenCode`, Pi and `DeepSeek` Harness, on the
+//! Read-only monitoring of the accounts behind `OpenCode`, Pi, `DeepSeek` Harness, and `MiniMax` Code, on the
 //! machine they are signed in on. Credentials stay inside this module: what leaves is each
 //! provider's answer, for the asker to make sense of, and a hash to tell accounts apart.
 mod credentials;
@@ -22,6 +22,8 @@ pub enum Kind {
     Go,
     DeepSeek,
     DeepSeekPlatform,
+    MiniMaxCode,
+    MiniMaxPlanKey,
     Sub2Api,
 }
 
@@ -120,6 +122,7 @@ pub async fn read<Answer: Future<Output = Result<Value, Failure>>>(
 pub fn status_failure(kind: Kind, status: u16) -> Option<Failure> {
     match status {
         200..=299 => None,
+        401 if kind == Kind::MiniMaxPlanKey => Some(Failure::new("login", "driver_not_configured")),
         401 => Some(Failure::new("login", "authentication_failed")),
         403 => Some(Failure::new(
             "login",

@@ -34,6 +34,7 @@ async fn checkpoint_case(kind: &str, status: SessionMapStatus, reusable: bool, i
     let executor = |provider: &str, installation_id| ExecutorRef {
         provider_id: ProviderId::parse(provider).unwrap(),
         installation_id,
+        account_id: None,
     };
     let instances = [
         executor("scripted", Some(InstallationId::new().to_string())),

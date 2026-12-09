@@ -7,6 +7,7 @@
     clippy::wildcard_imports
 )]
 pub mod codex_host;
+pub mod codex_standalone;
 pub mod desktop_host;
 pub mod electron_host;
 pub mod kiro;
@@ -110,6 +111,7 @@ pub fn package(provider: &str) -> Option<&'static str> {
         "pi" => Some("@earendil-works/pi-coding-agent"),
         "opencode" => Some("opencode-ai"),
         "deepseek-harness" => Some("@deepseek-ai/dsh"),
+        "minimax-code" => Some("@minimax-ai/code"),
         _ => None,
     }
 }
@@ -252,6 +254,9 @@ pub fn plan(i: &InstallationSummary) -> Plan {
         }
     }
     match i.provider_id.as_str() {
+        "codex" if codex_standalone::install(&real).is_some() => {
+            Plan::Native("Codex {agentUi.nativeUpdater}")
+        }
         "cursor" => Plan::Native("Cursor CLI"),
         "grok" => Plan::Native("Grok {agentUi.nativeUpdater}"),
         "antigravity" => Plan::Native("Antigravity CLI"),
@@ -275,7 +280,44 @@ pub fn plan(i: &InstallationSummary) -> Plan {
         "opencode" if new_agents::is_opencode_native(&real) => {
             Plan::Native("OpenCode {agentUi.nativeUpdater}")
         }
+        "minimax-code" if minimax_code_registry(&real).is_some() => {
+            Plan::Native("MiniMax Code {agentUi.nativeUpdater}")
+        }
         _ => Plan::Unsupported,
+    }
+}
+fn minimax_code_registry(executable: &Path) -> Option<&'static str> {
+    let dir = executable.parent()?;
+    let root = match executable.file_name()?.to_str()? {
+        "mcode" if dir.ends_with("bin") => dir.parent()?,
+        "mcode.cmd" => dir,
+        _ => return None,
+    };
+    let raw = std::fs::read_to_string(root.join("install.json")).ok()?;
+    let info: Value = serde_json::from_str(raw.trim_start_matches('\u{feff}')).ok()?;
+    let layout = (info["schemaVersion"] == 1 && info["layoutVersion"].is_null())
+        || (info["schemaVersion"] == 2
+            && info["layoutVersion"] == 2
+            && info["releasesDirectory"] == "releases"
+            && info["currentFile"] == "current");
+    if !layout
+        || info["product"] != "minimax-code"
+        || info["updateOwner"] != "npm-prefix"
+        || info["packageManager"] != "npm"
+        || info["packageName"] != "@minimax-ai/code"
+        || info["distTag"] != "latest"
+        || Path::new(info["prefix"].as_str()?)
+            .canonicalize()
+            .ok()?
+            .as_path()
+            != root
+    {
+        return None;
+    }
+    match info["registry"].as_str()?.trim_end_matches('/') {
+        "https://registry.npmjs.org" => Some("https://registry.npmjs.org"),
+        "https://registry.npmmirror.com" => Some("https://registry.npmmirror.com"),
+        _ => None,
     }
 }
 // Native installers may replace a stable launcher with a new version-directory target.
@@ -289,6 +331,11 @@ pub fn stable_launcher(i: &InstallationSummary) -> PathBuf {
             .and_then(|p| new_agents::pi_managed_root(&p))
     {
         return new_agents::pi_launcher(&root);
+    }
+    if i.provider_id == "codex"
+        && let Some(install) = codex_standalone::install(&original)
+    {
+        return install.launcher;
     }
     let Some(home) = std::env::var_os("HOME")
         .or_else(|| std::env::var_os("USERPROFILE"))
@@ -699,6 +746,12 @@ pub async fn inspect(i: &InstallationSummary, p: &Plan) -> Result<AgentUpdate, S
                 "antigravity"=> {let os=if cfg!(target_os="macos"){"darwin"}else if cfg!(windows){"windows"}else{"linux"};let arch=if cfg!(target_arch="aarch64"){"arm64"}else{"amd64"};let suffix=if cfg!(target_env="musl"){"_musl"}else{""};field(&json(&get(&format!("https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/{os}_{arch}{suffix}.json")).await?)?,"version")?},
                 "kimi"=>get("https://code.kimi.com/kimi-code/latest").await?.trim().to_string(),
                 "pi"=>field(&json(&get("https://pi.dev/api/latest-version").await?)?,"version")?,
+                "minimax-code" => {
+                    let launcher = Path::new(&i.executable).canonicalize().map_err(|_| "backendText.updatePathChanged")?;
+                    let registry = minimax_code_registry(&launcher).ok_or("backendText.updateSourceUnsupported")?;
+                    field(&json(&get(&format!("{registry}/@minimax-ai/code/latest")).await?)?, "version")?
+                },
+                "codex"=>field(&json(&get("https://registry.npmjs.org/@openai/codex/latest").await?)?,"version")?,
                 "opencode"=>field(&json(&get("https://registry.npmjs.org/opencode-ai/latest").await?)?,"version")?,
                 "kiro"=>if kiro::bundle(Path::new(&i.executable)).is_some() { kiro::latest(i).await? } else { kiro::latest_from_check(&command(spec(Path::new(&i.executable), vec!["update".into(), "--check".into()], false)).await?)? },
                 "claude-code"=>get(&format!("https://storage.googleapis.com/claude-code-dist-86c565f3-f756-42ad-8dfa-d59b1c096819/claude-code-releases/{}",claude_channel())).await?.trim().to_string(),
@@ -721,20 +774,28 @@ pub fn install_spec(
             package,
         } => {
             let v = version(latest).ok_or("backendText.updateVersionInvalid")?;
-            Ok(spec(
-                node,
-                vec![
-                    npm.to_string_lossy().into(),
-                    "install".into(),
-                    "--global".into(),
-                    "--prefix".into(),
-                    prefix.to_string_lossy().into(),
-                    format!("{package}@{v}"),
-                    "--no-audit".into(),
-                    "--no-fund".into(),
-                ],
-                true,
-            ))
+            let mut args = vec![
+                npm.to_string_lossy().into(),
+                "install".into(),
+                "--global".into(),
+                "--prefix".into(),
+                prefix.to_string_lossy().into(),
+                format!("{package}@{v}"),
+                "--no-audit".into(),
+                "--no-fund".into(),
+            ];
+            if *package == "@minimax-ai/code" {
+                args.extend(
+                    [
+                        "--registry=https://registry.npmjs.org/",
+                        "--ignore-scripts=false",
+                        "--include=optional",
+                        "--allow-scripts=@minimax-ai/code,better-sqlite3",
+                    ]
+                    .map(str::to_owned),
+                );
+            }
+            Ok(spec(node, args, true))
         }
         Plan::Brew {
             executable,
@@ -747,6 +808,12 @@ pub fn install_spec(
             }
             args.push((*package).into());
             Ok(spec(executable, args, true))
+        }
+        Plan::Native(_) if i.provider_id == "codex" => {
+            let executable = Path::new(&i.executable);
+            let install =
+                codex_standalone::install(executable).ok_or("backendText.updatePathChanged")?;
+            codex_standalone::configure(&install, spec(executable, vec!["update".into()], true))
         }
         Plan::Native(_) => {
             let args = match i.provider_id.as_str() {
@@ -761,7 +828,9 @@ pub fn install_spec(
                 "kiro" if kiro::bundle(Path::new(&i.executable)).is_some() => {
                     vec!["update".into(), "--non-interactive".into()]
                 }
-                "cursor" | "grok" | "antigravity" | "claude-code" | "kiro" => vec!["update".into()],
+                "cursor" | "grok" | "antigravity" | "claude-code" | "kiro" | "minimax-code" => {
+                    vec!["update".into()]
+                }
                 "opencode" => vec![
                     "upgrade".into(),
                     version(latest)
@@ -813,6 +882,61 @@ pub fn desktop_update_available(update: &AgentUpdate) -> bool {
 #[cfg(test)]
 pub mod tests {
     use super::*;
+
+    #[test]
+    fn minimax_code_official_installer_updates_itself_and_npm_uses_its_package() {
+        let home = tempfile::tempdir().unwrap();
+        let root = home.path().canonicalize().unwrap().join("custom mcode");
+        let launcher = root.join(if cfg!(windows) {
+            "mcode.cmd"
+        } else {
+            "bin/mcode"
+        });
+        std::fs::create_dir_all(launcher.parent().unwrap()).unwrap();
+        std::fs::write(&launcher, "").unwrap();
+        std::fs::write(
+            root.join("install.json"),
+            serde_json::json!({
+                "schemaVersion": 2, "layoutVersion": 2, "releasesDirectory": "releases", "currentFile": "current",
+                "product": "minimax-code", "updateOwner": "npm-prefix", "packageManager": "npm",
+                "packageName": "@minimax-ai/code", "distTag": "latest", "prefix": root,
+                "registry": "https://registry.npmmirror.com/"
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let i = installation_for("minimax-code", &launcher, "0.8.5");
+        let p = plan(&i);
+        assert!(matches!(
+            p,
+            Plan::Native("MiniMax Code {agentUi.nativeUpdater}")
+        ));
+        let spec = install_spec(&i, &p, "0.8.6").unwrap();
+        assert_eq!(spec.args, vec!["update".to_owned()]);
+        assert_eq!(stable_launcher(&i), launcher);
+        assert_eq!(
+            minimax_code_registry(&launcher),
+            Some("https://registry.npmmirror.com")
+        );
+        let other = home.path().join(".minimax-code/bin/mcode");
+        std::fs::create_dir_all(other.parent().unwrap()).unwrap();
+        std::fs::write(&other, "").unwrap();
+        assert!(minimax_code_registry(&other).is_none());
+        let npm_plan = Plan::Npm {
+            node: root.join("node"),
+            npm: root.join("npm.js"),
+            prefix: root,
+            package: package("minimax-code").unwrap(),
+        };
+        let npm = install_spec(&i, &npm_plan, "0.8.6").unwrap();
+        assert!(npm.args.iter().any(|arg| arg == "@minimax-ai/code@0.8.6"));
+        assert!(npm.args.iter().any(|arg| arg == "--include=optional"));
+        assert!(
+            npm.args
+                .iter()
+                .any(|arg| arg == "--allow-scripts=@minimax-ai/code,better-sqlite3")
+        );
+    }
 
     pub fn installation_for(provider: &str, path: &Path, v: &str) -> InstallationSummary {
         InstallationSummary {

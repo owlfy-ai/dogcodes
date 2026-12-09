@@ -163,6 +163,7 @@ async fn ready(f: &Fixture, provider: &str) -> agent_domain::ExecutorRef {
     agent_domain::ExecutorRef {
         provider_id: agent_domain::ProviderId::parse(provider).unwrap(),
         installation_id: Some(installation.installation_id.to_string()),
+        account_id: None,
     }
 }
 

@@ -226,6 +226,7 @@ async fn task_command(core: &Arc<Core>) -> CommandEnvelope<CoreCommand> {
             preferred_executor: agent_domain::ExecutorRef {
                 provider_id: agent_domain::ProviderId::parse("fake").unwrap(),
                 installation_id: None,
+                account_id: None,
             },
         },
     )))

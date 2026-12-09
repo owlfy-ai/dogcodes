@@ -45,6 +45,12 @@ fn script(provider: &str) -> Option<String> {
         "kiro" => official("bash", "https://cli.kiro.dev/install", "--force"),
         "opencode" => official("bash", "https://opencode.ai/install", ""),
         "pi" => official("sh", "https://pi.dev/install.sh", ""),
+        "qoder" => official("bash", "https://qoder.com/install", ""),
+        "qoder-cn" => official(
+            "bash",
+            "https://static.qoder.com.cn/qoder-cli-cn/install.sh",
+            "",
+        ),
         "codex" => npm_or(
             "@openai/codex",
             &official(
@@ -58,6 +64,8 @@ fn script(provider: &str) -> Option<String> {
             &official("bash", "https://www.codebuddy.cn/cli/install.sh", ""),
         ),
         "deepseek-harness" => DEEPSEEK_HARNESS.to_owned(),
+        // The installer selects a compatible Node and verifies the native SQLite binding.
+        "minimax-code" => official("bash", "https://filecdn.minimax.chat/public/install.sh", ""),
         _ => return None,
     };
     Some(format!("set -e; {steps}"))
@@ -177,6 +185,35 @@ mod tests {
         }
         assert!(script("zcode").is_none());
         assert!(script("; rm -rf /").is_none());
+    }
+
+    #[test]
+    fn minimax_code_lets_the_official_installer_select_the_node_runtime() {
+        let steps = script("minimax-code").unwrap();
+        assert!(steps.contains("https://filecdn.minimax.chat/public/install.sh"));
+        assert!(!steps.contains("npm install"));
+    }
+
+    #[test]
+    fn qoder_installers_use_the_official_url_for_each_edition() {
+        assert_eq!(
+            script("qoder").unwrap(),
+            format!(
+                "set -e; {}",
+                official("bash", "https://qoder.com/install", "")
+            )
+        );
+        assert_eq!(
+            script("qoder-cn").unwrap(),
+            format!(
+                "set -e; {}",
+                official(
+                    "bash",
+                    "https://static.qoder.com.cn/qoder-cli-cn/install.sh",
+                    "",
+                )
+            )
+        );
     }
 
     #[test]

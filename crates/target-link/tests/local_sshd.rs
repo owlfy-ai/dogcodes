@@ -990,6 +990,7 @@ mod workspace_operations {
                 preferred_executor: agent_domain::ExecutorRef {
                     provider_id: ProviderId::parse("fake").unwrap(),
                     installation_id: None,
+                    account_id: None,
                 },
             },
         )))

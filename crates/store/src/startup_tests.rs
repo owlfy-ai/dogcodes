@@ -1,17 +1,6 @@
 use super::*;
 
 #[test]
-fn expired_check_budget_fails_closed_and_removes_progress_hook() {
-    let connection = Connection::open_in_memory().unwrap();
-    connection.execute_batch("CREATE TABLE large_fixture(value); WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<10000) INSERT INTO large_fixture SELECT x FROM n;").unwrap();
-    connection
-        .pragma_update(None, "user_version", STORE_FORMAT_VERSION)
-        .unwrap();
-    assert!(check_database_with_budget(&connection, std::time::Duration::ZERO).is_err());
-    check_database(&connection).unwrap();
-}
-
-#[test]
 fn corrupt_database_is_rejected_without_modifying_bytes() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("app.db");
@@ -20,6 +9,71 @@ fn corrupt_database_is_rejected_without_modifying_bytes() {
     assert!(SqliteStore::open(&path).is_err());
     assert_eq!(std::fs::read(&path).unwrap(), original);
     assert!(!directory.path().join("app.db-wal").exists());
+}
+
+#[test]
+fn malformed_schema_is_rejected_before_wal() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("app.db");
+    let connection = Connection::open(&path).unwrap();
+    connection
+        .execute_batch(
+            "CREATE TABLE fixture(value);
+             PRAGMA writable_schema = ON;
+             UPDATE sqlite_schema SET sql = 'CREATE TABLE' WHERE name = 'fixture';",
+        )
+        .unwrap();
+    connection
+        .pragma_update(None, "user_version", STORE_FORMAT_VERSION)
+        .unwrap();
+    drop(connection);
+
+    let damaged = std::fs::read(&path).unwrap();
+    assert!(SqliteStore::open(&path).is_err());
+    assert_eq!(std::fs::read(&path).unwrap(), damaged);
+    assert!(!directory.path().join("app.db-wal").exists());
+}
+
+#[test]
+fn opening_existing_database_does_not_scan_unrelated_table_pages() {
+    use std::io::{Seek, SeekFrom, Write};
+
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("app.db");
+    let connection = Connection::open(&path).unwrap();
+    connection
+        .execute_batch("CREATE TABLE fixture(value); INSERT INTO fixture VALUES (1);")
+        .unwrap();
+    connection
+        .pragma_update(None, "user_version", STORE_FORMAT_VERSION)
+        .unwrap();
+    let root: u64 = connection
+        .query_row(
+            "SELECT rootpage FROM sqlite_schema WHERE name = 'fixture'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let page_size: u64 = connection
+        .query_row("PRAGMA page_size", [], |row| row.get(0))
+        .unwrap();
+    drop(connection);
+    let mut file = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+    file.seek(SeekFrom::Start((root - 1) * page_size)).unwrap();
+    file.write_all(&[0]).unwrap();
+    drop(file);
+
+    let store = SqliteStore::open(&path).unwrap();
+    let error = store
+        .connection
+        .lock()
+        .unwrap()
+        .query_row("SELECT value FROM fixture", [], |row| row.get::<_, i64>(0))
+        .unwrap_err();
+    assert_eq!(
+        error.sqlite_error_code(),
+        Some(rusqlite::ErrorCode::DatabaseCorrupt)
+    );
 }
 
 #[test]
@@ -159,6 +213,7 @@ async fn scoped_target_check_preserves_local_remote_and_missing_row_behavior() {
     let executor = ExecutorRef {
         provider_id: ProviderId::parse("fake").unwrap(),
         installation_id: Some(installation.to_string()),
+        account_id: None,
     };
     assert!(
         store

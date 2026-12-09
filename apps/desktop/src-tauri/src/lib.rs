@@ -1,3 +1,4 @@
+mod agent_accounts;
 mod agent_login;
 mod agent_scan;
 mod agent_updates;
@@ -154,12 +155,13 @@ fn prepare_desktop_storage(
 ) -> Result<(SqliteStore, std::path::PathBuf), StartupFailureCode> {
     std::fs::create_dir_all(app_data)
         .map_err(|_| StartupFailureCode::StorageDirectoryUnavailable)?;
-    let store = SqliteStore::open(app_data.join("app-v5.db")).map_err(|error| {
-        if error.to_string().contains(agent_store::NEWER_FORMAT_ERROR) {
+    let store = SqliteStore::open(app_data.join("app-v5.db")).map_err(|error| match error {
+        agent_core::RepositoryError::Unavailable(reason)
+            if reason == agent_store::NEWER_FORMAT_ERROR =>
+        {
             StartupFailureCode::DatabaseFromNewerVersion
-        } else {
-            StartupFailureCode::DatabaseCheckFailed
         }
+        _ => StartupFailureCode::DatabaseCheckFailed,
     })?;
     let scratch = app_data.join("scratch");
     std::fs::create_dir_all(&scratch)
@@ -620,6 +622,31 @@ async fn core_history_preferences(
     state: tauri::State<'_, DesktopState>,
 ) -> Result<agent_protocol::HistoryPreferencesSnapshot, String> {
     state.core.history_preferences().await
+}
+
+#[tauri::command]
+async fn core_agent_accounts(
+    state: tauri::State<'_, DesktopState>,
+) -> Result<agent_accounts::AgentAccountsView, String> {
+    state.core.agent_accounts().await
+}
+
+#[tauri::command]
+async fn core_refresh_agent_accounts(
+    app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
+    state: tauri::State<'_, DesktopState>,
+    provider_id: String,
+    replace: Option<bool>,
+) -> Result<agent_accounts::AgentAccountsView, String> {
+    require_main_artifact_window(window.label())?;
+    let view = state
+        .core
+        .refresh_agent_accounts(&provider_id, replace.unwrap_or(false))
+        .await?;
+    // Accounts that started now have quota to read and can take conversations.
+    let _ = app.emit("quota-provider-ready", ());
+    Ok(view)
 }
 
 #[tauri::command]
@@ -1195,6 +1222,7 @@ pub fn run() {
                     None => app_data,
                 };
                 service_diagnostics::install(&app_data);
+                agent_accounts::install(&app_data);
                 app.manage(service_diagnostics::DiagnosticDirectory(app_data.clone()));
                 app.manage(StartupExportGate(tokio::sync::Mutex::new(())));
                 let service = Arc::new(daemon::lifecycle::BackgroundService::new(app_data.clone()));
@@ -1226,6 +1254,7 @@ pub fn run() {
                 let app_data = review_acceptance::new_data_directory()?;
                 #[cfg(feature = "review-acceptance")]
                 app.manage(review_acceptance::AcceptanceDirectory(app_data.clone()));
+                agent_accounts::install(&app_data);
                 // Recovery may finalize abandoned turns only while this host owns
                 // the database's lifetime lease. A second app must not recover a live host.
                 app.manage(service_diagnostics::DiagnosticDirectory(app_data.clone()));
@@ -1424,6 +1453,8 @@ pub fn run() {
             core_startup_trace,
             core_bootstrap,
             core_agent_preferences,
+            core_agent_accounts,
+            core_refresh_agent_accounts,
             core_history_preferences,
             core_computer_use,
             computer_notice::core_computer_notice,
@@ -1532,11 +1563,13 @@ async fn ensure_initial_conversation(core: Arc<Core>, scratch_path: std::path::P
                 .map(|provider_id| ExecutorRef {
                     provider_id,
                     installation_id: Some(installation.installation_id.to_string()),
+                    account_id: None,
                 })
         })
         .unwrap_or_else(|| ExecutorRef {
             provider_id: ProviderId::parse("fake").expect("fake provider id is valid"),
             installation_id: None,
+            account_id: None,
         });
 
     let project_id = if let Some(project) = snapshot.projects.first() {
@@ -1697,7 +1730,7 @@ async fn scan_discovered_agents(
         // the idle time between turns. Re-probing a verified, unchanged driver
         // would wait behind that session and downgrade Ready until scan timeout.
         // Keep the same driver too: replacing it would orphan its live sessions.
-        let reuse_antigravity = manifest.protocol.kind == "antigravity_stream_json"
+        let reuse_antigravity = manifest.protocol.kind == "antigravity"
             && matches!(report.status, ProbeStatus::Installed | ProbeStatus::Ready)
             && snapshot.installations.iter().any(|previous| {
                 previous.provider_id == report.provider_id.as_str()
@@ -1772,7 +1805,7 @@ async fn scan_discovered_agents(
         "claude_stream_json" => {
             register_ready_claude_drivers(core, manifest, &discovered_paths).await;
         }
-        "antigravity_stream_json" => {
+        "antigravity" => {
             register_ready_antigravity_drivers(core, manifest, &readiness_paths).await;
         }
         "zcode_app_server" => {
@@ -1795,6 +1828,7 @@ fn provider_account_monitor(
     let executor = ExecutorRef {
         provider_id: agent_domain::ProviderId::parse(&installation.provider_id).ok()?,
         installation_id: Some(installation.installation_id.to_string()),
+        account_id: None,
     };
     provider_quota::AccountMonitor::new(executor, executable, installation.version.clone(), session)
         .map(Arc::new)
@@ -1834,10 +1868,8 @@ async fn register_ready_acp_drivers(
         // An app-bundled CLI script (the Qoder desktop apps) runs through the
         // app's own Electron binary; acp-driver switches to node mode for this
         // shape. Their standalone CLIs run directly.
-        match manifest.bundled_script_for(&executable) {
-            Ok(Some(script)) => args.insert(0, script.to_string_lossy().into_owned()),
-            Ok(None) => {}
-            Err(_) => continue,
+        if let Some(script) = manifest.bundled_script_for(&executable) {
+            args.insert(0, script.to_string_lossy().into_owned());
         }
         let mut launch = acp_driver::AcpLaunch {
             executable: executable.into(),
@@ -2031,6 +2063,8 @@ async fn register_ready_claude_drivers(
                 .await;
             }
         }
+        // Accounts sign in on their own, so they run even when the default login does not.
+        agent_accounts::register_account_drivers(&core, installation, false).await;
     }
 }
 
@@ -2094,6 +2128,8 @@ async fn register_ready_codex_drivers(core: Arc<Core>, discovered_paths: &BTreeS
                 .await;
             }
         }
+        // Accounts sign in on their own, so they run even when the default login does not.
+        agent_accounts::register_account_drivers(&core, installation, false).await;
     }
 }
 
@@ -2115,29 +2151,21 @@ async fn register_ready_antigravity_drivers(
     }) {
         let started = std::time::Instant::now();
         let executable = std::path::PathBuf::from(&installation.executable);
-        let readiness = antigravity_driver::AntigravityDriver::probe_ready(&executable).await;
+        let readiness = antigravity_driver::AntigravityDriver::connect_ready(
+            manifest.id.as_str(),
+            installation.installation_id.as_str(),
+            executable.into(),
+            installation.version.clone(),
+        )
+        .await;
         record_readiness_error(installation, readiness.as_ref().err());
         let elapsed_millis = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
         match readiness {
-            Ok(()) => {
-                let Ok(driver) = antigravity_driver::AntigravityDriver::new(
-                    manifest.id.as_str(),
-                    installation.installation_id.as_str(),
-                    executable,
-                    installation.version.clone(),
-                    // Cross-process resume via `--conversation` was verified at
-                    // runtime on 1.1.26 (real_resume_acceptance).
-                    driver_api::SessionResumeCapability::Supported,
-                ) else {
-                    continue;
-                };
+            Ok(driver) => {
                 let driver = Arc::new(driver);
                 core.register_driver(driver.clone()).await;
                 core.warm_agent_catalogs(driver.executor()).await;
                 core.register_quota_provider(driver).await;
-                // Eligibility/auth failures surface on the first real turn;
-                // the installation stays Ready-but-unverified rather than
-                // being marked Broken by a regional account check.
                 if installation.status != InstallationStatus::Ready {
                     record_readiness(
                         &core,
@@ -2338,7 +2366,13 @@ mod tests {
     #[tokio::test]
     async fn provider_account_monitors_register_before_an_execution_driver_is_ready() {
         let core = Arc::new(Core::new(Arc::new(SqliteStore::open_in_memory().unwrap())));
-        for provider in ["opencode", "pi", "deepseek-harness", "codebuddy"] {
+        for provider in [
+            "opencode",
+            "pi",
+            "deepseek-harness",
+            "minimax-code",
+            "codebuddy",
+        ] {
             let mut command = CommandEnvelope::local(CoreCommand::RecordInstallationProbe(
                 RecordInstallationProbe {
                     target_id: None,
@@ -2569,6 +2603,7 @@ esac
                     preferred_executor: ExecutorRef {
                         provider_id: ProviderId::parse("fake").unwrap(),
                         installation_id: None,
+                        account_id: None,
                     },
                 },
             )))
@@ -2906,6 +2941,7 @@ esac
             include_str!("../../../../drivers/manifests/kiro.toml"),
             include_str!("../../../../drivers/manifests/qoder-cn.toml"),
             include_str!("../../../../drivers/manifests/qoder.toml"),
+            include_str!("../../../../drivers/manifests/minimax-code.toml"),
         ] {
             ProviderManifest::parse_toml(source).unwrap();
         }

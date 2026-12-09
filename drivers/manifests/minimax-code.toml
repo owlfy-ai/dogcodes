@@ -1,0 +1,45 @@
+schema_version = 1
+id = "minimax-code"
+display_name = "MiniMax Code"
+homepage = "https://code.minimax.cn/"
+runtime_kind = "external_process"
+
+# The MiniMax Code desktop app does not bundle this CLI; it only shares the
+# CLI's data directory (~/.minimax), so a desktop sign-in also signs in the CLI.
+[discovery]
+candidate_executables = ["mcode"]
+# `mcode --version` prints a bare semver, so product identity comes from help.
+version_args = ["--version"]
+identity_args = ["--help"]
+version_output_markers = ["Minimax Code"]
+env_allowlist = ["PATH", "HOME"]
+timeout_millis = 10000
+output_limit_bytes = 65536
+launch_args = ["acp"]
+
+[discovery.platform_paths]
+macos = []
+windows = []
+linux = []
+
+# Official installer: ~/.minimax-code/bin/mcode (macOS/Linux) and
+# %USERPROFILE%\.minimax-code\mcode.cmd (Windows). npm installs are found on
+# PATH and in the Node version managers' prefixes.
+[discovery.user_paths]
+macos = [".minimax-code/bin/mcode", ".npm-global/bin/mcode"]
+windows = [".minimax-code/mcode.cmd", "AppData/Roaming/npm/mcode.cmd"]
+linux = [".minimax-code/bin/mcode", ".npm-global/bin/mcode"]
+
+[supported_versions]
+denylist = []
+
+[protocol]
+kind = "acp"
+version = "stable_v1"
+framing = "json_rpc_stdio"
+
+[capability_expectations]
+streaming_text = "native"
+session_resume = "runtime_negotiated"
+approvals = "native_request_permission"
+cancellation = "native_cancel"

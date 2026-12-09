@@ -21,6 +21,7 @@ pub fn executor(provider: &str) -> ExecutorRef {
     ExecutorRef {
         provider_id: ProviderId::parse(provider).unwrap(),
         installation_id: Some(format!("ins_0{suffix}")),
+        account_id: None,
     }
 }
 
@@ -100,5 +101,6 @@ pub async fn probe(core: &Arc<Core>, provider: &str) -> ExecutorRef {
     ExecutorRef {
         provider_id: ProviderId::parse(provider).unwrap(),
         installation_id: Some(installation.installation_id.to_string()),
+        account_id: None,
     }
 }

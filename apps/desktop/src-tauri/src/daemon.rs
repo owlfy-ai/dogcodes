@@ -448,6 +448,25 @@ impl CoreClient {
         }
         self.call("history_preferences", json!(())).await
     }
+    pub async fn agent_accounts(&self) -> Result<crate::agent_accounts::AgentAccountsView, String> {
+        #[cfg(any(test, feature = "review-acceptance"))]
+        if let Self::Local(core, _) = self {
+            return crate::agent_accounts::view(core).await;
+        }
+        self.call("agent_accounts", json!(())).await
+    }
+    pub async fn refresh_agent_accounts(
+        &self,
+        provider_id: &str,
+        replace: bool,
+    ) -> Result<crate::agent_accounts::AgentAccountsView, String> {
+        #[cfg(any(test, feature = "review-acceptance"))]
+        if let Self::Local(core, _) = self {
+            return crate::agent_accounts::refresh(core, provider_id, replace).await;
+        }
+        self.call("refresh_agent_accounts", json!((provider_id, replace)))
+            .await
+    }
     pub async fn agent_preferences(
         &self,
     ) -> Result<agent_protocol::AgentPreferencesSnapshot, String> {
@@ -901,15 +920,19 @@ impl CoreClient {
         executor: ExecutorRef,
         changes: String,
         language: Option<String>,
+        model: Option<String>,
     ) -> Result<String, String> {
         #[cfg(any(test, feature = "review-acceptance"))]
         if let Self::Local(core, _) = self {
             return core
-                .summarize_commit(executor, changes, language.as_deref())
+                .summarize_commit(executor, changes, language.as_deref(), model.as_deref())
                 .await;
         }
-        self.call("summarize_commit", json!((executor, changes, language)))
-            .await
+        self.call(
+            "summarize_commit",
+            json!((executor, changes, language, model)),
+        )
+        .await
     }
     pub async fn registered_executors(&self) -> Result<Vec<ExecutorRef>, String> {
         #[cfg(any(test, feature = "review-acceptance"))]
@@ -1084,6 +1107,17 @@ async fn dispatch(core: &Arc<Core>, method: &str, args: Value) -> Result<Value, 
         "task_deletion" => {
             let task: TaskId = serde_json::from_value(args).map_err(|e| e.to_string())?;
             serde_json::to_value(core.task_deletion(&task).await.map_err(|e| e.to_string())?)
+                .map_err(|e| e.to_string())
+        }
+        "agent_accounts" => {
+            let (): () = serde_json::from_value(args).map_err(|e| e.to_string())?;
+            serde_json::to_value(crate::agent_accounts::view(core).await?)
+                .map_err(|e| e.to_string())
+        }
+        "refresh_agent_accounts" => {
+            let (provider_id, replace): (String, bool) =
+                serde_json::from_value(args).map_err(|e| e.to_string())?;
+            serde_json::to_value(crate::agent_accounts::refresh(core, &provider_id, replace).await?)
                 .map_err(|e| e.to_string())
         }
         "agent_preferences" => {
@@ -1387,10 +1421,14 @@ async fn dispatch(core: &Arc<Core>, method: &str, args: Value) -> Result<Value, 
                 .map_err(|e| e.to_string())
         }
         "summarize_commit" => {
-            let (executor, changes, language): (ExecutorRef, String, Option<String>) =
-                serde_json::from_value(args).map_err(|e| e.to_string())?;
+            let (executor, changes, language, model): (
+                ExecutorRef,
+                String,
+                Option<String>,
+                Option<String>,
+            ) = serde_json::from_value(args).map_err(|e| e.to_string())?;
             let result = core
-                .summarize_commit(executor, changes, language.as_deref())
+                .summarize_commit(executor, changes, language.as_deref(), model.as_deref())
                 .await?;
             serde_json::to_value(result).map_err(|e| e.to_string())
         }
@@ -1972,11 +2010,12 @@ pub fn run_if_requested() -> bool {
 async fn run_service(directory: PathBuf, owned: bool) -> Result<(), String> {
     use std::io::Write;
     let startup = StartupTiming::new(&directory, "service.start_to_ready");
+    crate::agent_accounts::install(&directory);
     let _lease = acquire_host_lease(&directory)
         .map_err(|_| "Core service already owns this directory or lease unavailable")?;
     let storage = StartupTiming::new(&directory, "service.open_database");
-    let (store, scratch) =
-        prepare_desktop_storage(&directory).map_err(|_| "service storage unavailable")?;
+    let (store, scratch) = prepare_desktop_storage(&directory)
+        .map_err(|code| format!("service storage unavailable: {code:?}"))?;
     drop(storage);
     let core = Arc::new(crate::computer_use::configure(
         Core::with_workspace_context(
@@ -2951,6 +2990,7 @@ mod tests {
                     preferred_executor: ExecutorRef {
                         provider_id: agent_domain::ProviderId::parse("fake").unwrap(),
                         installation_id: None,
+                        account_id: None,
                     },
                 },
             )))
@@ -3297,6 +3337,7 @@ mod tests {
             executor: ExecutorRef {
                 provider_id: agent_domain::ProviderId::parse("fake").unwrap(),
                 installation_id: Some(installation.installation_id.to_string()),
+                account_id: None,
             },
             fake: FakeDriver::new("fake").unwrap(),
             starting: tokio::sync::Notify::new(),
@@ -3392,7 +3433,7 @@ mod tests {
             let executor = driver.executor.clone();
             let caller = tokio::spawn(async move {
                 if summary {
-                    core.summarize_commit(executor, "private diff".into(), Some("en"))
+                    core.summarize_commit(executor, "private diff".into(), Some("en"), None)
                         .await
                 } else {
                     core.analyze_project_commands(executor, "private packet".into())
@@ -3566,6 +3607,7 @@ mod tests {
                     preferred_executor: agent_domain::ExecutorRef {
                         provider_id: agent_domain::ProviderId::parse("fake").unwrap(),
                         installation_id: None,
+                        account_id: None,
                     },
                 },
             )))
@@ -3615,6 +3657,7 @@ mod tests {
                 preferred_executor: agent_domain::ExecutorRef {
                     provider_id: agent_domain::ProviderId::parse("fake").unwrap(),
                     installation_id: None,
+                    account_id: None,
                 },
             }));
         creation.expected_stream_version = Some(0);
@@ -3778,6 +3821,7 @@ mod tests {
                     preferred_executor: ExecutorRef {
                         provider_id: agent_domain::ProviderId::parse("fake").unwrap(),
                         installation_id: None,
+                        account_id: None,
                     },
                 },
             )))

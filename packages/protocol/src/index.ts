@@ -46,7 +46,24 @@ export interface ArtifactExportRequest {
 export interface ExecutorRef {
   providerId: string;
   installationId: string | null;
+  /** A managed sign-in of this installation; absent for the agent's own login. */
+  accountId?: string | null;
 }
+
+/** Extra sign-ins of an agent, each with its own native config directory on this host. */
+export interface AgentAccount { accountId: string; providerId: string; label?: string | null }
+export interface AgentAccounts { accounts: AgentAccount[] }
+/** What the agent page shows: who each account is signed in as, never a credential. */
+export interface AgentAccountView extends AgentAccount {
+  email: string | null;
+  organization: string | null;
+  plan: string | null;
+  /** A login was found in the account's own directory. */
+  signedIn: boolean;
+  /** A driver runs for it: conversations and quota can use it now. */
+  ready: boolean;
+}
+export interface AgentAccountsView { revision: number; accounts: AgentAccountView[] }
 
 /** Host-wide settings; per-device drafts and visual layout remain local. */
 export interface AgentPreferences { order: string[]; disabled: string[] }
@@ -510,6 +527,7 @@ export interface QuotaSnapshot {
 export interface QuotaSnapshotView {
   providerId: string;
   installationId: string;
+  accountId?: string | null;
   quota: QuotaSnapshot | null;
   diagnostic?: string | null;
 }
@@ -625,6 +643,14 @@ export interface CoreClient {
   historyPreferences?(): Promise<HistoryPreferencesSnapshot>;
   setHistoryPreferences?(preferences: HistoryPreferences, expectedRevision: number, operationId: string): Promise<void>;
   agentPreferences?(): Promise<AgentPreferencesSnapshot>;
+  /** Managed agent accounts on this host. Host only: reads who each one is signed in as. */
+  agentAccounts?(): Promise<AgentAccountsView>;
+  /** Keep operationId and payload unchanged when recovering a lost acknowledgement. */
+  setAgentAccounts?(accounts: AgentAccounts, expectedRevision: number, operationId: string): Promise<void>;
+  /** Start drivers for newly signed-in accounts; `replace` also restarts running ones. */
+  refreshAgentAccounts?(providerId: string, replace?: boolean): Promise<AgentAccountsView>;
+  /** Open the agent's own login in a terminal, for its default login or one managed account. */
+  openAgentLogin?(installationId: string, accountId?: string | null): Promise<void>;
   /** Keep operationId and payload unchanged when recovering a lost acknowledgement. */
   setAgentPreferences?(preferences: AgentPreferences, expectedRevision: number, operationId: string): Promise<void>;
   forkTask?(request: ForkRequest): Promise<TaskId>;

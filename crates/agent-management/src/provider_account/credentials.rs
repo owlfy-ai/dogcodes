@@ -1,4 +1,6 @@
 //! Native stores are read, never modified; shell-backed key helpers are not executed.
+mod minimax;
+
 use super::{Agent, Credential, Environment, Kind};
 use crate::operation::Failure;
 use agent_runtime::{Pipe, TargetCommand, local_target};
@@ -85,6 +87,7 @@ pub(super) async fn discover(agent: &Agent, env: &Environment) -> Result<Vec<Cre
         "opencode" => vec![opencode(agent, env).await?],
         "pi" => pi(env)?,
         "deepseek-harness" => dsh(env)?,
+        "minimax-code" => vec![minimax::discover(env)?],
         _ => Vec::new(),
     };
     let mut unique: Vec<Credential> = Vec::new();

@@ -155,6 +155,10 @@ impl<'de> Deserialize<'de> for ProviderId {
 pub struct ExecutorRef {
     pub provider_id: ProviderId,
     pub installation_id: Option<String>,
+    /// A managed sign-in of this installation; `None` is the agent's own default login.
+    /// Omitted when absent so earlier records and command fingerprints keep their bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account_id: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -319,6 +323,7 @@ mod tests {
         ExecutorRef {
             provider_id: ProviderId::parse(name).unwrap(),
             installation_id: None,
+            account_id: None,
         }
     }
 

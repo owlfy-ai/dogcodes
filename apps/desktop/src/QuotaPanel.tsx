@@ -1,5 +1,5 @@
-import { useRef, useState, type DragEvent } from "react";
-import type { InstallationSummary, QuotaSnapshotView } from "@dogcodes/protocol";
+import { useRef, useState, type DragEvent, type ReactNode } from "react";
+import type { InstallationSummary, QuotaSnapshot, QuotaSnapshotView } from "@dogcodes/protocol";
 import { t, useI18n, type ResolvedLanguage } from "./i18n";
 import { AgentLogin, agentAccountIssue, needsAgentLogin } from "./AgentLogin";
 import { AGENT_DRAG_TYPE, AgentManagementControls } from "./AgentManagementControls";
@@ -8,7 +8,7 @@ import { agentDropSlot, moveAgentToSlot, orderAgents, useAgentPreferences } from
 import { AgentIcon, providerLabel } from "./agentPresentation";
 import { AgentUpdateControl, type AgentUpdateActions } from "./agentUpdates";
 import "./agentManagement.css";
-import { AgentCliSupportBadge, AgentRuntimeBadge } from "./AgentRuntimeBadge";
+import { AgentAccessSupportBadge, AgentRuntimeBadge } from "./AgentRuntimeBadge";
 import { agentRequiresCli } from "./agentRuntimeSource";
 import { quotaShowsLastReading } from "./quotaFallback";
 import { localizedAgentMessage } from "./agentI18n";
@@ -62,6 +62,25 @@ export function QuotaCollectedTime({ views }: { views: QuotaSnapshotView[] }) {
   </time>;
 }
 
+/** Each quota window of a reading: what is left and when it resets. */
+export function QuotaWindows({ quota, lang }: { quota: QuotaSnapshot; lang: ResolvedLanguage }) {
+  return <div className="agent-quota-windows">
+      {quota.windows.map(window => {
+        const reset = quotaWindowHasReset(window);
+        const remaining = reset ? null : remainingPercent(window.usedPercent);
+        const label = `${quotaScopeLabel(window.scope) ? `${quotaScopeLabel(window.scope)} · ` : ""}${quotaWindowLabel(window.windowMinutes, window.id, lang)}`;
+        const resetLabel = window.resetsAtUnix ? t("agentUi.resetAt", { time: formatResetTime(window.resetsAtUnix, Date.now(), lang) }, lang) : quotaNativeResetLabel(quota, window, lang);
+        return <div className="agent-quota-window" key={window.id}>
+          <div className="agent-quota-label"><span>{label}</span><strong style={remaining === 0 ? { color: quotaColor(0) } : undefined}>{reset ? t("agentUi.refreshPending", undefined, lang) : remaining == null ? t("agentUi.unknown", undefined, lang) : formatQuotaPercent(remaining, lang)}</strong></div>
+          <div className="agent-quota-meter" role={remaining == null ? undefined : "progressbar"} aria-label={`${label}${lang.startsWith("zh") ? "" : " "}${t("agentUi.remainingQuota", undefined, lang)}`} aria-valuemin={remaining == null ? undefined : 0} aria-valuemax={remaining == null ? undefined : 100} aria-valuenow={remaining ?? undefined} data-unknown={remaining == null || undefined}>
+            {remaining != null && <i style={{ width: `${remaining}%`, background: quotaColor(remaining) }} />}
+          </div>
+          <small className="agent-quota-reset">{reset ? t("agentUi.resetPending", undefined, lang) : remaining == null ? t("agentUi.usageUnknown", undefined, lang) : remaining === 0 ? t("agentUi.usedUp", undefined, lang) : ""}{!reset && resetLabel && <span>{resetLabel}</span>}</small>
+        </div>;
+      })}
+  </div>;
+}
+
 /// Overall quota panel: every connected agent with a quota source.
 export function QuotaPanel({
   views,
@@ -70,8 +89,11 @@ export function QuotaPanel({
   management = false,
   onDetect,
   host,
+  accounts,
 }: {
   management?: boolean;
+  /** This machine's managed accounts of an agent, shown inside its card. */
+  accounts?: (providerId: string, installationId: string) => ReactNode;
   /** The agents of a server: what it can run and how to act on them over there. */
   host?: HostAgentActions;
   /** Scans for the given agents again, so ones installed after first launch can be enabled. */
@@ -91,7 +113,7 @@ export function QuotaPanel({
   const [announcement, setAnnouncement] = useState("");
   const [detecting, setDetecting] = useState(false);
   const installedViews = management ? installations.filter(item => item.providerId && item.providerId !== "fake").map(item =>
-    views.find(view => view.installationId === item.installationId) ?? { providerId: item.providerId!, installationId: item.installationId, quota: null, diagnostic: null }) : visibleQuotaViews(views, installations);
+    views.find(view => view.installationId === item.installationId && !view.accountId) ?? { providerId: item.providerId!, installationId: item.installationId, quota: null, diagnostic: null }) : visibleQuotaViews(views, installations);
   // Only installed agents take part in ordering; known but missing ones are listed compactly below.
   const uninstalled = management ? supportedAgents.filter(agent => (!host || host.supports(agent.id)) && !installedViews.some(view => view.providerId === agent.id)) : [];
   const visible = orderAgents(installedViews, item => item.providerId, preferences);
@@ -181,25 +203,12 @@ export function QuotaPanel({
             {!!quota.balances?.length && <div className="agent-provider-balances" aria-label={t("agentUi.providerBalance", undefined, lang)}>
               {quota.balances.map(balance => <div className="agent-quota-label" key={`${balance.label}:${balance.currency}`}><span>{balance.label}</span><strong>{formatProviderBalance(balance.amount, balance.currency, lang)}</strong></div>)}
             </div>}
-            <div className="agent-quota-windows">
-              {quota.windows.map(window => {
-                const reset = quotaWindowHasReset(window);
-                const remaining = reset ? null : remainingPercent(window.usedPercent);
-                const label = `${quotaScopeLabel(window.scope) ? `${quotaScopeLabel(window.scope)} · ` : ""}${quotaWindowLabel(window.windowMinutes, window.id, lang)}`;
-                const resetLabel = window.resetsAtUnix ? t("agentUi.resetAt", { time: formatResetTime(window.resetsAtUnix, Date.now(), lang) }, lang) : quotaNativeResetLabel(quota, window, lang);
-                return <div className="agent-quota-window" key={window.id}>
-                  <div className="agent-quota-label"><span>{label}</span><strong style={remaining === 0 ? { color: quotaColor(0) } : undefined}>{reset ? t("agentUi.refreshPending", undefined, lang) : remaining == null ? t("agentUi.unknown", undefined, lang) : formatQuotaPercent(remaining, lang)}</strong></div>
-                  <div className="agent-quota-meter" role={remaining == null ? undefined : "progressbar"} aria-label={`${label}${lang.startsWith("zh") ? "" : " "}${t("agentUi.remainingQuota", undefined, lang)}`} aria-valuemin={remaining == null ? undefined : 0} aria-valuemax={remaining == null ? undefined : 100} aria-valuenow={remaining ?? undefined} data-unknown={remaining == null || undefined}>
-                    {remaining != null && <i style={{ width: `${remaining}%`, background: quotaColor(remaining) }} />}
-                  </div>
-                  <small className="agent-quota-reset">{reset ? t("agentUi.resetPending", undefined, lang) : remaining == null ? t("agentUi.usageUnknown", undefined, lang) : remaining === 0 ? t("agentUi.usedUp", undefined, lang) : ""}{!reset && resetLabel && <span>{resetLabel}</span>}</small>
-                </div>;
-              })}
-            </div>
+            <QuotaWindows quota={quota} lang={lang} />
             {((!quota.windows.length && !quota.balances?.length) || quotaShowsLastReading(view.diagnostic)) && <p className="agent-quota-notice" data-outdated={quota.windows.length > 0 || undefined}>{quotaDiagnostic(view.diagnostic, lang)}{quota.windows.length > 0 && t("agentUi.previousReading", undefined, lang)}</p>}
             {quota.context && <div className="agent-context"><span>{t("agentUi.sessionContext", undefined, lang)}</span><b>{quota.context.usedTokens.toLocaleString(lang)} / {quota.context.windowTokens.toLocaleString(lang)}</b>{quota.context.cacheHitRatePercent != null && <small>{t("agentUi.cacheHit", { percent: new Intl.NumberFormat(lang, { minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(quota.context.cacheHitRatePercent) }, lang)}</small>}</div>}
           </> : <p className="agent-quota-notice">{quotaDiagnostic(view.diagnostic, lang)}</p>}
         </div>
+        {management && !host && accounts?.(view.providerId, view.installationId)}
         {installed && <footer className="agent-card-footer">
           <div className="agent-card-version" data-tooltip={versionFor(view.installationId)} data-tooltip-overflow="">{versionFor(view.installationId)}</div>
           <AgentUpdateControl id={view.installationId} actions={agentUpdates} />
@@ -221,7 +230,7 @@ export function QuotaPanel({
       <ul>{uninstalled.map(agent => {
         const install = host?.installs.find(item => item.providerId === agent.id);
         return <li key={agent.id} aria-label={agent.name}>
-        <AgentIcon providerId={agent.id} /><span className="agent-uninstalled-name"><span className="agent-runtime-name">{agent.name}</span><AgentCliSupportBadge providerId={agent.id} /></span>
+        <AgentIcon providerId={agent.id} /><span className="agent-uninstalled-name"><span className="agent-runtime-name">{agent.name}</span><AgentAccessSupportBadge providerId={agent.id} /></span>
         {host
           ? <button type="button" className="agent-install-link" disabled={install?.status === "installing"} aria-busy={install?.status === "installing"} aria-label={t("agentUi.installOnHost", { name: agent.name }, lang)} onClick={() => host.install(agent.id)}>
               {install?.status === "installing" && <span className="task-running-spinner" aria-hidden="true" />}

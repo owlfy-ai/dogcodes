@@ -13,16 +13,16 @@ runtime_kind = "external_process"
 # directly. The desktop app's own bundled runtime is the fallback, found through
 # its install directory (agent-registry windows.rs / macos.rs) and run as
 # `<app executable> <bundled_script> ...` in Electron's node mode.
-candidate_executables = ["qodercli"]
-standalone_executables = ["qodercli"]
+candidate_executables = ["qoder", "qodercli"]
+bundled_executable = "Qoder"
 bundled_script = "app.asar.unpacked/node_modules/@qoder-ai/qoder-agent-sdk/dist/_worker/qoder-worker-runtime.obf.mjs"
-# `--version` prints a bare `1.1.86-hotfix.19`. This help banner is the
-# international CLI's; the CN runtime's reads `Usage: qoderclicn [options]`.
+# `--version` prints a bare version. Help banners differ by install: the
+# desktop runtime says `Usage: qodercli [options]`, newer CLIs say `Qoder CLI -`.
 version_args = ["--version"]
 identity_args = ["--help"]
-version_output_markers = ["Usage: qodercli [options]"]
-env_allowlist = ["PATH"]
-# A cold start loads a 36 MB script through Electron.
+version_output_markers = ["Qoder CLI -", "Usage: qodercli [options]"]
+env_allowlist = ["PATH", "HOME"]
+# A cold start loads a large script through Electron.
 timeout_millis = 10000
 output_limit_bytes = 65536
 launch_args = ["--acp"]
@@ -30,17 +30,10 @@ launch_args = ["--acp"]
 [discovery.env_overrides]
 ELECTRON_RUN_AS_NODE = "1"
 
-[discovery.platform_paths]
-# Not yet verified on a real macOS install; Windows is found through the
-# desktop install directory instead (agent-registry windows.rs).
-macos = ["/Applications/Qoder.app/Contents/MacOS/Qoder"]
-windows = []
-linux = []
-
 [discovery.user_paths]
-macos = ["Applications/Qoder.app/Contents/MacOS/Qoder", ".qoder/bin/qodercli/qodercli"]
+macos = [".qoder/entry/qoder", ".local/bin/qodercli", ".qoder/bin/qodercli/qodercli"]
 windows = [".qoder/bin/qodercli/qodercli.exe"]
-linux = [".qoder/bin/qodercli/qodercli"]
+linux = [".qoder/entry/qoder", ".local/bin/qodercli", ".qoder/bin/qodercli/qodercli"]
 
 [supported_versions]
 denylist = []
@@ -50,7 +43,6 @@ kind = "acp"
 version = "stable_v1"
 framing = "json_rpc_stdio"
 
-# Same runtime commit and ACP capabilities as qoder-cn (1.1.86-hotfix.19).
 [capability_expectations]
 streaming_text = "native"
 session_resume = "runtime_negotiated"

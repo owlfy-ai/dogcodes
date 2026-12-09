@@ -536,6 +536,7 @@ impl ClaudeDriver {
                         })?
                         .to_string(),
                 ),
+                account_id: None,
             },
             executable: executable.into(),
             native_version,
@@ -692,8 +693,34 @@ impl ClaudeDriver {
         native_version: Option<String>,
         resume_capability: SessionResumeCapability,
     ) -> Result<Self, DriverError> {
-        let executable = environment::prepare(executable.into()).await;
-        let driver = Self::new(
+        Self::connect_ready_as(
+            provider_id,
+            installation_id,
+            executable,
+            native_version,
+            resume_capability,
+            None,
+        )
+        .await
+    }
+
+    /// As [`Self::connect_ready`], signed in with the managed account kept in `directory`.
+    /// The account applies after the login-shell environment, so a shell-exported key or
+    /// config directory can never take the place of the account's own login.
+    pub async fn connect_ready_as(
+        provider_id: &str,
+        installation_id: &str,
+        executable: impl Into<TargetExecutable>,
+        native_version: Option<String>,
+        resume_capability: SessionResumeCapability,
+        account: Option<(String, &std::path::Path)>,
+    ) -> Result<Self, DriverError> {
+        let mut executable = environment::prepare(executable.into()).await;
+        if let Some((_, directory)) = &account {
+            executable =
+                agent_runtime::with_account(executable, agent_runtime::CLAUDE_ACCOUNT, directory);
+        }
+        let mut driver = Self::new(
             provider_id,
             installation_id,
             executable,
@@ -701,6 +728,7 @@ impl ClaudeDriver {
             resume_capability,
         )
         .map_err(|_| DriverError::Protocol("invalid Claude installation".into()))?;
+        driver.executor.account_id = account.map(|(id, _)| id);
         let connection = readiness::connect(&driver).await?;
         *driver.ready_connection.lock().await = Some(connection);
         Ok(driver)

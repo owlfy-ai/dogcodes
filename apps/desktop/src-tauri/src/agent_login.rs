@@ -1,4 +1,5 @@
 //! Open authentication in the user's native client, never in a background probe.
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, PartialEq, Eq)]
@@ -10,20 +11,14 @@ enum LoginTarget {
     NodeScript(PathBuf, PathBuf, &'static [&'static str]),
 }
 
-/// The CLI script a desktop app bundles, from the provider's built-in manifest:
-/// `Ok(None)` for a standalone CLI that runs directly.
-fn bundled_script(provider: &str, executable: &Path) -> Result<Option<PathBuf>, String> {
+/// The CLI script a desktop app bundles, from the provider's built-in manifest.
+/// `None` for a standalone CLI that runs directly.
+fn bundled_script(provider: &str, executable: &Path) -> Option<PathBuf> {
     let manifest = crate::BUILTIN_AGENT_MANIFESTS
         .iter()
         .filter_map(|source| agent_registry::ProviderManifest::parse_toml(source).ok())
-        .find(|manifest| manifest.id.as_str() == provider)
-        .ok_or("backendText.mb577082e")?;
-    match manifest.bundled_script_for(executable) {
-        Ok(Some(script)) if script.is_file() => Ok(Some(script)),
-        Ok(None) => Ok(None),
-        // Without its bundled runtime there is nothing to sign in.
-        _ => Err("backendText.m6142282c".into()),
-    }
+        .find(|manifest| manifest.id.as_str() == provider)?;
+    manifest.bundled_script_for(executable)
 }
 
 fn login_target(
@@ -32,7 +27,9 @@ fn login_target(
     home: Option<&Path>,
 ) -> Result<LoginTarget, String> {
     let args: &[&str] = match provider {
-        "codex" | "cursor" | "grok" | "kimi" | "kiro" | "qoder-cn" | "qoder" => &["login"],
+        "codex" | "cursor" | "grok" | "kimi" | "kiro" | "qoder" | "qoder-cn" | "minimax-code" => {
+            &["login"]
+        }
         "claude-code" | "opencode" => &["auth", "login"],
         "antigravity" | "zcode" | "codebuddy" | "pi" | "deepseek-harness" => &[],
         _ => return Err("backendText.mb577082e".into()),
@@ -42,9 +39,12 @@ fn login_target(
     }
     // Signing in to a Qoder desktop app does not sign in its CLI, so the
     // CLI's own login runs in a terminal; an app-bundled runtime needs node mode.
-    if matches!(provider, "qoder-cn" | "qoder")
-        && let Some(script) = bundled_script(provider, executable)?
+    if matches!(provider, "qoder" | "qoder-cn")
+        && let Some(script) = bundled_script(provider, executable)
     {
+        if !script.is_file() {
+            return Err("backendText.m6142282c".into());
+        }
         return Ok(LoginTarget::NodeScript(executable.into(), script, args));
     }
     // Only GUI providers should open their app bundle. Codex/OpenCode can ship
@@ -70,6 +70,63 @@ fn login_target(
         }
     }
     Ok(LoginTarget::Cli(executable.into(), args))
+}
+
+/// A login for one managed account: the CLI signs in inside the account's own directory,
+/// with nothing in the environment that could stand in for that login.
+pub(crate) struct AccountLogin {
+    environment: agent_runtime::AccountEnvironment,
+    directory: PathBuf,
+}
+
+#[cfg(unix)]
+fn with_account_environment(
+    command: String,
+    account: Option<&AccountLogin>,
+) -> Result<String, String> {
+    let Some(account) = account else {
+        return Ok(command);
+    };
+    let directory = account.directory.to_str().ok_or("backendText.ma627abbe")?;
+    if directory.chars().any(char::is_control) {
+        return Err("backendText.m8a8abc7a".into());
+    }
+    let unset =
+        account
+            .environment
+            .overriding_credentials
+            .iter()
+            .fold(String::new(), |mut unset, name| {
+                let _ = write!(unset, "-u {name} ");
+                unset
+            });
+    // `env` keeps this valid in bash, zsh, sh and fish alike.
+    Ok(format!(
+        "env {unset}{}={} {command}",
+        account.environment.directory_variable,
+        shell_quote(directory)
+    ))
+}
+
+#[cfg(windows)]
+fn windows_account_environment(account: &AccountLogin) -> String {
+    let quote = |value: &str| format!("'{}'", value.replace('\'', "''"));
+    let mut script = account.environment.overriding_credentials.iter().fold(
+        String::new(),
+        |mut script, name| {
+            let _ = write!(
+                script,
+                "Remove-Item Env:{name} -ErrorAction SilentlyContinue; "
+            );
+            script
+        },
+    );
+    script.push_str(&format!(
+        "$env:{}={}; ",
+        account.environment.directory_variable,
+        quote(&account.directory.to_string_lossy())
+    ));
+    script
 }
 
 #[cfg(unix)]
@@ -134,7 +191,7 @@ async fn launch(mut command: tokio::process::Command) -> Result<(), String> {
 }
 
 #[cfg(target_os = "macos")]
-async fn open_target(target: LoginTarget) -> Result<(), String> {
+async fn open_target(target: LoginTarget, account: Option<&AccountLogin>) -> Result<(), String> {
     use std::io::Write;
     use std::os::unix::fs::PermissionsExt;
     let mut open = tokio::process::Command::new("/usr/bin/open");
@@ -144,7 +201,7 @@ async fn open_target(target: LoginTarget) -> Result<(), String> {
             launch(open).await
         }
         target @ (LoginTarget::Cli(..) | LoginTarget::NodeScript(..)) => {
-            let command = unix_login_command(target)?;
+            let command = with_account_environment(unix_login_command(target)?, account)?;
             let context = agent_registry::DiscoveryContext::from_current_process();
             let shell = crate::terminal_installation::user_shell(&context)
                 .await
@@ -183,8 +240,8 @@ async fn open_target(target: LoginTarget) -> Result<(), String> {
 #[cfg(all(unix, not(target_os = "macos")))]
 // Same async signature as the macOS and Windows variants the caller awaits.
 #[allow(clippy::unused_async)]
-async fn open_target(target: LoginTarget) -> Result<(), String> {
-    let command = unix_login_command(target)?;
+async fn open_target(target: LoginTarget, account: Option<&AccountLogin>) -> Result<(), String> {
+    let command = with_account_environment(unix_login_command(target)?, account)?;
     let script = format!(
         "cd \"$HOME\" && {command}; printf '\\nLogin finished. Return to dog.codes and detect again. Press Enter to close.'; read reply"
     );
@@ -218,7 +275,7 @@ fn windows_cli_command(executable: &Path, args: &[&str]) -> String {
 }
 
 #[cfg(windows)]
-async fn open_target(target: LoginTarget) -> Result<(), String> {
+async fn open_target(target: LoginTarget, account: Option<&AccountLogin>) -> Result<(), String> {
     use base64::Engine;
     let (environment, command) = match target {
         LoginTarget::Cli(executable, args) => ("", windows_cli_command(&executable, args)),
@@ -234,7 +291,8 @@ async fn open_target(target: LoginTarget) -> Result<(), String> {
         }
         LoginTarget::App(_) => return Err("backendText.m63ce5eae".into()),
     };
-    let script = format!("Set-Location $HOME; {environment}& {command}");
+    let account = account.map(windows_account_environment).unwrap_or_default();
+    let script = format!("Set-Location $HOME; {account}{environment}& {command}");
     let encoded = base64::engine::general_purpose::STANDARD.encode(
         script
             .encode_utf16()
@@ -258,6 +316,7 @@ pub async fn open_agent_login(
     window: tauri::WebviewWindow,
     state: tauri::State<'_, crate::DesktopState>,
     installation_id: String,
+    account_id: Option<String>,
 ) -> Result<(), String> {
     crate::require_main_artifact_window(window.label())?;
     // The renderer provides only an ID, never a path or an arbitrary command.
@@ -279,7 +338,38 @@ pub async fn open_agent_login(
         Path::new(&installation.executable),
         context.home_dir.as_deref(),
     )?;
-    open_target(target).await
+    let account = match account_id {
+        Some(account_id) => {
+            Some(account_login(&state, &installation.provider_id, account_id).await?)
+        }
+        None => None,
+    };
+    open_target(target, account.as_ref()).await
+}
+
+/// Only an account the service lists, in the directory the service derives for it.
+async fn account_login(
+    state: &crate::DesktopState,
+    provider_id: &str,
+    account_id: String,
+) -> Result<AccountLogin, String> {
+    let listed = state
+        .core
+        .agent_accounts()
+        .await?
+        .accounts
+        .into_iter()
+        .any(|account| account.account_id == account_id && account.provider_id == provider_id);
+    let environment = agent_runtime::account_environment(provider_id);
+    let (true, Some(environment)) = (listed, environment) else {
+        return Err("agentUi.accountGone".into());
+    };
+    let directory = crate::agent_accounts::ensure_home(provider_id, &account_id)
+        .map_err(|_| "agentUi.accountUnavailable")?;
+    Ok(AccountLogin {
+        environment,
+        directory,
+    })
 }
 
 #[cfg(test)]
@@ -367,6 +457,19 @@ mod tests {
             .unwrap(),
             "env ELECTRON_RUN_AS_NODE=1 '/Apps/Qoder CN' '/Apps/resources/cli.mjs' 'login'"
         );
+    }
+
+    #[test]
+    fn standalone_qoder_editions_sign_in_through_their_cli() {
+        let root = tempfile::tempdir().unwrap();
+        for (provider, name) in [("qoder", "qoder"), ("qoder-cn", "qodercn")] {
+            let executable = root.path().join(name);
+            std::fs::write(&executable, "").unwrap();
+            assert_eq!(
+                login_target(provider, &executable, None).unwrap(),
+                LoginTarget::Cli(executable, &["login"])
+            );
+        }
     }
 
     #[test]

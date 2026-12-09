@@ -16,6 +16,9 @@ export function accountQuotaReading(view: QuotaSnapshotView): QuotaSnapshotView 
     : view;
 }
 
+/** Each managed account of an installation keeps its own last reading. */
+const readingKey = (view: QuotaSnapshotView) => view.accountId ? `${view.installationId}#${view.accountId}` : view.installationId;
+
 function readings(): Record<string, QuotaSnapshot> {
   try { return JSON.parse(localStorage.getItem(storageKey) ?? "{}") ?? {}; } catch { return {}; }
 }
@@ -29,15 +32,15 @@ export function withLastReading(view: QuotaSnapshotView): QuotaSnapshotView {
   if (quota?.windows.length && !view.diagnostic) {
     if (quota.confidence === "demo") return view;
     const stored = readings();
-    if (stored[view.installationId]?.collectedAtUnixMs !== quota.collectedAtUnixMs) {
+    if (stored[readingKey(view)]?.collectedAtUnixMs !== quota.collectedAtUnixMs) {
       // Session usage and context belong to one conversation, not to the account reading.
-      stored[view.installationId] = { ...quota, sessionUsage: null, context: null };
+      stored[readingKey(view)] = { ...quota, sessionUsage: null, context: null };
       try { localStorage.setItem(storageKey, JSON.stringify(stored)); } catch { /* Storage can be disabled. */ }
     }
     return view;
   }
   if (!quotaShowsLastReading(view.diagnostic) || quota?.windows.length) return view;
-  const last = readings()[view.installationId];
+  const last = readings()[readingKey(view)];
   if (!last?.windows?.length) return view;
   return { ...view, quota: { ...last, sessionUsage: quota?.sessionUsage ?? null, context: quota?.context ?? null } };
 }

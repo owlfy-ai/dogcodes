@@ -281,6 +281,7 @@ async fn cursor_secret_store(_auth: &Path) -> Option<Vec<u8>> {
 }
 
 #[cfg(not(any(windows, target_os = "linux")))]
+#[allow(clippy::unused_async)]
 async fn cursor_secret_store(_auth: &Path) -> Option<Vec<u8>> {
     None
 }

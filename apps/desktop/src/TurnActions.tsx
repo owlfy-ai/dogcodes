@@ -25,7 +25,7 @@ const states = { queued: "queued", running: "running", cancelling: "cancelling",
 const active = (r: TurnReviewRun) => ["queued", "running", "cancelling"].includes(r.status);
 // A failed or interrupted review offers retry inside its failure notice instead of the footer.
 const stopped = (r: TurnReviewRun) => r.status === "failed" || r.status === "interrupted";
-const executorKey = (e: ExecutorRef) => `${e.providerId}:${e.installationId ?? ""}`;
+import { executorKey } from "./agentOptions";
 const executorCache = new WeakMap<CoreClient, { at: number; promise: Promise<[BootstrapSnapshot, ExecutorRef[]]> }>();
 function availableReviewExecutors(client: CoreClient, taskId: string, refresh = false): Promise<ExecutorRef[]> {
   if (!client.reviewExecutors) return Promise.resolve([]);

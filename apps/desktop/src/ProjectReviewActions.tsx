@@ -18,7 +18,7 @@ import "./projectReview.css";
 import { translate as t } from "./i18n";
 
 export const projectAnalysisClient = new TauriCoreClient();
-const key = (executor: ExecutorRef) => `${executor.providerId}:${executor.installationId ?? ""}`;
+import { executorKey as key } from "./agentOptions";
 const COLLAPSED_KEY = "dogcodes.review.collapsed";
 
 export function ProjectReviewActions({ taskId, snapshot, disabled, onReviewFinding, onExpandedChange, onInitialLoad, visible = true, client = projectAnalysisClient }: {

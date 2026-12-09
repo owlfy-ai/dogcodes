@@ -30,6 +30,7 @@ const logos: Record<string, string> = {
   kiro: new URL("./assets/kiro.svg", import.meta.url).href,
   qoder: new URL("./assets/qoder.png", import.meta.url).href,
   "qoder-cn": new URL("./assets/qoder-cn.png", import.meta.url).href,
+  "minimax-code": new URL("./assets/minimax-code.png", import.meta.url).href,
 };
 
 export function providerLabel(providerId: string, lang: ResolvedLanguage = "zh-CN"): string {
@@ -48,6 +49,7 @@ export function providerLabel(providerId: string, lang: ResolvedLanguage = "zh-C
     kiro: "Kiro",
     qoder: "Qoder",
     "qoder-cn": "Qoder CN",
+    "minimax-code": "MiniMax Code",
     // Internal provider id for app-authored messages; only the label is user-visible.
     dogcodes: "dog.codes",
     fake: t("agentUi.offline", undefined, lang),

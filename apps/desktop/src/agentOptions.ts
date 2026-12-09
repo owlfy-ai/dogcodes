@@ -1,5 +1,21 @@
 import type { BootstrapSnapshot, ExecutorRef, InstallationSummary } from "@dogcodes/protocol";
 
+/** One agent sign-in: provider, installation and, for a managed account, the account. */
+export function executorKey(executor: ExecutorRef | null | undefined): string {
+  if (!executor) return "";
+  return `${executor.providerId}:${executor.installationId ?? ""}${executor.accountId ? `#${executor.accountId}` : ""}`;
+}
+
+export function sameExecutor(a: ExecutorRef | null | undefined, b: ExecutorRef | null | undefined): boolean {
+  return !!a && !!b && executorKey(a) === executorKey(b);
+}
+
+/** Whether a quota reading belongs to this sign-in. */
+export function quotaBelongsTo(view: { providerId: string; installationId: string; accountId?: string | null }, executor: ExecutorRef): boolean {
+  return view.providerId === executor.providerId && view.installationId === executor.installationId
+    && (view.accountId ?? null) === (executor.accountId ?? null);
+}
+
 /** The backend resolves the user's command and returns one installation per Agent. */
 export function visibleAgentInstallations(installations: InstallationSummary[]): InstallationSummary[] {
   return installations.filter(installation => installation.providerId !== "fake");
@@ -27,7 +43,7 @@ export function currentAgentExecutor(executor: ExecutorRef, installations: Insta
   if (candidates.some(installation => installation.installationId === executor.installationId)) return executor;
   // Do not guess when discovery is incomplete or the host exposes multiple installations.
   if (candidates.length !== 1) return executor;
-  return { providerId: executor.providerId, installationId: candidates[0].installationId };
+  return { providerId: executor.providerId, installationId: candidates[0].installationId, ...(executor.accountId ? { accountId: executor.accountId } : {}) };
 }
 
 export function reviewAgentExecutors(installations: InstallationSummary[], connected: ExecutorRef[]): ExecutorRef[] {

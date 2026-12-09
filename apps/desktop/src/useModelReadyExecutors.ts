@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import type { CoreClient } from "@dogcodes/protocol";
+import { executorKey } from "./agentOptions";
 
 export function useModelReadyExecutors(client: CoreClient) {
   // Persisted installation readiness is not runtime driver readiness. On restart
@@ -10,7 +11,7 @@ export function useModelReadyExecutors(client: CoreClient) {
     let stop: (() => void) | undefined;
     const load = () => {
       void client.modelReadyExecutors?.().then(executors => {
-        if (active) setModelReadyIds(executors.map(ex => `${ex.providerId}:${ex.installationId}`));
+        if (active) setModelReadyIds(executors.map(executorKey));
       }).catch(() => {});
     };
     setModelReadyIds([]);

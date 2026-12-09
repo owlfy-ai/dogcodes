@@ -3,6 +3,7 @@
 pub use agent_protocol::workspace_context::{
     WorkspaceContextProvider, WorkspaceContextSnapshot, WorkspaceDiffCapture, WorkspaceTurnCapture,
 };
+pub mod agent_accounts;
 pub mod agent_preferences;
 mod approval_details;
 pub mod approval_receipts;
@@ -105,6 +106,17 @@ use sha2::{Digest, Sha256};
 use thiserror::Error;
 use tokio::sync::{RwLock, broadcast};
 
+fn conversation_permissions(
+    provider: &ProviderId,
+    catalog: driver_api::PermissionCatalog,
+) -> driver_api::PermissionCatalog {
+    if provider.as_str() == "minimax-code" {
+        catalog
+    } else {
+        catalog.preferring_most_permissive()
+    }
+}
+
 /// Per-installation quota view returned to the UI. `quota` is None when the
 /// driver has no quota data source (honest "unknown" in the UI).
 #[derive(Clone, Debug, Serialize, serde::Deserialize)]
@@ -112,6 +124,9 @@ use tokio::sync::{RwLock, broadcast};
 pub struct QuotaSnapshotView {
     pub provider_id: String,
     pub installation_id: String,
+    /// The managed sign-in this reading belongs to; absent for the agent's own login.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account_id: Option<String>,
     pub quota: Option<driver_api::QuotaSnapshot>,
     pub diagnostic: Option<String>,
 }
@@ -311,6 +326,13 @@ pub trait CoreRepository: Send + Sync {
     ) -> Result<agent_protocol::AgentPreferencesSnapshot, RepositoryError> {
         Err(RepositoryError::Unavailable(
             "shared agent preferences are unsupported".into(),
+        ))
+    }
+    async fn agent_accounts(
+        &self,
+    ) -> Result<agent_protocol::AgentAccountsSnapshot, RepositoryError> {
+        Err(RepositoryError::Unavailable(
+            "agent accounts are unsupported".into(),
         ))
     }
     async fn execution_targets(
@@ -635,18 +657,32 @@ struct TurnInput {
     permission_mode: Option<String>,
 }
 
-/// Whether `catalog` offers the selected (or default) model and thinking level.
-fn selection_in_catalog(
+fn validate_model_selection(
     catalog: &driver_api::ModelCatalog,
-    model: Option<&String>,
-    thinking: Option<&String>,
-) -> bool {
-    model
-        .or(catalog.default_model.as_ref())
-        .and_then(|id| catalog.models.iter().find(|m| &m.id == id))
-        .is_some_and(|selected| {
-            thinking.is_none_or(|id| selected.thinking_options.iter().any(|o| &o.id == id))
-        })
+    provider_id: &str,
+    model: Option<&str>,
+    thinking: Option<&str>,
+) -> Result<(), CoreError> {
+    let model = model.or(catalog.default_model.as_deref());
+    let selected = model.and_then(|id| catalog.models.iter().find(|m| m.id == id));
+    // Older Antigravity selections stored XHigh as part of the native model ID.
+    if selected.is_none()
+        && provider_id == "antigravity"
+        && thinking.is_none()
+        && let Some(base) = model.and_then(|id| id.strip_suffix("-xhigh"))
+        && catalog
+            .models
+            .iter()
+            .any(|m| m.id == base && m.thinking_options.iter().any(|option| option.id == "xhigh"))
+    {
+        return Ok(());
+    }
+    let selected =
+        selected.ok_or_else(|| CoreError::InvalidArgument("backendText.m567f64e3".into()))?;
+    if thinking.is_some_and(|id| !selected.thinking_options.iter().any(|o| o.id == id)) {
+        return Err(CoreError::InvalidArgument("backendText.m3fbb689d".into()));
+    }
+    Ok(())
 }
 
 pub struct Core {
@@ -778,14 +814,14 @@ impl Core {
                 .cloned()
                 .ok_or_else(|| CoreError::DriverUnavailable(executor.provider_id.to_string()))?
         };
-        let mut catalog = tokio::time::timeout(
+        let catalog = tokio::time::timeout(
             std::time::Duration::from_secs(30),
             driver.permission_catalog(workspace),
         )
         .await
         .map_err(|_| CoreError::CapabilityUnavailable("backendText.mbabf1442".into()))?
-        .map_err(CoreError::from)?
-        .preferring_most_permissive();
+        .map_err(CoreError::from)?;
+        let mut catalog = conversation_permissions(&executor.provider_id, catalog);
         if let Some(task_id) = task_id
             && let Some(mode) = self.running_permission_mode(task_id, executor).await
         {
@@ -992,11 +1028,11 @@ impl Core {
                 self.catalogs.generation(executor),
             )
         };
-        let mut catalog = self
+        let catalog = self
             .catalogs
             .permissions(driver, generation, refresh, true)
-            .await?
-            .preferring_most_permissive();
+            .await?;
+        let mut catalog = conversation_permissions(&executor.provider_id, catalog);
         if let Some(task_id) = task_id
             && let Some(mode) = self.running_permission_mode(task_id, executor).await
         {
@@ -1108,6 +1144,7 @@ impl Core {
         let _agent_availability_guard = if matches!(
             &envelope.payload,
             CoreCommand::SetAgentPreferences(_)
+                | CoreCommand::SetAgentAccounts(_)
                 | CoreCommand::RecordInstallationProbe(_)
                 | CoreCommand::ReconcileMissingInstallation(_)
         ) {
@@ -1153,6 +1190,9 @@ impl Core {
             }
             CoreCommand::SetAgentPreferences(preferences) => {
                 agent_preferences::validate(preferences, &envelope)?;
+            }
+            CoreCommand::SetAgentAccounts(accounts) => {
+                agent_accounts::validate(accounts, &envelope)?;
             }
             CoreCommand::SetExecutionTargets(targets) => {
                 execution_targets::validate(targets, &envelope)?;
@@ -1412,12 +1452,14 @@ impl Core {
 
                 if command.model.is_some() || command.thinking.is_some() {
                     let _catalog = stage("submit_model_selection");
-                    let model = command.model.as_ref();
+                    let model = command.model.as_deref();
+                    let thinking = command.thinking.as_deref();
                     let executor = command
                         .executor_override
                         .as_ref()
                         .unwrap_or(&task.preferred_executor);
-                    let local_cursor = executor.provider_id.as_str() == "cursor"
+                    let provider_id = executor.provider_id.as_str();
+                    let local_cursor = provider_id == "cursor"
                         && self
                             .drivers
                             .read()
@@ -1430,44 +1472,24 @@ impl Core {
                     // Only a miss asks the agent for its live, project-specific
                     // catalog. The real session still applies the selection.
                     let cached = self
-                        .cached_model_catalog(
-                            executor,
-                            model.map(String::as_str),
-                            Some(&command.task_id),
-                            false,
-                        )
+                        .cached_model_catalog(executor, model, Some(&command.task_id), false)
                         .await;
                     let catalog = match cached {
                         // Creating a temporary native Cursor session is expensive;
                         // its menu inventory already came from Cursor.
                         cached if local_cursor => cached?,
                         Ok(cached)
-                            if selection_in_catalog(&cached, model, command.thinking.as_ref()) =>
+                            if validate_model_selection(&cached, provider_id, model, thinking)
+                                .is_ok() =>
                         {
                             cached
                         }
                         _ => {
-                            self.model_catalog_for_task(
-                                executor,
-                                model.map(String::as_str),
-                                Some(&command.task_id),
-                            )
-                            .await?
+                            self.model_catalog_for_task(executor, model, Some(&command.task_id))
+                                .await?
                         }
                     };
-                    let selected = model
-                        .or(catalog.default_model.as_ref())
-                        .and_then(|id| catalog.models.iter().find(|m| &m.id == id))
-                        .ok_or_else(|| {
-                            CoreError::InvalidArgument("backendText.m567f64e3".into())
-                        })?;
-                    if command
-                        .thinking
-                        .as_ref()
-                        .is_some_and(|id| !selected.thinking_options.iter().any(|o| &o.id == id))
-                    {
-                        return Err(CoreError::InvalidArgument("backendText.m3fbb689d".into()));
-                    }
+                    validate_model_selection(&catalog, provider_id, model, thinking)?;
                 }
             }
             CoreCommand::RespondToApproval(command) => {
@@ -1801,6 +1823,9 @@ impl Core {
                     tokio::spawn(async move {
                         core.cancel_turn(command, cancel_control).await;
                     });
+                }
+                CoreCommand::SetAgentAccounts(accounts) => {
+                    self.retire_removed_accounts(&accounts).await;
                 }
                 CoreCommand::RespondToApproval(command) => {
                     let accepted_turn = outcome
@@ -2386,6 +2411,14 @@ impl Core {
                 },
                 agent_preferences::EVENT_TYPE,
                 to_value(preferences)?,
+            ),
+            CoreCommand::SetAgentAccounts(accounts) => (
+                StreamRef {
+                    stream_type: StreamType::System,
+                    stream_id: agent_accounts::STREAM_ID.into(),
+                },
+                agent_accounts::EVENT_TYPE,
+                to_value(accounts)?,
             ),
             CoreCommand::RegisterProject(command) => (
                 StreamRef {
@@ -3090,6 +3123,7 @@ impl Core {
                 QuotaSnapshotView {
                     provider_id: executor.provider_id.to_string(),
                     installation_id: executor.installation_id.unwrap_or_default(),
+                    account_id: executor.account_id,
                     quota,
                     diagnostic,
                 }
@@ -5266,6 +5300,29 @@ mod tests {
         ExecutorRef {
             provider_id: ProviderId::parse(provider_id).unwrap(),
             installation_id: None,
+            account_id: None,
+        }
+    }
+
+    #[test]
+    fn validates_legacy_antigravity_xhigh_selections_against_the_catalog() {
+        let catalog = driver_api::models::antigravity(vec![
+            "gemini-4-neon-high".into(),
+            "gemini-4-neon-xhigh".into(),
+            "gemini-4-carbon-high".into(),
+        ]);
+        for (provider, model, effort, valid) in [
+            ("antigravity", "gemini-4-neon", Some("xhigh"), true),
+            ("antigravity", "gemini-4-neon-xhigh", None, true),
+            ("antigravity", "gemini-4-neon-xhigh", Some("high"), false),
+            ("antigravity", "gemini-4-carbon-xhigh", None, false),
+            ("codex", "gemini-4-neon-xhigh", None, false),
+        ] {
+            assert_eq!(
+                validate_model_selection(&catalog, provider, Some(model), effort).is_ok(),
+                valid,
+                "{provider} {model} {effort:?}"
+            );
         }
     }
 
@@ -5274,6 +5331,7 @@ mod tests {
         let value = serde_json::to_value(QuotaSnapshotView {
             provider_id: "codex".into(),
             installation_id: "ins_fixture".into(),
+            account_id: None,
             quota: None,
             diagnostic: None,
         })
@@ -6275,6 +6333,7 @@ mod tests {
                 preferred_executor: ExecutorRef {
                     provider_id: ProviderId::parse("fake").unwrap(),
                     installation_id: None,
+                    account_id: None,
                 },
             },
         )))
@@ -6369,6 +6428,7 @@ mod tests {
                 preferred_executor: ExecutorRef {
                     provider_id: ProviderId::parse("fake").expect("provider should parse"),
                     installation_id: None,
+                    account_id: None,
                 },
             },
         )))
@@ -6486,6 +6546,7 @@ mod tests {
                 preferred_executor: ExecutorRef {
                     provider_id: ProviderId::parse("fake").unwrap(),
                     installation_id: None,
+                    account_id: None,
                 },
             },
         )))

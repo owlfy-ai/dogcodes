@@ -92,6 +92,7 @@ impl PiDriver {
             executor: ExecutorRef {
                 provider_id: ProviderId::parse("pi")?,
                 installation_id: Some(installation.to_owned()),
+                account_id: None,
             },
             executable: executable.into(),
             version,

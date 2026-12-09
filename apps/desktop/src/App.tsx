@@ -37,6 +37,7 @@ import { StartupShell } from "./StartupShell";
 import { StartupRecovery } from "./StartupGate";
 import { userFacingError } from "./userFacingError";
 import { QuotaCollectedTime, QuotaPanel, quotaDiagnostic } from "./QuotaPanel";
+import { AgentAccountsSection } from "./AgentAccountsSection";
 import { AgentQuotaContext, AgentQuotaRing } from "./AgentQuotaRing";
 import { AgentIcon, providerLabel } from "./agentPresentation";
 import { SidebarWindowControls } from "./SidebarWindowControls";
@@ -57,7 +58,7 @@ import { AttachmentPreviews, pendingAttachment, SentAttachments, useAttachments 
 import { useModelReadyExecutors } from "./useModelReadyExecutors";
 import { ModelCatalogCache } from "./modelCatalogCache";
 import { useModelCatalog } from "./useModelCatalog";
-import { initialModelChoice, rememberModel } from "./modelPreferences";
+import { initialModelChoice, normalizeLegacyModelChoice, rememberModel } from "./modelPreferences";
 import { useCatalogWarmup } from "./useCatalogWarmup";
 import { PermissionPicker } from "./PermissionPicker";
 import { ModelPicker } from "./ModelPicker";
@@ -107,10 +108,11 @@ import { sendSteering } from "./steering";
 import { timelineItemRole } from "./timelinePresentation";
 import { RequestEpoch, changeSelection } from "./requestEpoch";
 import { formatResetTime, formatProviderBalance, quotaScopeLabel, quotaPlanLabel, quotaNativeResetLabel, nativeResetDisplay, nativeDateEndsPeriod, antigravityQuotaForModel, ringQuotaWindow, quotaColor, quotaIsExhausted, quotaIsStale, quotaWindowHasReset, quotaWindowLabel, remainingPercent } from "./quotaPresentation";
-import { createQuotaRefresh, type QuotaRefreshProgress } from "./quotaRefresh";
+import { createQuotaRefresh, type AgentRefreshProgress } from "./quotaRefresh";
 import { useLoadingVisibility } from "./useLoadingVisibility";
 import { accountQuotaReading, quotaShowsLastReading } from "./quotaFallback";
-import { currentAgentExecutor, readyAgentInstallations, installationsOnTarget } from "./agentOptions";
+import { currentAgentExecutor, readyAgentInstallations, installationsOnTarget, quotaBelongsTo, sameExecutor, executorKey as signInKey, visibleAgentInstallations } from "./agentOptions";
+import { accountName, useAgentAccounts } from "./agentAccounts";
 
 
 
@@ -119,7 +121,7 @@ const appLogo = new URL("../src-tauri/icons/128x128.png", import.meta.url).href;
 const LAST_CONVERSATION_KEY = "dogcodes.conversation.lastViewed.v1";
 
 function executorKey(executor: ExecutorRef | null | undefined): string {
-  return executor ? `${executor.providerId}:${executor.installationId ?? "default"}` : "";
+  return executor ? `${executor.providerId}:${executor.installationId ?? "default"}${executor.accountId ? `#${executor.accountId}` : ""}` : "";
 }
 
 function executorLabel(executor: ExecutorRef | null): string {
@@ -192,6 +194,8 @@ type ExecutorOption = {
   key: string;
   executor: ExecutorRef;
   quota: QuotaSnapshotView["quota"];
+  /** Which managed account this is, shown beside the agent's name. */
+  detail?: string | null;
 };
 
 type UiTheme = "system" | "light" | "dark";
@@ -390,6 +394,7 @@ function PreferencesMenu({
 
 export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
   const agentPreferences = useAgentPreferences();
+  const agentAccounts = useAgentAccounts(client);
   useEffect(() => { traceStartup("app_mounted"); }, []);
   const modelCache = useMemo(() => new ModelCatalogCache((executor, model, taskId, refresh) => client.availableModels ? refresh ? client.availableModels(executor, model, taskId, true) : client.availableModels(executor, model, taskId) : Promise.resolve({models:[],defaultModel:null}), client.catalogRevision ? [] : undefined), [client]);
   const [welcomeOpen, setWelcomeOpen] = useState(() => {
@@ -490,9 +495,9 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
   const quotaEpoch = useRef(new RequestEpoch());
   const refreshQuotas = useRef<() => void>(() => {});
   const refreshModelCatalog = useRef<() => void>(() => {});
-  const refreshQuotasNow = useRef<() => void>(() => {});
+  const refreshAgentStatus = useRef<() => void>(() => {});
   const refreshSessionUsage = useRef<(id: string, provider: string) => void>(() => {});
-  const [quotaRefreshProgress, setQuotaRefreshProgress] = useState<QuotaRefreshProgress | null>(null);
+  const [agentRefreshProgress, setAgentRefreshProgress] = useState<AgentRefreshProgress | null>(null);
   const [timelineLoading, setTimelineLoading] = useState(false);
   const [loadedTaskId, setLoadedTaskId] = useState<TaskId | null>(null);
   const [timelineError, setTimelineError] = useState<string | null>(null);
@@ -688,16 +693,23 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
   // the ring and panel honest without hammering the drivers.
   useEffect(() => {
     let active = true;
-    setQuotaRefreshProgress(null);
+    setAgentRefreshProgress(null);
     const reader = createQuotaRefresh(client, selectedTaskId, view => {
       if (selectedTaskIdRef.current !== selectedTaskId) return;
       setQuotaState(previous => {
         const views = previous.taskId === selectedTaskId ? previous.views : previous.views.map(accountQuotaReading);
-        const matches = (old: QuotaSnapshotView) => old.providerId === view.providerId && old.installationId === view.installationId;
+        const matches = (old: QuotaSnapshotView) => old.providerId === view.providerId && old.installationId === view.installationId && (old.accountId ?? null) === (view.accountId ?? null);
         return { taskId: selectedTaskId, views: views.some(matches) ? views.map(old => matches(old) ? view : old) : [...views, view] };
       });
-    }, setQuotaRefreshProgress);
-    refreshQuotasNow.current = () => { void reader.refreshNow().then(() => { if (active) void refresh(); }); };
+    }, setAgentRefreshProgress, async installation => {
+      const { providerId, installationId, version, status } = installation;
+      await Promise.all([
+        agentUpdates.check(installationId, true),
+        status === "ready" && client.availableModels
+          ? modelCache.get({ providerId, installationId }, version ?? null, true) : undefined,
+      ]);
+    });
+    refreshAgentStatus.current = () => { void reader.refreshNow().then(() => { if (active) void refresh(); }); };
     refreshSessionUsage.current = (id, provider) => { void reader.refreshInstallation(id, provider); };
     const load = () => { void reader.refresh().catch(() => {}); };
     refreshQuotas.current = load;
@@ -712,7 +724,7 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
       reader.dispose();
       unlisten?.();
       refreshQuotas.current = () => {};
-      refreshQuotasNow.current = () => {};
+      refreshAgentStatus.current = () => {};
       refreshSessionUsage.current = () => {};
       quotaEpoch.current.invalidate();
       clearInterval(timer);
@@ -924,32 +936,35 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
     : {}, [nextExecutors, snapshot]);
   const executorOptions = useMemo(() => {
     const options: ExecutorOption[] = [];
-    const visibleReadyInstallations = enabledAgents(readyAgentInstallations(installationsOnTarget(snapshot?.installations ?? [], selectedProjectTarget)), item => item.providerId, agentPreferences);
-    for (const installation of visibleReadyInstallations) {
-      const executor = {
-        providerId: installation.providerId,
-        installationId: installation.installationId,
-      };
-      options.push({
+    const onTarget = installationsOnTarget(snapshot?.installations ?? [], selectedProjectTarget);
+    const ready = new Set(readyAgentInstallations(onTarget).map(installation => installation.installationId));
+    const readyAccounts = (installationId: string, providerId: string) => selectedProjectTarget ? [] : agentAccounts.accounts.filter(account => account.ready && account.providerId === providerId)
+      .map(account => ({ account, executor: { providerId, installationId, accountId: account.accountId } }));
+    // A managed account signs in on its own, so it is offered even when the default login is not.
+    const candidates = enabledAgents(visibleAgentInstallations(onTarget).filter(installation => ready.has(installation.installationId)
+      || readyAccounts(installation.installationId, installation.providerId).length > 0), item => item.providerId, agentPreferences);
+    for (const installation of candidates) {
+      const executors: { executor: ExecutorRef; detail: string | null }[] = [];
+      if (ready.has(installation.installationId)) executors.push({ executor: { providerId: installation.providerId, installationId: installation.installationId }, detail: null });
+      for (const { account, executor } of readyAccounts(installation.installationId, installation.providerId)) executors.push({ executor, detail: accountName(account) });
+      for (const { executor, detail } of executors) options.push({
         key: executorKey(executor),
         executor,
-        quota: quotaViews.find((view) =>
-          view.providerId === installation.providerId
-          && view.installationId === installation.installationId)?.quota ?? null,
+        detail,
+        quota: quotaViews.find(view => quotaBelongsTo(view, executor))?.quota ?? null,
       });
     }
     return options;
-  }, [snapshot?.installations, selectedProjectTarget, quotaViews, agentPreferences]);
+  }, [snapshot?.installations, selectedProjectTarget, quotaViews, agentPreferences, agentAccounts]);
 
 
   const selectedMapping = snapshot?.sessionMaps.find(mapping => mapping.taskId === selectedTask?.taskId
-    && mapping.executor.providerId === selectedTask?.preferredExecutor.providerId
-    && mapping.executor.installationId === selectedTask?.preferredExecutor.installationId);
+    && sameExecutor(mapping.executor, selectedTask?.preferredExecutor));
   const modelReadyIds = useModelReadyExecutors(client);
   useCatalogWarmup(client, modelCache, snapshot?.installations ?? [], modelReadyIds);
   const modelVersion = snapshot?.installations.find(i=>i.installationId===selectedTask?.preferredExecutor.installationId)?.version ?? null;
-  const selectedModelReady = !client.modelReadyExecutors || modelReadyIds.includes(`${selectedTask?.preferredExecutor.providerId}:${selectedTask?.preferredExecutor.installationId}`);
-  const modelSelectionKey = `${selectedTask?.taskId}:${selectedTask?.preferredExecutor.providerId}:${selectedTask?.preferredExecutor.installationId}`;
+  const selectedModelReady = !client.modelReadyExecutors || modelReadyIds.includes(signInKey(selectedTask?.preferredExecutor));
+  const modelSelectionKey = `${selectedTask?.taskId}:${signInKey(selectedTask?.preferredExecutor)}`;
   const pendingModel = newSessionModel?.key === modelSelectionKey ? newSessionModel : null;
   const activeModel = pendingModel ? pendingModel.model : selectedMapping?.model ?? null;
   const activeThinking = pendingModel ? pendingModel.thinking : selectedMapping?.thinking ?? null;
@@ -971,8 +986,11 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
   const permissionKey = selectedTask ? `${selectedTask.taskId}:${selectedTask.preferredExecutor.providerId}:${selectedTask.preferredExecutor.installationId}` : "";
   const permissionPicker = selectedTask ? <PermissionPicker key={permissionKey} version={modelVersion} client={client} executor={selectedTask.preferredExecutor} taskId={selectedTaskId ?? undefined}
     run={selectedTask.activePrimaryRun} disabled={sending} onChange={mode=>setPermissionSelection({key:permissionKey,mode})} /> : null;
+  // Display legacy XHigh choices in the effort menu while keeping the saved native session selection.
+  const displayedModelChoice = activeModel ? normalizeLegacyModelChoice(selectedTask?.preferredExecutor.providerId, nativeModels.models,
+    { model: activeModel, thinking: activeThinking }) : null;
   const modelPicker = selectedTask && selectedTask.preferredExecutor.providerId !== "fake" ? <ModelPicker key={modelSelectionKey}
-    catalog={nativeModels} model={activeModel} thinking={activeThinking} loading={modelLoading} refreshing={modelCatalog.refreshing} error={modelError}
+    catalog={nativeModels} model={displayedModelChoice?.model ?? activeModel} thinking={displayedModelChoice?.thinking ?? activeThinking} loading={modelLoading} refreshing={modelCatalog.refreshing} error={modelError}
     disabled={sending}
     onChange={(model, thinking) => { rememberModel(selectedTask.preferredExecutor.providerId, model, thinking); setNewSessionModel({ key: modelSelectionKey, model, thinking }); }}
     onRetry={modelCatalog.refresh} onOpen={modelCatalog.check} refreshDisabled={!!selectedTask.activePrimaryRun} /> : null;
@@ -981,11 +999,7 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
     if (!selectedTask) return null;
     const executor = selectedTask.preferredExecutor;
     const quota = (
-      quotaViews.find(
-        (view) =>
-          view.providerId === executor.providerId
-            && view.installationId === executor.installationId,
-      )?.quota ?? null
+      quotaViews.find(view => quotaBelongsTo(view, executor))?.quota ?? null
     );
     return executor.providerId === "antigravity" ? antigravityQuotaForModel(quota, activeModel) : quota;
   }, [quotaViews, selectedTask, activeModel]);
@@ -1424,7 +1438,7 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
       {selectedTaskId && <GitCredentialPrompt taskId={selectedTaskId} />}
       {isTauri() && <AppUpdateNotice running={Boolean(snapshot?.tasks.some(task => task.activePrimaryRun))} />}
       {activeView === "quota" ? (
-        <QuotaCenter views={quotaViews} installations={installationsOnTarget(snapshot.installations, null)} agentUpdates={agentUpdates} refreshProgress={quotaRefreshProgress} onRefresh={() => refreshQuotasNow.current()} onDetect={detectAgents} lang={resolvedLang} />
+        <QuotaCenter views={quotaViews} installations={installationsOnTarget(snapshot.installations, null)} agentUpdates={agentUpdates} refreshProgress={agentRefreshProgress} onRefresh={() => refreshAgentStatus.current()} onDetect={detectAgents} lang={resolvedLang} client={client} />
       ) : activeView === "remote" ? <RemoteDevices lang={resolvedLang} /> : activeView === "targets" ? null : <section className={`workspace ${showConversation ? "has-history" : "empty-workspace"}`}
         onDragEnter={event => { if (event.dataTransfer.types.includes("Files")) { event.preventDefault(); dragDepth.current++; setDraggingFiles(true); } }}
         onDragOver={event => { if (event.dataTransfer.types.includes("Files")) { event.preventDefault(); event.dataTransfer.dropEffect = sending ? "none" : "copy"; } }}
@@ -1476,7 +1490,7 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
               modelSelectionPending={modelSelectionBlocked}
               selectedTask={selectedTask}
               selectedQuota={selectedQuota}
-              quotaDiagnosticCode={quotaViews.find(view => view.installationId === selectedTask.preferredExecutor.installationId)?.diagnostic}
+              quotaDiagnosticCode={quotaViews.find(view => quotaBelongsTo(view, selectedTask.preferredExecutor))?.diagnostic}
               turnQuotaExhausted={selectedTurnQuotaExhausted}
               antigravityModels={antigravityModels}
               executorOptions={executorOptions}
@@ -1512,7 +1526,7 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
               modelSelectionPending={modelSelectionBlocked}
                 selectedTask={selectedTask}
                 selectedQuota={selectedQuota}
-                quotaDiagnosticCode={quotaViews.find(view => view.installationId === selectedTask.preferredExecutor.installationId)?.diagnostic}
+                quotaDiagnosticCode={quotaViews.find(view => quotaBelongsTo(view, selectedTask.preferredExecutor))?.diagnostic}
                 turnQuotaExhausted={selectedTurnQuotaExhausted}
                 antigravityModels={antigravityModels}
                 executorOptions={executorOptions}
@@ -1735,11 +1749,14 @@ export function QuotaCenter({
   onRefresh,
   onDetect,
   lang: language,
+  client,
 }: {
   views: QuotaSnapshotView[];
   installations: InstallationSummary[];
   agentUpdates: AgentUpdateActions;
-  refreshProgress: QuotaRefreshProgress | null;
+  refreshProgress: AgentRefreshProgress | null;
+  /** Manages this computer's extra agent sign-ins when given. */
+  client?: CoreClient;
   onRefresh: () => void;
   onDetect?: (providerIds: string[]) => Promise<void>;
   lang?: ResolvedLanguage;
@@ -1755,7 +1772,7 @@ export function QuotaCenter({
           <button className="quota-refresh-button" type="button" disabled={refreshProgress?.running}
             onClick={onRefresh} aria-busy={refreshProgress?.running ?? false}>
             {refreshProgress?.running ? <span className="task-running-spinner" aria-hidden="true" /> : <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5M6 7a7 7 0 0 1 12-1l2 6M4 12l2 6a7 7 0 0 0 12-1" /></svg>}
-            {refreshProgress?.running ? t("agentManagement.refreshing", undefined, lang) : t("agentManagement.refreshQuota", undefined, lang)}
+            {refreshProgress?.running ? t("agentManagement.refreshing", undefined, lang) : t("agentManagement.refreshStatus", undefined, lang)}
           </button>
         </div>
         {refreshProgress && <p className="quota-refresh-status" role="status">
@@ -1767,7 +1784,8 @@ export function QuotaCenter({
             : t("agentManagement.refreshSuccess", { count: refreshProgress.total }, lang)}
         </p>}
         <div className="agent-management-summary"><span>{t("agentManagement.installedCount", { count: installations.filter(item => item.providerId !== "fake").length }, lang)}</span><span>{t("agentManagement.quotaCalculation", undefined, lang)}<QuotaCollectedTime views={views} /></span></div>
-        <QuotaPanel views={views} installations={installations} agentUpdates={agentUpdates} onDetect={onDetect} management />
+        <QuotaPanel views={views} installations={installations} agentUpdates={agentUpdates} onDetect={onDetect} management
+          accounts={client ? (providerId, installationId) => <AgentAccountsSection client={client} providerId={providerId} installationId={installationId} views={views} lang={lang} /> : undefined} />
       </div>
     </section></I18nProvider>
   );
@@ -1817,7 +1835,7 @@ export function ComposerFooter({
   onCancel: () => void;
 }) {
   const quotaBlocked = quotaIsExhausted(selectedQuota);
-  const currentReading = executorOptions.find(option => option.executor.providerId === selectedTask.preferredExecutor.providerId && option.executor.installationId === selectedTask.preferredExecutor.installationId);
+  const currentReading = executorOptions.find(option => sameExecutor(option.executor, selectedTask.preferredExecutor));
   const preferences = useAgentPreferences();
   const agentDisabled = preferences.disabled.includes(selectedTask.preferredExecutor.providerId) || (preferences.disabled.length > 0 && !executorOptions.length);
   const showRunningSend = runningSendEnabled && !!draft.trim() && !steerHasAttachments && !sending && !cancelling;
@@ -1832,6 +1850,7 @@ export function ComposerFooter({
       <Fragment key="model-control">{modelPicker}</Fragment>
       <AgentPicker
         current={selectedTask.preferredExecutor}
+        currentDetail={currentReading?.detail ?? null}
         options={executorOptions}
         onSelect={onSelect}
         lang={lang}
@@ -1870,6 +1889,7 @@ export function ComposerFooter({
 
 function AgentPicker({
   current,
+  currentDetail,
   options,
   onSelect,
   quotaIndicator,
@@ -1877,6 +1897,7 @@ function AgentPicker({
   lang,
 }: {
   current: ExecutorRef;
+  currentDetail?: string | null;
   options: ExecutorOption[];
   onSelect: (executor: ExecutorRef) => void;
   quotaIndicator?: ReactNode;
@@ -1908,6 +1929,7 @@ function AgentPicker({
       <summary aria-label={t("composer.selectAgent", undefined, lang)} data-tooltip={t("composer.currentAgent", { name: providerLabel(current.providerId) }, lang)}>
         <AgentIcon providerId={current.providerId} size="small" />
         <b className="composer-control-label">{providerLabel(current.providerId)}</b>
+        {currentDetail && <span className="agent-account-detail">{currentDetail}</span>}
         {quotaIndicator}
       </summary>
       <AgentPickerMenu options={options} selectedKey={executorKey(current)} antigravityModels={antigravityModels} title={t("composer.nextRoundAgent", undefined, lang)} label={t("app.agentList", undefined, lang)} onSelect={option => {

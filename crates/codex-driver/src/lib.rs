@@ -343,6 +343,7 @@ impl CodexDriver {
                 provider_id: ProviderId::parse("codex")
                     .map_err(|_| stable_error("codex provider identity is invalid"))?,
                 installation_id: Some(installation_id),
+                account_id: None,
             },
             executable,
             native_agent_version,
@@ -356,6 +357,14 @@ impl CodexDriver {
             history_probe: Arc::new(Mutex::new(())),
             ready_connection: Arc::new(Mutex::new(None)),
         })
+    }
+
+    /// Identify this driver as a managed account. Its executable must already run
+    /// under that account (see `agent_runtime::with_account`).
+    #[must_use]
+    pub fn with_account_id(mut self, account_id: Option<String>) -> Self {
+        self.executor.account_id = account_id;
+        self
     }
 
     async fn remove_closed_session(&self, id: &str, sender: &ResidentSession) {
@@ -2338,6 +2347,7 @@ impl Connection {
         command
             .args(["app-server", "--listen", "stdio://"])
             .current_dir(executable.target.temp_directory());
+        // CODEX_HOME is set only for a managed account; the default login keeps ~/.codex.
         for name in [
             "PATH",
             "HOME",
@@ -2345,6 +2355,7 @@ impl Connection {
             "USERPROFILE",
             "LOCALAPPDATA",
             "APPDATA",
+            "CODEX_HOME",
         ] {
             command.inherit(name);
         }

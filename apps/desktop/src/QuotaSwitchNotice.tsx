@@ -1,6 +1,7 @@
 import { useRef } from "react";
 import type { ExecutorRef, QuotaSnapshot, TimelineItem } from "@dogcodes/protocol";
 import { providerLabel } from "./agentPresentation";
+import { sameExecutor } from "./agentOptions";
 import { focusComposerInput } from "./composerFocus";
 import { translate as t, type ResolvedLanguage } from "./i18n";
 import { formatResetTime, quotaIsExhausted, quotaIsStale, quotaWindowHasReset, remainingPercent } from "./quotaPresentation";
@@ -35,7 +36,7 @@ export function latestTurnQuotaExhausted(timeline: readonly Pick<TimelineItem, "
 /** Options already follow the person's own agent order, so the first usable one is theirs. */
 export function quotaSwitchTarget(current: ExecutorRef, options: Option[]): ExecutorRef | undefined {
   return options.find(option => !quotaIsExhausted(option.quota)
-    && !(option.executor.providerId === current.providerId && option.executor.installationId === current.installationId))?.executor;
+    && !sameExecutor(option.executor, current))?.executor;
 }
 
 /** When sending works again: the last of the used-up windows to reset. */

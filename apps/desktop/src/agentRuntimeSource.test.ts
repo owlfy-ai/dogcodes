@@ -38,7 +38,9 @@ describe("selected agent runtime source", () => {
     ["deepseek-harness", "/Users/me/.local/share/dogcodes/cli/deepseek-harness/lib/node_modules/@deepseek-ai/dsh/lib/bin.js"],
     ["opencode", "/Users/me/.opencode/bin/opencode"],
     ["qoder", "C:\\Users\\me\\.qoder\\bin\\qodercli\\qodercli.exe"],
+    ["qoder", "/home/me/.qoder/entry/qoder"],
     ["qoder-cn", "C:\\Users\\me\\.qoder-cn\\bin\\qoderclicn\\qoderclicn.exe"],
+    ["qoder-cn", "/home/me/.qoder-cn/entry/qodercn"],
     // The international app's name must not claim the CN app's executable.
     ["qoder", "C:\\Users\\me\\AppData\\Local\\Programs\\Qoder CN\\Qoder CN.exe"],
   ])("keeps %s's standalone executable classified as CLI", (providerId, executable) => {
