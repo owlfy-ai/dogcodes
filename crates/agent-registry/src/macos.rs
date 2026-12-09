@@ -32,6 +32,7 @@ pub fn macos_desktop_executables(provider: &str, context: &DiscoveryContext) -> 
         ],
         "zcode" => &["ZCode.app/Contents/MacOS/ZCode"],
         "qoder-cn" => &["Qoder CN.app/Contents/MacOS/Qoder CN"],
+        "qoder" => &["Qoder.app/Contents/MacOS/Qoder"],
         "deepseek-harness" => &["DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh"],
         "opencode" => &["OpenCode.app/Contents/Resources/opencode-cli"],
         _ => &[],

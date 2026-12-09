@@ -125,3 +125,41 @@ async fn codebuddy_resume_and_child_activity() {
         "resume identity/context verified; child events={children}; correlated internal events={steps}"
     );
 }
+
+#[tokio::test]
+#[ignore = "requires signed-in CodeBuddy; probes every model's efforts in one process"]
+async fn codebuddy_all_model_efforts_fit_in_one_metadata_process() {
+    let launch = AcpLaunch {
+        executable: std::env::var("DOGCODES_ACP_BINARY").unwrap().into(),
+        args: vec!["--acp".into()],
+    };
+    let report = AcpDriver::probe_ready(&launch).await.unwrap();
+    let driver = AcpDriver::new(
+        "codebuddy",
+        &agent_domain::InstallationId::new().to_string(),
+        launch,
+        report.native_version,
+        report.resume_capability,
+    )
+    .unwrap();
+    let started = std::time::Instant::now();
+    let catalog = driver
+        .model_catalog_with_all_efforts()
+        .await
+        .expect("CodeBuddy uses the single-process probe")
+        .unwrap();
+    let elapsed = started.elapsed();
+    println!(
+        "models={} with_efforts={} elapsed_ms={}",
+        catalog.models.len(),
+        catalog
+            .models
+            .iter()
+            .filter(|m| !m.thinking_options.is_empty())
+            .count(),
+        elapsed.as_millis()
+    );
+    assert!(!catalog.models.is_empty());
+    // The metadata budget is 30s; leave headroom so warmup never times out and retries.
+    assert!(elapsed < std::time::Duration::from_secs(20), "{elapsed:?}");
+}

@@ -10,15 +10,20 @@ enum LoginTarget {
     NodeScript(PathBuf, PathBuf, &'static [&'static str]),
 }
 
-/// The CLI script a desktop app bundles, from the provider's built-in manifest.
-fn bundled_script(provider: &str, executable: &Path) -> Option<PathBuf> {
+/// The CLI script a desktop app bundles, from the provider's built-in manifest:
+/// `Ok(None)` for a standalone CLI that runs directly.
+fn bundled_script(provider: &str, executable: &Path) -> Result<Option<PathBuf>, String> {
     let manifest = crate::BUILTIN_AGENT_MANIFESTS
         .iter()
         .filter_map(|source| agent_registry::ProviderManifest::parse_toml(source).ok())
-        .find(|manifest| manifest.id.as_str() == provider)?;
-    let script = agent_runtime::electron_resources_directory(executable)?
-        .join(manifest.discovery.bundled_script?);
-    script.is_file().then_some(script)
+        .find(|manifest| manifest.id.as_str() == provider)
+        .ok_or("backendText.mb577082e")?;
+    match manifest.bundled_script_for(executable) {
+        Ok(Some(script)) if script.is_file() => Ok(Some(script)),
+        Ok(None) => Ok(None),
+        // Without its bundled runtime there is nothing to sign in.
+        _ => Err("backendText.m6142282c".into()),
+    }
 }
 
 fn login_target(
@@ -27,7 +32,7 @@ fn login_target(
     home: Option<&Path>,
 ) -> Result<LoginTarget, String> {
     let args: &[&str] = match provider {
-        "codex" | "cursor" | "grok" | "kimi" | "kiro" | "qoder-cn" => &["login"],
+        "codex" | "cursor" | "grok" | "kimi" | "kiro" | "qoder-cn" | "qoder" => &["login"],
         "claude-code" | "opencode" => &["auth", "login"],
         "antigravity" | "zcode" | "codebuddy" | "pi" | "deepseek-harness" => &[],
         _ => return Err("backendText.mb577082e".into()),
@@ -35,10 +40,11 @@ fn login_target(
     if !executable.is_absolute() || !executable.is_file() {
         return Err("backendText.m6142282c".into());
     }
-    // Signing in to the Qoder CN app does not sign in its bundled CLI, so
-    // its own login runs in a terminal like any other CLI.
-    if provider == "qoder-cn" {
-        let script = bundled_script(provider, executable).ok_or("backendText.m6142282c")?;
+    // Signing in to a Qoder desktop app does not sign in its CLI, so the
+    // CLI's own login runs in a terminal; an app-bundled runtime needs node mode.
+    if matches!(provider, "qoder-cn" | "qoder")
+        && let Some(script) = bundled_script(provider, executable)?
+    {
         return Ok(LoginTarget::NodeScript(executable.into(), script, args));
     }
     // Only GUI providers should open their app bundle. Codex/OpenCode can ship
@@ -320,22 +326,37 @@ mod tests {
     }
 
     #[test]
-    fn qoder_cn_signs_in_its_bundled_cli_through_electron_node_mode() {
-        let root = tempfile::tempdir().unwrap();
-        let executable = root.path().join("Qoder CN/Qoder CN.exe");
-        std::fs::create_dir_all(executable.parent().unwrap()).unwrap();
-        std::fs::write(&executable, "").unwrap();
-        // Without the bundled runtime there is nothing to sign in.
-        assert!(login_target("qoder-cn", &executable, None).is_err());
-        let script = agent_runtime::electron_resources_directory(&executable)
-            .unwrap()
-            .join("app.asar.unpacked/node_modules/@qoder-ai/qoder-cn-agent-sdk/dist/_worker/qoder-worker-runtime.obf.mjs");
-        std::fs::create_dir_all(script.parent().unwrap()).unwrap();
-        std::fs::write(&script, "").unwrap();
-        assert_eq!(
-            login_target("qoder-cn", &executable, None).unwrap(),
-            LoginTarget::NodeScript(executable.clone(), script.clone(), &["login"])
-        );
+    fn qoder_signs_in_its_bundled_cli_through_electron_node_mode() {
+        for (provider, app, sdk, cli) in [
+            ("qoder-cn", "Qoder CN", "qoder-cn-agent-sdk", "qoderclicn"),
+            ("qoder", "Qoder", "qoder-agent-sdk", "qodercli"),
+        ] {
+            let root = tempfile::tempdir().unwrap();
+            let executable = root.path().join(format!("{app}/{app}.exe"));
+            std::fs::create_dir_all(executable.parent().unwrap()).unwrap();
+            std::fs::write(&executable, "").unwrap();
+            // Without the bundled runtime there is nothing to sign in.
+            assert!(login_target(provider, &executable, None).is_err());
+            let script = agent_runtime::electron_resources_directory(&executable)
+                .unwrap()
+                .join(format!(
+                    "app.asar.unpacked/node_modules/@qoder-ai/{sdk}/dist/_worker/qoder-worker-runtime.obf.mjs"
+                ));
+            std::fs::create_dir_all(script.parent().unwrap()).unwrap();
+            std::fs::write(&script, "").unwrap();
+            assert_eq!(
+                login_target(provider, &executable, None).unwrap(),
+                LoginTarget::NodeScript(executable.clone(), script.clone(), &["login"])
+            );
+            // The standalone CLI signs in directly.
+            let standalone = root.path().join(format!("bin/{cli}.exe"));
+            std::fs::create_dir_all(standalone.parent().unwrap()).unwrap();
+            std::fs::write(&standalone, "").unwrap();
+            assert_eq!(
+                login_target(provider, &standalone, None).unwrap(),
+                LoginTarget::Cli(standalone.clone(), &["login"])
+            );
+        }
         #[cfg(unix)]
         assert_eq!(
             unix_login_command(LoginTarget::NodeScript(

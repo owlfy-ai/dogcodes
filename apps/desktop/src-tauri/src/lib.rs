@@ -1831,13 +1831,13 @@ async fn register_ready_acp_drivers(
         register_provider_account_monitor(&core, installation, None).await;
         let executable = std::path::PathBuf::from(&installation.executable);
         let mut args = manifest.discovery.launch_args.clone();
-        // An app-bundled CLI script (Qoder CN) runs through the app's own
-        // Electron binary; acp-driver switches to node mode for this shape.
-        if let Some(script) = &manifest.discovery.bundled_script {
-            let Some(resources) = agent_runtime::electron_resources_directory(&executable) else {
-                continue;
-            };
-            args.insert(0, resources.join(script).to_string_lossy().into_owned());
+        // An app-bundled CLI script (the Qoder desktop apps) runs through the
+        // app's own Electron binary; acp-driver switches to node mode for this
+        // shape. Their standalone CLIs run directly.
+        match manifest.bundled_script_for(&executable) {
+            Ok(Some(script)) => args.insert(0, script.to_string_lossy().into_owned()),
+            Ok(None) => {}
+            Err(_) => continue,
         }
         let mut launch = acp_driver::AcpLaunch {
             executable: executable.into(),
@@ -2905,6 +2905,7 @@ esac
             include_str!("../../../../drivers/manifests/deepseek-harness.toml"),
             include_str!("../../../../drivers/manifests/kiro.toml"),
             include_str!("../../../../drivers/manifests/qoder-cn.toml"),
+            include_str!("../../../../drivers/manifests/qoder.toml"),
         ] {
             ProviderManifest::parse_toml(source).unwrap();
         }

@@ -10,7 +10,12 @@ runtime_kind = "external_process"
 # does not sign in the CLI, so readiness reports NotConfigured until
 # `qoderclicn login` has run once.
 [discovery]
-candidate_executables = ["Qoder CN"]
+# The standalone CLI (installed next to the desktop app, or on its own) runs
+# directly. The desktop app's own bundled runtime is the fallback, found through
+# its install directory (agent-registry windows.rs / macos.rs) and run as
+# `<app executable> <bundled_script> ...` in Electron's node mode.
+candidate_executables = ["qoderclicn"]
+standalone_executables = ["qoderclicn"]
 bundled_script = "app.asar.unpacked/node_modules/@qoder-ai/qoder-cn-agent-sdk/dist/_worker/qoder-worker-runtime.obf.mjs"
 # `--version` prints a bare `1.1.86-hotfix.19`; the help banner names the
 # CN edition, which also tells it apart from the international runtime.
@@ -34,7 +39,9 @@ windows = []
 linux = []
 
 [discovery.user_paths]
-macos = ["Applications/Qoder CN.app/Contents/MacOS/Qoder CN"]
+macos = ["Applications/Qoder CN.app/Contents/MacOS/Qoder CN", ".qoder-cn/bin/qoderclicn/qoderclicn"]
+windows = [".qoder-cn/bin/qoderclicn/qoderclicn.exe"]
+linux = [".qoder-cn/bin/qoderclicn/qoderclicn"]
 
 [supported_versions]
 denylist = []

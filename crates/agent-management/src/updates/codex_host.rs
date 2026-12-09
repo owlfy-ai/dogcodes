@@ -56,10 +56,14 @@ fn system_version(value: &str) -> Option<Vec<u64>> {
     value.trim().split('.').map(|p| p.parse().ok()).collect()
 }
 
-fn latest_release(xml: &str, arch: &str, os: &str) -> Result<String, String> {
+/// `arch`/`os` are the macOS hardware and system filters; `None` (Windows) skips them,
+/// since the feed's builds are Mac-only but share the desktop release versions.
+fn latest_release(xml: &str, arch: Option<&str>, os: Option<&str>) -> Result<String, String> {
     let feed: Appcast =
         quick_xml::de::from_str(xml).map_err(|_| "backendText.codexSourceInvalid")?;
-    let os = system_version(os).ok_or("backendText.macosVersionUnrecognized")?;
+    let os = os
+        .map(|os| system_version(os).ok_or("backendText.macosVersionUnrecognized"))
+        .transpose()?;
     feed.channel
         .items
         .into_iter()
@@ -68,22 +72,26 @@ fn latest_release(xml: &str, arch: &str, os: &str) -> Result<String, String> {
                 .channel
                 .as_deref()
                 .is_none_or(|c| c.is_empty() || c == "stable")
-                && release
-                    .hardware_requirements
-                    .as_deref()
-                    .is_none_or(|a| a.trim() == arch)
-                && release
-                    .minimum_system_version
-                    .as_deref()
-                    .is_none_or(|minimum| {
-                        system_version(minimum).is_some_and(|mut minimum| {
-                            let mut current = os.clone();
-                            let length = current.len().max(minimum.len());
-                            current.resize(length, 0);
-                            minimum.resize(length, 0);
-                            current >= minimum
+                && arch.is_none_or(|arch| {
+                    release
+                        .hardware_requirements
+                        .as_deref()
+                        .is_none_or(|a| a.trim() == arch)
+                })
+                && os.as_ref().is_none_or(|os| {
+                    release
+                        .minimum_system_version
+                        .as_deref()
+                        .is_none_or(|minimum| {
+                            system_version(minimum).is_some_and(|mut minimum| {
+                                let mut current = os.clone();
+                                let length = current.len().max(minimum.len());
+                                current.resize(length, 0);
+                                minimum.resize(length, 0);
+                                current >= minimum
+                            })
                         })
-                    })
+                })
                 && release.enclosure.as_ref().is_some_and(|e| {
                     e.url
                         .starts_with("https://persistent.oaistatic.com/codex-app-prod/")
@@ -99,7 +107,16 @@ fn latest_release(xml: &str, arch: &str, os: &str) -> Result<String, String> {
         .ok_or("backendText.codexNoReleaseForMac".into())
 }
 
-pub async fn inspect(app: &Path, mut out: AgentUpdate) -> Result<AgentUpdate, String> {
+pub async fn inspect(app: &Path, out: AgentUpdate) -> Result<AgentUpdate, String> {
+    if app.extension().is_none_or(|e| e != "app") {
+        // Windows Store package: its app.asar version follows the same release numbers.
+        let current = out
+            .desktop_version
+            .clone()
+            .ok_or("backendText.codexAppUnknown")?;
+        let latest = latest_release(&get(FEED).await?, None, None)?;
+        return finish(out, current, latest);
+    }
     let info = plist::Value::from_file(app.join("Contents/Info.plist"))
         .map_err(|_| "backendText.codexAppUnreadable")?;
     if plist_string(&info, "CFBundleIdentifier").as_deref() != Some(BUNDLE_ID) {
@@ -115,7 +132,11 @@ pub async fn inspect(app: &Path, mut out: AgentUpdate) -> Result<AgentUpdate, St
     } else {
         "x86_64"
     };
-    let latest = latest_release(&get(FEED).await?, arch, &os)?;
+    let latest = latest_release(&get(FEED).await?, Some(arch), Some(&os))?;
+    finish(out, current, latest)
+}
+
+fn finish(mut out: AgentUpdate, current: String, latest: String) -> Result<AgentUpdate, String> {
     out.message = Some(if newer(&current, &latest)? {
         user_text("backendText.codexAppUpgrade", &[&current, &latest])
     } else {
@@ -154,14 +175,28 @@ mod tests {
             item("26.915.31945", "<sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements><sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>"),
             item("26.915.31029", ""),
         ].concat());
-        assert_eq!(latest_release(&xml, "arm64", "13").unwrap(), "26.915.31945");
+        assert_eq!(
+            latest_release(&xml, Some("arm64"), Some("13")).unwrap(),
+            "26.915.31945"
+        );
         assert!(
             newer(
                 "26.911.61220",
-                &latest_release(&xml, "arm64", "26.0").unwrap()
+                &latest_release(&xml, Some("arm64"), Some("26.0")).unwrap()
             )
             .unwrap()
         );
+    }
+
+    #[test]
+    fn windows_check_ignores_mac_only_hardware_and_system_filters() {
+        let xml = feed(&[
+            item("26.1120.50957", "<sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements><sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>"),
+            item("99.1.0", "<sparkle:channel>beta</sparkle:channel>"),
+            item("26.1117.31558", "<sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>"),
+        ].concat());
+        assert_eq!(latest_release(&xml, None, None).unwrap(), "26.1120.50957");
+        assert!(newer("26.1117.31558", &latest_release(&xml, None, None).unwrap()).unwrap());
     }
 
     #[test]
@@ -175,7 +210,7 @@ mod tests {
                 "<sparkle:hardwareRequirements>x86_64</sparkle:hardwareRequirements>",
             )),
         ] {
-            assert!(latest_release(&xml, "arm64", "26.0").is_err());
+            assert!(latest_release(&xml, Some("arm64"), Some("26.0")).is_err());
         }
     }
 

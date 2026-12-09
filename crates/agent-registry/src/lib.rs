@@ -114,6 +114,13 @@ impl ProviderManifest {
                     .into(),
             ));
         }
+        for name in &self.discovery.standalone_executables {
+            if name.is_empty() || Path::new(name).components().count() != 1 {
+                return Err(RegistryError::InvalidManifest(format!(
+                    "standalone executable {name:?} must be a bare filename"
+                )));
+            }
+        }
         for path in self.discovery.user_paths.values().flatten() {
             if path.is_absolute()
                 || path.components().any(|component| {
@@ -224,6 +231,10 @@ pub struct DiscoverySpec {
     /// Node entry point relative to the discovered Electron resource directory.
     #[serde(default)]
     pub bundled_script: Option<PathBuf>,
+    /// Bare names of standalone CLIs for a provider that also ships a
+    /// `bundled_script`: these run directly, never with the script.
+    #[serde(default)]
+    pub standalone_executables: BTreeSet<String>,
     #[serde(default)]
     pub version_args: Vec<String>,
     /// Optional additional structured argv probe whose output must carry the
@@ -288,6 +299,7 @@ pub const BUILTIN_MANIFESTS: &[&str] = &[
     include_str!("../../../drivers/manifests/deepseek-harness.toml"),
     include_str!("../../../drivers/manifests/kiro.toml"),
     include_str!("../../../drivers/manifests/qoder-cn.toml"),
+    include_str!("../../../drivers/manifests/qoder.toml"),
 ];
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
@@ -706,18 +718,46 @@ fn installation_probe_timeout(requested: u64, executable: &Path) -> u64 {
     requested
 }
 
+impl ProviderManifest {
+    /// The Node script this executable must run in Electron's node mode, or
+    /// `None` when it runs directly: no `bundled_script`, or one of the
+    /// provider's standalone CLIs.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the executable has no Electron resource directory.
+    pub fn bundled_script_for(&self, executable: &Path) -> Result<Option<PathBuf>, RegistryError> {
+        let Some(script) = &self.discovery.bundled_script else {
+            return Ok(None);
+        };
+        let standalone = executable
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .is_some_and(|stem| {
+                self.discovery
+                    .standalone_executables
+                    .iter()
+                    .any(|name| name.eq_ignore_ascii_case(stem))
+            });
+        if standalone {
+            return Ok(None);
+        }
+        let resources =
+            agent_runtime::electron_resources_directory(executable).ok_or_else(|| {
+                RegistryError::InvalidManifest("Electron resource directory unavailable".into())
+            })?;
+        Ok(Some(resources.join(script)))
+    }
+}
+
 fn probe_args(
     manifest: &ProviderManifest,
     executable: &Path,
     args: &[String],
 ) -> Result<Vec<String>, RegistryError> {
     let mut resolved = Vec::new();
-    if let Some(script) = &manifest.discovery.bundled_script {
-        let resources =
-            agent_runtime::electron_resources_directory(executable).ok_or_else(|| {
-                RegistryError::InvalidManifest("Electron resource directory unavailable".into())
-            })?;
-        resolved.push(resources.join(script).to_string_lossy().into_owned());
+    if let Some(script) = manifest.bundled_script_for(executable)? {
+        resolved.push(script.to_string_lossy().into_owned());
     }
     resolved.extend_from_slice(args);
     Ok(resolved)
@@ -987,6 +1027,40 @@ mod tests {
             "unrelated 0.17.0",
             &manifest.discovery.version_output_markers
         ));
+    }
+
+    #[test]
+    fn standalone_qoder_clis_run_directly_and_desktop_apps_run_their_bundled_script() {
+        for (source, cli, app) in [
+            (
+                include_str!("../../../drivers/manifests/qoder.toml"),
+                ".qoder/bin/qodercli/qodercli.exe",
+                "Programs/Qoder/Qoder.exe",
+            ),
+            (
+                include_str!("../../../drivers/manifests/qoder-cn.toml"),
+                ".qoder-cn/bin/qoderclicn/qoderclicn.exe",
+                "Programs/Qoder CN/Qoder CN.exe",
+            ),
+        ] {
+            let manifest = ProviderManifest::parse_toml(source).unwrap();
+            let root = tempfile::tempdir().unwrap();
+            assert_eq!(
+                manifest.bundled_script_for(&root.path().join(cli)).unwrap(),
+                None
+            );
+            let script = manifest
+                .bundled_script_for(&root.path().join(app))
+                .unwrap()
+                .unwrap();
+            assert!(script.starts_with(root.path().join(app).parent().unwrap().join("resources")));
+            assert!(script.ends_with("qoder-worker-runtime.obf.mjs"));
+        }
+        let mut manifest =
+            ProviderManifest::parse_toml(include_str!("../../../drivers/manifests/qoder.toml"))
+                .unwrap();
+        manifest.discovery.standalone_executables = ["bin/qodercli".into()].into();
+        assert!(manifest.validate().is_err());
     }
 
     #[test]

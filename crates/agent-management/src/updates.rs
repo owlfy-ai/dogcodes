@@ -7,6 +7,7 @@
     clippy::wildcard_imports
 )]
 pub mod codex_host;
+pub mod desktop_host;
 pub mod electron_host;
 pub mod kiro;
 pub mod managed_cli;
@@ -145,6 +146,11 @@ pub fn plan(i: &InstallationSummary) -> Plan {
             prefix,
             package: package(&i.provider_id).unwrap(),
         };
+    }
+    // A desktop-bundled CLI updates with its desktop app; offer the app's update, not a
+    // separate npm CLI. Only when the app cannot be located, keep the standalone CLI path.
+    if let Some(app) = desktop_host::app(&i.provider_id, &real) {
+        return Plan::Host(app);
     }
     if managed_cli::desktop_cli(&i.provider_id, &real)
         && let Some(prefix) = managed_cli::prefix(
@@ -354,15 +360,22 @@ pub fn key(i: &InstallationSummary) -> String {
     )
 }
 pub fn desktop_version(i: &InstallationSummary) -> Option<String> {
-    if !matches!(i.provider_id.as_str(), "codex" | "zcode" | "opencode") {
+    if !matches!(
+        i.provider_id.as_str(),
+        "codex" | "zcode" | "opencode" | "claude-code" | "deepseek-harness"
+    ) {
         return None;
     }
     let executable = Path::new(&i.executable).canonicalize().ok()?;
-    let app = host_app(&i.provider_id, &executable)?;
-    if matches!(i.provider_id.as_str(), "zcode" | "opencode")
-        && app.extension().is_none_or(|e| e != "app")
-    {
-        return zcode_host::version(&app);
+    let app = desktop_host::app(&i.provider_id, &executable).or_else(|| {
+        // Claude's CLI lives in its own small claude.app; never mistake that for the desktop.
+        (!matches!(i.provider_id.as_str(), "claude-code" | "deepseek-harness"))
+            .then(|| host_app(&i.provider_id, &executable))
+            .flatten()
+    })?;
+    if app.extension().is_none_or(|e| e != "app") {
+        // Windows Electron apps (incl. Store packages) carry their version in app.asar.
+        return electron_host::version(&app);
     }
     let info = plist::Value::from_file(app.join("Contents/Info.plist")).ok()?;
     info.as_dictionary()?
@@ -574,6 +587,9 @@ pub async fn inspect(i: &InstallationSummary, p: &Plan) -> Result<AgentUpdate, S
             out.message = Some("backendText.updateCliWithHost".into());
             if i.provider_id == "codex" {
                 return codex_host::inspect(app, out).await;
+            }
+            if i.provider_id == "claude-code" {
+                return desktop_host::inspect_claude(app, out).await;
             }
             if i.provider_id == "opencode" {
                 // Desktop-owned 2.x runtimes must never use the npm 1.x feed.

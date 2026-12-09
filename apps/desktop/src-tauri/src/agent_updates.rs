@@ -333,12 +333,15 @@ pub async fn core_open_agent_updater(
     }
     #[cfg(windows)]
     {
-        let binary = match i.provider_id.as_str() {
-            "zcode" => "ZCode.exe",
-            "opencode" => "OpenCode.exe",
+        use agent_management::updates::desktop_host::{Launch, launch};
+        let binary = match (i.provider_id.as_str(), launch(&i.provider_id, &app)) {
+            ("zcode", _) => app.join("ZCode.exe"),
+            ("opencode", _) => app.join("OpenCode.exe"),
+            (_, Some(Launch::Executable(path))) => path,
+            (_, Some(Launch::Package { aumid })) => return open_package(&aumid),
             _ => return Err("backendText.m021b30a6".into()),
         };
-        std::process::Command::new(app.join(binary))
+        std::process::Command::new(binary)
             .env_remove("ELECTRON_RUN_AS_NODE")
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
@@ -352,6 +355,35 @@ pub async fn core_open_agent_updater(
         let _ = app;
         Err("backendText.m021b30a6".into())
     }
+}
+
+/// Starts a registered packaged (MSIX) desktop app by its application user model ID.
+#[cfg(windows)]
+fn open_package(aumid: &str) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    // `explorer.exe <target>` started as a new process ignores the target and opens a
+    // folder; `start` activates the packaged app through the shell instead. The AUMID is
+    // limited to package-name characters (plus `!`) by `desktop_host::launch`.
+    if !aumid
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '!'))
+    {
+        return Err("backendText.m81ca8ed1".into());
+    }
+    std::process::Command::new(
+        std::env::var_os("SystemRoot")
+            .map_or_else(|| "C:\\Windows".into(), std::path::PathBuf::from)
+            .join("System32\\cmd.exe"),
+    )
+    .raw_arg(format!(r#"/d /c start "" "shell:AppsFolder\{aumid}""#))
+    .creation_flags(CREATE_NO_WINDOW)
+    .stdin(std::process::Stdio::null())
+    .stdout(std::process::Stdio::null())
+    .stderr(std::process::Stdio::null())
+    .spawn()
+    .map(drop)
+    .map_err(|_| "backendText.m81ca8ed1".to_string())
 }
 
 #[cfg(test)]

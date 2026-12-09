@@ -2573,9 +2573,10 @@ impl AgentDriver for AcpDriver {
     async fn model_catalog_with_all_efforts(
         &self,
     ) -> Option<Result<driver_api::ModelCatalog, DriverError>> {
-        // OpenCode reports efforts only for the selected model and lists dozens of models;
-        // probing each in its own process starts as many OpenCode servers in a row.
-        if self.executor.provider_id.as_str() != "opencode" {
+        // OpenCode and CodeBuddy report efforts only for the selected model. Probing each
+        // model in its own process starts one Agent process per model in a row (CodeBuddy:
+        // ~7s each, which also kept re-triggering upgrade consent); probe them in one.
+        if !matches!(self.executor.provider_id.as_str(), "opencode" | "codebuddy") {
             return None;
         }
         let result = self
@@ -3587,7 +3588,7 @@ impl QuotaProvider for AcpDriver {
     ) -> Result<QuotaSnapshot, DriverError> {
         if !matches!(
             self.executor.provider_id.as_str(),
-            "kimi" | "grok" | "cursor" | "kiro" | "qoder-cn"
+            "kimi" | "grok" | "cursor" | "kiro" | "qoder-cn" | "qoder"
         ) {
             return self.context_only_quota(native_session_id);
         }
@@ -3622,7 +3623,7 @@ impl QuotaProvider for AcpDriver {
             if self.executor.provider_id.as_str() == "cursor" {
                 return cursor_quota::read(&self.shared.launch.executable.target).await;
             }
-            if self.executor.provider_id.as_str() == "qoder-cn" {
+            if matches!(self.executor.provider_id.as_str(), "qoder-cn" | "qoder") {
                 let usage = qoder_quota::read(&self.shared.launch).await?;
                 return qoder_quota::parse(&usage);
             }
@@ -4086,7 +4087,10 @@ mod tests {
             parse_grok_billing_windows(&paid).unwrap()[0].used_percent,
             None
         );
-        paid["config"].as_object_mut().unwrap().remove("creditUsagePercent");
+        paid["config"]
+            .as_object_mut()
+            .unwrap()
+            .remove("creditUsagePercent");
         for tier in ["Free", "", "none"] {
             paid["subscription_tier"] = serde_json::json!(tier);
             assert_eq!(

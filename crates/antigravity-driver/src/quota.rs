@@ -47,14 +47,18 @@ fn parse_usage(value: &Value) -> Option<Vec<QuotaWindow>> {
             if !(0.0..=1.0).contains(&fraction) {
                 return None;
             }
-            let reset =
-                chrono::DateTime::parse_from_rfc3339(bucket["reset_time"].as_str()?).ok()?;
+            // An untouched bucket (100% remaining) has no reset scheduled; agy omits the
+            // field then. A present but malformed time still rejects the payload.
+            let reset = match bucket.get("reset_time").filter(|v| !v.is_null()) {
+                Some(time) => Some(chrono::DateTime::parse_from_rfc3339(time.as_str()?).ok()?),
+                None => None,
+            };
             windows.push(QuotaWindow {
                 id: format!("{scope}:{}", bucket["id"].as_str()?),
                 scope: Some(scope.to_owned()),
                 window_minutes: minutes,
                 used_percent: Some((1.0 - fraction) * 100.0),
-                resets_at_unix: Some(reset.timestamp()),
+                resets_at_unix: reset.map(|reset| reset.timestamp()),
             });
         }
     }
@@ -451,5 +455,23 @@ printf '%s\n' '{"event":"result","result":{"status":"SUCCESS"}}'
         value["command"]["data"]["groups"][0]["buckets"][0]["remaining_fraction"] = json!(2);
         assert!(parse_usage(&value).is_none());
         assert!(parse_usage(&json!({"event":"result"})).is_none());
+    }
+    #[test]
+    fn untouched_buckets_without_a_reset_time_keep_the_reading() {
+        // agy 1.5.x omits reset_time for a group nobody has used (100% remaining).
+        let mut value = json!({"event":"command_result","command":{"name":"usage","data":{"groups":[
+            {"name":"Gemini Models","buckets":[{"id":"gemini-5h","window":"5h","remaining_fraction":0.9,"reset_time":"2026-12-09T06:42:40Z"}]},
+            {"name":"Claude and GPT models","buckets":[{"id":"3p-weekly","window":"weekly","remaining_fraction":1},{"id":"3p-5h","window":"5h","remaining_fraction":1}]}
+        ]}}});
+        let windows = parse_usage(&value).unwrap();
+        assert_eq!(windows.len(), 3);
+        let untouched = windows
+            .iter()
+            .find(|w| w.id == "Claude and GPT models:3p-5h")
+            .unwrap();
+        assert_eq!(untouched.used_percent, Some(0.0));
+        assert_eq!(untouched.resets_at_unix, None);
+        value["command"]["data"]["groups"][1]["buckets"][0]["reset_time"] = json!("not a time");
+        assert!(parse_usage(&value).is_none());
     }
 }

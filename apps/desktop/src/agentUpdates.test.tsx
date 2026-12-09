@@ -228,6 +228,20 @@ it("does not offer a desktop updater until a newer desktop version is known, inc
   expect(openUpdater).not.toHaveBeenCalled();
 });
 
+it("offers Claude's desktop app only when its release service reports a newer version", async () => {
+  const openUpdater = vi.fn(); const upgrade = vi.fn();
+  const update = { ...available, installationId: "claude-desktop", status: "managed" as const, currentVersion: "6.28899.6", latestVersion: "6.28899.6", source: "Claude {agentUi.desktopApp} · {agentUi.officialSource}", canUpgrade: false, message: "agentUi.latest" };
+  const actions = { updates: { "claude-desktop": update }, check: vi.fn(), upgrade, openUpdater };
+  await mount(<AgentUpdateControl id="claude-desktop" actions={actions} />);
+  expect(element.querySelector("button")).toBeNull();
+  actions.updates["claude-desktop"] = { ...update, latestVersion: "6.29000.1", message: null as unknown as string };
+  await act(async () => root.render(<AgentUpdateControl id="claude-desktop" actions={actions} />));
+  expect(element.textContent).toContain("桌面应用有新版本 6.29000.1");
+  await act(async () => element.querySelector("button")!.click());
+  expect(openUpdater).toHaveBeenCalledWith("claude-desktop");
+  expect(upgrade).not.toHaveBeenCalled();
+});
+
 it("describes updater failures as upgrade failures in English and retains the exit code", async () => {
   const upgrade = vi.fn();
   await mount(<I18nProvider language="en"><AgentUpdateControl id={i.installationId} actions={{

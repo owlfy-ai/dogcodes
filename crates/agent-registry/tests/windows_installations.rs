@@ -69,25 +69,50 @@ async fn deepseek_harness_desktop_cli_is_discovered_and_identified() {
 }
 
 #[tokio::test]
-#[ignore = "requires the Qoder CN desktop app; no model calls"]
-async fn qoder_cn_desktop_runtime_is_discovered_and_identified() {
+#[ignore = "requires the Qoder and Qoder CN desktop apps; no model calls"]
+async fn qoder_desktop_runtimes_are_discovered_and_identified() {
     use agent_registry::{
         DiscoveryContext, InstallationStatus, ProviderManifest, discover_and_probe,
     };
-    let manifest =
-        ProviderManifest::parse_toml(include_str!("../../../drivers/manifests/qoder-cn.toml"))
+    for (source, app, cli, other) in [
+        (
+            include_str!("../../../drivers/manifests/qoder-cn.toml"),
+            "Qoder CN.exe",
+            "qoderclicn.exe",
+            r"\.qoder\\",
+        ),
+        (
+            include_str!("../../../drivers/manifests/qoder.toml"),
+            r"\Qoder.exe",
+            "qodercli.exe",
+            "qoder-cn",
+        ),
+    ] {
+        let manifest = ProviderManifest::parse_toml(source).unwrap();
+        let reports = discover_and_probe(&manifest, &DiscoveryContext::from_current_process())
+            .await
             .unwrap();
-    let reports = discover_and_probe(&manifest, &DiscoveryContext::from_current_process())
-        .await
-        .unwrap();
-    for report in &reports {
-        eprintln!("{report:?}");
+        for report in &reports {
+            eprintln!("{report:?}");
+        }
+        // The standalone CLI and the desktop-bundled runtime are both found and
+        // identified, and neither edition picks up the other one's install.
+        assert!(reports.iter().all(|report| {
+            report.status == InstallationStatus::Installed
+                && report.version.is_some()
+                && !format!("{report:?}").contains(other)
+        }));
+        assert!(
+            reports
+                .iter()
+                .any(|report| format!("{report:?}").contains(app))
+        );
+        assert!(
+            reports
+                .iter()
+                .any(|report| format!("{report:?}").contains(cli))
+        );
     }
-    assert!(reports.iter().any(|report| {
-        report.status == InstallationStatus::Installed
-            && report.version.is_some()
-            && format!("{report:?}").contains("Qoder CN.exe")
-    }));
 }
 
 #[tokio::test]

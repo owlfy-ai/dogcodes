@@ -167,10 +167,18 @@ pub(super) fn parse(usage: &serde_json::Value) -> Result<QuotaSnapshot, DriverEr
         .ok_or_else(invalid)?;
     let total = plan["total"]
         .as_f64()
-        .filter(|n| n.is_finite() && *n > 0.0)
+        .filter(|n| n.is_finite() && *n >= 0.0)
         .ok_or_else(invalid)?;
     // Native `percentage` is rounded to whole numbers; derive from exact usage.
-    let used_percent = (used / total * 100.0).clamp(0.0, 100.0);
+    // A plan without credits (the international free plan) has nothing left to
+    // spend when Qoder says the quota is exceeded.
+    let used_percent = if total > 0.0 {
+        (used / total * 100.0).clamp(0.0, 100.0)
+    } else if usage["isQuotaExceeded"] == true {
+        100.0
+    } else {
+        0.0
+    };
     // Add-on credits keep requests available after the plan's credits run out,
     // so the plan pool is an included allowance, not an account-wide limit.
     let purchased_quota = usage["addOnQuota"]["remaining"]
@@ -181,8 +189,10 @@ pub(super) fn parse(usage: &serde_json::Value) -> Result<QuotaSnapshot, DriverEr
         .filter(|kind| !kind.is_empty() && *kind != "invalid")
         .map(plan_name);
     // The plan (or trial) ends here: shown as the period's end, never as a reset.
+    // A plan that never ends reports a far-future placeholder (9999-12-31).
     let native_reset_on = usage["expiresAt"]
         .as_i64()
+        .filter(|end| *end < now_unix_ms().saturating_add(50 * 365 * 24 * 3_600_000))
         .and_then(chrono::DateTime::from_timestamp_millis)
         .map(|end| {
             end.with_timezone(&chrono::Local)
@@ -271,9 +281,23 @@ mod tests {
     }
 
     #[test]
+    fn a_free_plan_without_credits_is_used_up_and_never_ends() {
+        // The international free plan, as Qoder reports it.
+        let usage = json!({"userType":"personal_standard","totalUsagePercentage":0,"isHighestTier":false,"expiresAt":253_402_214_400_000_i64,"isQuotaExceeded":true,"usageType":"credits","userQuota":{"total":0,"used":0,"remaining":0,"percentage":0,"unit":"credits"},"isPlanQuotaProrated":false});
+        let snapshot = parse(&usage).unwrap();
+        assert_eq!(snapshot.windows[0].used_percent, Some(100.0));
+        assert_eq!(snapshot.plan_type.as_deref(), Some("Personal Standard"));
+        assert_eq!(snapshot.native_reset_on, None);
+        assert!(!snapshot.purchased_quota);
+        let mut open = usage;
+        open["isQuotaExceeded"] = json!(false);
+        assert_eq!(parse(&open).unwrap().windows[0].used_percent, Some(0.0));
+    }
+
+    #[test]
     fn rejects_missing_or_malformed_plan_credits() {
         for (key, value) in [
-            ("total", json!(0)),
+            ("total", json!(-1)),
             ("used", json!(-1)),
             ("used", json!(null)),
             ("total", json!("300")),
@@ -286,38 +310,53 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "requires the signed-in Qoder CN desktop app; account read only, no session or model turn"]
-    async fn real_qoder_cn_account_read_only() {
+    #[ignore = "requires signed-in Qoder installs; account read only, no session or model turn"]
+    async fn real_qoder_account_read_only() {
         use crate::{AcpDriver, QuotaProvider, SessionResumeCapability};
-        let executable = std::path::PathBuf::from(std::env::var("LOCALAPPDATA").unwrap())
-            .join("Programs/Qoder CN/Qoder CN.exe");
-        let script = agent_runtime::electron_resources_directory(&executable)
-            .unwrap()
-            .join("app.asar.unpacked/node_modules/@qoder-ai/qoder-cn-agent-sdk/dist/_worker/qoder-worker-runtime.obf.mjs");
-        let driver = AcpDriver::new(
-            "qoder-cn",
-            &agent_domain::InstallationId::new().to_string(),
-            AcpLaunch {
-                executable: executable.into(),
-                args: vec![script.to_string_lossy().into_owned(), "--acp".into()],
-            },
-            None,
-            SessionResumeCapability::Supported,
-        )
-        .unwrap();
-        let started = std::time::Instant::now();
-        let snapshot = driver.read_quota(None).await.unwrap();
-        println!(
-            "qoder-cn quota_ms={} used_percent={:?} plan={:?} add_on={}",
-            started.elapsed().as_millis(),
-            snapshot.windows[0].used_percent,
-            snapshot.plan_type,
-            snapshot.purchased_quota
-        );
-        assert_eq!(snapshot.source, "native_pull");
-        // A fresh reading is served from the cache without another process.
-        let cached = driver.read_quota(None).await.unwrap();
-        assert_eq!(snapshot.collected_at_unix_ms, cached.collected_at_unix_ms);
+        let local = std::path::PathBuf::from(std::env::var("LOCALAPPDATA").unwrap());
+        let home = std::path::PathBuf::from(std::env::var("USERPROFILE").unwrap());
+        let mut read = 0;
+        for (provider, binary) in [
+            ("qoder-cn", local.join("Programs/Qoder CN/Qoder CN.exe")),
+            (
+                "qoder-cn",
+                home.join(".qoder-cn/bin/qoderclicn/qoderclicn.exe"),
+            ),
+            ("qoder", local.join("Programs/Qoder/Qoder.exe")),
+            ("qoder", home.join(".qoder/bin/qodercli/qodercli.exe")),
+        ] {
+            if !binary.is_file() {
+                continue;
+            }
+            let driver = AcpDriver::new(
+                provider,
+                &agent_domain::InstallationId::new().to_string(),
+                AcpLaunch {
+                    args: crate::new_agents_tests::qoder_args(provider, &binary.to_string_lossy()),
+                    executable: binary.clone().into(),
+                },
+                None,
+                SessionResumeCapability::Supported,
+            )
+            .unwrap();
+            let started = std::time::Instant::now();
+            let snapshot = driver.read_quota(None).await.unwrap();
+            println!(
+                "{provider} {} quota_ms={} used_percent={:?} plan={:?} add_on={} period_end={:?}",
+                binary.file_name().unwrap().to_string_lossy(),
+                started.elapsed().as_millis(),
+                snapshot.windows.first().and_then(|w| w.used_percent),
+                snapshot.plan_type,
+                snapshot.purchased_quota,
+                snapshot.native_reset_on
+            );
+            assert_eq!(snapshot.source, "native_pull");
+            // A fresh reading is served from the cache without another process.
+            let cached = driver.read_quota(None).await.unwrap();
+            assert_eq!(snapshot.collected_at_unix_ms, cached.collected_at_unix_ms);
+            read += 1;
+        }
+        assert!(read > 0, "no Qoder installation found");
     }
 
     #[tokio::test]

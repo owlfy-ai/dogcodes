@@ -46,12 +46,28 @@ fn deepseek_grouped_catalog_preserves_opaque_model_identifiers_and_effort() {
     assert_eq!(catalog.models[0].id, "[\"provider\",\"flash\"]");
     assert_eq!(catalog.models[0].thinking_options.len(), 2);
 }
-/// Qoder CN runs its bundled CLI script through the desktop app's Electron
-/// binary; the path matches `bundled_script` in drivers/manifests/qoder-cn.toml.
-fn qoder_cn_args(binary: &str) -> Vec<String> {
-    let script = agent_runtime::electron_resources_directory(std::path::Path::new(binary))
+/// Arguments for a Qoder edition: its standalone CLI (`qodercli`, `qoderclicn`)
+/// runs directly, and its desktop app runs the bundled runtime script through
+/// Electron. The paths match `bundled_script` in drivers/manifests/qoder*.toml.
+pub(crate) fn qoder_args(provider: &str, binary: &str) -> Vec<String> {
+    let binary = std::path::Path::new(binary);
+    let stem = binary
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .unwrap_or("");
+    if stem.eq_ignore_ascii_case("qodercli") || stem.eq_ignore_ascii_case("qoderclicn") {
+        return vec!["--acp".into()];
+    }
+    let sdk = if provider == "qoder-cn" {
+        "qoder-cn-agent-sdk"
+    } else {
+        "qoder-agent-sdk"
+    };
+    let script = agent_runtime::electron_resources_directory(binary)
         .unwrap()
-        .join("app.asar.unpacked/node_modules/@qoder-ai/qoder-cn-agent-sdk/dist/_worker/qoder-worker-runtime.obf.mjs");
+        .join(format!(
+            "app.asar.unpacked/node_modules/@qoder-ai/{sdk}/dist/_worker/qoder-worker-runtime.obf.mjs"
+        ));
     vec![script.to_string_lossy().into_owned(), "--acp".into()]
 }
 #[tokio::test]
@@ -60,7 +76,7 @@ async fn real_new_agent_metadata() {
     let provider = std::env::var("DOGCODES_ACP_PROVIDER").unwrap();
     let binary = std::env::var("DOGCODES_ACP_BINARY").unwrap();
     let args: Vec<String> = match provider.as_str() {
-        "qoder-cn" => qoder_cn_args(&binary),
+        "qoder-cn" | "qoder" => qoder_args(&provider, &binary),
         "opencode" => vec!["acp".into()],
         "kiro" => ["acp", "--agent-engine", "v3", "--auth-method", "cli"]
             .map(Into::into)
@@ -135,7 +151,7 @@ async fn real_new_agent_turn() {
     let provider = std::env::var("DOGCODES_ACP_PROVIDER").unwrap();
     let binary = std::env::var("DOGCODES_ACP_BINARY").unwrap();
     let args: Vec<String> = match provider.as_str() {
-        "qoder-cn" => qoder_cn_args(&binary),
+        "qoder-cn" | "qoder" => qoder_args(&provider, &binary),
         "kiro" => ["acp", "--agent-engine", "v3", "--auth-method", "cli"]
             .map(Into::into)
             .into(),

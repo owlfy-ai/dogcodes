@@ -14,6 +14,8 @@ describe("selected agent runtime source", () => {
     ["zcode", "C:/Users/me/AppData/Local/Programs/ZCode/ZCode.exe"],
     ["qoder-cn", "/Applications/Qoder CN.app/Contents/MacOS/Qoder CN"],
     ["qoder-cn", "C:\\Users\\me\\AppData\\Local\\Programs\\Qoder CN\\Qoder CN.exe"],
+    ["qoder", "/Applications/Qoder.app/Contents/MacOS/Qoder"],
+    ["qoder", "C:\\Users\\me\\AppData\\Local\\Programs\\Qoder\\Qoder.exe"],
     ["deepseek-harness", "/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh"],
     ["deepseek-harness", "C:/Users/me/AppData/Local/Programs/DeepSeek Harness/resources/runtime/cli/bin/dsh.cmd"],
     ["opencode", "/Applications/OpenCode.app/Contents/Resources/opencode-cli"],
@@ -35,6 +37,10 @@ describe("selected agent runtime source", () => {
     ["grok", "/Users/me/.grok/bin/grok"],
     ["deepseek-harness", "/Users/me/.local/share/dogcodes/cli/deepseek-harness/lib/node_modules/@deepseek-ai/dsh/lib/bin.js"],
     ["opencode", "/Users/me/.opencode/bin/opencode"],
+    ["qoder", "C:\\Users\\me\\.qoder\\bin\\qodercli\\qodercli.exe"],
+    ["qoder-cn", "C:\\Users\\me\\.qoder-cn\\bin\\qoderclicn\\qoderclicn.exe"],
+    // The international app's name must not claim the CN app's executable.
+    ["qoder", "C:\\Users\\me\\AppData\\Local\\Programs\\Qoder CN\\Qoder CN.exe"],
   ])("keeps %s's standalone executable classified as CLI", (providerId, executable) => {
     expect(agentRuntimeSource({ providerId, executable })).toBe("cli");
   });

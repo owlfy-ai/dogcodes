@@ -206,16 +206,15 @@ pub mod tests {
             std::fs::create_dir_all(binary.parent().unwrap()).unwrap();
             std::fs::write(&binary, "desktop").unwrap();
             assert!(desktop_cli("deepseek-harness", &executable));
+            // The bundled CLI updates with its desktop app, not as a separate npm CLI.
+            let app = dir.path().join(relative.split('/').next().unwrap());
             assert!(matches!(
                 super::super::plan(&super::super::tests::installation_for(
                     "deepseek-harness",
                     &executable,
                     "0.1.0"
                 )),
-                Plan::StandaloneCli {
-                    package: "@deepseek-ai/dsh",
-                    ..
-                }
+                Plan::Host(host) if host == app.canonicalize().unwrap()
             ));
         }
         let downloaded = dir
@@ -223,14 +222,19 @@ pub mod tests {
             .join("Library/Application Support/Claude/claude-code/2.1.0/hash/claude");
         std::fs::create_dir_all(downloaded.parent().unwrap()).unwrap();
         std::fs::write(&downloaded, "CLI").unwrap();
-        assert!(matches!(
-            super::super::plan(&super::super::tests::installation_for(
-                "claude-code",
-                &downloaded,
-                "2.1.0"
-            )),
-            Plan::StandaloneCli { .. }
-        ));
+        // Without a located Claude desktop app, keep the standalone CLI path.
+        if super::super::desktop_host::app("claude-code", &downloaded.canonicalize().unwrap())
+            .is_none()
+        {
+            assert!(matches!(
+                super::super::plan(&super::super::tests::installation_for(
+                    "claude-code",
+                    &downloaded,
+                    "2.1.0"
+                )),
+                Plan::StandaloneCli { .. }
+            ));
+        }
     }
 
     #[test]

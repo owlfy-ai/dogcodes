@@ -3,9 +3,10 @@ use super::{DiscoveryContext, Platform, home_directory};
 use semver::Version;
 use std::path::{Path, PathBuf};
 
-/// Resource-relative entry point of the CLI runtime bundled with Qoder CN,
-/// matching `bundled_script` in its manifest.
+/// Resource-relative entry points of the CLI runtimes bundled with Qoder CN
+/// and Qoder, matching `bundled_script` in their manifests.
 const QODER_CN_SCRIPT: &str = "app.asar.unpacked/node_modules/@qoder-ai/qoder-cn-agent-sdk/dist/_worker/qoder-worker-runtime.obf.mjs";
+const QODER_SCRIPT: &str = "app.asar.unpacked/node_modules/@qoder-ai/qoder-agent-sdk/dist/_worker/qoder-worker-runtime.obf.mjs";
 
 /// Candidates are only embedded CLI files, never the desktop GUI executable.
 /// The caller must still run the provider's version and readiness probes.
@@ -51,12 +52,17 @@ pub fn windows_desktop_executables(provider: &str, context: &DiscoveryContext) -
                 vec![]
             }
         }
-        "qoder-cn" => {
-            // The desktop app bundles the full qoderclicn runtime as a Node
-            // script, run through the app's own Electron binary in node mode.
-            let app = local.join("Programs/Qoder CN");
-            let binary = app.join("Qoder CN.exe");
-            if binary.is_file() && app.join("resources").join(QODER_CN_SCRIPT).is_file() {
+        "qoder-cn" | "qoder" => {
+            // Each desktop app bundles its full CLI runtime as a Node script,
+            // run through the app's own Electron binary in node mode.
+            let (name, script) = if provider == "qoder-cn" {
+                ("Qoder CN", QODER_CN_SCRIPT)
+            } else {
+                ("Qoder", QODER_SCRIPT)
+            };
+            let app = local.join("Programs").join(name);
+            let binary = app.join(format!("{name}.exe"));
+            if binary.is_file() && app.join("resources").join(script).is_file() {
                 vec![binary]
             } else {
                 vec![]
@@ -345,24 +351,42 @@ mod tests {
             "AppData/Local/Programs/ZCode/resources/glm/zcode.cjs",
         );
         assert_eq!(windows_desktop_executables("zcode", &context), vec![binary]);
-        let qoder = file(home.path(), "AppData/Local/Programs/Qoder CN/Qoder CN.exe");
-        assert!(windows_desktop_executables("qoder-cn", &context).is_empty());
-        file(
-            home.path(),
-            &format!("AppData/Local/Programs/Qoder CN/resources/{QODER_CN_SCRIPT}"),
-        );
-        assert_eq!(
-            windows_desktop_executables("qoder-cn", &context),
-            vec![qoder]
-        );
-        let manifest = crate::ProviderManifest::parse_toml(include_str!(
-            "../../../drivers/manifests/qoder-cn.toml"
-        ))
-        .unwrap();
-        assert_eq!(
-            manifest.discovery.bundled_script.as_deref(),
-            Some(Path::new(QODER_CN_SCRIPT))
-        );
+        for (provider, app, script, manifest) in [
+            (
+                "qoder-cn",
+                "Qoder CN",
+                QODER_CN_SCRIPT,
+                include_str!("../../../drivers/manifests/qoder-cn.toml"),
+            ),
+            (
+                "qoder",
+                "Qoder",
+                QODER_SCRIPT,
+                include_str!("../../../drivers/manifests/qoder.toml"),
+            ),
+        ] {
+            let binary = file(
+                home.path(),
+                &format!("AppData/Local/Programs/{app}/{app}.exe"),
+            );
+            assert!(windows_desktop_executables(provider, &context).is_empty());
+            file(
+                home.path(),
+                &format!("AppData/Local/Programs/{app}/resources/{script}"),
+            );
+            assert_eq!(
+                windows_desktop_executables(provider, &context),
+                vec![binary]
+            );
+            let manifest = crate::ProviderManifest::parse_toml(manifest).unwrap();
+            assert_eq!(
+                manifest.discovery.bundled_script.as_deref(),
+                Some(Path::new(script))
+            );
+        }
+        // Each edition finds only its own app, never the other one's.
+        assert_eq!(windows_desktop_executables("qoder", &context).len(), 1);
+        assert_eq!(windows_desktop_executables("qoder-cn", &context).len(), 1);
         let grok = file(home.path(), ".grok/bin/grok.exe");
         let manifest = crate::ProviderManifest::parse_toml(include_str!(
             "../../../drivers/manifests/grok.toml"
