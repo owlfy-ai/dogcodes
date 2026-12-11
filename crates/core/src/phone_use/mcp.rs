@@ -5,7 +5,7 @@ use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
     sync::{
-        Arc,
+        Arc, Mutex as StdMutex, Weak,
         atomic::{AtomicBool, Ordering},
     },
     time::Duration,
@@ -14,10 +14,11 @@ use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
     net::{TcpListener, TcpStream},
     sync::{Mutex, Semaphore, watch},
-    task::{JoinHandle, JoinSet},
+    task::JoinHandle,
 };
 
 const REQUEST_LIMIT: u64 = 64 * 1024;
+const MAX_CONNECTIONS: usize = 32;
 
 #[derive(Default)]
 pub(super) struct Permission {
@@ -68,17 +69,83 @@ impl Drop for Lease {
     }
 }
 
+type Routes = Arc<StdMutex<BTreeMap<String, Route>>>;
+
+struct Route {
+    session: Weak<Session>,
+    turns: watch::Receiver<Option<Active>>,
+    requests: Arc<Requests>,
+}
+
+/// The loopback endpoint every conversation's device MCP proxy connects to.
+/// A request names its conversation and executor by the token in the proxy's
+/// arguments, so conversations no longer hold a socket each.
+pub(super) struct Server {
+    address: std::net::SocketAddr,
+    directory: tempfile::TempDir,
+    routes: Routes,
+    worker: JoinHandle<()>,
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        self.worker.abort();
+    }
+}
+
+impl Server {
+    pub(super) async fn start() -> Result<Arc<Self>, String> {
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .map_err(|e| e.to_string())?;
+        let address = listener.local_addr().map_err(|e| e.to_string())?;
+        let directory = tempfile::Builder::new()
+            .prefix("dogcodes-phone-mcp-")
+            .tempdir()
+            .map_err(|e| e.to_string())?;
+        let routes = Routes::default();
+        let accepted = routes.clone();
+        let connections = Arc::new(Semaphore::new(MAX_CONNECTIONS));
+        let worker = tokio::spawn(async move {
+            while let Ok((socket, _)) = listener.accept().await {
+                // A slow device call must not hold up other conversations.
+                let Ok(permit) = connections.clone().try_acquire_owned() else {
+                    continue;
+                };
+                let routes = accepted.clone();
+                tokio::spawn(async move {
+                    respond(socket, &routes).await;
+                    drop(permit);
+                });
+            }
+        });
+        Ok(Arc::new(Self {
+            address,
+            directory,
+            routes,
+            worker,
+        }))
+    }
+}
+
+/// One conversation and executor's route on the shared server. Its token and
+/// arguments stay the same across turns, so an agent session can be reused.
 pub(super) struct Endpoint {
     descriptor: AppMcp,
     active: watch::Sender<Option<Active>>,
-    worker: JoinHandle<()>,
-    _directory: tempfile::TempDir,
+    token: String,
+    routes: Routes,
+    directory: PathBuf,
 }
 
 impl Drop for Endpoint {
     fn drop(&mut self) {
         self.revoke();
-        self.worker.abort();
+        self.routes
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&self.token);
+        let _ = std::fs::remove_dir_all(&self.directory);
     }
 }
 
@@ -97,51 +164,44 @@ impl Endpoint {
         self.active.send_replace(None);
     }
 
-    pub(super) async fn start(program: &Path, session: &Arc<Session>) -> Result<Self, String> {
-        let listener = TcpListener::bind("127.0.0.1:0")
-            .await
-            .map_err(|e| e.to_string())?;
-        let address = listener.local_addr().map_err(|e| e.to_string())?;
+    pub(super) fn register(
+        server: &Server,
+        program: &Path,
+        session: &Arc<Session>,
+    ) -> Result<Self, String> {
         let token = uuid::Uuid::new_v4().to_string();
-        let directory = tempfile::Builder::new()
-            .prefix("dogcodes-phone-mcp-")
-            .tempdir()
-            .map_err(|e| e.to_string())?;
+        // Its own folder: a driver may write the session's MCP configuration there.
+        let directory = server.directory.path().join(&token);
+        std::fs::create_dir(&directory).map_err(|e| e.to_string())?;
         let descriptor = AppMcp {
             name: MCP_NAME.into(),
             command: program.to_string_lossy().into_owned(),
-            args: vec!["--phone-mcp".into(), address.to_string(), token.clone()],
-            directory: directory.path().to_string_lossy().into_owned(),
+            args: vec![
+                "--phone-mcp".into(),
+                server.address.to_string(),
+                token.clone(),
+            ],
+            directory: directory.to_string_lossy().into_owned(),
         };
         let (active, turns) = watch::channel(None);
-        let session = Arc::downgrade(session);
-        let worker = tokio::spawn(async move {
-            let requests = Arc::new(Requests::default());
-            let mut connections = JoinSet::new();
-            while let Ok((socket, _)) = listener.accept().await {
-                while connections.try_join_next().is_some() {}
-                if connections.len() >= 16 {
-                    continue;
-                }
-                let (session, token, turns, requests) = (
-                    session.clone(),
-                    token.clone(),
-                    turns.clone(),
-                    requests.clone(),
-                );
-                connections.spawn(async move {
-                    let Some(session) = session.upgrade() else {
-                        return;
-                    };
-                    respond(socket, &token, &session, turns, requests).await;
-                });
-            }
-        });
+        server
+            .routes
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(
+                token.clone(),
+                Route {
+                    session: Arc::downgrade(session),
+                    turns,
+                    requests: Arc::default(),
+                },
+            );
         Ok(Self {
             descriptor,
             active,
-            worker,
-            _directory: directory,
+            token,
+            routes: server.routes.clone(),
+            directory,
         })
     }
 }
@@ -160,13 +220,7 @@ impl Default for Requests {
     }
 }
 
-async fn respond(
-    mut socket: TcpStream,
-    token: &str,
-    session: &Session,
-    mut turns: watch::Receiver<Option<Active>>,
-    requests: Arc<Requests>,
-) {
+async fn respond(mut socket: TcpStream, routes: &Routes) {
     let mut line = String::new();
     let read = tokio::time::timeout(
         Duration::from_secs(3),
@@ -179,9 +233,26 @@ async fn respond(
     let Ok(input) = serde_json::from_str::<Value>(&line) else {
         return;
     };
-    if input["token"] != token {
+    let route = input["token"].as_str().and_then(|token| {
+        let routes = routes
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let route = routes.get(token)?;
+        Some((
+            route.session.upgrade()?,
+            route.turns.clone(),
+            route.requests.clone(),
+        ))
+    });
+    let Some((session, mut turns, requests)) = route else {
+        let reply = tool_error("Device endpoint unavailable.");
+        let _ = tokio::time::timeout(
+            Duration::from_secs(8),
+            socket.write_all(format!("{}\n", json!({"result":reply})).as_bytes()),
+        )
+        .await;
         return;
-    }
+    };
     let client = input["client"].as_str().unwrap_or_default().to_owned();
     let request = &input["request"];
     let reply = if input["cancel"] == true {
@@ -209,7 +280,7 @@ async fn respond(
         let result = tokio::select! {
             biased;
             () = cancelled(&mut cancellation) => tool_error("Device call cancelled."),
-            result = dispatch(session, &mut turns, request) => result,
+            result = dispatch(&session, &mut turns, request) => result,
         };
         requests.calls.lock().await.remove(&key);
         result
@@ -409,12 +480,54 @@ fn catalog() -> Vec<Value> {
 mod tests {
     use super::*;
 
+    async fn call(address: &str, token: &str) -> Value {
+        let mut socket = TcpStream::connect(address).await.unwrap();
+        let line = json!({"token":token,"client":"c","request":{"id":1,"method":"tools/list"}});
+        socket
+            .write_all(format!("{line}\n").as_bytes())
+            .await
+            .unwrap();
+        let mut reply = String::new();
+        BufReader::new(socket).read_line(&mut reply).await.unwrap();
+        serde_json::from_str::<Value>(&reply).unwrap()["result"].clone()
+    }
+
+    #[tokio::test]
+    async fn conversations_share_one_listener_by_token() {
+        let server = Server::start().await.unwrap();
+        let (first, second) = (Arc::new(Session::default()), Arc::new(Session::default()));
+        let one = Endpoint::register(&server, Path::new("dogcodes"), &first).unwrap();
+        let two = Endpoint::register(&server, Path::new("dogcodes"), &second).unwrap();
+        assert_eq!(one.descriptor.args[1], two.descriptor.args[1]);
+        assert_ne!(one.descriptor.args[2], two.descriptor.args[2]);
+        assert_ne!(one.descriptor.directory, two.descriptor.directory);
+        let (address, token) = (
+            one.descriptor.args[1].clone(),
+            one.descriptor.args[2].clone(),
+        );
+        assert!(call(&address, &token).await["tools"].as_array().is_some());
+        let directory = PathBuf::from(&one.descriptor.directory);
+        assert!(directory.is_dir());
+        drop(one);
+        assert!(!directory.exists());
+        assert_eq!(
+            call(&address, &token).await["content"][0]["text"],
+            "Device endpoint unavailable."
+        );
+        // A conversation that went away answers the same, even while its endpoint lingers.
+        let token = two.descriptor.args[2].clone();
+        drop(second);
+        assert_eq!(
+            call(&address, &token).await["content"][0]["text"],
+            "Device endpoint unavailable."
+        );
+    }
+
     #[tokio::test]
     async fn agent_needs_live_permission_and_yields_to_manual_control() {
         let session = Arc::new(Session::default());
-        let endpoint = Endpoint::start(Path::new("dogcodes"), &session)
-            .await
-            .unwrap();
+        let server = Server::start().await.unwrap();
+        let endpoint = Endpoint::register(&server, Path::new("dogcodes"), &session).unwrap();
         let command = json!({"method":"tools/call","params":{"name":"device_close"}});
         assert_eq!(
             dispatch(&session, &mut endpoint.active.subscribe(), &command).await["isError"],

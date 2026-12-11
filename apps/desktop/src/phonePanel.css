@@ -137,3 +137,14 @@
   --titlebar-button-size: min(30px, calc(30px * var(--ui-scale, 1)));
   --titlebar-icon-size: min(21px, calc(19px * var(--ui-scale, 1)));
 }
+
+.phone-tool-row {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.phone-tool-row select {
+  flex: 1;
+  min-width: 0;
+}

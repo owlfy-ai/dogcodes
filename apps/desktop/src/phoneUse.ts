@@ -20,13 +20,19 @@ export type DeviceAction =
   | { type: "textSize"; size: TextSize }
   | { type: "location"; latitude: number; longitude: number }
   | { type: "clearLocation" }
-  | { type: "permission"; app: string; permission: string; decision: "grant" | "revoke" | "reset" }
+  | { type: "permission"; app: string; permission: typeof devicePermissions[number]; decision: "grant" | "revoke" | "reset" }
   | { type: "push"; app: string; payload: string | Record<string, unknown> }
-  | { type: "setting"; setting: "reduceMotion" | "increaseContrast" | "reduceTransparency" | "showBorders" | "voiceOver" | "network"; enabled: boolean };
+  | { type: "setting"; setting: DeviceSetting; enabled: boolean };
 export type TextSize = "small" | "default" | "large" | "extraLarge";
+export type DeviceSetting = "reduceMotion" | "increaseContrast" | "reduceTransparency" | "showBorders" | "voiceOver" | "network";
+/** What the host could read; a setting it can't read or change is absent. */
+export type DeviceSettings = Partial<Record<DeviceSetting, boolean | null>> & { appearance?: string | null; textSize?: TextSize | null };
+export const devicePermissions = ["camera", "microphone", "photos", "contacts", "calendar", "reminders", "location", "notifications", "motion", "media-library", "faceid"] as const;
+/** Not available on Android. */
+export const iosOnlyPermissions = new Set(["reminders", "media-library", "faceid"]);
 
 type DeviceRequest =
-  | { type: "status" | "list" | "apps" | "inspect" | "stop" | "setupIos" }
+  | { type: "status" | "list" | "apps" | "inspect" | "settings" | "stop" | "setupIos" }
   | { type: "close"; shutdown?: boolean }
   | { type: "select" | "boot"; device: DeviceRef }
   | { type: "frame"; preview?: boolean; previous?: string }

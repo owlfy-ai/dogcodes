@@ -9,8 +9,10 @@ Click or drag on the display and type into the focused simulator. The toolbar
 also exposes navigation, rotation, screenshots, recording, and device tools.
 A screenshot can be attached to the conversation. The tools menu can list the
 elements on screen, list and launch apps, install a project-relative `.app` or
-`.apk` build, open an HTTP(S) URL, and change appearance, text size and the
-simulated location.
+`.apk` build, open an HTTP(S) URL, and change appearance, text size,
+accessibility settings, the simulated location and app permissions, or send an
+iOS test notification. The text size and accessibility menus read the device
+first and mark its current values.
 
 ## Host setup
 

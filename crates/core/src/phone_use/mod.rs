@@ -244,6 +244,7 @@ pub enum Call {
     },
     Inspect,
     Apps,
+    Settings,
     Act {
         action: Action,
         #[serde(default)]
@@ -262,6 +263,7 @@ pub(crate) struct Host {
     local: Arc<Driver>,
     remote: RwLock<BTreeMap<TargetId, Arc<Driver>>>,
     sessions: Mutex<BTreeMap<TaskId, Arc<Session>>>,
+    server: tokio::sync::OnceCell<Arc<mcp::Server>>,
 }
 
 impl Default for Host {
@@ -270,6 +272,7 @@ impl Default for Host {
             local: Arc::new(Driver::new(local_target())),
             remote: RwLock::default(),
             sessions: Mutex::default(),
+            server: tokio::sync::OnceCell::new(),
         }
     }
 }
@@ -371,12 +374,18 @@ impl Core {
             return None;
         }
         let driver = self.phone_use.driver(workspace.target_id.as_ref()).ok()?;
+        let server = self
+            .phone_use
+            .server
+            .get_or_try_init(mcp::Server::start)
+            .await
+            .ok()?;
         let mut endpoints = session.endpoints.lock().await;
         let key = serde_json::to_string(executor).ok()?;
         let endpoint = match endpoints.entry(key) {
             Entry::Occupied(entry) => entry.into_mut(),
             Entry::Vacant(entry) => {
-                entry.insert(mcp::Endpoint::start(program, &session).await.ok()?)
+                entry.insert(mcp::Endpoint::register(server, program, &session).ok()?)
             }
         };
         Some(endpoint.lease(driver, PathBuf::from(&workspace.path)))
@@ -562,6 +571,7 @@ impl Session {
                 state.snapshot = Some(snapshot);
                 return Ok(result);
             }
+            Call::Settings => return driver.settings(&device).await,
             Call::Apps => {
                 let bytes = match device.platform {
                     Platform::Ios => driver.simctl(&["listapps", device.ios_id()?]).await?,
@@ -1267,6 +1277,13 @@ mod live_checks {
             .await
             .is_err()
         );
+        let settings = ios
+            .execute(&driver, root, Call::Settings, false)
+            .await
+            .unwrap();
+        assert_eq!(settings["textSize"], "default");
+        assert_eq!(settings["reduceMotion"], false);
+        assert_eq!(settings["voiceOver"], false);
         act(&ios, &driver, Action::Key { key: Key::Home })
             .await
             .unwrap();
@@ -1426,6 +1443,13 @@ mod live_checks {
             .await
             .is_err()
         );
+        let settings = android
+            .execute(&driver, root, Call::Settings, false)
+            .await
+            .unwrap();
+        assert_eq!(settings["textSize"], "default");
+        assert_eq!(settings["reduceMotion"], false);
+        assert_eq!(settings["network"], true);
         act(&android, &driver, Action::Key { key: Key::Home })
             .await
             .unwrap();

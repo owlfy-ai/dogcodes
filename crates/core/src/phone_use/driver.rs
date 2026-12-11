@@ -538,10 +538,10 @@ impl Driver {
             };
             // simctl cannot change notification permission; the iOS helper edits it.
             if permission == Permission::Notifications {
-                return self
-                    .ios
+                self.ios
                     .tool(self, id, &["permissions", verb, "notifications", app])
-                    .await;
+                    .await?;
+                return Ok(());
             }
             let service = match permission {
                 Permission::Camera => "camera",
@@ -657,7 +657,8 @@ impl Driver {
                 }
             };
             let value = if enabled { "on" } else { "off" };
-            return self.ios.tool(self, id, &["ui", option, value]).await;
+            self.ios.tool(self, id, &["ui", option, value]).await?;
+            return Ok(());
         }
         match setting {
             Setting::ReduceMotion => {
@@ -681,6 +682,64 @@ impl Driver {
         Ok(())
     }
 
+    /// The settings the Device panel shows as switches, as far as this host can read them.
+    pub(super) async fn settings(&self, device: &DeviceRef) -> Result<Value, String> {
+        if device.platform == Platform::Ios {
+            let id = device.ios_id()?;
+            let text = |bytes: Vec<u8>| String::from_utf8_lossy(&bytes).trim().to_lowercase();
+            if let Ok(bytes) = self.ios.tool(self, id, &["ui", "status", "--json"]).await
+                && let Ok(status) = serde_json::from_slice::<Value>(&bytes)
+            {
+                let on = |key: &str| status[key] == "on";
+                return Ok(json!({
+                    "appearance": status["appearance"],
+                    "textSize": status["text-size"].as_str().map(ios_text_size),
+                    "reduceMotion": on("reduce-motion"),
+                    "increaseContrast": on("increase-contrast"),
+                    "reduceTransparency": on("reduce-transparency"),
+                    "showBorders": on("show-borders"),
+                    "voiceOver": on("voiceover"),
+                }));
+            }
+            // Without the iOS helper, simctl still reads these.
+            let (appearance, size, contrast) = (
+                ["ui", id, "appearance"],
+                ["ui", id, "content_size"],
+                ["ui", id, "increase_contrast"],
+            );
+            let (appearance, size, contrast) = tokio::join!(
+                self.simctl(&appearance),
+                self.simctl(&size),
+                self.simctl(&contrast),
+            );
+            return Ok(json!({
+                "appearance": appearance.ok().map(text),
+                "textSize": size.ok().map(text).as_deref().map(ios_text_size),
+                "increaseContrast": contrast.ok().map(text).map(|value| value == "enabled"),
+            }));
+        }
+        let read = |namespace: &'static str, key: &'static str| async move {
+            self.shell(device, &["settings", "get", namespace, key])
+                .await
+                .map(|bytes| String::from_utf8_lossy(&bytes).trim().to_owned())
+        };
+        let (scale, animation, wifi, night) = tokio::join!(
+            read("system", "font_scale"),
+            read("global", "animator_duration_scale"),
+            read("global", "wifi_on"),
+            self.shell(device, &["cmd", "uimode", "night"]),
+        );
+        let night = night.map(|bytes| String::from_utf8_lossy(&bytes).to_lowercase());
+        Ok(json!({
+            "appearance": night.ok().map(|mode| if mode.contains("yes") { "dark" } else { "light" }),
+            "textSize": scale.ok().and_then(|scale| scale.parse::<f64>().ok()).map(|scale| {
+                if scale <= 0.9 { "small" } else if scale >= 1.25 { "extraLarge" } else if scale >= 1.1 { "large" } else { "default" }
+            }),
+            "reduceMotion": animation.ok().map(|scale| scale == "0" || scale == "0.0"),
+            "network": wifi.ok().map(|state| state != "0"),
+        }))
+    }
+
     pub(super) async fn install(&self, device: &DeviceRef, path: &Path) -> Result<(), String> {
         let path = path.to_str().ok_or("Invalid app path.")?;
         match device.platform {
@@ -693,6 +752,16 @@ impl Driver {
             }
         }
         Ok(())
+    }
+}
+
+/// The panel's four sizes for one of iOS's twelve content-size categories.
+fn ios_text_size(category: &str) -> &'static str {
+    match category {
+        "extra-small" | "small" | "medium" => "small",
+        "large" => "default",
+        category if category.starts_with("accessibility") => "extraLarge",
+        _ => "large",
     }
 }
 
@@ -782,6 +851,18 @@ mod tests {
         assert!(emulator_port("emulator-+5554").is_none());
         assert!(!avd_name("../Pixel"));
         assert_eq!(shell_arg("a'; echo b"), "'a'\"'\"'; echo b'");
+    }
+
+    #[test]
+    fn maps_ios_text_sizes_to_panel_sizes() {
+        for (category, size) in [
+            ("small", "small"),
+            ("large", "default"),
+            ("extra-extra-large", "large"),
+            ("accessibility-large", "extraLarge"),
+        ] {
+            assert_eq!(ios_text_size(category), size);
+        }
     }
 
     #[test]

@@ -1,4 +1,3 @@
-import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useRef, useState, type FormEvent, type PointerEvent } from "react";
 import { AppDialog, ConfirmDialog, DialogButton } from "./AppDialog";
 import { InlineError } from "./InlineError";
@@ -6,10 +5,11 @@ import { LoadingStatus } from "./LoadingStatus";
 import { replaceContextMenu, showContextMenu } from "./ContextMenu";
 import { WorkspaceTabs, type WorkspaceTab } from "./WorkspaceTabs";
 import { copyText } from "./clipboard";
+import { exportAttachment } from "./attachmentExport";
 import { startPreviewRecording } from "./previewRecording";
 import { useI18n } from "./i18n";
 import { userFacingError } from "./userFacingError";
-import { deviceKey, noDevice, phoneCall, phoneScreenshot, type Device, type DeviceAction, type DeviceFrame, type DeviceInventory, type DeviceState, type Point } from "./phoneUse";
+import { deviceKey, devicePermissions, iosOnlyPermissions, noDevice, phoneCall, phoneScreenshot, type Device, type DeviceAction, type DeviceFrame, type DeviceInventory, type DeviceSetting, type DeviceSettings, type DeviceState, type Point } from "./phoneUse";
 import "./phonePanel.css";
 
 const glyphs = {
@@ -39,7 +39,14 @@ function point(event: PointerEvent<HTMLImageElement>): Point {
 
 const unsavedClips = new Map<string, Blob>();
 
-type Tool = "inspect" | "apps" | "install" | "launch" | "openUrl" | "text" | "location";
+type Tool = "inspect" | "apps" | "install" | "launch" | "openUrl" | "text" | "location" | "push" | "permission";
+type Permission = typeof devicePermissions[number];
+const permissionLabels: Record<Permission, string> = {
+  camera: "permCamera", microphone: "permMicrophone", photos: "permPhotos", contacts: "permContacts", calendar: "permCalendar",
+  reminders: "permReminders", location: "permLocation", notifications: "permNotifications", motion: "permMotion",
+  "media-library": "permMediaLibrary", faceid: "permFaceId",
+};
+const settingOrder: DeviceSetting[] = ["reduceMotion", "increaseContrast", "reduceTransparency", "showBorders", "voiceOver", "network"];
 const sameDevice = (state: DeviceState, device: Device) => state.selected && deviceKey(state.selected) === deviceKey(device);
 
 export function PhonePanel({ taskId, onClose, onAttach, onBrowser, onWorkspaceTab, compactTabs }: {
@@ -61,6 +68,9 @@ export function PhonePanel({ taskId, onClose, onAttach, onBrowser, onWorkspaceTa
   const imageNode = useRef<HTMLImageElement>(null);
   const [tool, setTool] = useState<Tool>();
   const [toolValue, setToolValue] = useState("");
+  const [toolApp, setToolApp] = useState("");
+  const [permission, setPermission] = useState<Permission>("camera");
+  const [decision, setDecision] = useState<"grant" | "revoke" | "reset">("grant");
   const [toolOutput, setToolOutput] = useState("");
   const [toolError, setToolError] = useState("");
   const [toolLoading, setToolLoading] = useState(false);
@@ -190,6 +200,7 @@ export function PhonePanel({ taskId, onClose, onAttach, onBrowser, onWorkspaceTa
   function openTool(next: Tool) {
     setTool(next);
     setToolValue("");
+    setToolApp("");
     setToolOutput("");
     setToolError("");
     if (next === "inspect" || next === "apps") {
@@ -210,6 +221,11 @@ export function PhonePanel({ taskId, onClose, onAttach, onBrowser, onWorkspaceTa
       case "launch": action = { type: tool, app: value }; break;
       case "openUrl": action = { type: tool, url: value }; break;
       case "text": action = { type: tool, text: toolValue }; break;
+      case "push":
+        if (!toolApp.trim()) return;
+        action = { type: tool, app: toolApp.trim(), payload: value };
+        break;
+      case "permission": action = { type: tool, app: value, permission, decision }; break;
       case "location": {
         const [latitude, longitude] = value.split(/[,\s]+/).map(Number);
         if (!(Math.abs(latitude) <= 90 && Math.abs(longitude) <= 180)) {
@@ -237,9 +253,8 @@ export function PhonePanel({ taskId, onClose, onAttach, onBrowser, onWorkspaceTa
     const file = currentFrame && phoneScreenshot(currentFrame);
     if (!file) return;
     if (onAttach) onAttach([file]);
-    else void file.arrayBuffer().then(buffer => invoke("core_export_attachment", {
-      name: file.name, bytes: Array.from(new Uint8Array(buffer)),
-    })).catch(reason => setError(userFacingError(reason, failed)));
+    else void file.arrayBuffer().then(buffer => exportAttachment(file.name, new Uint8Array(buffer)))
+      .catch(reason => setError(userFacingError(reason, failed)));
   }
 
   function toggleRecording() {
@@ -266,14 +281,28 @@ export function PhonePanel({ taskId, onClose, onAttach, onBrowser, onWorkspaceTa
     if (!clip) return;
     const ext = clip.type.includes("mp4") ? "mp4" : "webm";
     try {
-      const bytes = Array.from(new Uint8Array(await clip.arrayBuffer()));
-      if (await invoke<boolean>("core_export_attachment", { name: `device-recording.${ext}`, bytes })) {
+      if (await exportAttachment(`device-recording.${ext}`, new Uint8Array(await clip.arrayBuffer()))) {
         unsavedClips.delete(taskId);
         setClip(undefined);
       }
     } catch (reason) { setError(userFacingError(reason, failed)); }
   }
 
+  const ios = selected?.platform === "ios";
+  // The menus mark what the device has now, so read it before showing them.
+  const readSettings = () => phoneCall<DeviceSettings>(taskId, { type: "settings" });
+  async function textSizeMenu() {
+    const current = (await readSettings().catch(() => ({} as DeviceSettings))).textSize;
+    replaceContextMenu(([["small", "sizeSmall"], ["default", "sizeDefault"], ["large", "sizeLarge"], ["extraLarge", "sizeExtraLarge"]] as const)
+      .map(([size, label]) => ({ label: t(`phoneUse.${label}`), hint: current === size ? "✓" : undefined, onSelect: () => act({ type: "textSize", size }) })));
+  }
+  async function accessibilityMenu() {
+    const settings = await readSettings();
+    replaceContextMenu(settingOrder.filter(setting => typeof settings[setting] === "boolean").map(setting => ({
+      label: t(`phoneUse.${setting}`), hint: settings[setting] ? "✓" : undefined,
+      onSelect: () => act({ type: "setting", setting, enabled: !settings[setting] }),
+    })));
+  }
   const close = t("phoneUse.hide");
   const title = tool ? t(`phoneUse.${tool}`) : "";
   const choice = (event: FormEvent<HTMLSelectElement>) => {
@@ -335,10 +364,13 @@ export function PhonePanel({ taskId, onClose, onAttach, onBrowser, onWorkspaceTa
           "separator",
           { label: t("phoneUse.light"), disabled: !canInput, onSelect: () => act({ type: "appearance", appearance: "light" }) },
           { label: t("phoneUse.dark"), disabled: !canInput, onSelect: () => act({ type: "appearance", appearance: "dark" }) },
-          { label: t("phoneUse.textSize"), disabled: !canInput, onSelect: async () => replaceContextMenu(
-            ([["small", "sizeSmall"], ["default", "sizeDefault"], ["large", "sizeLarge"], ["extraLarge", "sizeExtraLarge"]] as const)
-              .map(([size, label]) => ({ label: t(`phoneUse.${label}`), onSelect: () => act({ type: "textSize", size }) }))) },
+          { label: t("phoneUse.textSize"), disabled: !canInput, onSelect: textSizeMenu },
+          { label: t("phoneUse.accessibility"), disabled: !canInput, onSelect: accessibilityMenu },
+          "separator",
           { label: `${t("phoneUse.location")}…`, disabled: !canInput, onSelect: () => openTool("location") },
+          ios && { label: t("phoneUse.clearLocation"), disabled: !canInput, onSelect: () => act({ type: "clearLocation" }) },
+          { label: `${t("phoneUse.permission")}…`, disabled: !canInput, onSelect: () => openTool("permission") },
+          ios && { label: `${t("phoneUse.push")}…`, disabled: !canInput, onSelect: () => openTool("push") },
         ], event.currentTarget)}><Glyph icon="tools" /></button>
     </div>}
     {recording && <button type="button" className="phone-panel-recording" onClick={toggleRecording}>
@@ -407,14 +439,27 @@ export function PhonePanel({ taskId, onClose, onAttach, onBrowser, onWorkspaceTa
         <DialogButton disabled={toolLoading} onClick={() => setTool(undefined)}>{t("common.close")}</DialogButton>
         {tool === "inspect" || tool === "apps"
           ? <DialogButton disabled={!toolOutput} onClick={() => void copyText(toolOutput).catch(reason => setToolError(userFacingError(reason, failed)))}>{t("common.copy")}</DialogButton>
-          : <DialogButton type="submit" tone="primary" disabled={!toolValue.trim() || toolLoading || !canInput}>{title}</DialogButton>}
+          : <DialogButton type="submit" tone="primary" disabled={!toolValue.trim() || (tool === "push" && !toolApp.trim()) || toolLoading || !canInput}>{title}</DialogButton>}
       </>}>
       {toolLoading && <LoadingStatus>{t("phoneUse.loading")}</LoadingStatus>}
       {toolError && <InlineError>{toolError}</InlineError>}
       {tool === "inspect" || tool === "apps"
         ? toolOutput && <pre className="phone-tool-output" tabIndex={0}>{toolOutput}</pre>
-        : <input data-dialog-default aria-label={title} value={toolValue} onChange={event => setToolValue(event.currentTarget.value)}
-          placeholder={tool === "install" ? "build/MyApp.app" : tool === "launch" ? "com.example.app" : tool === "openUrl" ? "https://example.com" : tool === "location" ? "37.3349, -122.0090" : undefined} />}
+        : <>
+          {tool === "push" && <input data-dialog-default aria-label={t("phoneUse.appId")} value={toolApp} placeholder="com.example.app"
+            onChange={event => setToolApp(event.currentTarget.value)} />}
+          <input data-dialog-default={tool === "push" ? undefined : true} aria-label={tool === "push" ? t("phoneUse.message") : tool === "permission" ? t("phoneUse.appId") : title}
+            value={toolValue} onChange={event => setToolValue(event.currentTarget.value)}
+            placeholder={tool === "install" ? "build/MyApp.app" : tool === "launch" || tool === "permission" ? "com.example.app" : tool === "openUrl" ? "https://example.com" : tool === "location" ? "37.3349, -122.0090" : undefined} />
+          {tool === "permission" && <div className="phone-tool-row">
+            <select aria-label={t("phoneUse.permissionKind")} value={permission} onChange={event => setPermission(event.currentTarget.value as Permission)}>
+              {devicePermissions.filter(item => ios || !iosOnlyPermissions.has(item)).map(item => <option key={item} value={item}>{t(`phoneUse.${permissionLabels[item]}`)}</option>)}
+            </select>
+            <select aria-label={t("phoneUse.decision")} value={decision} onChange={event => setDecision(event.currentTarget.value as typeof decision)}>
+              {(["grant", "revoke", "reset"] as const).map(item => <option key={item} value={item}>{t(`phoneUse.${item}`)}</option>)}
+            </select>
+          </div>}
+        </>}
     </AppDialog>}
   </aside>;
 }

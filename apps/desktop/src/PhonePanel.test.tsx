@@ -91,18 +91,51 @@ it("changes the text size and location from the device tools", async () => {
     const call = (payload as { call: { type: string } }).call;
     if (call.type === "list") return { devices: [{ ...selected, name: "Pixel", ready: true }], available: true, session: { ...noDevice, selected } };
     if (call.type === "frame") return { image: "YQ==", device: selected, version: "v", width: 200, height: 400, mimeType: "image/png" };
+    if (call.type === "settings") return { appearance: "light", textSize: "large", reduceMotion: true, network: false };
     return { ...noDevice, selected };
   });
-  const press = (label: string) => act(async () => [...document.querySelectorAll("button")].find(
-    button => (button.getAttribute("aria-label") ?? button.textContent) === label,
-  )!.click());
+  // A menu item's name is its label span; a ✓ beside it marks the current value.
+  const item = (label: string) => [...document.querySelectorAll("button")].find(
+    button => (button.getAttribute("aria-label") ?? button.querySelector("span")?.textContent ?? button.textContent) === label,
+  )!;
+  const press = (label: string) => act(async () => item(label).click());
   const acted = (action: object) => expect(mock).toHaveBeenCalledWith("core_phone_use", { taskId: "task", call: { type: "act", action, device: selected } });
   try {
     await act(async () => root.render(<I18nProvider language="en"><PhonePanel taskId="task" onClose={() => {}} /><ContextMenuHost /></I18nProvider>));
     await press("Device tools");
     await press("Text size");
-    await press("Large");
-    acted({ type: "textSize", size: "large" });
+    expect(item("Large").textContent).toBe("Large✓");
+    expect(item("Default").textContent).toBe("Default");
+    await press("Default");
+    acted({ type: "textSize", size: "default" });
+
+    // Only the settings this Android emulator reported are offered.
+    await press("Device tools");
+    await press("Accessibility");
+    expect([...document.querySelectorAll('[role="menuitem"]')].map(button => button.textContent)).toEqual(["Reduce motion✓", "Network"]);
+    await press("Network");
+    acted({ type: "setting", setting: "network", enabled: true });
+
+    await press("Device tools");
+    expect(document.body.textContent).not.toContain("Send notification");
+    await press("Change app permission…");
+    const app = document.querySelector<HTMLInputElement>('input[aria-label="App ID"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(app, "com.example.app");
+      app.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const options = [...document.querySelectorAll<HTMLOptionElement>('select[aria-label="Permission"] option')].map(option => option.value);
+    expect(options).toContain("notifications");
+    expect(options).not.toContain("faceid");
+    const choose = (label: string, value: string) => act(async () => {
+      const select = document.querySelector<HTMLSelectElement>(`select[aria-label="${label}"]`)!;
+      select.value = value;
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await choose("Permission", "location");
+    await choose("Change", "revoke");
+    await press("Change app permission");
+    acted({ type: "permission", app: "com.example.app", permission: "location", decision: "revoke" });
 
     await press("Device tools");
     await press("Set location…");
@@ -118,6 +151,34 @@ it("changes the text size and location from the device tools", async () => {
     await press("Set location");
     acted({ type: "location", latitude: 25.033, longitude: 121.5654 });
     expect(document.querySelector('input[aria-label="Set location"]')).toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("saves a screenshot through the raw attachment export", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const selected: DeviceRef = { platform: "ios", id: "00000000-0000-0000-0000-000000000000" };
+  const mock = vi.mocked(invoke);
+  mock.mockReset();
+  mock.mockImplementation(async (command, payload) => {
+    if (command === "core_export_attachment") return true;
+    const call = (payload as { call: { type: string } }).call;
+    if (call.type === "list") return { devices: [{ ...selected, name: "iPhone", ready: true }], available: true, session: { ...noDevice, selected } };
+    if (call.type === "frame") return { image: "YQ==", device: selected, version: "v", width: 200, height: 400, mimeType: "image/png" };
+    return { ...noDevice, selected };
+  });
+  try {
+    await act(async () => root.render(<I18nProvider language="en"><PhonePanel taskId="task" onClose={() => {}} /></I18nProvider>));
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)); });
+    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Save screenshot"]')!.click());
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+    expect(mock).toHaveBeenCalledWith("core_export_attachment", new Uint8Array([97]), { headers: { "x-dogcodes-file-name": btoa("ios-screen.png") } });
   } finally {
     await act(async () => root.unmount());
     host.remove();

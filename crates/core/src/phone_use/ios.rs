@@ -293,12 +293,13 @@ impl Hid {
     }
 
     /// A one-shot helper command, such as `ui` or `permissions`, that needs no stream.
+    /// A one-shot helper command, such as `ui` or `permissions`, that needs no stream.
     pub(super) async fn tool(
         &self,
         driver: &Driver,
         id: &str,
         args: &[&str],
-    ) -> Result<(), String> {
+    ) -> Result<Vec<u8>, String> {
         let mut command = driver.command("node");
         command
             .arg(Self::entry(driver)?)
@@ -313,8 +314,7 @@ impl Hid {
                 } else {
                     error
                 }
-            })?;
-        Ok(())
+            })
     }
 
     pub(super) async fn inspect(&self, driver: &Driver, id: &str) -> Result<Value, String> {
