@@ -758,7 +758,7 @@ impl Endpoint {
 /// Same executable as the app, dispatched before Tauri and the database open.
 pub fn run_proxy_if_requested() -> bool {
     let args: Vec<_> = std::env::args().collect();
-    if args.get(1).map(String::as_str) != Some("--computer-mcp") {
+    if !matches!(args.get(1).map(String::as_str), Some("--computer-mcp" | "--phone-mcp")) {
         return false;
     }
     if args.len() != 4 {

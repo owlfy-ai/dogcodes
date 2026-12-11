@@ -5,6 +5,7 @@ use tokio::sync::mpsc;
 
 pub(super) const METHODS: &[&str] = &[
     "workspace_roots",
+    "phone_use",
     "workspace_directory",
     "workspace_preview",
     "workspace_find_files",

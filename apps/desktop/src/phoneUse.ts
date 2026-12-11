@@ -1,0 +1,36 @@
+import { invoke } from "@tauri-apps/api/core";
+
+type Platform = "ios" | "android";
+export type DeviceRef = { platform: Platform; id: string };
+export type Device = DeviceRef & { name: string; ready: boolean; starting?: boolean; avd?: string };
+export type DeviceState = { selected: DeviceRef | null; agentEnabled: boolean; manual: boolean; agentOpen: number };
+export type DeviceInventory = { devices: Device[]; available: boolean; session: DeviceState; iosAvailable?: boolean };
+export type DeviceFrame = { image: string | null; version: string; width: number; height: number; device: DeviceRef; mimeType: "image/png" | "image/jpeg" };
+export type Point = { x: number; y: number };
+export type DeviceAction =
+  | { type: "gesture"; start: Point; end: Point }
+  | { type: "text"; text: string }
+  | { type: "key"; key: "home" | "back" | "recents" | "lock" | "enter" }
+  | { type: "rotate"; orientation: "portrait" | "landscape" }
+  | { type: "appearance"; appearance: "light" | "dark" }
+  | { type: "launch" | "terminate"; app: string }
+  | { type: "openUrl"; url: string }
+  | { type: "install"; path: string };
+
+type DeviceRequest =
+  | { type: "status" | "list" | "apps" | "inspect" | "stop" | "close" | "setupIos" }
+  | { type: "select" | "boot"; device: DeviceRef }
+  | { type: "frame"; preview?: boolean; previous?: string }
+  | { type: "allowAgent" | "manual"; enabled: boolean }
+  | { type: "act"; action: DeviceAction; device?: DeviceRef };
+
+export const deviceKey = ({ platform, id }: DeviceRef) => `${platform}:${id}`;
+export const phoneCall = <T>(taskId: string, call: DeviceRequest) => invoke<T>("core_phone_use", { taskId, call });
+export const noDevice: DeviceState = { selected: null, agentEnabled: false, manual: false, agentOpen: 0 };
+
+export function phoneScreenshot(frame: DeviceFrame): File | undefined {
+  if (!frame.image) return undefined;
+  const mime = frame.mimeType ?? "image/png";
+  const extension = mime === "image/jpeg" ? "jpg" : "png";
+  return new File([Uint8Array.from(atob(frame.image), value => value.charCodeAt(0))], `${frame.device.platform}-screen.${extension}`, { type: mime });
+}

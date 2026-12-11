@@ -11,7 +11,6 @@ mod clipboard;
 mod computer_notice;
 mod computer_notice_layout;
 mod computer_use;
-mod phone_use;
 pub mod daemon;
 mod execution_targets;
 mod external_links;
@@ -613,8 +612,12 @@ fn core_startup_trace(window: tauri::WebviewWindow, stage: String, elapsed_ms: u
 }
 
 #[tauri::command]
-async fn core_phone_use(call: phone_use::PhoneCall) -> Result<serde_json::Value, String> {
-    phone_use::call(call).await
+async fn core_phone_use(
+    state: tauri::State<'_, DesktopState>,
+    task_id: TaskId,
+    call: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    state.core.phone_use(&task_id, call).await
 }
 
 #[tauri::command]

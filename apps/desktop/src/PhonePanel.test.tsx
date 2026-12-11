@@ -5,6 +5,7 @@ import { expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import { I18nProvider } from "./i18n";
 import { PhonePanel } from "./PhonePanel";
+import { noDevice, type DeviceRef } from "./phoneUse";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 
@@ -20,31 +21,39 @@ it("previews the selected simulator and stops capturing when the panel closes", 
     { platform: "ios", id: "ipad", name: "iPad", ready: false },
     { platform: "android", id: "emulator-5554", name: "Pixel", ready: true },
   ];
+  let selected: DeviceRef | null = null;
   const mock = vi.mocked(invoke);
   mock.mockImplementation(async (_, payload) => {
-    const call = (payload as { call: { type: string; id?: string } }).call;
-    if (call.type === "list") return { devices, available: true };
-    if (call.type === "boot") { devices[0]!.ready = true; return null; }
-    return { image: "YQ==" };
+    const call = (payload as { call: { type: string; device?: DeviceRef } }).call;
+    if (call.type === "list") return { devices, available: true, session: { ...noDevice, selected } };
+    if (call.type === "select" || call.type === "boot") {
+      selected = call.device ?? null;
+      if (call.type === "boot") devices[0]!.ready = true;
+      return { ...noDevice, selected };
+    }
+    return { image: "YQ==", device: selected, version: "first", width: 200, height: 400 };
   });
   const click = (label: string) => [...host.querySelectorAll("button")].find(
     button => (button.getAttribute("aria-label") ?? button.textContent) === label,
   )?.click();
   let unmounted = false;
   try {
-    await act(async () => root.render(<I18nProvider language="en"><PhonePanel onClose={onClose} /></I18nProvider>));
+    await act(async () => root.render(<I18nProvider language="en"><PhonePanel taskId="task" onClose={onClose} /></I18nProvider>));
     expect(host.querySelector("img")).toBeNull();
-    await act(async () => click("Start"));
-    expect(mock).toHaveBeenCalledWith("core_phone_use", { call: { type: "boot", id: "ipad" } });
-    expect(host.querySelector("img")?.alt).toBe("iPad");
-
-    await act(async () => {
+    const choose = (value: string) => act(async () => {
       const picker = host.querySelector("select")!;
-      picker.value = "android:emulator-5554";
+      picker.value = value;
       picker.dispatchEvent(new Event("change", { bubbles: true }));
     });
+    await choose("ios:ipad");
+    await act(async () => click("Start"));
+    expect(mock).toHaveBeenCalledWith("core_phone_use", { taskId: "task", call: { type: "boot", device: { platform: "ios", id: "ipad" } } });
+    await act(async () => vi.advanceTimersByTimeAsync(1800));
+    expect(host.querySelector("img")?.alt).toBe("iPad");
+
+    await choose("android:emulator-5554");
     expect(host.querySelector("img")?.alt).toBe("Pixel");
-    expect(mock).toHaveBeenCalledWith("core_phone_use", { call: { type: "frame", platform: "android", id: "emulator-5554" } });
+    expect(mock).toHaveBeenCalledWith("core_phone_use", { taskId: "task", call: { type: "frame", previous: undefined, preview: true } });
 
     await act(async () => click("Hide device panel"));
     expect(onClose).toHaveBeenCalledOnce();

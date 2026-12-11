@@ -96,6 +96,7 @@ import "./terminal.css";
 const TerminalDock = lazy(() => import("./TerminalDock").then(module => ({ default: module.TerminalDock })));
 import { ConversationReviewDocks } from "./ReviewPanel";
 import { PhoneIcon, PhonePanel } from "./PhonePanel";
+import { phoneCall, type DeviceState } from "./phoneUse";
 import { ApprovalCard } from "./ApprovalCard";
 import { TauriCoreClient } from "./tauriClient";
 import { OrderedEventCursor } from "./orderedEvents";
@@ -978,6 +979,32 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
     [selectedTaskId, snapshot, nextExecutors, draftProjectId, draftExecutor, agentPreferences],
   );
   const selectedProjectTarget = projectTarget(snapshot, selectedTask?.projectId);
+  const phoneAvailable = isTauri() && Boolean(selectedTaskId);
+  const phoneOpen = activeView === "conversation" && phoneAvailable && phoneTask === selectedTaskId;
+  const phoneNotice = useRef<{ task: string; revision: number } | null>(null);
+  const watchingPhone = phoneAvailable && activeView === "conversation";
+  const activePhoneTurn = watchingPhone && Boolean(selectedTask?.activePrimaryRun);
+  useEffect(() => {
+    if (!watchingPhone || !selectedTaskId) return;
+    const task = selectedTaskId;
+    let disposed = false;
+    let timer: ReturnType<typeof setTimeout>;
+    async function refreshPhone() {
+      try {
+        const state = await phoneCall<DeviceState>(task, { type: "status" });
+        if (!disposed) {
+          const previous = phoneNotice.current;
+          const last = previous?.task === task ? previous.revision : 0;
+          phoneNotice.current = { task, revision: state.agentOpen };
+          if (state.selected && state.agentOpen > last) setPhoneTask(task);
+        }
+      } catch { /* Device support may be unavailable while the service restarts. */ }
+      if (!disposed) timer = setTimeout(refreshPhone, activePhoneTurn ? 550 : 3000);
+    }
+    void refreshPhone();
+    return () => { disposed = true; clearTimeout(timer); };
+  }, [watchingPhone, selectedTaskId, activePhoneTurn]);
+
   const pendingExecutors = useMemo(() => snapshot
     ? Object.fromEntries(Object.entries(nextExecutors).map(([taskId, executor]) => [taskId, currentAgentExecutor(executor, installationsOnTarget(snapshot.installations, projectTarget(snapshot, snapshot.tasks.find(task => task.taskId === taskId)?.projectId)))]))
     : {}, [nextExecutors, snapshot]);
@@ -1413,8 +1440,6 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
     if (taskId) { selectTask(taskId, false); setActiveView("conversation"); }
   };
   const customTitleBar = isWindowsPlatform() && isTauri();
-  const phoneAvailable = isTauri() && !selectedProjectTarget && Boolean(selectedTaskId);
-  const phoneOpen = activeView === "conversation" && phoneAvailable && phoneTask === selectedTaskId;
   const phoneLabel = t("phoneUse.title", undefined, resolvedLang);
   const windowControls = <>
     {customTitleBar && <WindowsBrand logo={appLogo} />}
@@ -1690,7 +1715,8 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
         }}
       />}
       {activeView === "conversation" && !phoneOpen && !reviewOpen && timeline.some(i => i.itemId === subagentItemId && i.taskId === selectedTask.taskId && activityOf(i)) && <SubagentPanel client={client} key={subagentItemId} item={timeline.find(i => i.itemId === subagentItemId)!} items={timeline} activeTurnId={selectedTask.activePrimaryRun?.state === "disconnected" ? undefined : selectedTask.activePrimaryRun?.turnId} onClose={() => setSubagentItemId(null)} />}
-      {phoneOpen && <PhonePanel key={selectedTaskId} onClose={() => setPhoneTask(null)} />}
+      {phoneOpen && selectedTaskId && <PhonePanel key={selectedTaskId} taskId={selectedTaskId} onClose={() => setPhoneTask(null)}
+        onAttach={sending ? undefined : files => void attachments.add(files)} />}
       {reviewWindow.error && <p className="review-window-error" role="alert">{reviewWindow.error}</p>}
       {activeView === "conversation" && selectedTaskId && (phoneOpen || (reviewOpen && !reviewWindow.detached)) && <ReviewResizeHandle width={reviewWidth.width} max={reviewWidth.max} onResize={reviewWidth.setWidth} />}
       <PendingExecutorContext.Provider value={pendingExecutors}><AgentQuotaContext.Provider value={quotaViews}>

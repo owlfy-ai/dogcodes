@@ -1,0 +1,568 @@
+use super::{Appearance, Device, DeviceRef, Orientation, Platform, Point};
+use agent_runtime::{
+    Pipe, SharedTarget, TargetCommand, create_target_directory, remove_target_directory,
+};
+use serde_json::{Value, json};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    ffi::{OsStr, OsString},
+    path::{Path, PathBuf},
+    time::Duration,
+};
+use tokio::{
+    sync::{Mutex, OnceCell},
+    task::JoinHandle,
+};
+
+const MAX_OUTPUT: usize = 12 * 1024 * 1024;
+const COMMAND_TIMEOUT: Duration = Duration::from_secs(15);
+const EMULATOR_PORTS: std::ops::RangeInclusive<u16> = 5554..=5682;
+
+pub(super) struct Driver {
+    pub target: SharedTarget,
+    // Keep children started in DogCodes alive after closing the panel.
+    android: Mutex<BTreeMap<String, Emulator>>,
+    adb: OnceCell<OsString>,
+    pub ios: super::ios::Hid,
+    pub streams: super::stream::Streams,
+}
+
+struct Emulator {
+    port: u16,
+    worker: JoinHandle<()>,
+}
+
+impl Drop for Emulator {
+    fn drop(&mut self) {
+        self.worker.abort();
+    }
+}
+
+impl Driver {
+    pub(super) fn new(target: SharedTarget) -> Self {
+        Self {
+            target,
+            android: Mutex::default(),
+            adb: OnceCell::new(),
+            ios: super::ios::Hid::default(),
+            streams: super::stream::Streams::default(),
+        }
+    }
+
+    pub fn command(&self, program: impl AsRef<OsStr>) -> TargetCommand {
+        let mut command = TargetCommand::new(self.target.clone(), program);
+        for variable in [
+            "PATH",
+            "HOME",
+            "USERPROFILE",
+            "LOCALAPPDATA",
+            "TMPDIR",
+            "TEMP",
+            "DEVELOPER_DIR",
+            "ANDROID_HOME",
+            "ANDROID_SDK_ROOT",
+            "ANDROID_USER_HOME",
+            "ANDROID_AVD_HOME",
+            "ANDROID_EMULATOR_HOME",
+            "DISPLAY",
+            "XAUTHORITY",
+            "LANG",
+            "LC_ALL",
+        ] {
+            command.inherit(variable);
+        }
+        command
+            .stdio(Pipe::Null, Pipe::Piped, Pipe::Piped)
+            .without_terminal();
+        command
+    }
+
+    pub(super) async fn run(
+        &self,
+        program: impl AsRef<OsStr>,
+        args: &[&str],
+    ) -> Result<Vec<u8>, String> {
+        self.run_with_deadline(self.command(program).args(args), COMMAND_TIMEOUT)
+            .await
+    }
+
+    pub(super) async fn run_with_deadline(
+        &self,
+        command: &mut TargetCommand,
+        timeout: Duration,
+    ) -> Result<Vec<u8>, String> {
+        let child = self
+            .target
+            .spawn(command.request().clone())
+            .map_err(|e| e.to_string())?;
+        let output = tokio::time::timeout(timeout, child.wait_with_output(MAX_OUTPUT))
+            .await
+            .map_err(|_| "Device operation timed out. Check the screen before retrying.")?
+            .map_err(|e| e.to_string())?;
+        if output.status.success() {
+            Ok(output.stdout)
+        } else {
+            let error = String::from_utf8_lossy(&output.stderr);
+            Err(if error.trim().is_empty() {
+                "Device operation failed.".into()
+            } else {
+                error.trim().chars().take(1200).collect()
+            })
+        }
+    }
+
+    fn android_paths(&self, directory: &str, name: &str) -> Vec<OsString> {
+        let windows = self.target.is_local() && cfg!(windows);
+        let executable = if windows {
+            format!("{name}.exe")
+        } else {
+            name.to_owned()
+        };
+        let mut roots: Vec<_> = ["ANDROID_HOME", "ANDROID_SDK_ROOT"]
+            .into_iter()
+            .filter_map(|variable| self.target.inherited(variable))
+            .map(PathBuf::from)
+            .collect();
+        if let Some(home) = self.target.inherited("HOME") {
+            let home = PathBuf::from(home);
+            roots.extend([home.join("Library/Android/sdk"), home.join("Android/Sdk")]);
+        }
+        if let Some(home) = self.target.inherited("LOCALAPPDATA") {
+            roots.push(PathBuf::from(home).join("Android/Sdk"));
+        }
+        roots
+            .into_iter()
+            .map(|root| root.join(directory).join(&executable).into_os_string())
+            .chain(std::iter::once(executable.clone().into()))
+            .collect()
+    }
+
+    async fn android_tool(&self, directory: &str, name: &str, check: &str) -> Option<OsString> {
+        for path in self.android_paths(directory, name) {
+            if self.run(&path, &[check]).await.is_ok() {
+                return Some(path);
+            }
+        }
+        None
+    }
+
+    pub(super) async fn adb_program(&self) -> Result<&OsString, String> {
+        self.adb
+            .get_or_try_init(|| async {
+                self.android_tool("platform-tools", "adb", "version")
+                    .await
+                    .ok_or_else(|| {
+                        "Android SDK Platform-Tools are unavailable on this host.".to_owned()
+                    })
+            })
+            .await
+    }
+
+    async fn adb(&self, args: &[&str]) -> Result<Vec<u8>, String> {
+        self.run(self.adb_program().await?, args).await
+    }
+
+    pub async fn simctl(&self, args: &[&str]) -> Result<Vec<u8>, String> {
+        let args: Vec<_> = std::iter::once("simctl")
+            .chain(args.iter().copied())
+            .collect();
+        self.run("xcrun", &args).await
+    }
+
+    pub(super) async fn list(&self) -> Value {
+        let (ios, android) = tokio::join!(
+            self.simctl(&["list", "devices", "available", "--json"]),
+            self.android_inventory(),
+        );
+        let (mut devices, android_available, avds) = android;
+        let ios_available = ios.is_ok();
+        if let Ok(bytes) = ios {
+            devices.extend(ios_devices(&bytes));
+        }
+        devices.sort_by_key(|device| {
+            (
+                !device.ready,
+                device.name.to_lowercase(),
+                device.reference.id.clone(),
+            )
+        });
+        json!({"devices":devices,"available":ios_available || android_available || avds,
+            "iosAvailable":ios_available,"androidAvailable":android_available})
+    }
+
+    async fn android_inventory(&self) -> (Vec<Device>, bool, bool) {
+        let (output, emulator) = tokio::join!(
+            self.adb(&["devices", "-l"]),
+            self.android_tool("emulator", "emulator", "-version"),
+        );
+        let available = output.is_ok();
+        let mut devices = output
+            .map(|bytes| android_devices(&bytes))
+            .unwrap_or_default();
+        let mut running_names = BTreeSet::new();
+        for device in &mut devices {
+            let id = &device.reference.id;
+            if let Ok(answer) = self.adb(&["-s", id, "emu", "avd", "name"]).await
+                && let Some(name) = String::from_utf8_lossy(&answer)
+                    .lines()
+                    .next()
+                    .filter(|name| avd_name(name))
+            {
+                running_names.insert(name.to_owned());
+                device.name = name.replace('_', " ");
+                device.avd = Some(name.to_owned());
+            }
+        }
+        let Some(emulator) = emulator else {
+            return (devices, available, false);
+        };
+        if let Ok(names) = self.run(emulator, &["-list-avds"]).await {
+            let starting = self.android.lock().await;
+            devices.extend(
+                String::from_utf8_lossy(&names)
+                    .lines()
+                    .filter(|name| avd_name(name) && !running_names.contains(*name))
+                    .map(|name| Device {
+                        reference: DeviceRef {
+                            platform: Platform::Android,
+                            id: format!("avd:{name}"),
+                        },
+                        name: name.replace('_', " "),
+                        ready: false,
+                        starting: starting
+                            .get(name)
+                            .is_some_and(|child| !child.worker.is_finished()),
+                        avd: Some(name.into()),
+                    }),
+            );
+        }
+        (devices, available, true)
+    }
+
+    pub(super) async fn boot(&self, device: &DeviceRef) -> Result<(), String> {
+        if device.platform == Platform::Ios {
+            let id = device.ios_id()?;
+            self.simctl(&["boot", id]).await?;
+            return Ok(());
+        }
+        let name = device
+            .id
+            .strip_prefix("avd:")
+            .filter(|name| avd_name(name))
+            .ok_or("Choose a stopped Android virtual device.")?;
+        let emulator = self
+            .android_tool("emulator", "emulator", "-version")
+            .await
+            .ok_or("Android Emulator is not installed on this host.")?;
+        let inventory = self.android_inventory().await.0;
+        if !inventory.iter().any(|entry| entry.reference == *device) {
+            return Err("The Android virtual device is no longer available.".into());
+        }
+        let mut children = self.android.lock().await;
+        children.retain(|_, child| !child.worker.is_finished());
+        if children.contains_key(name) {
+            return Ok(());
+        }
+        let claimed: BTreeSet<_> = children
+            .values()
+            .map(|child| child.port)
+            .chain(
+                inventory
+                    .iter()
+                    .filter_map(|entry| emulator_port(&entry.reference.id)),
+            )
+            .collect();
+        let port = EMULATOR_PORTS
+            .step_by(2)
+            .find(|port| !claimed.contains(port))
+            .ok_or("No Android emulator port is available.")?;
+        let mut command = self.command(&emulator);
+        // No graphics window is required on either machine. Keep the emulator's AVD data.
+        command
+            .args([
+                "-avd",
+                name,
+                "-port",
+                &port.to_string(),
+                "-no-window",
+                "-no-audio",
+            ])
+            .stdio(Pipe::Null, Pipe::Null, Pipe::Null);
+        let mut child = command.spawn().map_err(|e| e.to_string())?;
+        let worker = tokio::spawn(async move {
+            let _ = child.wait().await;
+        });
+        children.insert(name.into(), Emulator { port, worker });
+        Ok(())
+    }
+
+    pub(super) async fn stop(&self, device: &DeviceRef) -> Result<(), String> {
+        match device.platform {
+            Platform::Ios => {
+                self.ios.close(self, &device.id).await;
+                self.simctl(&["shutdown", device.ios_id()?]).await?;
+            }
+            Platform::Android => {
+                self.adb(&["-s", device.android_id()?, "emu", "kill"])
+                    .await?;
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) async fn screenshot(&self, device: &DeviceRef) -> Result<Vec<u8>, String> {
+        let bytes = match device.platform {
+            Platform::Ios => {
+                let id = device.ios_id()?;
+                let directory = create_target_directory(&self.target)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                let result = async {
+                    let path = directory.join("screen.png");
+                    let path = path.to_str().ok_or("Invalid screenshot path.")?;
+                    self.simctl(&["io", id, "screenshot", "--type=png", path])
+                        .await?;
+                    self.run("cat", &[path]).await
+                }
+                .await;
+                let _ = remove_target_directory(&self.target, &directory).await;
+                result?
+            }
+            Platform::Android => {
+                self.adb(&["-s", device.android_id()?, "exec-out", "screencap", "-p"])
+                    .await?
+            }
+        };
+        if bytes.len() > MAX_OUTPUT || !bytes.starts_with(b"\x89PNG\r\n\x1a\n") || bytes.len() < 24
+        {
+            return Err("Simulator screenshot is unavailable.".into());
+        }
+        Ok(bytes)
+    }
+
+    pub(super) async fn shell(&self, device: &DeviceRef, args: &[&str]) -> Result<Vec<u8>, String> {
+        // adb joins arguments and passes them to the guest shell. Quote every value
+        // once for that shell even though the host uses structured argv.
+        let line = args
+            .iter()
+            .map(|arg| shell_arg(arg))
+            .collect::<Vec<_>>()
+            .join(" ");
+        self.adb(&["-s", device.android_id()?, "shell", &line])
+            .await
+    }
+
+    pub(super) async fn gesture(
+        &self,
+        device: &DeviceRef,
+        start: Point,
+        end: Point,
+        screen: (u32, u32),
+    ) -> Result<(), String> {
+        if device.platform == Platform::Ios {
+            return self
+                .ios
+                .gesture(self, device.ios_id()?, start, end, screen)
+                .await;
+        }
+        let (x, y) = start.pixels(screen);
+        let (ex, ey) = end.pixels(screen);
+        if x.abs_diff(ex) <= 6 && y.abs_diff(ey) <= 6 {
+            self.shell(device, &["input", "tap", &x.to_string(), &y.to_string()])
+                .await?;
+        } else {
+            self.shell(
+                device,
+                &[
+                    "input",
+                    "swipe",
+                    &x.to_string(),
+                    &y.to_string(),
+                    &ex.to_string(),
+                    &ey.to_string(),
+                    "300",
+                ],
+            )
+            .await?;
+        }
+        Ok(())
+    }
+
+    pub(super) async fn rotate(
+        &self,
+        device: &DeviceRef,
+        value: Orientation,
+    ) -> Result<(), String> {
+        if device.platform == Platform::Ios {
+            return self.ios.rotate(self, device.ios_id()?, value).await;
+        }
+        self.shell(
+            device,
+            &["settings", "put", "system", "accelerometer_rotation", "0"],
+        )
+        .await?;
+        self.shell(
+            device,
+            &[
+                "settings",
+                "put",
+                "system",
+                "user_rotation",
+                match value {
+                    Orientation::Portrait => "0",
+                    Orientation::Landscape => "1",
+                },
+            ],
+        )
+        .await?;
+        Ok(())
+    }
+
+    pub(super) async fn appearance(
+        &self,
+        device: &DeviceRef,
+        value: Appearance,
+    ) -> Result<(), String> {
+        match device.platform {
+            Platform::Ios => {
+                self.simctl(&[
+                    "ui",
+                    device.ios_id()?,
+                    "appearance",
+                    match value {
+                        Appearance::Light => "light",
+                        Appearance::Dark => "dark",
+                    },
+                ])
+                .await?;
+            }
+            Platform::Android => {
+                self.shell(
+                    device,
+                    &[
+                        "cmd",
+                        "uimode",
+                        "night",
+                        match value {
+                            Appearance::Light => "no",
+                            Appearance::Dark => "yes",
+                        },
+                    ],
+                )
+                .await?;
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) async fn install(&self, device: &DeviceRef, path: &Path) -> Result<(), String> {
+        let path = path.to_str().ok_or("Invalid app path.")?;
+        match device.platform {
+            Platform::Ios => {
+                self.simctl(&["install", device.ios_id()?, path]).await?;
+            }
+            Platform::Android => {
+                self.adb(&["-s", device.android_id()?, "install", "-r", path])
+                    .await?;
+            }
+        }
+        Ok(())
+    }
+}
+
+pub(super) fn emulator_port(id: &str) -> Option<u16> {
+    let port = id.strip_prefix("emulator-")?;
+    port.bytes()
+        .all(|c| c.is_ascii_digit())
+        .then(|| port.parse().ok())
+        .flatten()
+}
+
+pub(super) fn avd_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 128
+        && !name.starts_with('-')
+        && name
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"_-.".contains(&c))
+}
+
+fn ios_devices(bytes: &[u8]) -> Vec<Device> {
+    let Ok(value) = serde_json::from_slice::<Value>(bytes) else {
+        return vec![];
+    };
+    value["devices"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(runtime, _)| runtime.starts_with("com.apple.CoreSimulator.SimRuntime.iOS-"))
+        .flat_map(|(_, devices)| devices.as_array().into_iter().flatten())
+        .filter(|device| device["isAvailable"].as_bool() == Some(true))
+        .filter_map(|device| {
+            Some(Device {
+                reference: DeviceRef {
+                    platform: Platform::Ios,
+                    id: device["udid"].as_str()?.into(),
+                },
+                name: device["name"].as_str()?.into(),
+                ready: device["state"].as_str()? == "Booted",
+                starting: device["state"].as_str()? == "Booting",
+                avd: None,
+            })
+        })
+        .collect()
+}
+
+fn android_devices(bytes: &[u8]) -> Vec<Device> {
+    String::from_utf8_lossy(bytes)
+        .lines()
+        .filter_map(|line| {
+            let mut fields = line.split_whitespace();
+            let id = fields.next()?;
+            if emulator_port(id).is_none() || fields.next()? != "device" {
+                return None;
+            }
+            let name = fields
+                .find_map(|field| field.strip_prefix("model:"))
+                .unwrap_or(id)
+                .replace('_', " ");
+            Some(Device {
+                reference: DeviceRef {
+                    platform: Platform::Android,
+                    id: id.into(),
+                },
+                name,
+                ready: true,
+                starting: false,
+                avd: None,
+            })
+        })
+        .collect()
+}
+
+fn shell_arg(arg: &str) -> String {
+    format!("'{}'", arg.replace('\'', "'\"'\"'"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lists_only_ready_android_emulators() {
+        let devices = android_devices(b"List of devices attached\nemulator-5554 device model:Pixel_9\nemulator-5556 offline\nUSBserial device model:Phone\n");
+        assert_eq!(devices.len(), 1);
+        assert_eq!(devices[0].name, "Pixel 9");
+        assert!(emulator_port("emulator-+5554").is_none());
+        assert!(!avd_name("../Pixel"));
+        assert_eq!(shell_arg("a'; echo b"), "'a'\"'\"'; echo b'");
+    }
+
+    #[test]
+    fn lists_only_available_ios_devices() {
+        let devices = ios_devices(br#"{"devices":{"com.apple.CoreSimulator.SimRuntime.iOS-27-0":[{"isAvailable":true,"udid":"a","name":"iPhone","state":"Booted"},{"isAvailable":false,"udid":"b","name":"Unavailable","state":"Shutdown"}],"com.apple.CoreSimulator.SimRuntime.tvOS-27-0":[{"isAvailable":true,"udid":"c","name":"TV","state":"Booted"}]}}"#);
+        assert_eq!(devices.len(), 1);
+        assert_eq!(devices[0].reference.id, "a");
+        assert!(devices[0].ready);
+    }
+}
