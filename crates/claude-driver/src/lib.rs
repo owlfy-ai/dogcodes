@@ -2406,10 +2406,16 @@ mod tests {
             used_percent: Some(20.0),
             resets_at_unix: None,
         });
-        driver.quota.windows_at_unix_ms.store(123, Ordering::Release);
+        driver
+            .quota
+            .windows_at_unix_ms
+            .store(123, Ordering::Release);
         let pushed = driver.read_quota(Some("session")).await.unwrap();
         assert_eq!(pushed.source, "native_push");
-        assert_eq!(pushed.account.unwrap().email.as_deref(), Some("desk@example.com"));
+        assert_eq!(
+            pushed.account.unwrap().email.as_deref(),
+            Some("desk@example.com")
+        );
     }
 
     #[tokio::test]

@@ -284,7 +284,10 @@ mod tests {
     #[test]
     fn backend_feed_url_matches_desktop_query() {
         let url = url::Url::parse(&backend_feed_url("abc-123", "26.1204.51411", "27.0")).unwrap();
-        assert_eq!(url.origin().ascii_serialization(), "https://updates.oaistatic.com");
+        assert_eq!(
+            url.origin().ascii_serialization(),
+            "https://updates.oaistatic.com"
+        );
         assert_eq!(url.path(), "/codex/app/appcast");
         let query: std::collections::HashMap<_, _> = url.query_pairs().into_owned().collect();
         assert_eq!(query["installation_id"], "abc-123");

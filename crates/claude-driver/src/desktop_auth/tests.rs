@@ -247,5 +247,11 @@ fn profile_names_only_the_leased_desktop_account() {
     assert_eq!(named.organization.as_deref(), Some("Desk Org"));
     // A profile for another account, or without an email, names nobody.
     assert!(super::parse_profile(&profile, "acct-2").is_none());
-    assert!(super::parse_profile(&serde_json::json!({"account": {"uuid": "acct-1"}}), "acct-1").is_none());
+    assert!(
+        super::parse_profile(
+            &serde_json::json!({"account": {"uuid": "acct-1"}}),
+            "acct-1"
+        )
+        .is_none()
+    );
 }

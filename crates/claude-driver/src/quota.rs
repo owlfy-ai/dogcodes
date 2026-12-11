@@ -209,7 +209,7 @@ async fn pull(
                 // sign-in that is the desktop account; the process itself only knows the
                 // CLI's, so the desktop profile is asked for instead.
                 let account = match desktop_auth.as_ref() {
-                    Some(lease) => lease.profile().await.map(|profile| serde_json::to_value(profile).unwrap_or(Value::Null)).unwrap_or(Value::Null),
+                    Some(lease) => lease.profile().await.map_or(Value::Null, |profile| serde_json::to_value(profile).unwrap_or(Value::Null)),
                     None => init["account"].clone(),
                 };
                 if let Some(object) = usage.as_object_mut() {
@@ -299,7 +299,8 @@ mod tests {
         let account = parse_native(&usage, 1).unwrap().account.unwrap();
         assert_eq!(account.email.as_deref(), Some("desk@example.com"));
         assert_eq!(account.organization.as_deref(), Some("Desk Org"));
-        let unnamed = json!({"rate_limits": {"five_hour": {"utilization": 10.0}}, "dogcodes_account": null});
+        let unnamed =
+            json!({"rate_limits": {"five_hour": {"utilization": 10.0}}, "dogcodes_account": null});
         assert!(parse_native(&unnamed, 1).unwrap().account.is_none());
     }
 
