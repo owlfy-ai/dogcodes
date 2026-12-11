@@ -2048,7 +2048,21 @@ fn map_notification(method: &str, params: &Value) -> Option<DriverEvent> {
         "turn/started"
         | "thread/started"
         | "thread/status/changed"
-        | "mcpServer/startupStatus/updated" => None,
+        | "thread/readState/changed"
+        | "mcpServer/startupStatus/updated"
+        // Consumed above: usage accounting and approval-card bookkeeping.
+        | "rawResponse/completed"
+        | "serverRequest/resolved"
+        // Opted out at initialize; ignored if an older app-server sends it anyway.
+        | "rawResponseItem/completed"
+        // The user's own hooks, skills and remote-control state; nothing to show.
+        | "hook/started"
+        | "hook/completed"
+        | "skills/changed"
+        | "remoteControl/status/changed"
+        | "account/updated"
+        | "turn/moderationMetadata" => None,
+        "warning" if is_own_feature_warning(params) => None,
         "configWarning" | "warning" | "error" => Some(DriverEvent::ProtocolWarning {
             message: "Codex reported a runtime warning; raw text was omitted".into(),
         }),
@@ -2056,6 +2070,25 @@ fn map_notification(method: &str, params: &Value) -> Option<DriverEvent> {
             message: "Codex emitted an unrecognized event; raw payload was omitted".into(),
         }),
     }
+}
+
+/// Features this driver turns on itself (see `question_session_config`).
+const OWN_UNDER_DEVELOPMENT_FEATURES: &[&str] = &["default_mode_request_user_input"];
+
+/// Codex warns about every under-development feature at thread start; the
+/// ones this driver enabled on purpose are not news to the user.
+fn is_own_feature_warning(params: &Value) -> bool {
+    let Some(list) = params
+        .get("message")
+        .and_then(Value::as_str)
+        .and_then(|message| message.strip_prefix("Under-development features enabled:"))
+        .and_then(|rest| rest.split('.').next())
+    else {
+        return false;
+    };
+    list.split(',')
+        .map(str::trim)
+        .all(|feature| OWN_UNDER_DEVELOPMENT_FEATURES.contains(&feature))
 }
 
 fn codex_failed_turn(params: &Value) -> DriverEvent {
@@ -2390,7 +2423,12 @@ impl Connection {
                         "title": "dogcodes",
                         "version": DRIVER_VERSION
                     },
-                    "capabilities": { "experimentalApi": true }
+                    "capabilities": {
+                        "experimentalApi": true,
+                        // Echoes the full model input (system prompt included);
+                        // nothing here reads it.
+                        "optOutNotificationMethods": ["rawResponseItem/completed"]
+                    }
                 }),
             )
             .await;
@@ -2945,6 +2983,24 @@ mod tests {
             }
         );
         assert!(!serde_json::to_string(&event).unwrap().contains("SECRET"));
+
+        for quiet in [
+            "rawResponseItem/completed",
+            "turn/moderationMetadata",
+            "account/updated",
+            "remoteControl/status/changed",
+            "thread/readState/changed",
+            "hook/started",
+        ] {
+            assert_eq!(map_notification(quiet, &json!({})), None, "{quiet}");
+        }
+        let own = json!({"message": "Under-development features enabled: default_mode_request_user_input. Under-development features are incomplete."});
+        assert_eq!(map_notification("warning", &own), None);
+        let other = json!({"message": "Under-development features enabled: default_mode_request_user_input, js_repl. Under-development features are incomplete."});
+        assert!(matches!(
+            map_notification("warning", &other),
+            Some(DriverEvent::ProtocolWarning { .. })
+        ));
 
         let unknown =
             map_notification("SECRET_METHOD", &json!({"password":"SECRET_PAYLOAD"})).unwrap();

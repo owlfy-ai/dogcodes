@@ -1,0 +1,48 @@
+[
+  {
+    "type": "presentation",
+    "data": {
+      "item_id": "thought:",
+      "data": {
+        "type": "thought",
+        "parentId": "",
+        "delta": "",
+        "status": "running",
+        "sourceEventId": "007243e1-742d-4493-ac5c-c7970608fd7a:0"
+      }
+    }
+  },
+  {
+    "type": "first_output"
+  },
+  {
+    "type": "text_delta",
+    "data": {
+      "item_id": "message",
+      "text": "1\n2\n3\n4"
+    }
+  },
+  {
+    "type": "usage_recorded",
+    "data": {
+      "request": {
+        "credits": null,
+        "requestId": "msg_011Chv2DFvtULYTCTfKCsFwv",
+        "model": "claude-opus-5-5",
+        "source": "claude.stream",
+        "inputTokens": 21243,
+        "outputTokens": 8,
+        "cacheReadTokens": 11107,
+        "cacheWriteTokens": 10134,
+        "reasoningTokens": 0,
+        "costUsd": null
+      }
+    }
+  },
+  {
+    "type": "turn_interrupted",
+    "data": {
+      "summary": "Claude Code turn was interrupted"
+    }
+  }
+]

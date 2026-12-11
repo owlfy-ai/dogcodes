@@ -1,0 +1,10 @@
+{"kind":"start","version":1,"args":["app-server","--listen","stdio://"]}
+{"kind":"in","frame":{"id":1,"method":"initialize","params":{"clientInfo":{"name":"dogcodes","title":"dogcodes","version":"0.1.6"},"capabilities":{"experimentalApi":true,"optOutNotificationMethods":["rawResponseItem/completed"]}}}}
+{"kind":"out","frame":{"id":1,"result":{"userAgent":"dogcodes/0.177.0 (Mac OS 27.0.0; arm64) unknown (dogcodes; 0.1.6)","codexHome":"{{AGENT_HOME}}","platformFamily":"unix","platformOs":"macos"}}}
+{"kind":"out","frame":{"method":"remoteControl/status/changed","params":{"status":"disabled","serverName":"{{HOST}}.local","installationId":"14dd80f6-17a2-4ff6-8bdd-b864fd4266fb","environmentId":null},"emittedAtMs":1796998746892}}
+{"kind":"in","frame":{"method":"initialized"}}
+{"kind":"in","frame":{"id":2,"method":"account/read","params":{"refreshToken":false}}}
+{"kind":"out","frame":{"method":"account/updated","params":{"authMode":"chatgpt","planType":"plus","reason":"workspaceRoutingReady"},"emittedAtMs":1796998751780}}
+{"kind":"out","frame":{"id":2,"result":{"account":{"type":"chatgpt","email":"[REDACTED]","planType":"plus","workspaceName":null},"userId":"[REDACTED]","requiresOpenaiAuth":true,"workspaceRouting":{"chatgptAccountId":"8c978758-9bab-4af7-8361-6309d340b506","backendOrigin":"https://chatgpt.com","accountRoutingOverride":"NO_CONSTRAINT"}}}}
+{"kind":"err","text":"\u001b[2m2026-12-11T14:19:11.894985Z\u001b[0m \u001b[31mERROR\u001b[0m \u001b[2mcodex_models_manager::manager\u001b[0m\u001b[2m:\u001b[0m failed to refresh available models: request timed out"}
+{"kind":"exit","code":0}

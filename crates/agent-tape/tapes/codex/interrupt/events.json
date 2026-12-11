@@ -1,0 +1,56 @@
+[
+  {
+    "type": "turn_started",
+    "data": {
+      "native_turn_id": "01a26579-4ae0-7b63-9c70-28b1a3c1d49b"
+    }
+  },
+  {
+    "type": "text_delta",
+    "data": {
+      "item_id": "msg_0d7afd10685cba3b016b1c06848da087d0a653da2c9162abaf",
+      "text": "1"
+    }
+  },
+  {
+    "type": "text_delta",
+    "data": {
+      "item_id": "msg_0d7afd10685cba3b016b1c06848da087d0a653da2c9162abaf",
+      "text": "\n"
+    }
+  },
+  {
+    "type": "text_delta",
+    "data": {
+      "item_id": "msg_0d7afd10685cba3b016b1c06848da087d0a653da2c9162abaf",
+      "text": "2"
+    }
+  },
+  {
+    "type": "text_delta",
+    "data": {
+      "item_id": "msg_0d7afd10685cba3b016b1c06848da087d0a653da2c9162abaf",
+      "text": "\n"
+    }
+  },
+  {
+    "type": "text_delta",
+    "data": {
+      "item_id": "msg_0d7afd10685cba3b016b1c06848da087d0a653da2c9162abaf",
+      "text": "3"
+    }
+  },
+  {
+    "type": "text_delta",
+    "data": {
+      "item_id": "msg_0d7afd10685cba3b016b1c06848da087d0a653da2c9162abaf",
+      "text": "\n"
+    }
+  },
+  {
+    "type": "turn_interrupted",
+    "data": {
+      "summary": "Codex turn interrupted"
+    }
+  }
+]

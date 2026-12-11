@@ -25,6 +25,7 @@ members = [
   "crates/runtime",
   "crates/process-scope",
   "crates/agent-registry",
+  "crates/agent-tape",
   "crates/redaction",
   "crates/workspace",
   "crates/native-acl",
