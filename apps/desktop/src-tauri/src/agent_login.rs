@@ -121,11 +121,12 @@ fn windows_account_environment(account: &AccountLogin) -> String {
             script
         },
     );
-    script.push_str(&format!(
+    let _ = write!(
+        script,
         "$env:{}={}; ",
         account.environment.directory_variable,
         quote(&account.directory.to_string_lossy())
-    ));
+    );
     script
 }
 
