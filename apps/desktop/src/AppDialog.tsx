@@ -12,6 +12,7 @@ const ICONS = {
   undo: "M9 5 4 10l5 5M4 10h10a5 5 0 0 1 0 10h-2",
   refresh: "M20 7v5h-5M4 17v-5h5M6.1 7a7 7 0 0 1 11.6-1L20 9M4 15l2.3 3A7 7 0 0 0 17.9 17",
   upgrade: "M12 16V4m-4 4 4-4 4 4M5 14v5h14v-5",
+  download: "M12 3v12m-4-4 4 4 4-4M4 16v4h16v-4",
 } as const;
 export type DialogIcon = keyof typeof ICONS;
 export type DialogTone = "default" | "primary" | "danger";

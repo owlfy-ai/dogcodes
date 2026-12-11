@@ -211,7 +211,7 @@ export function ComposerVoiceInput({ lang, disabled, onTranscript }: {
       onCancel={() => setDialog(null)}
       actions={<>
         <DialogButton onClick={() => setDialog(null)}>{translate(downloading ? "common.close" : "common.cancel", undefined, lang)}</DialogButton>
-        <DialogButton tone="primary" icon="upgrade" disabled={downloading} onClick={() => void install()}>
+        <DialogButton tone="primary" icon="download" disabled={downloading} onClick={() => void install()}>
           {t(downloading ? "downloadProgress" : "download", { percent: progress })}
         </DialogButton>
       </>}>

@@ -151,6 +151,8 @@ dependencies = [
  "thiserror 2.0.20",
  "tokio",
  "tokio-stream",
+ "tokio-tungstenite",
+ "url",
  "uuid",
 ]
 
@@ -1851,6 +1853,7 @@ name = "desktop"
 version = "0.1.6"
 dependencies = [
  "acp-driver",
+ "aes",
  "agent-core",
  "agent-domain",
  "agent-management",
@@ -1863,6 +1866,7 @@ dependencies = [
  "anyhow",
  "async-trait",
  "base64 0.22.1",
+ "cbc",
  "chrono",
  "claude-driver",
  "codex-driver",
@@ -1888,6 +1892,7 @@ dependencies = [
  "objc2-app-kit",
  "open-with",
  "openh264",
+ "pbkdf2",
  "pi-driver",
  "plist",
  "portable-pty",
@@ -1900,6 +1905,7 @@ dependencies = [
  "semver",
  "serde",
  "serde_json",
+ "sha1",
  "sha2",
  "sysinfo",
  "tar",
@@ -1916,6 +1922,7 @@ dependencies = [
  "uuid",
  "workspace-ops",
  "zcode-driver",
+ "zeroize",
  "zip",
 ]
 

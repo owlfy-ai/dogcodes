@@ -191,7 +191,9 @@ it("exports the original image bytes on desktop and shows download errors withou
     expect(dialog.querySelector('[aria-label="下一张图片"]')).toBeNull();
     const download = dialog.querySelector<HTMLButtonElement>('[aria-label="下载图片"]')!;
     await act(async () => download.click());
-    expect(invoke).toHaveBeenCalledWith("core_export_attachment", { name: "photo.png", bytes: [1, 2, 3] });
+    // Raw bytes, with the UTF-8 file name in a base64 header.
+    expect(invoke).toHaveBeenCalledWith("core_export_attachment", new Uint8Array([1, 2, 3]),
+      { headers: { "x-dogcodes-file-name": btoa("photo.png") } });
     expect(dialog.querySelector('[role="alert"]')).toBeNull();
     vi.mocked(invoke).mockRejectedValueOnce(new Error("write failed"));
     await act(async () => download.click());

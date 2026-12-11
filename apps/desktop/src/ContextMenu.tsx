@@ -47,16 +47,16 @@ export function claimContextMenu(event: AnyMouseEvent) {
   claimed.add("nativeEvent" in event ? event.nativeEvent : event);
 }
 
-/** Opens the menu for a right click. Modal dialogs make the rest of the page inert, so a
- * click inside one keeps its menu inside it. */
-export function showContextMenu(event: AnyMouseEvent, entries: ContextMenuEntry[]) {
+/** Opens at the click point or below a toolbar button. Menus opened from dialogs stay inside them. */
+export function showContextMenu(event: AnyMouseEvent, entries: ContextMenuEntry[], anchor?: HTMLElement) {
   claimContextMenu(event);
   const items = tidy(entries);
   if (!items.length) return;
-  const target = event.target instanceof Element ? event.target : null;
-  const active = document.activeElement;
+  const target = anchor ?? (event.target instanceof Element ? event.target : null);
+  const active = anchor ?? document.activeElement;
+  const bounds = anchor?.getBoundingClientRect();
   publish({
-    id: ++lastId, point: { x: event.clientX, y: event.clientY }, entries: items,
+    id: ++lastId, point: bounds ? { x: bounds.left, y: bounds.bottom + 4 } : { x: event.clientX, y: event.clientY }, entries: items,
     container: target?.closest("dialog") ?? document.body,
     returnFocus: active instanceof HTMLElement && active !== document.body ? active : null,
   });

@@ -3,7 +3,7 @@ import "./emptyState.css";
 import { translate as t } from "./i18n";
 
 export function ReviewEmptyState({ kind = "changes", title = t(kind === "run" ? "projectRun.emptyTitle" : "fileTree.noChanges"), description, action, compact = false }: {
-  kind?: "changes" | "run" | "terminal" | "folder" | "search" | "history" | "file";
+  kind?: "changes" | "run" | "terminal" | "folder" | "search" | "history" | "file" | "browser";
   title?: string;
   description?: string;
   action?: ReactNode;
@@ -31,6 +31,16 @@ export function ReviewEmptyState({ kind = "changes", title = t(kind === "run" ? 
             <g className="review-empty-branch" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
               <path d="m47 56 8 7-8 7m17 0h17" />
             </g>
+          </> : kind === "browser" ? <>
+            <rect className="review-empty-sheet-back" x="24" y="30" width="91" height="66" rx="8" transform="rotate(-8 70 63)" />
+            <rect className="review-empty-sheet" x="28" y="24" width="91" height="67" rx="8" />
+            <path className="review-empty-sheet" d="M28 40h91" />
+            <path className="review-empty-line" d="M38 32h1m7 0h1m7 0h1" strokeLinecap="round" />
+            <g className="review-empty-branch" strokeWidth="1.6" strokeLinecap="round">
+              <circle cx="73.5" cy="64" r="14" />
+              <ellipse cx="73.5" cy="64" rx="6" ry="14" />
+              <path d="M60 64h27" />
+            </g>
           </> : kind === "folder" ? <>
             <rect className="review-empty-sheet-back" x="31" y="31" width="74" height="58" rx="8" transform="rotate(-10 68 60)" />
             <path className="review-empty-sheet" d="M32 43V34a7 7 0 0 1 7-7h19l9 10h35a7 7 0 0 1 7 7v39a7 7 0 0 1-7 7H39a7 7 0 0 1-7-7V43Z" />
@@ -50,6 +60,7 @@ export function ReviewEmptyState({ kind = "changes", title = t(kind === "run" ? 
           <circle className="review-empty-badge" cx="105" cy="95" r="16" />
           {kind === "run"
             ? <path className="review-empty-check" d="m101 88 11 7-11 7Z" strokeWidth="2" strokeLinejoin="round" />
+            : kind === "browser" ? <path className="review-empty-check" d="M99 95h12m-4-4 4 4-4 4" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
             : kind === "changes" ? <path className="review-empty-check" d="m98.5 95 4.5 4.5 8-9" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
             : <path className="review-empty-check" d={kind === "folder" || kind === "terminal" ? "M99 95h12m-6-6v12" : "M100 95h10"} strokeWidth="2" strokeLinecap="round" />}
         </svg>

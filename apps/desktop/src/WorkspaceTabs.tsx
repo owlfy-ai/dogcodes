@@ -8,9 +8,20 @@ const tabs: { id: WorkspaceTab; label: string; path: string }[] = [
   { id: "run", label: "reviewPanel.tab.run", path: "M6 3l15 9-15 9Z" },
 ];
 
-export function WorkspaceTabs({ value, onChange }: { value: WorkspaceTab; onChange: (tab: WorkspaceTab) => void }) {
-  return <TabBar iconOnly label={t("workspaceTabs.label")} selected={value} onSelect={id => onChange(id as WorkspaceTab)} items={tabs.map(({ id, label, path }) => ({
-    id, label: t(label),
-    icon: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={path} /></svg>,
-  }))} />;
+export function WorkspaceTabs({ value, onChange, onBrowser, compact = false }: {
+  value: WorkspaceTab | "browser";
+  onChange: (tab: WorkspaceTab) => void;
+  onBrowser?: () => void;
+  compact?: boolean;
+}) {
+  const choices = onBrowser ? [...tabs, {
+    id: "browser", label: "browserUse.title",
+    path: "M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0ZM2 12h20M12 2a18 18 0 0 1 0 20m0-20a18 18 0 0 0 0 20",
+  }] : tabs;
+  return <TabBar iconOnly={compact || value !== "browser"} label={t("workspaceTabs.label")} selected={value}
+    onSelect={id => { if (id === "browser") onBrowser?.(); else onChange(id as WorkspaceTab); }}
+    items={choices.map(({ id, label, path }) => ({
+      id, label: t(label), iconOnly: value === "browser" && id !== "browser",
+      icon: <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={path} /></svg>,
+    }))} />;
 }

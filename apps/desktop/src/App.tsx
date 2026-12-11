@@ -1,5 +1,7 @@
 import { RemoteDevices } from "./RemoteDevices";
 import { ComputerUsePreviewOverlay } from "./ComputerUsePreviewOverlay";
+import { BrowserPanel } from "./BrowserPanel";
+import type { WorkspaceTab } from "./WorkspaceTabs";
 import { ExecutionTargets, HostProjectDialog, TargetOfflineBanner } from "./ExecutionTargets";
 import type { TargetEntry } from "./executionTargetClient";
 import { GitCredentialPrompt } from "./GitCredentialPrompt";
@@ -508,11 +510,18 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
   const [terminalOpen, setTerminalOpen] = useState(false);
   const [terminalLoaded, setTerminalLoaded] = useState(false);
   const [reviewOpen, setReviewOpen] = useConversationReview(selectedTaskId);
+  const [browserPanelTask, setBrowserPanelTask] = useState<string | null>(null);
+  const [workspaceTabRequest, setWorkspaceTabRequest] = useState<{ taskId: string; tab: WorkspaceTab; id: number } | null>(null);
   const sidebarWidth = useSidebarWidth();
   const reviewWidth = useReviewWidth(sidebarCollapsed ? 0 : sidebarWidth.width);
   const [reviewFileRequest, setReviewFileRequest] = useState<{ taskId: string; path: string; id: number } | null>(null);
   const reviewWindow = useReviewWindow(selectedTaskId, () => setReviewOpen(true));
   const [subagentItemId, setSubagentItemId] = useState<string | null>(null);
+  const openBrowserPanel = useCallback((taskId: string) => {
+    setReviewOpen(false);
+    setSubagentItemId(null);
+    setBrowserPanelTask(taskId);
+  }, [setReviewOpen]);
   const openSubagent = useCallback((id: string) => { setSubagentItemId(id); setReviewOpen(false); }, [setReviewOpen]);
   const [editingProject, setEditingProject] = useState<ProjectSummary | null>(null);
   const [projectDialogOpen, setProjectDialogOpen] = useState(false);
@@ -976,6 +985,8 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
     [selectedTaskId, snapshot, nextExecutors, draftProjectId, draftExecutor, agentPreferences],
   );
   const selectedProjectTarget = projectTarget(snapshot, selectedTask?.projectId);
+  const browserTask = activeView === "conversation" && isTauri() ? selectedTaskId : null;
+  const browserOpen = !!browserTask && browserPanelTask === browserTask && !reviewOpen;
   const pendingExecutors = useMemo(() => snapshot
     ? Object.fromEntries(Object.entries(nextExecutors).map(([taskId, executor]) => [taskId, currentAgentExecutor(executor, installationsOnTarget(snapshot.installations, projectTarget(snapshot, snapshot.tasks.find(task => task.taskId === taskId)?.projectId)))]))
     : {}, [nextExecutors, snapshot]);
@@ -1435,7 +1446,7 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
 
   return (
     <I18nProvider language={uiLanguage}>
-      <main className={`app-shell${sidebarCollapsed ? " sidebar-collapsed" : ""}${activeView === "conversation" && reviewOpen && !reviewWindow.detached ? " review-expanded" : ""}`} style={{ "--sidebar-width": `${sidebarWidth.width}px`, "--review-width": `${reviewWidth.width}px` } as React.CSSProperties}>
+      <main className={`app-shell${sidebarCollapsed ? " sidebar-collapsed" : ""}${activeView === "conversation" && reviewOpen && !reviewWindow.detached ? " review-expanded" : ""}${browserOpen ? " browser-expanded" : ""}`} style={{ "--sidebar-width": `${sidebarWidth.width}px`, "--review-width": `${reviewWidth.width}px` } as React.CSSProperties}>
         <aside id="app-sidebar" className="sidebar" hidden={sidebarCollapsed}>
         <header className="sidebar-titlebar" data-tauri-drag-region="deep">
           {!sidebarCollapsed && windowControls}
@@ -1522,6 +1533,11 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
             : <div className="task-heading"><h1>{taskDisplayTitle(selectedTask.title)}</h1><span>{selectedProject ? projectDisplayName(selectedProject.displayName) : t("header.temporaryWorkspace", undefined, resolvedLang)}</span></div>}
           <div className="task-tools">
             {activeView === "conversation" && <>
+            {browserTask && <button className="panel-toggle" type="button" aria-label={t("browserUse.title", undefined, resolvedLang)} aria-expanded={browserOpen}
+              data-tooltip={t(browserOpen ? "browserUse.hide" : "browserUse.title", undefined, resolvedLang)}
+              onClick={() => { if (browserOpen) setBrowserPanelTask(null); else openBrowserPanel(browserTask); }}>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3" /><path d="M3 9h18M7 6.5h.01m3 0h.01" strokeLinecap="round" /></svg>
+            </button>}
             <button className="panel-toggle" type="button" aria-label={t("header.toggleTerminal", undefined, resolvedLang)} aria-expanded={terminalOpen} data-tooltip={terminalOpen ? t("header.collapseTerminal", undefined, resolvedLang) : t("header.toggleTerminal", undefined, resolvedLang)} onClick={() => { setTerminalLoaded(true); setTerminalOpen(open => !open); }}>
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3" /><path d="m7 8 3 3-3 3m6 1h4" /></svg>
             </button>
@@ -1682,11 +1698,16 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
       />}
       {activeView === "conversation" && !reviewOpen && timeline.some(i => i.itemId === subagentItemId && i.taskId === selectedTask.taskId && activityOf(i)) && <SubagentPanel client={client} key={subagentItemId} item={timeline.find(i => i.itemId === subagentItemId)!} items={timeline} activeTurnId={selectedTask.activePrimaryRun?.state === "disconnected" ? undefined : selectedTask.activePrimaryRun?.turnId} onClose={() => setSubagentItemId(null)} />}
       {reviewWindow.error && <p className="review-window-error" role="alert">{reviewWindow.error}</p>}
-      {activeView === "conversation" && selectedTaskId && reviewOpen && !reviewWindow.detached && <ReviewResizeHandle width={reviewWidth.width} max={reviewWidth.max} onResize={reviewWidth.setWidth} />}
+      {activeView === "conversation" && selectedTaskId && (browserOpen || (reviewOpen && !reviewWindow.detached)) && <ReviewResizeHandle width={reviewWidth.width} max={reviewWidth.max} onResize={reviewWidth.setWidth} />}
       <PendingExecutorContext.Provider value={pendingExecutors}><AgentQuotaContext.Provider value={quotaViews}>
-        <ConversationReviewDocks workspaceNavigation onOpenConversation={taskId => { selectTask(taskId as TaskId); setActiveView("conversation"); setSubagentItemId(null); }} tasks={snapshot.tasks} targetOf={taskId => projectTarget(snapshot, snapshot.tasks.find(task => task.taskId === taskId)?.projectId)} selectedTaskId={selectedTaskId} onDetach={reviewWindow.available && !reviewWindow.opening ? view => void reviewWindow.detach(view) : undefined} open={activeView === "conversation" && reviewOpen && !reviewWindow.detached} fileRequest={reviewFileRequest} onClose={() => setReviewOpen(false)}
+        <ConversationReviewDocks workspaceNavigation requestedTab={workspaceTabRequest} onOpenBrowser={browserTask ? () => openBrowserPanel(browserTask) : undefined} onOpenConversation={taskId => { selectTask(taskId as TaskId); setActiveView("conversation"); setSubagentItemId(null); }} tasks={snapshot.tasks} targetOf={taskId => projectTarget(snapshot, snapshot.tasks.find(task => task.taskId === taskId)?.projectId)} selectedTaskId={selectedTaskId} onDetach={reviewWindow.available && !reviewWindow.opening ? view => void reviewWindow.detach(view) : undefined} open={activeView === "conversation" && reviewOpen && !reviewWindow.detached} fileRequest={reviewFileRequest} onClose={() => setReviewOpen(false)}
           onEditProject={selectedProject && client.updateProject ? () => setEditingProject(selectedProject) : undefined} />
       </AgentQuotaContext.Provider></PendingExecutorContext.Provider>
+      {browserTask && <BrowserPanel key={browserTask} taskId={browserTask} open={browserOpen} remote={!!selectedProjectTarget}
+        compactTabs={reviewWidth.width < 320 * uiScale / 100}
+        running={Boolean(selectedTask.activePrimaryRun)} onAgentOpen={openBrowserPanel} onHide={() => setBrowserPanelTask(null)}
+        onWorkspaceTab={tab => { setWorkspaceTabRequest(previous => ({ taskId: browserTask, tab, id: (previous?.id ?? 0) + 1 })); setBrowserPanelTask(null); setReviewOpen(true); }}
+        onAttach={sending ? undefined : files => void attachments.add(files)} />}
 
     </main>
     </I18nProvider>

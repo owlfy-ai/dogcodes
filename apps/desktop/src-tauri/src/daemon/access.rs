@@ -90,6 +90,7 @@ pub(crate) fn method_access(method: &str) -> Option<MethodAccess> {
         "live_thought_preview"
         | "remote_control"
         | "target_control"
+        | "browser_use"
         | "computer_use"
         | "computer_use_activity"
         | "computer_use_activity_watch"
@@ -168,6 +169,7 @@ mod tests {
     fn host_only_methods_cover_lifecycle_and_local_ui() {
         for method in [
             "is_idle",
+            "browser_use",
             "computer_use",
             "computer_use_activity",
             "computer_use_activity_watch",

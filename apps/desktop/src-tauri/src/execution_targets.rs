@@ -730,6 +730,7 @@ impl TargetHost {
                 status.agents.clear();
             });
         }
+        core.unregister_browser_target(target);
         core.unregister_target_workspace(target);
         core.unregister_target_drivers(target).await;
     }
@@ -958,6 +959,7 @@ impl TargetHost {
             status.scanning = true;
         });
         *connection.link.lock().unwrap() = Some(link.clone());
+        core.register_browser_target(target.target_id.clone(), link.target());
         core.register_target_workspace(
             target.target_id.clone(),
             Arc::new(workspace_ops::operation::RemoteWorkspace::new(
@@ -999,6 +1001,7 @@ impl TargetHost {
             status.closed_reason = reason.map(|reason| log_line(&reason));
         });
         connection.link.lock().unwrap().take();
+        core.unregister_browser_target(&target.target_id);
         core.unregister_target_workspace(&target.target_id);
         core.unregister_target_drivers(&target.target_id).await;
     }

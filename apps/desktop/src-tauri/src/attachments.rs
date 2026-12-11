@@ -1,13 +1,28 @@
 use base64::{Engine, engine::general_purpose::STANDARD};
 use tauri_plugin_dialog::DialogExt;
 
+/// Header carrying the suggested file name, base64 of its UTF-8 bytes.
+const EXPORT_NAME_HEADER: &str = "x-dogcodes-file-name";
+
+/// The file arrives as the raw request body: a JSON number array would cost
+/// several bytes of text per byte of file.
 #[tauri::command]
 pub async fn core_export_attachment(
     app: tauri::AppHandle,
     window: tauri::WebviewWindow,
-    name: String,
-    bytes: Vec<u8>,
+    request: tauri::ipc::Request<'_>,
 ) -> Result<bool, String> {
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err("backendText.mf04fa37b".into());
+    };
+    let name = request
+        .headers()
+        .get(EXPORT_NAME_HEADER)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| STANDARD.decode(value).ok())
+        .and_then(|value| String::from_utf8(value).ok())
+        .ok_or("backendText.mf04fa37b")?;
+    let bytes = bytes.clone();
     if bytes.len() > 25 * 1024 * 1024 {
         return Err("backendText.m962d0a69".into());
     }

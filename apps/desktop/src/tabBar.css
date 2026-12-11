@@ -14,3 +14,6 @@
 .tab-bar--icons { gap: 6px; overflow: visible; }
 .tab-bar--icons .tab-bar-tab > [role="tab"], .tab-bar--icons .tab-bar-tab > [role="tab"]:hover { display: grid; place-items: center; width: var(--titlebar-button-size, 30px); height: var(--titlebar-button-size, 30px); padding: 0; }
 .tab-bar--icons .tab-bar-tab > [role="tab"] svg { width: var(--titlebar-icon-size, 18px); height: var(--titlebar-icon-size, 18px); }
+
+.tab-bar .tab-bar-tab[data-icon-only] > [role="tab"] { display: grid; place-items: center; width: var(--titlebar-button-size, 30px); height: var(--titlebar-button-size, 30px); padding: 0; }
+.tab-bar .tab-bar-tab[data-icon-only] > [role="tab"] svg { width: var(--titlebar-icon-size, 18px); height: var(--titlebar-icon-size, 18px); }

@@ -35,6 +35,7 @@ pub(super) fn capabilities() -> Value {
         "clipboardTransfer": {"version":1,"chunkBytes":super::clipboard::CHUNK,"maxImageBytes":dogcodes_remote_desktop::MAX_CLIPBOARD_IMAGE_BYTES},
         "powerMethods": super::power::METHODS,
         "previewMethods": super::preview::METHODS,
+        "browserStreams": ["browser_watch"],
         "transportMethods": ["direct_open","pairing_receipt","transport_status","transport_options"], "transports":["webrtc-datachannel","wss-relay"],
         "unsubscribe": "unsubscribe", "maxSubscriptions": super::MAX_SUBSCRIPTIONS,
         "maxInFlightRequests": 16, "maxFrameBytes": super::MAX_FRAME_BYTES,"transportFragments":true,

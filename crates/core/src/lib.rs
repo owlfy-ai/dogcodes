@@ -25,6 +25,7 @@ mod exclusive_turns;
 mod execution_admission;
 mod followups;
 pub use execution_admission::{AcceptedExecution, ExecutionAdmission};
+mod browser_use;
 pub mod computer_use;
 pub mod history;
 pub mod history_bridge;
@@ -704,6 +705,7 @@ pub struct Core {
     /// The scratch folder whose conversations each get their own folder.
     draft_root: Option<std::path::PathBuf>,
     history_endpoints: tokio::sync::Mutex<BTreeMap<String, Arc<history_bridge::HistoryEndpoint>>>,
+    browser_use: browser_use::Host,
     computer_use: computer_use::Host,
     workspace_access: Arc<RwLock<()>>,
     workspace_undo: Arc<workspace_occupancy::UndoGate>,
@@ -943,6 +945,7 @@ impl Core {
             history_query_program: None,
             draft_root: None,
             history_endpoints: tokio::sync::Mutex::new(BTreeMap::new()),
+            browser_use: browser_use::Host::default(),
             computer_use: computer_use::Host::default(),
             drivers: RwLock::new(BTreeMap::new()),
             quota_providers: RwLock::new(BTreeMap::new()),
@@ -2964,6 +2967,7 @@ impl Core {
         control.request_stop();
         self.revoke_history(&command.task_id).await;
         self.revoke_computer_use(&command.task_id).await;
+        self.browser_use.revoke(&command.task_id).await;
         match control.stop_target().await {
             run_control::StopTarget::Deferred | run_control::StopTarget::Finished => {
                 return Ok(run_control::CancelDelivery::Deferred);
@@ -3766,12 +3770,21 @@ impl Core {
         } else {
             None
         };
+        let mut browser_lease = if driver.supports_app_mcp() {
+            self.browser_lease(task_id, &active.executor, project.target_id.as_ref())
+                .await
+                .ok()
+                .flatten()
+        } else {
+            None
+        };
         let mut app_mcps: Vec<_> = history_lease
             .as_ref()
             .map(|lease| lease.descriptor())
             .into_iter()
             .collect();
         app_mcps.extend(computer_lease.as_ref().map(|lease| lease.descriptor()));
+        app_mcps.extend(browser_lease.as_ref().map(|lease| lease.descriptor.clone()));
         // A tool the agent cannot reach is left out: the prompt still carries the context.
         let app_mcps: Vec<_> = app_mcps
             .into_iter()
@@ -3782,6 +3795,13 @@ impl Core {
                 "[dog.codes computer use enabled]\nCurrent computer-use MCP server: {}. Use its currently published tools, not server names copied from earlier conversation history. If a tool is not found, refresh the published tool catalog or report desktop verification as unavailable; do not keep invoking the missing name.\n{}\n[/dog.codes computer use]\n\n{prompt}",
                 computer.name,
                 include_str!("computer_use/workflow.md")
+            )
+        } else {
+            prompt
+        };
+        let prompt = if app_mcps.iter().any(|mcp| mcp.name == browser_use::MCP_NAME) {
+            format!(
+                "[dog.codes browser]\nWhen asked to use the browser, use the dogcodes_browser MCP tools to open, inspect and interact with the shared conversation page. Wait if the user has taken control.\n[/dog.codes browser]\n\n{prompt}"
             )
         } else {
             prompt
@@ -4409,6 +4429,7 @@ impl Core {
             if terminal {
                 drop(history_lease.take());
                 drop(computer_lease.take());
+                drop(browser_lease.take());
                 control.settling();
             }
             let boundary = terminal
@@ -4555,6 +4576,7 @@ impl Core {
             }
         }
         drop(history_lease.take());
+        drop(browser_lease.take());
         control.settling();
         // Freeze telemetry before potentially slow workspace capture and before
         // releasing the session for another user prompt.
