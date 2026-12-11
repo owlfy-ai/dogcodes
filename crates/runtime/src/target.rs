@@ -178,9 +178,13 @@ pub async fn write_target_file(target: &SharedTarget, path: &str, bytes: &[u8]) 
         .stderr
         .take()
         .ok_or_else(|| io::Error::other("stderr unavailable"))?;
-    let writer = async {
+    // Own stdin so it closes when the write ends: `shutdown` alone leaves a local
+    // pipe open, and `cat` would wait for more input while this waits for `cat`.
+    let writer = async move {
         stdin.write_all(bytes).await?;
-        stdin.shutdown().await
+        stdin.shutdown().await?;
+        drop(stdin);
+        Ok::<_, io::Error>(())
     };
     let mut message = String::new();
     let mut limited = (&mut stderr).take(4096);
@@ -390,6 +394,23 @@ impl TargetCommand {
 mod tests {
     use super::*;
     use std::sync::Mutex;
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn writes_a_local_target_file_and_returns() {
+        let target = local_target();
+        let directory = create_target_directory(&target).await.unwrap();
+        let path = directory.join("nested/file.txt");
+        tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            write_target_file(&target, path.to_str().unwrap(), b"contents"),
+        )
+        .await
+        .expect("the write finishes once its input is written")
+        .unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"contents");
+        remove_target_directory(&target, &directory).await.unwrap();
+    }
 
     /// Records what would have run on another machine.
     #[derive(Default)]
