@@ -8,6 +8,7 @@ import { FloatingPopover } from "./FloatingPopover";
 import { executorKey, quotaBelongsTo } from "./agentOptions";
 import "./agentPicker.css";
 import { translate as t } from "./i18n";
+import { useQuotaDisplay } from "./quotaDisplay";
 
 export const agentChoiceKey = executorKey;
 export interface AgentPickerOption {
@@ -36,11 +37,12 @@ export function AgentPickerMenu({ options, selectedKey, onSelect, title, label, 
 }) {
   const cachedQuotas = useContext(AgentQuotaContext);
   const readings = quotas ?? cachedQuotas;
+  const quotaMode = useQuotaDisplay();
   const visibleOptions = enabledAgents(options, option => option.executor.providerId, useAgentPreferences());
   const quotaOf = (option: AgentPickerOption) => option.quota !== undefined ? option.quota : readings.find(view => quotaBelongsTo(view, option.executor))?.quota ?? null;
   const showsWindows = !loading && visibleOptions.some(option => quotaOf(option)?.windows.length);
   return <FloatingPopover className="agent-picker-menu" data-agent-picker role={role} aria-label={label} placement={placement}>
-    <header><span>{title}</span>{showsWindows && <span className="agent-picker-columns" aria-hidden="true"><span>{t("quota.columnRemaining")}</span><span>{t("quota.columnReset")}</span></span>}</header>
+    <header><span>{title}</span>{showsWindows && <span className="agent-picker-columns" aria-hidden="true"><span>{t(quotaMode === "used" ? "quota.columnUsed" : "quota.columnRemaining")}</span><span>{t("quota.columnReset")}</span></span>}</header>
     {loading ? <LoadingStatus>{t("agentPicker.loading")}</LoadingStatus> : visibleOptions.map(option => {
       const chosen = option.key === selectedKey;
             const quota = quotaOf(option);

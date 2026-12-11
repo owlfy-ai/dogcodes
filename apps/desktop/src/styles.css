@@ -159,6 +159,15 @@ svg.preferences-icon { width: calc(16px * var(--ui-scale)); height: calc(16px * 
 .preferences-popover > button:is(:hover, .selected) svg.preferences-icon { color: inherit; }
 .preferences-submenu { position: absolute; left: calc(100% - 1px); bottom: 0; box-sizing: border-box; width: 196px; max-height: var(--preferences-menu-max-height, calc(100dvh - 24px)); overflow-y: auto; overscroll-behavior: contain; padding: 5px; border: 1px solid #464541; border-radius: 11px; color: #e8e8e5; background: #242321; box-shadow: 0 18px 48px #0009; }
 .preferences-submenu button { grid-template-columns: minmax(0, 1fr) auto; }
+.preferences-inline { min-height: 31px; display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; align-items: center; gap: 7px; padding: 3px 4px 3px 8px; font-size: calc(13px * var(--ui-scale)); }
+.preferences-segments { display: inline-flex; align-items: center; gap: 2px; padding: 2px; border-radius: 7px; background: #ffffff10; }
+.preferences-segments button { min-width: calc(26px * var(--ui-scale)); height: calc(23px * var(--ui-scale)); display: inline-flex; align-items: center; justify-content: center; padding: 0 calc(7px * var(--ui-scale)); border: 0; border-radius: 5px; color: #a3a39e; background: transparent; font: inherit; font-size: calc(12px * var(--ui-scale)); white-space: nowrap; cursor: pointer; }
+.preferences-segments button svg { width: calc(14px * var(--ui-scale)); height: calc(14px * var(--ui-scale)); }
+.preferences-segments button:hover:not(:disabled) { color: #e8e8e5; background: #ffffff12; }
+.preferences-segments button[aria-checked="true"] { color: #e8e8e5; background: #45443f; box-shadow: 0 1px 2px #0005; }
+.preferences-segments button:disabled { opacity: .4; cursor: default; }
+.preferences-stepper button:nth-child(2) { min-width: calc(44px * var(--ui-scale)); font-variant-numeric: tabular-nums; }
+.preferences-stepper button:nth-child(2):disabled { opacity: 1; }
 
 .workspace { container-type: inline-size; min-width: 0; min-height: 0; display: grid; grid-template-rows: var(--window-titlebar-height) minmax(0, 1fr) auto; background: radial-gradient(circle at 50% 38%, #1c1c1c 0, #171717 52%, #151515 100%); }
 .task-header { display: grid; grid-template-columns: minmax(0, 1fr) max-content; column-gap: 10px; align-items: center; padding: 0 19px; border-bottom: 1px solid #252525; user-select: none; }
@@ -556,6 +565,10 @@ svg.preferences-icon { width: calc(16px * var(--ui-scale)); height: calc(16px * 
   :where(:root:not([data-theme="dark"])) .preferences-popover, :where(:root:not([data-theme="dark"])) .preferences-submenu { color: #343431; border-color: #d1d1cd; background: #ffffff; box-shadow: 0 18px 48px #0002; }
   :where(:root:not([data-theme="dark"])) .preferences-popover > button:hover, :where(:root:not([data-theme="dark"])) .preferences-popover > button.selected, :where(:root:not([data-theme="dark"])) .preferences-submenu button:hover { background: #eeeeec; }
   :where(:root:not([data-theme="dark"])) .preferences-icon { color: #6e6e69; }
+  :where(:root:not([data-theme="dark"])) .preferences-segments { background: #0000000b; }
+  :where(:root:not([data-theme="dark"])) .preferences-segments button { color: #6e6e69; }
+  :where(:root:not([data-theme="dark"])) .preferences-segments button:hover:not(:disabled) { color: #343431; background: #0000000a; }
+  :where(:root:not([data-theme="dark"])) .preferences-segments button[aria-checked="true"] { color: #343431; background: #ffffff; box-shadow: 0 1px 2px #0002, 0 0 0 1px #0000000d; }
   :where(:root:not([data-theme="dark"])) .preferences-trigger:hover, :where(:root:not([data-theme="dark"])) .preferences-trigger[aria-expanded="true"] { background: #e4e4e2; }
 }
 
@@ -647,6 +660,10 @@ svg.preferences-icon { width: calc(16px * var(--ui-scale)); height: calc(16px * 
 :where(:root[data-theme="light"]) .preferences-popover, :where(:root[data-theme="light"]) .preferences-submenu { color: #343431; border-color: #d1d1cd; background: #ffffff; box-shadow: 0 18px 48px #0002; }
 :where(:root[data-theme="light"]) .preferences-popover > button:hover, :where(:root[data-theme="light"]) .preferences-popover > button.selected, :where(:root[data-theme="light"]) .preferences-submenu button:hover { background: #eeeeec; }
 :where(:root[data-theme="light"]) .preferences-icon { color: #6e6e69; }
+:where(:root[data-theme="light"]) .preferences-segments { background: #0000000b; }
+:where(:root[data-theme="light"]) .preferences-segments button { color: #6e6e69; }
+:where(:root[data-theme="light"]) .preferences-segments button:hover:not(:disabled) { color: #343431; background: #0000000a; }
+:where(:root[data-theme="light"]) .preferences-segments button[aria-checked="true"] { color: #343431; background: #ffffff; box-shadow: 0 1px 2px #0002, 0 0 0 1px #0000000d; }
 :where(:root[data-theme="light"]) .preferences-trigger:hover, :where(:root[data-theme="light"]) .preferences-trigger[aria-expanded="true"] { background: #e4e4e2; }
 
 /* Explicit choices from the preferences menu override the OS setting. */

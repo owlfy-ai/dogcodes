@@ -1,4 +1,5 @@
 import { t, useI18n, type ResolvedLanguage } from "./i18n";
+import { shownFigure, shownPercent, useQuotaDisplay } from "./quotaDisplay";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { localizedAgentError } from "./agentI18n";
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
@@ -84,19 +85,21 @@ export function welcomeStatus(reading?: Reading, lang: ResolvedLanguage = "zh-CN
 function WindowRing({ window, quota, scope = "" }: { window?: QuotaWindow; quota?: QuotaSnapshotView["quota"]; scope?: string }) {
   const { resolvedLanguage: lang } = useI18n();
   const expired = window && quotaWindowHasReset(window);
+  const mode = useQuotaDisplay();
+  const used = mode === "used";
   const remaining = expired ? null : remainingPercent(window?.usedPercent);
-  const label = window ? quotaWindowLabel(window.windowMinutes, window.id, lang) : t("agentUi.remainingQuota", undefined, lang);
+  const label = window ? quotaWindowLabel(window.windowMinutes, window.id, lang) : t(used ? "agentUi.usedQuota" : "agentUi.remainingQuota", undefined, lang);
   const reset = window?.resetsAtUnix
     ? expired ? t("agentUi.resetPending", undefined, lang) : t("agentUi.resetAt", { time: formatResetTime(window.resetsAtUnix, Date.now(), lang) }, lang)
     : window && quota ? quotaNativeResetLabel(quota, window, lang) || t("agentUi.resetMissing", undefined, lang) : "";
   return <div className="welcome-window">
-    <div className="welcome-ring" role="img" aria-label={`${quotaScopeLabel(window?.scope)} ${label}${lang.startsWith("zh") ? "：" : ": "}${remaining == null ? t("agentUi.unknown", undefined, lang) : t("agentUi.remainingPercent", { percent: new Intl.NumberFormat(lang, { maximumFractionDigits: 1 }).format(remaining!) }, lang)}`}>
+    <div className="welcome-ring" role="img" aria-label={`${quotaScopeLabel(window?.scope)} ${label}${lang.startsWith("zh") ? "：" : ": "}${remaining == null ? t("agentUi.unknown", undefined, lang) : t(used ? "agentUi.usedPercent" : "agentUi.remainingPercent", { percent: new Intl.NumberFormat(lang, { maximumFractionDigits: 1 }).format(shownPercent(remaining!, mode)) }, lang)}`}>
       <svg viewBox="0 0 100 100" aria-hidden="true"><circle className="welcome-ring-track" cx="50" cy="50" r="42" />
-        {remaining != null && <circle cx="50" cy="50" r="42" pathLength="100" stroke={quotaColor(remaining)} strokeDasharray={`${remaining} 100`} className="welcome-ring-value" />}</svg>
-      <span><b>{remaining == null ? "—" : remaining > 0 && remaining < 1 ? "<1" : Math.round(remaining)}{remaining != null && <small>%</small>}</b><em>{remaining === 0 ? t("agentUi.usedUp", undefined, lang) : t("agentUi.remaining", undefined, lang)}</em></span>
+        {remaining != null && <circle cx="50" cy="50" r="42" pathLength="100" stroke={quotaColor(remaining)} strokeDasharray={`${shownPercent(remaining, mode)} 100`} className="welcome-ring-value" />}</svg>
+      <span><b>{remaining == null ? "—" : shownFigure(remaining, mode)}{remaining != null && <small>%</small>}</b><em>{remaining === 0 ? t("agentUi.usedUp", undefined, lang) : t(used ? "agentUi.used" : "agentUi.remaining", undefined, lang)}</em></span>
     </div>
     <div className="welcome-window-copy">
-      <span className="welcome-window-title"><strong>{window ? t("agentUi.windowRemaining", { window: lang === "zh-CN" || lang === "zh-TW" ? label.replace(/\s+/g, "") : label }, lang) : label}</strong>{scope && <em>{scope}</em>}</span>
+      <span className="welcome-window-title"><strong>{window ? t(used ? "agentUi.windowUsed" : "agentUi.windowRemaining", { window: lang === "zh-CN" || lang === "zh-TW" ? label.replace(/\s+/g, "") : label }, lang) : label}</strong>{scope && <em>{scope}</em>}</span>
       {reset && <small>{reset}</small>}
     </div>
   </div>;

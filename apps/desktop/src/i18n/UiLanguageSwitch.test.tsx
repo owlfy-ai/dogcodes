@@ -83,26 +83,50 @@ describe("UiLanguage switching across international languages", () => {
     expect(submenu()?.getAttribute("aria-label")).toBe(row("language").textContent?.replace("›", ""));
     expect(row("language").getAttribute("aria-expanded")).toBe("true");
 
-    // Crossing Theme diagonally toward the open submenu keeps Language open.
-    await move(row("theme"), 70, 20);
+    const inline = (index: number) => document.body.querySelectorAll<HTMLElement>(".preferences-popover > .preferences-inline")[index]!;
+    // Crossing the inline Theme row diagonally toward the open submenu keeps Language open.
+    await move(inline(0), 70, 20);
     expect(row("language").getAttribute("aria-expanded")).toBe("true");
     await move(submenu()!, 205, 40);
     await act(async () => { vi.advanceTimersByTime(500); });
     expect(row("language").getAttribute("aria-expanded")).toBe("true");
 
-    // Moving away from the submenu switches at once.
-    await move(row("theme"), 40, 30);
-    expect(row("theme").getAttribute("aria-expanded")).toBe("true");
-
-    // Pausing on a row on the way switches after a short delay.
-    await move(row("scale"), 60, 35);
-    expect(row("theme").getAttribute("aria-expanded")).toBe("true");
-    await act(async () => { vi.advanceTimersByTime(300); });
-    expect(row("scale").getAttribute("aria-expanded")).toBe("true");
+    // Moving away from the submenu closes it at once.
+    await move(inline(0), 40, 30);
+    expect(row("language").getAttribute("aria-expanded")).toBe("false");
+    expect(submenu()).toBeNull();
 
     // A pointer click on an already hover-opened row keeps it open.
-    await act(async () => { row("scale").dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 })); });
-    expect(row("scale").getAttribute("aria-expanded")).toBe("true");
+    await move(row("language"), 50, 10);
+    await act(async () => { row("language").dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 })); });
+    expect(row("language").getAttribute("aria-expanded")).toBe("true");
+  });
+
+  it("switches theme, scale and quota display inline without a submenu", async () => {
+    await click(element.querySelector<HTMLButtonElement>(".preferences-trigger")!);
+    const popover = () => document.body.querySelector<HTMLElement>(".preferences-popover");
+    expect(popover()!.querySelectorAll("[data-section]").length).toBe(1);
+    const groups = [...popover()!.querySelectorAll<HTMLElement>(".preferences-inline")];
+    expect(groups).toHaveLength(3);
+    const [theme, scale, quota] = groups.map(group => [...group.querySelectorAll<HTMLButtonElement>(".preferences-segments button")]);
+
+    await click(theme[2]!);
+    expect(document.documentElement.dataset.theme).toBe("dark");
+    expect(popover()).not.toBeNull();
+    expect(theme[2]!.getAttribute("aria-checked")).toBe("true");
+    expect(theme[0]!.getAttribute("aria-checked")).toBe("false");
+
+    expect(scale[1]!.textContent).toBe("100%");
+    expect(scale[1]!.disabled).toBe(true);
+    await click(scale[2]!);
+    expect(scale[1]!.textContent).not.toBe("100%");
+    await click(scale[1]!);
+    expect(scale[1]!.textContent).toBe("100%");
+
+    await click(quota[1]!);
+    expect(quota[1]!.getAttribute("aria-checked")).toBe("true");
+    expect(popover()).not.toBeNull();
+    await click(quota[0]!);
   });
 
   it("switches interface language to English", async () => {

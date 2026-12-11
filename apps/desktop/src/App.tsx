@@ -113,6 +113,8 @@ import { useLoadingVisibility } from "./useLoadingVisibility";
 import { accountQuotaReading, quotaShowsLastReading } from "./quotaFallback";
 import { currentAgentExecutor, readyAgentInstallations, installationsOnTarget, quotaBelongsTo, sameExecutor, executorKey as signInKey, visibleAgentInstallations } from "./agentOptions";
 import { accountName, useAgentAccounts } from "./agentAccounts";
+import { ComposerQuotaBar } from "./ComposerQuotaBar";
+import { setQuotaDisplay, shownDetail, shownFigure, shownPercent, useQuotaDisplay, type QuotaDisplay } from "./quotaDisplay";
 
 
 
@@ -214,7 +216,7 @@ type ExecutorOption = {
 };
 
 type UiTheme = "system" | "light" | "dark";
-type PreferencesSection = "language" | "theme" | "scale" | null;
+type PreferencesSection = "language" | null;
 
 function readPreference<T extends string>(key: string, fallback: T): T {
   if (typeof window === "undefined") return fallback;
@@ -234,7 +236,7 @@ function isMacPlatform(): boolean {
   return typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
 }
 
-function PreferencesIcon({ kind }: { kind: Exclude<PreferencesSection, null> | "notifications" }) {
+function PreferencesIcon({ kind }: { kind: "language" | "theme" | "scale" | "quota" | "notifications" }) {
   return <svg className="preferences-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
     {kind === "language" ? <>
       {/* 文 / A: translation glyph pair. */}
@@ -243,6 +245,11 @@ function PreferencesIcon({ kind }: { kind: Exclude<PreferencesSection, null> | "
     </> : kind === "notifications" ? <>
       <path d="M5 8.25a5 5 0 0 1 10 0c0 4.25 1.75 5.5 1.75 5.5H3.25S5 12.5 5 8.25Z" />
       <path d="M8.5 16.5a1.6 1.6 0 0 0 3 0" />
+    </> : kind === "quota" ? <>
+      {/* A gauge: a partly filled arc with its needle. */}
+      <path d="M3.25 14.5a7 7 0 1 1 13.5 0" />
+      <path d="m10 12.25 3-4.25" />
+      <circle cx="10" cy="12.5" r=".9" fill="currentColor" stroke="none" />
     </> : kind === "theme" ? <>
       {/* Crescent moon with a small spark. */}
       <path d="M16.25 12.1A6.75 6.75 0 0 1 7.9 3.75a6.75 6.75 0 1 0 8.35 8.35Z" />
@@ -251,6 +258,18 @@ function PreferencesIcon({ kind }: { kind: Exclude<PreferencesSection, null> | "
       <circle cx="8.75" cy="8.75" r="5.5" />
       <path d="m12.75 12.75 4.25 4.25M6.5 8.75h4.5M8.75 6.5V11" />
     </>}
+  </svg>;
+}
+
+function ThemeOptionIcon({ kind }: { kind: UiTheme }) {
+  return <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    {kind === "system" ? <>
+      <rect x="2.75" y="3.5" width="14.5" height="10" rx="1.5" />
+      <path d="M7 16.75h6M10 13.5v3.25" />
+    </> : kind === "light" ? <>
+      <circle cx="10" cy="10" r="3.25" />
+      <path d="M10 2.5v1.5M10 16v1.5M2.5 10H4M16 10h1.5M4.7 4.7l1.06 1.06M14.24 14.24l1.06 1.06M4.7 15.3l1.06-1.06M14.24 5.76l1.06-1.06" />
+    </> : <path d="M16.25 12.1A6.75 6.75 0 0 1 7.9 3.75a6.75 6.75 0 1 0 8.35 8.35Z" />}
   </svg>;
 }
 
@@ -267,6 +286,7 @@ function PreferencesMenu({
   onSection,
   onLanguage,
   onTheme,
+  onQuotaDisplay,
   onScale,
   anchorRef,
   popoverRef,
@@ -285,9 +305,11 @@ function PreferencesMenu({
   onSection: (section: PreferencesSection) => void;
   onLanguage: (value: UiLanguage) => void;
   onTheme: (value: UiTheme) => void;
+  onQuotaDisplay: (value: QuotaDisplay) => void;
   onScale: (value: ScaleAction) => void;
 }) {
   const labels = getPreferenceLabels(language);
+  const quotaDisplay = useQuotaDisplay();
   const modifier = isMacPlatform() ? "⌘" : "Ctrl";
   const [position, setPosition] = useState<{ left: number; bottom: number; width: number; maxHeight: number } | null>(null);
   // Float above the footer row in the document layer, never inside the footer itself.
@@ -360,30 +382,6 @@ function PreferencesMenu({
         </button>
       ))}
     </div>
-  ) : section === "theme" ? (
-    <div ref={submenuRef} className="preferences-submenu" role="menu" aria-label={labels.theme}>
-      {([
-        ["system", labels.system],
-        ["light", labels.light],
-        ["dark", labels.dark],
-      ] as const).map(([value, label]) => (
-        <button key={value} type="button" role="menuitemradio" aria-checked={theme === value} onClick={() => onTheme(value)}>
-          <span>{label}</span>{theme === value && <span aria-hidden="true">✓</span>}
-        </button>
-      ))}
-    </div>
-  ) : section === "scale" ? (
-    <div ref={submenuRef} className="preferences-submenu" role="menu" aria-label={labels.scale}>
-      {([
-        ["in", labels.zoomIn, "+", scale >= MAX_UI_SCALE],
-        ["out", labels.zoomOut, "−", scale <= MIN_UI_SCALE],
-        ["reset", labels.actualSize, "0", scale === 100],
-      ] as const).map(([value, label, key, disabled]) => (
-        <button key={value} type="button" role="menuitem" disabled={disabled} onClick={() => onScale(value)}>
-          <span>{label}</span><small>{modifier} {key}</small>
-        </button>
-      ))}
-    </div>
   ) : null;
 
   return createPortal(
@@ -391,12 +389,39 @@ function PreferencesMenu({
       <button type="button" role="menuitem" data-section="language" aria-haspopup="menu" aria-expanded={section === "language"} className={section === "language" ? "selected" : ""} onClick={openSection("language")}>
         <PreferencesIcon kind="language" /><span>{labels.language}</span><span aria-hidden="true">›</span>
       </button>
-      <button type="button" role="menuitem" data-section="theme" aria-haspopup="menu" aria-expanded={section === "theme"} className={section === "theme" ? "selected" : ""} onClick={openSection("theme")}>
-        <PreferencesIcon kind="theme" /><span>{labels.theme}</span><span aria-hidden="true">›</span>
-      </button>
-      <button type="button" role="menuitem" data-section="scale" aria-haspopup="menu" aria-expanded={section === "scale"} className={section === "scale" ? "selected" : ""} onClick={openSection("scale")}>
-        <PreferencesIcon kind="scale" /><span>{labels.scale}</span><span aria-hidden="true">›</span>
-      </button>
+      <div className="preferences-inline" role="group" aria-label={labels.theme}>
+        <PreferencesIcon kind="theme" /><span>{labels.theme}</span>
+        <span className="preferences-segments">
+          {([
+            ["system", labels.system],
+            ["light", labels.light],
+            ["dark", labels.dark],
+          ] as const).map(([value, label]) => (
+            <button key={value} type="button" role="menuitemradio" aria-label={label} data-tooltip={label} aria-checked={theme === value} onClick={() => onTheme(value)}>
+              <ThemeOptionIcon kind={value} />
+            </button>
+          ))}
+        </span>
+      </div>
+      <div className="preferences-inline" role="group" aria-label={labels.scale}>
+        <PreferencesIcon kind="scale" /><span>{labels.scale}</span>
+        <span className="preferences-segments preferences-stepper">
+          <button type="button" role="menuitem" aria-label={labels.zoomOut} data-tooltip={`${labels.zoomOut} (${modifier} −)`} disabled={scale <= MIN_UI_SCALE} onClick={() => onScale("out")}>−</button>
+          <button type="button" role="menuitem" aria-label={`${labels.actualSize} (${scale}%)`} data-tooltip={`${labels.actualSize} (${modifier} 0)`} disabled={scale === 100} onClick={() => onScale("reset")}>{scale}%</button>
+          <button type="button" role="menuitem" aria-label={labels.zoomIn} data-tooltip={`${labels.zoomIn} (${modifier} +)`} disabled={scale >= MAX_UI_SCALE} onClick={() => onScale("in")}>+</button>
+        </span>
+      </div>
+      <div className="preferences-inline" role="group" aria-label={labels.quotaDisplay}>
+        <PreferencesIcon kind="quota" /><span>{labels.quotaDisplay}</span>
+        <span className="preferences-segments">
+          {([
+            ["remaining", labels.remaining, labels.showRemaining],
+            ["used", labels.used, labels.showUsed],
+          ] as const).map(([value, label, hint]) => (
+            <button key={value} type="button" role="menuitemradio" aria-label={hint} aria-checked={quotaDisplay === value} onClick={() => onQuotaDisplay(value)}>{label}</button>
+          ))}
+        </span>
+      </div>
       {isTauri() && <button type="button" role="menuitemcheckbox" aria-checked={notifications} className="preferences-check" onClick={() => onNotifications(!notifications)}>
         <PreferencesIcon kind="notifications" /><span>{t("attention.notifications")}</span>{notifications && <span aria-hidden="true">✓</span>}
       </button>}
@@ -1428,7 +1453,8 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
             onToggle={(next) => setPreferencesSection((current) => current === next ? null : next)}
             onSection={setPreferencesSection}
             onLanguage={(next) => { setUiLanguage(next); setPreferencesOpen(false); setPreferencesSection(null); }}
-            onTheme={(next) => { setUiTheme(next); setPreferencesOpen(false); setPreferencesSection(null); }}
+            onTheme={setUiTheme}
+            onQuotaDisplay={setQuotaDisplay}
             onScale={action => setUiScale(current => adjustUiScale(current, action))}
           />
         </div>
@@ -1529,6 +1555,9 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
             />
             </form>
           </div>}
+          {!approvalPanel && <ComposerQuotaBar options={executorOptions} current={selectedTask.preferredExecutor}
+              disabled={Boolean(selectedTask.activePrimaryRun) || sending || creatingTask} refreshing={Boolean(agentRefreshProgress?.running)} lang={resolvedLang}
+              onSelect={(executor) => void switchAgent(executor)} onRefresh={() => refreshAgentStatus.current()} />}
         </div> : <>
 
           <div className="composer-dock">
@@ -1564,6 +1593,9 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
                 onCancel={() => void cancelActiveTurn()}
               />
             </form>}
+            {!approvalPanel && <ComposerQuotaBar options={executorOptions} current={selectedTask.preferredExecutor}
+              disabled={Boolean(selectedTask.activePrimaryRun) || sending || creatingTask} refreshing={Boolean(agentRefreshProgress?.running)} lang={resolvedLang}
+              onSelect={(executor) => void switchAgent(executor)} onRefresh={() => refreshAgentStatus.current()} />}
           </div>
         </>}
         <AttachmentUploadRecovery busy={sending} attachedIds={attachments.items.map(item => item.id)}/>
@@ -1655,6 +1687,9 @@ export function ComposerInput({ draft, setDraft }: { draft: string; setDraft: (v
 export function QuotaRing({ quota, providerId, diagnostic, turnQuotaExhausted = false, inline = false }: { quota: QuotaSnapshotView["quota"]; providerId?: string; diagnostic?: string | null; turnQuotaExhausted?: boolean; inline?: boolean }) {
   const { t } = useI18n();
   const [quotaOpen, setQuotaOpen] = useState(false);
+  const mode = useQuotaDisplay();
+  const quotaTitle = t(mode === "used" ? "agentUi.usedQuota" : "agentUi.remainingQuota");
+  const windowFigure = (remaining: number | null) => remaining == null ? t("agentUi.usageUnknown") : remaining === 0 ? t("agentUi.usedUp") : `${shownDetail(remaining, mode)}%`;
   if (inline) return <AgentQuotaRing quota={quota} providerId={providerId ?? ""} composer />;
   const primary = ringQuotaWindow(quota?.windows ?? [], providerId);
   const primaryReset = primary ? quotaWindowHasReset(primary) : false;
@@ -1670,7 +1705,7 @@ export function QuotaRing({ quota, providerId, diagnostic, turnQuotaExhausted = 
   const color = exhausted ? "#d93025" : remaining === null ? "currentColor" : quotaColor(remaining);
   const radius = 8;
   const circumference = 2 * Math.PI * radius;
-  const dash = ((remaining ?? 0) / 100) * circumference;
+  const dash = (remaining === null ? 0 : shownPercent(remaining, mode) / 100) * circumference;
   const indicator = <>
       <svg width="18" height="18" viewBox="0 0 22 22" aria-hidden="true">
         <circle cx="11" cy="11" r={radius} fill="none" stroke="rgba(128,128,128,0.3)" strokeWidth="3" />
@@ -1682,7 +1717,7 @@ export function QuotaRing({ quota, providerId, diagnostic, turnQuotaExhausted = 
         />
       </svg>
       <span className="quota-ring-value" aria-hidden="true">
-        {exhausted ? "!" : remaining === null ? "?" : `${remaining > 0 && remaining < 1 ? "<1" : Math.round(remaining)}%`}
+        {exhausted ? "!" : remaining === null ? "?" : `${shownFigure(remaining, mode)}%`}
       </span>
   </>;
   if (inline) {
@@ -1698,22 +1733,22 @@ export function QuotaRing({ quota, providerId, diagnostic, turnQuotaExhausted = 
     for (const window of quota?.windows ?? []) {
       const label = [quotaScopeLabel(window.scope), quotaWindowLabel(window.windowMinutes, window.id)].filter(Boolean).join(" · ");
       const balance = remainingPercent(window.usedPercent);
-      rows.push([label, quotaWindowHasReset(window) ? t("agentUi.resetPending") : balance === null ? t("agentUi.usageUnknown") : balance === 0 ? t("agentUi.usedUp") : `${balance}%`]);
+      rows.push([label, quotaWindowHasReset(window) ? t("agentUi.resetPending") : windowFigure(balance)]);
       const reset = window.resetsAtUnix ? formatResetTime(window.resetsAtUnix) : nativeResetDisplay(quota!, window);
       const ends = !window.resetsAtUnix && nativeDateEndsPeriod(window.id);
       if (reset) rows.push([ends ? `${label} · ${t("agentUi.periodEnds")}` : t("quota.windowReset", { window: label }), reset]);
     }
     if (quota) rows.push([t("quota.updated"), new Date(quota.collectedAtUnixMs).toLocaleTimeString()]);
-    return <span className={`quota-ring${exhausted ? " exhausted" : ""}`} data-tooltip={t("agentUi.remainingQuota")} data-tooltip-rows={JSON.stringify(rows)}>
+    return <span className={`quota-ring${exhausted ? " exhausted" : ""}`} data-tooltip={quotaTitle} data-tooltip-rows={JSON.stringify(rows)}>
       {indicator}
     </span>;
   }
   return (
-    <div onMouseEnter={() => setQuotaOpen(true)} onMouseLeave={() => setQuotaOpen(false)} onFocus={() => setQuotaOpen(true)} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setQuotaOpen(false); }} onKeyDown={event => { if (event.key === "Escape") setQuotaOpen(false); }} className={`quota-ring ${exhausted ? "exhausted" : ""}`} tabIndex={0} aria-label={exhausted ? t("quota.exhaustedDetails") : remaining === null ? t("quota.noReadingDetails") : t("quota.remainingDetails", { window: `${providerId === "cursor" && primary?.scope ? `${primary.scope} · ` : ""}${quotaWindowLabel(primary!.windowMinutes, primary!.id)}`, percent: remaining })}>
+    <div onMouseEnter={() => setQuotaOpen(true)} onMouseLeave={() => setQuotaOpen(false)} onFocus={() => setQuotaOpen(true)} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setQuotaOpen(false); }} onKeyDown={event => { if (event.key === "Escape") setQuotaOpen(false); }} className={`quota-ring ${exhausted ? "exhausted" : ""}`} tabIndex={0} aria-label={exhausted ? t("quota.exhaustedDetails") : remaining === null ? t("quota.noReadingDetails") : t(mode === "used" ? "quota.usedDetails" : "quota.remainingDetails", { window: `${providerId === "cursor" && primary?.scope ? `${primary.scope} · ` : ""}${quotaWindowLabel(primary!.windowMinutes, primary!.id)}`, percent: shownDetail(remaining, mode) })}>
       {indicator}
       <FloatingPopover open={quotaOpen} className="quota-popover" role="tooltip">
         <header>
-          <b>{t("agentUi.remainingQuota")}</b>
+          <b>{quotaTitle}</b>
           {providerId === "antigravity" && <small>{t("quota.labelValue", { label: t("quota.ring"), value: t("quota.geminiFiveHours") })}</small>}
           {providerId === "cursor" && primary?.id === "cursor-models" && <small>{t("quota.labelValue", { label: t("quota.ring"), value: t("quota.cursorMonthly") })}</small>}
           {quota?.planType && quota.planType !== "demo" && <small>{quotaPlanLabel(quota)}</small>}
@@ -1729,7 +1764,7 @@ export function QuotaRing({ quota, providerId, diagnostic, turnQuotaExhausted = 
           return (
             <div className="quota-row" key={window.id}>
               <span className="quota-window-label">{quotaScopeLabel(window.scope) ? `${quotaScopeLabel(window.scope)} · ` : ""}{quotaWindowLabel(window.windowMinutes, window.id)}</span>
-              <b>{remaining == null ? t("agentUi.usageUnknown") : remaining === 0 ? t("agentUi.usedUp") : `${remaining}%`}</b>
+              <b>{windowFigure(remaining)}</b>
               <small>
                 {window.resetsAtUnix ? t("agentUi.resetAt", { time: formatResetTime(window.resetsAtUnix) }) : quotaNativeResetLabel(quota, window)}
               </small>

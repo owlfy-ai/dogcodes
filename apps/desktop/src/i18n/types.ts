@@ -50,6 +50,11 @@ export interface TranslationDict extends UiMessages {
     upgrade: string;
     disconnect: string;
     system: string;
+    quotaDisplay: string;
+    showRemaining: string;
+    showUsed: string;
+    remaining: string;
+    used: string;
     zoomIn: string;
     zoomOut: string;
     actualSize: string;

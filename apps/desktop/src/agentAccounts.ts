@@ -8,6 +8,7 @@ export const supportsAccounts = (providerId: string) => (ACCOUNT_PROVIDERS as re
 const EMPTY: AgentAccountsView = { revision: 0, accounts: [] };
 let current: AgentAccountsView = EMPTY;
 let loading: Promise<void> | null = null;
+let again = false;
 const listeners = new Set<() => void>();
 
 function publish(view: AgentAccountsView) {
@@ -18,7 +19,19 @@ function publish(view: AgentAccountsView) {
 /** One shared copy for the agent page and every agent menu. */
 export function loadAgentAccounts(client: CoreClient): Promise<void> {
   if (!client.agentAccounts) return Promise.resolve();
-  loading ??= client.agentAccounts().then(publish, () => {}).finally(() => { loading = null; });
+  if (loading) {
+    // Something changed after the read in flight began (an account driver became
+    // ready at startup): read once more when it ends instead of keeping its stale answer.
+    again = true;
+    return loading;
+  }
+  const read = async () => {
+    do {
+      again = false;
+      await client.agentAccounts!().then(publish, () => {});
+    } while (again);
+  };
+  loading = read().finally(() => { loading = null; });
   return loading;
 }
 
@@ -34,7 +47,16 @@ export function useAgentAccounts(client: CoreClient): AgentAccountsView {
     void client.onQuotaProviderReady?.(() => void loadAgentAccounts(client)).then(unlisten => {
       if (active) stop = unlisten; else unlisten();
     }).catch(() => {});
-    return () => { active = false; stop?.(); };
+    // A background service sends no readiness event, and account drivers start some
+    // seconds after launch: re-read until every signed-in account runs, for a while.
+    let ticks = 0;
+    const timer = setInterval(() => {
+      ticks++;
+      const waiting = current.accounts.some(account => account.signedIn && !account.ready);
+      if (ticks > 30 || (ticks > 3 && !waiting)) clearInterval(timer);
+      else if (waiting || ticks <= 3) void loadAgentAccounts(client);
+    }, 2000);
+    return () => { active = false; stop?.(); clearInterval(timer); };
   }, [client]);
   return view;
 }

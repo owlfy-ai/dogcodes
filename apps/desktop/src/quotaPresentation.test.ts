@@ -1,7 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { antigravityQuotaForModel, pickerQuotaWindows, pickerWindowLabel, primaryQuotaWindow, quotaIsExhausted, quotaIsStale, remainingPercent, quotaNativeResetLabel, nativeResetDisplay, quotaPlanLabel, quotaWindowLabel, ringQuotaWindow, formatProviderBalance, formatQuotaPercent } from "./quotaPresentation";
+import { antigravityQuotaForModel, pickerQuotaWindows, pickerWindowLabel, primaryQuotaWindow, quotaIsExhausted, quotaIsStale, remainingPercent, quotaNativeResetLabel, nativeResetDisplay, quotaPlanLabel, quotaWindowLabel, ringQuotaWindow, formatProviderBalance, formatQuotaPercent, quotaColor } from "./quotaPresentation";
 
 describe("quota presentation", () => {
+  it("turns yellow under 30% left and red under 10% left", () => {
+    expect(quotaColor(30)).toBe("#34a853");
+    expect(quotaColor(29.9)).toBe("#e2b96f");
+    expect(quotaColor(10)).toBe("#e2b96f");
+    expect(quotaColor(9.9)).toBe("#d93025");
+    expect(quotaColor(0)).toBe("#d93025");
+  });
+
   it("formats quota windows and wallet amounts in the chosen UI language", () => {
     expect(quotaWindowLabel(300, undefined, "en")).toBe("5 hours");
     expect(quotaWindowLabel(0, "opencode-go-monthly", "fr")).toBe("Mensuel");

@@ -81,10 +81,12 @@ export function remainingPercent(usedPercent: number | null | undefined): number
   return remaining > 0 && remaining < 0.1 ? 0.1 : Math.round(remaining * 10) / 10;
 }
 
-export const quotaIsLow = (remaining: number) => remaining <= 20;
+/** Under 10% left (over 90% used) is red; under 30% left (over 70% used) is yellow. */
+export const quotaIsLow = (remaining: number) => remaining < 10;
+export const quotaIsWarning = (remaining: number) => remaining < 30;
 
 export function quotaColor(remaining: number): string {
-  return remaining > 50 ? "#34a853" : quotaIsLow(remaining) ? "#d93025" : "#e2b96f";
+  return quotaIsLow(remaining) ? "#d93025" : quotaIsWarning(remaining) ? "#e2b96f" : "#34a853";
 }
 
 /** Prefer the account five-hour bucket, then the shortest reported window. */

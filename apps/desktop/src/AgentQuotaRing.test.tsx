@@ -61,8 +61,8 @@ it("shows a short time beside each bar with the exact one on hover, and keeps co
 
 it("marks the time only where little is left", async () => {
   const windows = [
-    { id: "primary", windowMinutes: 300, usedPercent: 79, resetsAtUnix: inSeconds(600) },
-    { id: "secondary", windowMinutes: 10_080, usedPercent: 81, resetsAtUnix: inSeconds(600) },
+    { id: "primary", windowMinutes: 300, usedPercent: 89, resetsAtUnix: inSeconds(600) },
+    { id: "secondary", windowMinutes: 10_080, usedPercent: 91, resetsAtUnix: inSeconds(600) },
   ];
   await act(async () => root.render(<AgentQuotaRing quota={quota(windows)} providerId="codex" />));
   const low = [...host.querySelectorAll(".picker-quota-reset")].map(cell => cell.hasAttribute("data-low"));

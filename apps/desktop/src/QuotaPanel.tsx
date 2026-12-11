@@ -8,6 +8,7 @@ import { agentDropSlot, moveAgentToSlot, orderAgents, useAgentPreferences } from
 import { AgentIcon, providerLabel } from "./agentPresentation";
 import { AgentUpdateControl, type AgentUpdateActions } from "./agentUpdates";
 import "./agentManagement.css";
+import { shownPercent, useQuotaDisplay } from "./quotaDisplay";
 import { AgentAccessSupportBadge, AgentRuntimeBadge } from "./AgentRuntimeBadge";
 import { agentRequiresCli } from "./agentRuntimeSource";
 import { quotaShowsLastReading } from "./quotaFallback";
@@ -64,6 +65,7 @@ export function QuotaCollectedTime({ views }: { views: QuotaSnapshotView[] }) {
 
 /** Each quota window of a reading: what is left and when it resets. */
 export function QuotaWindows({ quota, lang }: { quota: QuotaSnapshot; lang: ResolvedLanguage }) {
+  const mode = useQuotaDisplay();
   return <div className="agent-quota-windows">
       {quota.windows.map(window => {
         const reset = quotaWindowHasReset(window);
@@ -71,9 +73,9 @@ export function QuotaWindows({ quota, lang }: { quota: QuotaSnapshot; lang: Reso
         const label = `${quotaScopeLabel(window.scope) ? `${quotaScopeLabel(window.scope)} · ` : ""}${quotaWindowLabel(window.windowMinutes, window.id, lang)}`;
         const resetLabel = window.resetsAtUnix ? t("agentUi.resetAt", { time: formatResetTime(window.resetsAtUnix, Date.now(), lang) }, lang) : quotaNativeResetLabel(quota, window, lang);
         return <div className="agent-quota-window" key={window.id}>
-          <div className="agent-quota-label"><span>{label}</span><strong style={remaining === 0 ? { color: quotaColor(0) } : undefined}>{reset ? t("agentUi.refreshPending", undefined, lang) : remaining == null ? t("agentUi.unknown", undefined, lang) : formatQuotaPercent(remaining, lang)}</strong></div>
-          <div className="agent-quota-meter" role={remaining == null ? undefined : "progressbar"} aria-label={`${label}${lang.startsWith("zh") ? "" : " "}${t("agentUi.remainingQuota", undefined, lang)}`} aria-valuemin={remaining == null ? undefined : 0} aria-valuemax={remaining == null ? undefined : 100} aria-valuenow={remaining ?? undefined} data-unknown={remaining == null || undefined}>
-            {remaining != null && <i style={{ width: `${remaining}%`, background: quotaColor(remaining) }} />}
+          <div className="agent-quota-label"><span>{label}</span><strong style={remaining === 0 ? { color: quotaColor(0) } : undefined}>{reset ? t("agentUi.refreshPending", undefined, lang) : remaining == null ? t("agentUi.unknown", undefined, lang) : formatQuotaPercent(shownPercent(remaining, mode), lang)}</strong></div>
+          <div className="agent-quota-meter" role={remaining == null ? undefined : "progressbar"} aria-label={`${label}${lang.startsWith("zh") ? "" : " "}${t(mode === "used" ? "agentUi.usedQuota" : "agentUi.remainingQuota", undefined, lang)}`} aria-valuemin={remaining == null ? undefined : 0} aria-valuemax={remaining == null ? undefined : 100} aria-valuenow={remaining == null ? undefined : shownPercent(remaining, mode)} data-unknown={remaining == null || undefined}>
+            {remaining != null && <i style={{ width: `${shownPercent(remaining, mode)}%`, background: quotaColor(remaining) }} />}
           </div>
           <small className="agent-quota-reset">{reset ? t("agentUi.resetPending", undefined, lang) : remaining == null ? t("agentUi.usageUnknown", undefined, lang) : remaining === 0 ? t("agentUi.usedUp", undefined, lang) : ""}{!reset && resetLabel && <span>{resetLabel}</span>}</small>
         </div>;
@@ -106,6 +108,7 @@ function windowLabel(window: QuotaSnapshot["windows"][number], lang: ResolvedLan
 /** The first quota windows of a reading in a row: what is left, as small meters. The rest are in the details. */
 function QuotaSummary({ quota, diagnostic, lang }: { quota: QuotaSnapshot | null; diagnostic?: string | null; lang: ResolvedLanguage }) {
   // Time left until a reset is shown in minutes, like the Agent picker; keep it current while the page is open.
+  const mode = useQuotaDisplay();
   const [, tick] = useState(0);
   useEffect(() => {
     const timer = window.setInterval(() => tick(value => value + 1), 30_000);
@@ -125,12 +128,12 @@ function QuotaSummary({ quota, diagnostic, lang }: { quota: QuotaSnapshot | null
       const remaining = reset ? null : remainingPercent(window.usedPercent);
       const label = windowLabel(window, lang);
       const resetLabel = window.resetsAtUnix ? t("agentUi.resetAt", { time: formatResetTime(window.resetsAtUnix, Date.now(), lang) }, lang) : quotaNativeResetLabel(quota, window, lang);
-      const value = reset ? t("agentUi.refreshPending", undefined, lang) : remaining == null ? t("agentUi.unknown", undefined, lang) : formatQuotaPercent(remaining, lang);
+      const value = reset ? t("agentUi.refreshPending", undefined, lang) : remaining == null ? t("agentUi.unknown", undefined, lang) : formatQuotaPercent(shownPercent(remaining, mode), lang);
       return <div className="agent-mini-quota" key={window.id} data-tooltip={[`${label} · ${value}`, resetLabel].filter(Boolean).join("\n")}>
         <span>{label}</span>
-        <span className="agent-quota-meter" role={remaining == null ? undefined : "progressbar"} aria-label={`${label}${lang.startsWith("zh") ? "" : " "}${t("agentUi.remainingQuota", undefined, lang)}`}
-          aria-valuemin={remaining == null ? undefined : 0} aria-valuemax={remaining == null ? undefined : 100} aria-valuenow={remaining ?? undefined} data-unknown={remaining == null || undefined}>
-          {remaining != null && <i style={{ width: `${remaining}%`, background: quotaColor(remaining) }} />}
+        <span className="agent-quota-meter" role={remaining == null ? undefined : "progressbar"} aria-label={`${label}${lang.startsWith("zh") ? "" : " "}${t(mode === "used" ? "agentUi.usedQuota" : "agentUi.remainingQuota", undefined, lang)}`}
+          aria-valuemin={remaining == null ? undefined : 0} aria-valuemax={remaining == null ? undefined : 100} aria-valuenow={remaining == null ? undefined : shownPercent(remaining, mode)} data-unknown={remaining == null || undefined}>
+          {remaining != null && <i style={{ width: `${shownPercent(remaining, mode)}%`, background: quotaColor(remaining) }} />}
         </span>
         <b style={remaining === 0 ? { color: quotaColor(0) } : undefined}>{value}</b>
         <small className="agent-mini-reset">{window.resetsAtUnix && !reset && <>
@@ -171,6 +174,7 @@ export function QuotaPanel({
   agentUpdates?: AgentUpdateActions;
 }) {
   const { resolvedLanguage: lang } = useI18n();
+  const quotaMode = useQuotaDisplay();
   const preferences = useAgentPreferences();
   const [dragged, setDragged] = useState<string | null>(null);
   // The drag source is read synchronously from a ref; the state only styles the row a frame later,
@@ -254,7 +258,7 @@ export function QuotaPanel({
     <div className="agent-list-header" aria-hidden="true">
       {sortable && <span />}
       <span>{t("agentUi.listAgent", undefined, lang)}</span>
-      <span>{t("agentUi.listQuota", undefined, lang)}</span>
+      <span>{t(quotaMode === "used" ? "agentUi.listQuotaUsed" : "agentUi.listQuota", undefined, lang)}</span>
       <span>{t("agentUi.listUpdate", undefined, lang)}</span>
       {sortable && <span>{t("agentUi.listStatus", undefined, lang)}</span>}
       {management && <span />}
