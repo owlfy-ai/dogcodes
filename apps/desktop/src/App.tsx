@@ -95,6 +95,7 @@ import { DemoCoreClient } from "./demoClient";
 import "./terminal.css";
 const TerminalDock = lazy(() => import("./TerminalDock").then(module => ({ default: module.TerminalDock })));
 import { ConversationReviewDocks } from "./ReviewPanel";
+import { PhoneIcon, PhonePanel } from "./PhonePanel";
 import { ApprovalCard } from "./ApprovalCard";
 import { TauriCoreClient } from "./tauriClient";
 import { OrderedEventCursor } from "./orderedEvents";
@@ -508,6 +509,7 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
   const [terminalOpen, setTerminalOpen] = useState(false);
   const [terminalLoaded, setTerminalLoaded] = useState(false);
   const [reviewOpen, setReviewOpen] = useConversationReview(selectedTaskId);
+  const [phoneTask, setPhoneTask] = useState<string | null>(null);
   const sidebarWidth = useSidebarWidth();
   const reviewWidth = useReviewWidth(sidebarCollapsed ? 0 : sidebarWidth.width);
   const [reviewFileRequest, setReviewFileRequest] = useState<{ taskId: string; path: string; id: number } | null>(null);
@@ -1411,6 +1413,9 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
     if (taskId) { selectTask(taskId, false); setActiveView("conversation"); }
   };
   const customTitleBar = isWindowsPlatform() && isTauri();
+  const phoneAvailable = isTauri() && !selectedProjectTarget && Boolean(selectedTaskId);
+  const phoneOpen = activeView === "conversation" && phoneAvailable && phoneTask === selectedTaskId;
+  const phoneLabel = t("phoneUse.title", undefined, resolvedLang);
   const windowControls = <>
     {customTitleBar && <WindowsBrand logo={appLogo} />}
     <SidebarWindowControls collapsed={sidebarCollapsed} onToggle={toggleSidebar} canBack={navigation.canBack} canForward={navigation.canForward} onBack={() => navigateConversation(-1)} onForward={() => navigateConversation(1)} />
@@ -1435,7 +1440,7 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
 
   return (
     <I18nProvider language={uiLanguage}>
-      <main className={`app-shell${sidebarCollapsed ? " sidebar-collapsed" : ""}${activeView === "conversation" && reviewOpen && !reviewWindow.detached ? " review-expanded" : ""}`} style={{ "--sidebar-width": `${sidebarWidth.width}px`, "--review-width": `${reviewWidth.width}px` } as React.CSSProperties}>
+      <main className={`app-shell${sidebarCollapsed ? " sidebar-collapsed" : ""}${(phoneOpen || (activeView === "conversation" && reviewOpen && !reviewWindow.detached)) ? " review-expanded" : ""}`} style={{ "--sidebar-width": `${sidebarWidth.width}px`, "--review-width": `${reviewWidth.width}px` } as React.CSSProperties}>
         <aside id="app-sidebar" className="sidebar" hidden={sidebarCollapsed}>
         <header className="sidebar-titlebar" data-tauri-drag-region="deep">
           {!sidebarCollapsed && windowControls}
@@ -1525,7 +1530,11 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
             <button className="panel-toggle" type="button" aria-label={t("header.toggleTerminal", undefined, resolvedLang)} aria-expanded={terminalOpen} data-tooltip={terminalOpen ? t("header.collapseTerminal", undefined, resolvedLang) : t("header.toggleTerminal", undefined, resolvedLang)} onClick={() => { setTerminalLoaded(true); setTerminalOpen(open => !open); }}>
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3" /><path d="m7 8 3 3-3 3m6 1h4" /></svg>
             </button>
-            <button className="panel-toggle" type="button" aria-label={t("header.toggleReview", undefined, resolvedLang)} disabled={!selectedTaskId} aria-expanded={reviewOpen && !reviewWindow.detached} data-tooltip={reviewWindow.detached ? t("header.detachedReview", undefined, resolvedLang) : t("header.toggleReview", undefined, resolvedLang)} onClick={() => { if (reviewWindow.detached) void reviewWindow.dock(); else setReviewOpen(open => !open); }}>
+            {phoneAvailable && <button className="panel-toggle" type="button" aria-label={phoneLabel} aria-expanded={phoneOpen}
+              data-tooltip={phoneLabel} onClick={() => setPhoneTask(phoneOpen ? null : selectedTaskId)}>
+              <PhoneIcon />
+            </button>}
+            <button className="panel-toggle" type="button" aria-label={t("header.toggleReview", undefined, resolvedLang)} disabled={!selectedTaskId} aria-expanded={reviewOpen && !reviewWindow.detached && !phoneOpen} data-tooltip={reviewWindow.detached ? t("header.detachedReview", undefined, resolvedLang) : t("header.toggleReview", undefined, resolvedLang)} onClick={() => { setPhoneTask(null); if (reviewWindow.detached) void reviewWindow.dock(); else setReviewOpen(open => phoneOpen || !open); }}>
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3" /><path d="M15 3v18m-7-12 3 3-3 3" /></svg>
             </button>
             </>}
@@ -1557,7 +1566,7 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
             selectTask(id); setActiveView("conversation"); setSubagentItemId(null);
           }} onReviewFile={path => {
             setReviewFileRequest(previous => ({ taskId: selectedTask.taskId, path, id: (previous?.id ?? 0) + 1 }));
-            setSubagentItemId(null); setReviewOpen(true);
+            setPhoneTask(null); setSubagentItemId(null); setReviewOpen(true);
             if (reviewWindow.detached) void reviewWindow.dock();
           }} renderAgent={renderResponseAgent} pendingAgent={pendingAgent} items={visibleTimeline} client={client} activeTurnId={selectedTask.activePrimaryRun?.state === "disconnected" ? undefined : selectedTask.activePrimaryRun?.turnId} onSubagent={openSubagent} renderEntry={item => <TimelineEntry item={item} active={!!selectedTask.activePrimaryRun && selectedTask.activePrimaryRun.state !== "disconnected" && item.turnId === selectedTask.activePrimaryRun.turnId} key={item.itemId} />} />}
           </ConversationPages></AgentQuotaContext.Provider></PendingExecutorContext.Provider></RemoteConversationContext.Provider>
@@ -1680,11 +1689,12 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
           createConversation(projectId);
         }}
       />}
-      {activeView === "conversation" && !reviewOpen && timeline.some(i => i.itemId === subagentItemId && i.taskId === selectedTask.taskId && activityOf(i)) && <SubagentPanel client={client} key={subagentItemId} item={timeline.find(i => i.itemId === subagentItemId)!} items={timeline} activeTurnId={selectedTask.activePrimaryRun?.state === "disconnected" ? undefined : selectedTask.activePrimaryRun?.turnId} onClose={() => setSubagentItemId(null)} />}
+      {activeView === "conversation" && !phoneOpen && !reviewOpen && timeline.some(i => i.itemId === subagentItemId && i.taskId === selectedTask.taskId && activityOf(i)) && <SubagentPanel client={client} key={subagentItemId} item={timeline.find(i => i.itemId === subagentItemId)!} items={timeline} activeTurnId={selectedTask.activePrimaryRun?.state === "disconnected" ? undefined : selectedTask.activePrimaryRun?.turnId} onClose={() => setSubagentItemId(null)} />}
+      {phoneOpen && <PhonePanel key={selectedTaskId} onClose={() => setPhoneTask(null)} />}
       {reviewWindow.error && <p className="review-window-error" role="alert">{reviewWindow.error}</p>}
-      {activeView === "conversation" && selectedTaskId && reviewOpen && !reviewWindow.detached && <ReviewResizeHandle width={reviewWidth.width} max={reviewWidth.max} onResize={reviewWidth.setWidth} />}
+      {activeView === "conversation" && selectedTaskId && (phoneOpen || (reviewOpen && !reviewWindow.detached)) && <ReviewResizeHandle width={reviewWidth.width} max={reviewWidth.max} onResize={reviewWidth.setWidth} />}
       <PendingExecutorContext.Provider value={pendingExecutors}><AgentQuotaContext.Provider value={quotaViews}>
-        <ConversationReviewDocks workspaceNavigation onOpenConversation={taskId => { selectTask(taskId as TaskId); setActiveView("conversation"); setSubagentItemId(null); }} tasks={snapshot.tasks} targetOf={taskId => projectTarget(snapshot, snapshot.tasks.find(task => task.taskId === taskId)?.projectId)} selectedTaskId={selectedTaskId} onDetach={reviewWindow.available && !reviewWindow.opening ? view => void reviewWindow.detach(view) : undefined} open={activeView === "conversation" && reviewOpen && !reviewWindow.detached} fileRequest={reviewFileRequest} onClose={() => setReviewOpen(false)}
+        <ConversationReviewDocks workspaceNavigation onOpenConversation={taskId => { selectTask(taskId as TaskId); setActiveView("conversation"); setSubagentItemId(null); }} tasks={snapshot.tasks} targetOf={taskId => projectTarget(snapshot, snapshot.tasks.find(task => task.taskId === taskId)?.projectId)} selectedTaskId={selectedTaskId} onDetach={reviewWindow.available && !reviewWindow.opening ? view => void reviewWindow.detach(view) : undefined} open={activeView === "conversation" && reviewOpen && !reviewWindow.detached && !phoneOpen} fileRequest={reviewFileRequest} onClose={() => setReviewOpen(false)}
           onEditProject={selectedProject && client.updateProject ? () => setEditingProject(selectedProject) : undefined} />
       </AgentQuotaContext.Provider></PendingExecutorContext.Provider>
 

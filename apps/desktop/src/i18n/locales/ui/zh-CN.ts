@@ -2,6 +2,19 @@ import type { UiMessages } from "./en";
 import { executionTargetMessages } from "./executionTargets";
 
 export const uiZhCN: UiMessages = {
+  phoneUse: {
+    title: "设备",
+    hide: "隐藏设备面板",
+    simulator: "模拟器",
+    boot: "启动",
+    loading: "正在连接模拟器…",
+    emptyTitle: "暂无可用模拟器",
+    empty: "在 Android Studio 中启动 Android 模拟器，或在 Xcode 中添加 iOS 模拟器。",
+    setup: "在当前电脑上配置 Xcode 模拟器或 Android SDK Platform-Tools。",
+    failed: "模拟器未能完成操作。",
+    iosPreview: "请在 Simulator 中操作这台 iOS 设备。",
+    startPreview: "启动模拟器后可预览屏幕。",
+  },
   activity: {
     aboutSeconds: "约 {seconds} 秒",
     agent: "Agent",

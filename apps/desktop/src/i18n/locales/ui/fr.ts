@@ -2,6 +2,19 @@ import type { UiMessages } from "./en";
 import { executionTargetMessages } from "./executionTargets";
 
 export const uiFr: UiMessages = {
+  phoneUse: {
+    title: "Appareil",
+    hide: "Masquer le panneau des appareils",
+    simulator: "Simulateur",
+    boot: "Démarrer",
+    loading: "Connexion au simulateur…",
+    emptyTitle: "Aucun simulateur disponible",
+    empty: "Ouvrez un émulateur dans Android Studio ou ajoutez un simulateur iOS dans Xcode.",
+    setup: "Configurez Xcode Simulator ou Android SDK Platform-Tools sur cet ordinateur.",
+    failed: "Le simulateur n’a pas pu terminer l’opération.",
+    iosPreview: "Utilisez Simulator pour interagir avec cet appareil iOS.",
+    startPreview: "Démarrez le simulateur pour afficher son écran.",
+  },
   activity: {
     aboutSeconds: "environ {seconds} s",
     agent: "Agent",

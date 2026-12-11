@@ -2,6 +2,19 @@ import type { UiMessages } from "./en";
 import { executionTargetMessages } from "./executionTargets";
 
 export const uiJa: UiMessages = {
+  phoneUse: {
+    title: "デバイス",
+    hide: "デバイスパネルを隠す",
+    simulator: "シミュレーター",
+    boot: "起動",
+    loading: "シミュレーターに接続中…",
+    emptyTitle: "利用可能なシミュレーターがありません",
+    empty: "Android Studio でエミュレーターを起動するか、Xcode で iOS シミュレーターを追加してください。",
+    setup: "このコンピューターに Xcode Simulator または Android SDK Platform-Tools を設定してください。",
+    failed: "シミュレーターで操作を完了できませんでした。",
+    iosPreview: "この iOS デバイスは Simulator で操作してください。",
+    startPreview: "シミュレーターを起動すると画面をプレビューできます。",
+  },
   activity: {
     aboutSeconds: "約 {seconds} 秒",
     agent: "Agent",

@@ -2,6 +2,19 @@ import type { UiMessages } from "./en";
 import { executionTargetMessages } from "./executionTargets";
 
 export const uiKo: UiMessages = {
+  phoneUse: {
+    title: "기기",
+    hide: "기기 패널 숨기기",
+    simulator: "시뮬레이터",
+    boot: "시작",
+    loading: "시뮬레이터에 연결 중…",
+    emptyTitle: "사용 가능한 시뮬레이터 없음",
+    empty: "Android Studio에서 에뮬레이터를 실행하거나 Xcode에서 iOS 시뮬레이터를 추가하세요.",
+    setup: "이 컴퓨터에 Xcode Simulator 또는 Android SDK Platform-Tools를 설정하세요.",
+    failed: "시뮬레이터가 작업을 완료하지 못했습니다.",
+    iosPreview: "이 iOS 기기는 Simulator에서 조작하세요.",
+    startPreview: "시뮬레이터를 시작하면 화면을 볼 수 있습니다.",
+  },
   activity: {
     aboutSeconds: "약 {seconds}초",
     agent: "Agent",

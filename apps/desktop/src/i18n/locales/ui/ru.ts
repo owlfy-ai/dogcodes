@@ -2,6 +2,19 @@ import type { UiMessages } from "./en";
 import { executionTargetMessages } from "./executionTargets";
 
 export const uiRu: UiMessages = {
+  phoneUse: {
+    title: "Устройство",
+    hide: "Скрыть панель устройства",
+    simulator: "Симулятор",
+    boot: "Запустить",
+    loading: "Подключение к симулятору…",
+    emptyTitle: "Нет доступных симуляторов",
+    empty: "Запустите эмулятор в Android Studio или добавьте симулятор iOS в Xcode.",
+    setup: "Настройте Xcode Simulator или Android SDK Platform-Tools на этом компьютере.",
+    failed: "Симулятору не удалось выполнить операцию.",
+    iosPreview: "Управляйте этим устройством iOS в приложении Simulator.",
+    startPreview: "Запустите симулятор, чтобы увидеть его экран.",
+  },
   activity: {
     aboutSeconds: "около {seconds} с",
     agent: "Agent",

@@ -11,6 +11,7 @@ mod clipboard;
 mod computer_notice;
 mod computer_notice_layout;
 mod computer_use;
+mod phone_use;
 pub mod daemon;
 mod execution_targets;
 mod external_links;
@@ -609,6 +610,11 @@ fn core_startup_trace(window: tauri::WebviewWindow, stage: String, elapsed_ms: u
     if let Ok(directory) = window.app_handle().path().app_data_dir() {
         daemon::record_frontend_startup(&directory, &stage, elapsed_ms);
     }
+}
+
+#[tauri::command]
+async fn core_phone_use(call: phone_use::PhoneCall) -> Result<serde_json::Value, String> {
+    phone_use::call(call).await
 }
 
 #[tauri::command]
@@ -1465,6 +1471,7 @@ pub fn run() {
             core_refresh_agent_accounts,
             core_history_preferences,
             core_computer_use,
+            core_phone_use,
             computer_notice::core_computer_notice,
             computer_notice::computer_use_permissions,
             turn_review::core_review_executors,

@@ -2,6 +2,19 @@ import type { UiMessages } from "./en";
 import { executionTargetMessages } from "./executionTargets";
 
 export const uiIt: UiMessages = {
+  phoneUse: {
+    title: "Dispositivo",
+    hide: "Nascondi il pannello del dispositivo",
+    simulator: "Simulatore",
+    boot: "Avvia",
+    loading: "Connessione al simulatore…",
+    emptyTitle: "Nessun simulatore disponibile",
+    empty: "Apri un emulatore in Android Studio o aggiungi un simulatore iOS in Xcode.",
+    setup: "Configura Xcode Simulator o Android SDK Platform-Tools su questo computer.",
+    failed: "Il simulatore non ha completato l’operazione.",
+    iosPreview: "Usa Simulator per interagire con questo dispositivo iOS.",
+    startPreview: "Avvia il simulatore per visualizzarne lo schermo.",
+  },
   activity: {
     aboutSeconds: "circa {seconds} s",
     agent: "Agent",

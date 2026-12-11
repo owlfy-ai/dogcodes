@@ -2,6 +2,19 @@ import { executionTargetMessages } from "./executionTargets";
 // UI strings outside the older hand-written sections. English defines the key shape;
 // every other locale in ./ui implements UiMessages.
 export const uiEn = {
+  phoneUse: {
+    title: "Device",
+    hide: "Hide device panel",
+    simulator: "Simulator",
+    boot: "Start",
+    loading: "Connecting to simulator…",
+    emptyTitle: "No simulator available",
+    empty: "Open an Android emulator in Android Studio or add an iOS simulator in Xcode.",
+    setup: "Set up Xcode Simulator or Android SDK Platform-Tools on this computer.",
+    failed: "The simulator couldn’t complete the operation.",
+    iosPreview: "Use Simulator to interact with this iOS device.",
+    startPreview: "Start this simulator to preview its screen.",
+  },
   activity: {
     aboutSeconds: "about {seconds}s",
     agent: "Agent",
