@@ -1,4 +1,4 @@
-import { useId, useRef, useState, type DragEvent, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type DragEvent, type ReactNode } from "react";
 import type { InstallationSummary, QuotaSnapshot, QuotaSnapshotView } from "@dogcodes/protocol";
 import { t, useI18n, type ResolvedLanguage } from "./i18n";
 import { AgentLogin, agentAccountIssue, needsAgentLogin } from "./AgentLogin";
@@ -14,7 +14,7 @@ import { quotaShowsLastReading } from "./quotaFallback";
 import { localizedAgentMessage } from "./agentI18n";
 import type { HostAgentInstall } from "./executionTargetClient";
 import { visibleQuotaViews } from "./quotaInstallations";
-import { formatProviderBalance, formatQuotaPercent, formatResetTime, latestQuotaCollection, quotaColor, quotaNativeResetLabel, quotaPlanLabel, quotaScopeLabel, quotaWindowHasReset, quotaWindowLabel, remainingPercent } from "./quotaPresentation";
+import { formatProviderBalance, formatQuotaPercent, formatResetCountdown, formatResetTime, latestQuotaCollection, quotaColor, quotaNativeResetLabel, quotaPlanLabel, quotaScopeLabel, quotaWindowHasReset, quotaWindowLabel, remainingPercent } from "./quotaPresentation";
 
 export interface HostAgentActions {
   supports: (providerId: string) => boolean;
@@ -105,9 +105,15 @@ function windowLabel(window: QuotaSnapshot["windows"][number], lang: ResolvedLan
 
 /** The first quota windows of a reading in a row: what is left, as small meters. The rest are in the details. */
 function QuotaSummary({ quota, diagnostic, lang }: { quota: QuotaSnapshot | null; diagnostic?: string | null; lang: ResolvedLanguage }) {
+  // Time left until a reset is shown in minutes, like the Agent picker; keep it current while the page is open.
+  const [, tick] = useState(0);
+  useEffect(() => {
+    const timer = window.setInterval(() => tick(value => value + 1), 30_000);
+    return () => window.clearInterval(timer);
+  }, []);
   if (!quota || (!quota.windows.length && !quota.balances?.length)) return <span className="agent-row-placeholder" data-tooltip={quotaDiagnostic(diagnostic, lang)}>{t("agentUi.quotaUnavailable", undefined, lang)}</span>;
   const outdated = quota.windows.length > 0 && quotaShowsLastReading(diagnostic);
-  // A row shows only the first model group (such as Gemini's 5-hour and weekly windows); other groups are in the details.
+    // A row shows only the first model group (such as Gemini's 5-hour and weekly windows); other groups are in the details.
   const scope = quota.windows[0]?.scope ?? null;
   const shown = quota.windows.filter(window => (window.scope ?? null) === scope).slice(0, 2);
   return <div className="agent-quota-summary" data-outdated={outdated || undefined}>
@@ -127,6 +133,10 @@ function QuotaSummary({ quota, diagnostic, lang }: { quota: QuotaSnapshot | null
           {remaining != null && <i style={{ width: `${remaining}%`, background: quotaColor(remaining) }} />}
         </span>
         <b style={remaining === 0 ? { color: quotaColor(0) } : undefined}>{value}</b>
+        <small className="agent-mini-reset">{window.resetsAtUnix && !reset && <>
+          <svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true"><circle cx="8" cy="8" r="6" /><path d="M8 5v3.2l2 1.3" /></svg>
+          {formatResetCountdown(window.resetsAtUnix, Date.now(), lang)}
+        </>}</small>
       </div>;
     })}
   </div>;
@@ -184,8 +194,11 @@ export function QuotaPanel({
   const toggle = (providerId: string) => setExpanded(expanded.includes(providerId) ? expanded.filter(id => id !== providerId) : [...expanded, providerId]);
   const endDrag = () => { draggedRef.current = null; setDragged(null); setDrop(null); };
   const announce = (providerId: string, position: number) => setAnnouncement(t("agentUi.movedTo", { name: providerLabel(providerId, lang), position: position + 1, total: providerOrder.length }, lang));
-  const startDrag = (event: DragEvent<HTMLButtonElement>, providerId: string) => {
+  const startDrag = (event: DragEvent<HTMLElement>, providerId: string) => {
+    event.stopPropagation();
     event.dataTransfer.setData(AGENT_DRAG_TYPE, providerId);
+    // WebKit only carries a drag that has a standard type as well.
+    event.dataTransfer.setData("text/plain", providerId);
     event.dataTransfer.effectAllowed = "move";
     const row = event.currentTarget.closest<HTMLElement>(".agent-row");
     if (row && event.dataTransfer.setDragImage) {
@@ -198,7 +211,8 @@ export function QuotaPanel({
   };
   const dragOver = (event: DragEvent<HTMLDivElement>) => {
     const source = draggedRef.current;
-    if (!source || !event.dataTransfer.types.includes(AGENT_DRAG_TYPE)) return;
+    // The source is known from the ref; WebKit may hide custom types until drop.
+    if (!source) return;
     event.preventDefault();
     const row = (event.target as Element).closest<HTMLElement>(".agent-row[data-provider-id]");
     // Outside any row (the header, a border) the last indicator stays, so it does not flicker.
@@ -218,7 +232,7 @@ export function QuotaPanel({
   };
   const dropRow = (event: DragEvent<HTMLDivElement>) => {
     const source = draggedRef.current;
-    if (!source || event.dataTransfer.getData(AGENT_DRAG_TYPE) !== source) return;
+    if (!source) return;
     event.preventDefault();
     // Only the slot the indicator showed is applied; no indicator means the order stays as it is.
     if (drop) { moveAgentToSlot(source, drop.slot, providerOrder); announce(source, drop.slot > providerOrder.indexOf(source) ? drop.slot - 1 : drop.slot); }
@@ -241,7 +255,7 @@ export function QuotaPanel({
       {sortable && <span />}
       <span>{t("agentUi.listAgent", undefined, lang)}</span>
       <span>{t("agentUi.listQuota", undefined, lang)}</span>
-      <span>{t("agentUi.listVersion", undefined, lang)}</span>
+      <span>{t("agentUi.listUpdate", undefined, lang)}</span>
       {sortable && <span>{t("agentUi.listStatus", undefined, lang)}</span>}
       {management && <span />}
     </div>
@@ -263,7 +277,8 @@ export function QuotaPanel({
       return <section className="agent-row" key={view.installationId} aria-label={name}
         data-expanded={open || undefined} data-attention={loginRequired || undefined}
         data-disabled={management && !enabled || undefined} data-provider-id={management ? view.providerId : undefined}
-        data-dragging={sortable && dragged === view.providerId || undefined} data-drop-edge={drop?.providerId === view.providerId ? drop.edge : undefined}>
+        data-dragging={sortable && dragged === view.providerId || undefined} data-drop-edge={drop?.providerId === view.providerId ? drop.edge : undefined}
+        data-drag-root={sortable || undefined} onDragStart={sortable ? event => startDrag(event, view.providerId) : undefined} onDragEnd={sortable ? endDrag : undefined}>
         <div className="agent-row-main" data-toggle={management || undefined} onClick={!management ? undefined : event => {
           // The row opens from anywhere but its own controls.
           if ((event.target as Element).closest("button, a, input, [role='switch'], .agent-update, .agent-login")) return;
@@ -271,7 +286,7 @@ export function QuotaPanel({
           toggle(view.providerId);
         }}>
           {sortable && <AgentDragHandle providerId={view.providerId} order={providerOrder}
-            onDragStart={event => startDrag(event, view.providerId)} onDragEnd={endDrag} onMoved={announce} />}
+            onDragStart={() => {}} onDragEnd={() => {}} onMoved={announce} />}
           <div className="agent-row-identity">
             <AgentIcon providerId={view.providerId} />
             <div className="agent-card-identity">
@@ -284,10 +299,8 @@ export function QuotaPanel({
           </div>
           <div className="agent-row-quota"><QuotaSummary quota={quota} diagnostic={view.diagnostic} lang={lang} />{lagging && quota && timeOf(quota.collectedAtUnixMs)}</div>
           <div className="agent-row-version">
-            {installed && <>
-              <span className="agent-row-version-text" data-tooltip={versionFor(view.installationId)} data-tooltip-overflow="">{versionFor(view.installationId)}</span>
-              <AgentUpdateControl id={view.installationId} actions={agentUpdates} />
-            </>}
+            {/* The version itself is in the details; the row only says when there is a new one. */}
+            {installed && <AgentUpdateControl id={view.installationId} actions={agentUpdates} />}
           </div>
           {sortable && <AgentEnabledToggle providerId={view.providerId} enabled={enabled} />}
           {management && <button type="button" className="agent-row-toggle" aria-expanded={open} aria-controls={detailsId}

@@ -239,6 +239,7 @@ export const fr: TranslationDict = {
     "listAgent": "Agent",
     "listQuota": "Quota restant",
     "listVersion": "Version",
+    "listUpdate": "Mises à jour",
     "listStatus": "État",
     "expandAll": "Tout développer",
     "collapseAll": "Tout réduire",

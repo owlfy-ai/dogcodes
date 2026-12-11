@@ -239,6 +239,7 @@ export const ptBR: TranslationDict = {
     "listAgent": "Agente",
     "listQuota": "Cota restante",
     "listVersion": "Versão",
+    "listUpdate": "Atualizações",
     "listStatus": "Status",
     "expandAll": "Expandir tudo",
     "collapseAll": "Recolher tudo",

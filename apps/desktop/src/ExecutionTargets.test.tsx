@@ -671,7 +671,7 @@ describe("connections page", () => {
         await act(async () => { finish(); });
         expect(api.quota).toHaveBeenCalledWith("ins_kimi_new", true);
         expect(api.agentUpdate).toHaveBeenCalledWith("tgt_one", "ins_kimi_new", true);
-        expect(section("Kimi").querySelector(".agent-row-version-text")?.textContent).toContain("2");
+        expect(section("Kimi").querySelector(".agent-card-version")?.textContent).toContain("2");
         expect(button("Refresh Status")?.disabled).toBe(false);
       });
 

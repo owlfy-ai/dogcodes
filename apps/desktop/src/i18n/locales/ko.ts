@@ -239,6 +239,7 @@ export const ko: TranslationDict = {
     "listAgent": "에이전트",
     "listQuota": "남은 할당량",
     "listVersion": "버전",
+    "listUpdate": "업데이트",
     "listStatus": "상태",
     "expandAll": "모두 펼치기",
     "collapseAll": "모두 접기",

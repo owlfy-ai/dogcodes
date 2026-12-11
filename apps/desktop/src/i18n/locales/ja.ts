@@ -239,6 +239,7 @@ export const ja: TranslationDict = {
     "listAgent": "エージェント",
     "listQuota": "残りクォータ",
     "listVersion": "バージョン",
+    "listUpdate": "アップデート",
     "listStatus": "状態",
     "expandAll": "すべて展開",
     "collapseAll": "すべて折りたたむ",

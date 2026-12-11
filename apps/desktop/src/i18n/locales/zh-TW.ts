@@ -239,6 +239,7 @@ export const zhTW: TranslationDict = {
     "listAgent": "Agent",
     "listQuota": "剩餘額度",
     "listVersion": "版本",
+    "listUpdate": "更新",
     "listStatus": "狀態",
     "expandAll": "全部展開",
     "collapseAll": "全部收合",

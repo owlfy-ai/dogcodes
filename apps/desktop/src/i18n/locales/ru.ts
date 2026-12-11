@@ -239,6 +239,7 @@ export const ru: TranslationDict = {
     "listAgent": "Агент",
     "listQuota": "Остаток квоты",
     "listVersion": "Версия",
+    "listUpdate": "Обновления",
     "listStatus": "Статус",
     "expandAll": "Развернуть все",
     "collapseAll": "Свернуть все",

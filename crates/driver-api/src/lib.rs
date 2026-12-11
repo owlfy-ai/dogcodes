@@ -240,6 +240,16 @@ fn is_false(value: &bool) -> bool {
     !*value
 }
 
+/// The sign-in a quota reading came from, as the agent itself reports it.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QuotaAccount {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub email: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub organization: Option<String>,
+}
+
 /// Account limits and monetary balances are separate from session spending.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -268,6 +278,9 @@ pub struct QuotaSnapshot {
     /// The vendor reported a separate purchased balance.
     #[serde(default, skip_serializing_if = "is_false")]
     pub purchased_quota: bool,
+    /// Who the agent process reported it is signed in as when this was read. Never a credential.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<QuotaAccount>,
     /// Stable source tag such as `native_pull` or `native_push`.
     pub source: String,
     /// Stable confidence tag. Provider-reported data uses `provider_reported`.

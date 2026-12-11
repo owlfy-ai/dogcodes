@@ -151,6 +151,16 @@ it("shows the drop slot while dragging and drops exactly there, then applies it 
   expect(cardNames()[0]).toBe("Kimi");
   expect(menuNames()).toEqual(["Kimi", "Codex"]);
 });
+it("makes the whole row the drag source while its grip is pressed, since WebKit cannot drag a button", async () => {
+  await act(async () => root.render(<Fixture />));
+  expect(handle("Kimi").getAttribute("draggable")).toBe("false");
+  expect(card("Kimi").draggable).toBe(false);
+  await act(async () => handle("Kimi").dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button: 0 })));
+  expect(card("Kimi").draggable).toBe(true);
+  expect(card("Codex").draggable).toBe(false);
+  await act(async () => window.dispatchEvent(new MouseEvent("pointerup", { bubbles: true })));
+  expect(card("Kimi").draggable).toBe(false);
+});
 it("keeps the order when dropped in place or after leaving the cards", async () => {
   await act(async () => root.render(<Fixture />));
   layOut();

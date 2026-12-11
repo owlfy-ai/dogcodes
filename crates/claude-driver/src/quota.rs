@@ -197,8 +197,14 @@ async fn pull(
             () = reply.closed() => None,
             _ = owner.changed() => None,
             result = tokio::time::timeout(PROBE_TIMEOUT, async {
-                request(&mut stdin, &mut stdout, "dogcodes-quota-init", json!({"subtype":"initialize","hooks":{}}), desktop_auth.as_mut()).await?;
-                request(&mut stdin, &mut stdout, "dogcodes-quota", json!({"subtype":"get_usage","skip_behaviors":true}), desktop_auth.as_mut()).await
+                let init = request(&mut stdin, &mut stdout, "dogcodes-quota-init", json!({"subtype":"initialize","hooks":{}}), desktop_auth.as_mut()).await?;
+                let mut usage = request(&mut stdin, &mut stdout, "dogcodes-quota", json!({"subtype":"get_usage","skip_behaviors":true}), desktop_auth.as_mut()).await?;
+                // The process names the login it actually runs with, which is the desktop
+                // app's when it lends its sign-in, not necessarily the CLI's own.
+                if let Some(object) = usage.as_object_mut() {
+                    object.insert("dogcodes_account".into(), init["account"].clone());
+                }
+                Ok(usage)
             }) => Some(result.unwrap_or(Err("claude_quota_timeout"))),
         };
         drop(stdin);
@@ -244,8 +250,22 @@ fn parse_native(value: &Value, now: i64) -> Result<QuotaSnapshot, &'static str> 
     if windows.is_empty() {
         return Err("claude_quota_no_windows");
     }
+    let text = |value: &Value| {
+        value
+            .as_str()
+            .map(str::trim)
+            .filter(|text| !text.is_empty() && text.len() <= 320)
+            .map(str::to_owned)
+    };
+    let reported = &value["dogcodes_account"];
+    let account = Some(driver_api::QuotaAccount {
+        email: text(&reported["email"]),
+        organization: text(&reported["organization"]),
+    })
+    .filter(|account| account.email.is_some());
     Ok(QuotaSnapshot {
         windows,
+        account,
         collected_at_unix_ms: now,
         stale_after_unix_ms: now + 60_000,
         plan_type: value["subscription_type"].as_str().map(str::to_owned),

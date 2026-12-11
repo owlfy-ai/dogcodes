@@ -80,6 +80,7 @@ pub(super) fn parse(payload: &serde_json::Value) -> Result<QuotaSnapshot, Driver
         purchased_quota,
         collected_at_unix_ms: now,
         stale_after_unix_ms: now.saturating_add(30_000),
+        account: None,
         source: "native_pull".into(),
         confidence: "provider_reported".into(),
         parser_version: "kiro-account-usage-v1".into(),
