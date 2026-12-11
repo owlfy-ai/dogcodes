@@ -185,11 +185,13 @@ async fn respond(
     let client = input["client"].as_str().unwrap_or_default().to_owned();
     let request = &input["request"];
     let reply = if input["cancel"] == true {
+        let request_id = input
+            .get("requestId")
+            .filter(|id| !id.is_null())
+            .map(Value::to_string);
         let calls = requests.calls.lock().await;
         for ((owner, id), cancellation) in &*calls {
-            if *owner == client
-                && (input["requestId"].is_null() || input["requestId"].to_string() == *id)
-            {
+            if *owner == client && request_id.as_ref().is_none_or(|requested| requested == id) {
                 cancellation.send_modify(|generation| *generation += 1);
             }
         }

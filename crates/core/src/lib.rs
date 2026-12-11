@@ -27,11 +27,11 @@ mod followups;
 pub use execution_admission::{AcceptedExecution, ExecutionAdmission};
 mod browser_use;
 pub mod computer_use;
-mod phone_use;
 pub mod history;
 pub mod history_bridge;
 pub mod history_delivery;
 mod multi_workspace;
+mod phone_use;
 mod project_commands;
 mod workspace_contents;
 pub use project_commands::AnalysisLifetime;
@@ -3817,7 +3817,9 @@ impl Core {
             prompt
         };
         let prompt = if app_mcps.iter().any(|mcp| mcp.name == phone_use::MCP_NAME) {
-            format!("Device tools are available for this conversation. Use device_list to discover the project's simulators, device_open to attach one, and device_screenshot or device_snapshot before acting. If the user takes control, wait until they return it.\n\n{prompt}")
+            format!(
+                "Device tools are available for this conversation. Use device_list to discover the project's simulators, device_open to attach one, and device_screenshot or device_snapshot before acting. If the user takes control, wait until they return it.\n\n{prompt}"
+            )
         } else {
             prompt
         };

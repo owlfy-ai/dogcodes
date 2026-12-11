@@ -147,9 +147,9 @@ async fn run(
             let mut decoder = decoder.spawn().map_err(|e| e.to_string())?;
             let mut input = decoder.stdin.take().ok_or("No frame decoder input.")?;
             let mut screen = adb.stdout.take().ok_or("No Android screen output.")?;
-            let decoded = decoder.stdout.take().ok_or("No frame decoder output.")?;
+            let frames = decoder.stdout.take().ok_or("No frame decoder output.")?;
             tokio::select! {
-                result = read_jpeg(decoded, seen, latest) => result,
+                result = read_jpeg(frames, seen, latest) => result,
                 result = tokio::io::copy(&mut screen, &mut input) => result.map(|_| ()).map_err(|e| e.to_string()),
             }
         }

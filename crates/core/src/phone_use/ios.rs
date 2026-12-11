@@ -1,4 +1,4 @@
-//! The Expo simulator helper handles the SimulatorKit input path used by T3.
+//! The Expo simulator helper handles the `SimulatorKit` input path used by T3.
 //! Run its loopback-only mode and keep its discovery state private to this host connection.
 use super::{Key, Orientation, Point, driver::Driver};
 use agent_runtime::{Pipe, create_target_directory, remove_target_directory};

@@ -12,7 +12,7 @@ use driver::Driver;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, btree_map::Entry},
     path::{Component, Path, PathBuf},
     sync::{Arc, RwLock},
 };
@@ -83,6 +83,8 @@ impl Point {
         (0.0..=1.0).contains(&self.x) && (0.0..=1.0).contains(&self.y)
     }
 
+    // Callers validate that coordinates are normalized and the frame dimensions are positive.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     fn pixels(self, (width, height): (u32, u32)) -> (u32, u32) {
         (
             (self.x * f64::from(width - 1)).round() as u32,
@@ -218,7 +220,7 @@ impl Core {
         self.phone_use
             .remote
             .write()
-            .expect("phone targets")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .insert(id, Arc::new(Driver::new(target)));
     }
 
@@ -226,7 +228,7 @@ impl Core {
         self.phone_use
             .remote
             .write()
-            .expect("phone targets")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .remove(id);
     }
 
@@ -277,7 +279,6 @@ impl Core {
         let driver = self.phone_use.driver(workspace.target_id.as_ref()).ok()?;
         let mut endpoints = session.endpoints.lock().await;
         let key = serde_json::to_string(executor).ok()?;
-        use std::collections::btree_map::Entry;
         let endpoint = match endpoints.entry(key) {
             Entry::Occupied(entry) => entry.into_mut(),
             Entry::Vacant(entry) => {
@@ -316,7 +317,7 @@ impl Host {
             Some(id) => self
                 .remote
                 .read()
-                .expect("phone targets")
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .get(id)
                 .cloned()
                 .ok_or_else(|| {
@@ -416,13 +417,12 @@ impl Session {
                 } else {
                     None
                 };
-                let (bytes, size, mime_type) = match stream {
-                    Some(frame) => (frame.bytes, frame.size, "image/jpeg"),
-                    None => {
-                        let bytes = driver.screenshot(&device).await?;
-                        let size = dimensions(&bytes)?;
-                        (Arc::new(bytes), size, "image/png")
-                    }
+                let (bytes, size, mime_type) = if let Some(frame) = stream {
+                    (frame.bytes, frame.size, "image/jpeg")
+                } else {
+                    let bytes = driver.screenshot(&device).await?;
+                    let size = dimensions(&bytes)?;
+                    (Arc::new(bytes), size, "image/png")
                 };
                 state.size = Some(size);
                 let version = format!("{:x}", Sha256::digest(bytes.as_slice()));
@@ -630,10 +630,8 @@ async fn apply(
     Ok(())
 }
 
-fn cancelled(channel: &mut watch::Receiver<u64>) -> impl std::future::Future<Output = ()> + '_ {
-    async move {
-        let _ = channel.changed().await;
-    }
+async fn cancelled(channel: &mut watch::Receiver<u64>) {
+    let _ = channel.changed().await;
 }
 
 #[cfg(test)]
