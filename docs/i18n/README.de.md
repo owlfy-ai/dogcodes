@@ -63,6 +63,7 @@ Verbinde die Agenten, die du bereits nutzt. Die folgenden 14 Integrationen sind 
 - Sieh das Restkontingent und die Rücksetzzeit jedes Agenten, plane deine Arbeit danach und nutze jedes Token.
 - Verwalte die Versionen der Agenten zentral und aktualisiere sie mit einem Klick.
 - Installierte Agenten und ihr Anmeldestatus werden automatisch erkannt.
+- **Mehrere Konten für denselben Agent.** Füge Konten für Codex, Claude Code oder Grok Build in der Agent-Verwaltung der Desktop-App hinzu. Wähle das Konto in der Agent-Auswahl der Unterhaltung. Jedes Konto hat seine eigene Anmeldung, seine eigenen Sitzungen und sein eigenes Kontingent.
 
 ![Kontingente und Verbrauch auf einen Blick](../images/readme/en/usage.png)
 

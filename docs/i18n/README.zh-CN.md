@@ -63,6 +63,7 @@ dog.codes 把编程 Agent、对话、代码变更和项目运行命令放进同�
 - 每个 Agent 的剩余额度和重置时间一目了然，方便安排工作，把每一份 token 都用足。
 - 统一管理各 Agent 的版本，一键升级。
 - 自动发现本机已安装的 Agent，并检测登录状态。
+- **同一个 Agent，多个账号。** 在桌面端的 Agent 管理中为 Codex、Claude Code 或 Grok Build 添加账号，然后在对话的 Agent 选择菜单中选用。各账号的登录、会话和额度相互独立。
 
 ![随时掌握额度与用量](../images/readme/en/usage.png)
 

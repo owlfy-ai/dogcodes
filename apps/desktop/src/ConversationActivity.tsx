@@ -637,12 +637,14 @@ export function ConversationContent({
       entry[0].kind !== "user_message" && entry[0].kind !== "turn_files"
       && !(entry.length === 1 && activityOf(entry[0])?.type === "status"));
     const actions = <TurnActions key={`${turnId}-actions`} client={client} items={turnGroups.flat()} turnId={turnId} completedAt={completion.completedAt} startedAt={completion.startedAt} onReviewFile={onReviewFile} onForked={onForked}/>;
-    if (!process.length || turnGroups.some(group => group[0].itemId.startsWith("steer-") || group[0].kind.startsWith("followup_"))) return <Fragment key={turnId}>{turnGroups.map(entry => renderGroup(entry))}{actions}</Fragment>;
+    // A turn without a final answer, or one that was steered, stays fully expanded.
+    if (finalIndex < 0 || turnGroups.some(group => group[0].itemId.startsWith("steer-") || group[0].kind.startsWith("followup_"))) return <Fragment key={turnId}>{turnGroups.map(entry => renderGroup(entry))}{actions}</Fragment>;
     const provider = turnProviders.get(turnId);
+    // A direct answer still gets the worked-for heading; only steps fold under it.
     return <Fragment key={turnId}>
       {turnGroups.filter(entry => entry[0].kind === "user_message").map(entry => renderGroup(entry))}
       <TurnProcess key={`${turnId}-process`} turnId={turnId} startedAt={completion.startedAt} completedAt={completion.completedAt} agent={provider && renderAgent ? renderAgent(provider) : undefined}>
-        {() => process.map(entry => renderGroup(entry, true))}
+        {process.length ? () => process.map(entry => renderGroup(entry, true)) : undefined}
       </TurnProcess>
       {turnGroups.slice(finalIndex).filter(entry => entry[0].kind !== "turn_files" && entry[0].kind !== "user_message").map(entry => renderGroup(entry, true))}
       {turnGroups.filter(entry => entry[0].kind === "turn_files").map(entry => renderGroup(entry))}

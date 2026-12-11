@@ -45,7 +45,7 @@ export default {
     "cta.soon": "Bientôt disponible",
     'quota.title': 'Chaque quota, chaque réinitialisation. D’un coup d’œil.',
     'quota.sub': "Quota restant, heures de réinitialisation et versions de vos agents au même endroit, dès que l’agent les fournit. Organisez votre travail en conséquence, tirez parti de chaque token, puis mettez à jour n’importe quel agent en un clic.",
-    'acc.t1': 'Utilisez les offres que vous avez déjà', 'acc.p1': 'dog.codes pilote les CLI officielles auxquelles vous êtes déjà connecté : Claude Code, Codex, Cursor et d’autres. Pas de compte séparé, pas de facture d’API en plus.',
+    'acc.t1': "Plusieurs comptes pour un même agent", 'acc.p1': "Ajoutez des comptes professionnels et personnels pour Codex, Claude Code ou Grok Build. Choisissez le compte à utiliser pour chaque conversation. Chaque compte a sa propre connexion, ses propres sessions et son propre quota.",
     'acc.t2': 'Détection automatique', 'acc.p2': 'Au lancement, les agents installés et leur état de connexion sont détectés ; des liens d’installation officiels sont proposés pour les autres.',
     'acc.t3': 'Local d’abord, par conception', 'acc.p3': "Votre code et vos données restent sur des machines que vous contrôlez. La liaison facultative avec le téléphone est chiffrée de bout en bout. Les agents ne démarrent qu’avec l’environnement dont ils ont besoin : vos autres secrets restent à vous.",
     'review.title': 'Faites relire un agent par un autre.',

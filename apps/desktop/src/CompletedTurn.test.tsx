@@ -73,6 +73,16 @@ it("does not mount historical artifact cards inside a collapsed process", async 
   await act(async () => details.querySelector<HTMLButtonElement>(".tool-run-toggle")!.click());
   expect(host.querySelectorAll('[data-testid="turn-files"]')).toHaveLength(101);
 });
+it("shows the worked-for heading above a direct answer with no steps",async()=>{
+  const items=history().filter(i=>["prompt","files","final"].includes(i.itemId));
+  await render(items);
+  const heading=host.querySelector(".turn-process-static")!;
+  expect(heading.textContent).toBe("已工作 3 分 21 秒");
+  expect(heading.querySelector('[data-provider="codex"]')).not.toBeNull();
+  expect(host.querySelectorAll('[data-provider]')).toHaveLength(1);
+  expect(host.querySelector("details.turn-process")).toBeNull();
+  expect(host.textContent).toContain("最终回答");
+});
 it("does not hide a completed turn without any final response",async()=>{
   await render(history().filter(i=>i.kind!=="assistant_message"));
   expect(host.querySelector(".turn-process")).toBeNull();

@@ -63,6 +63,7 @@ Conecta los agentes que ya utilizas. Las 14 integraciones siguientes están impl
 - Ve la cuota restante y la hora de reinicio de cada agente, planifica tu trabajo y aprovecha cada token.
 - Gestiona las versiones de los agentes en un solo lugar y actualízalos con un clic.
 - Los agentes instalados y su estado de inicio de sesión se detectan automáticamente.
+- **Varias cuentas para un mismo agente.** Añade cuentas de Codex, Claude Code o Grok Build desde la gestión de agentes de la app de escritorio. Elige la cuenta en el selector de agentes de la conversación. Cada cuenta tiene su propio inicio de sesión, sus propias sesiones y su propia cuota.
 
 ![Cuotas y uso de un vistazo](../images/readme/en/usage.png)
 

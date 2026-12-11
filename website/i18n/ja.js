@@ -45,7 +45,7 @@ export default {
     "cta.soon": "近日公開",
     'quota.title': '<span class="nb">すべての利用枠、</span><span class="nb">すべてのリセットを、</span><span class="nb">ひと目で。</span>',
     'quota.sub': "Agent の残り利用枠、リセット時刻、バージョンを一か所に（Agent が提供する範囲で）。作業の計画を立てて、トークンを無駄なく使い切り、ワンクリックで Agent をアップグレードできます。",
-    'acc.t1': '今のプランをそのまま使う', 'acc.p1': 'dog.codes は、サインイン済みの公式 CLI（Claude Code、Codex、Cursor など）をそのまま動かします。別アカウントも追加の API 料金も不要です。',
+    'acc.t1': "同じ Agent で複数のアカウントを使う", 'acc.p1': "Codex、Claude Code、Grok Build に仕事用と個人用のアカウントを追加できます。会話ごとにアカウントを選べ、サインイン、セッション、利用枠はアカウントごとに分かれます。",
     'acc.t2': '自動で検出', 'acc.p2': '起動時にインストール済みの Agent とサインイン状態を検出し、未インストールのものには公式のインストール案内を表示します。',
     'acc.t3': 'ローカルファースト', 'acc.p3': "コードとデータは、あなたが管理するマシンから出ません。任意で使えるスマホ接続はエンドツーエンドで暗号化されます。Agent には必要な環境変数だけを渡すので、ほかの秘密情報は守られます。",
     'review.title': '<span class="nb">ある Agent に、</span><span class="nb">別の Agent をレビューさせる。</span>',

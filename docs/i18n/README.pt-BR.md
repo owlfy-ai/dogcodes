@@ -63,6 +63,7 @@ Conecte os agentes que você já usa. As 14 integrações abaixo estão implemen
 - Veja a cota restante e o horário de renovação de cada agente, planeje seu trabalho e aproveite cada token.
 - Gerencie as versões dos agentes em um só lugar e atualize com um clique.
 - Os agentes instalados e o status de login são detectados automaticamente.
+- **Várias contas para o mesmo agente.** Adicione contas do Codex, Claude Code ou Grok Build na área de gerenciamento de agentes do app para desktop. Escolha a conta no seletor de agentes da conversa. Cada conta tem seu próprio login, suas próprias sessões e sua própria cota.
 
 ![Cotas e uso de relance](../images/readme/en/usage.png)
 

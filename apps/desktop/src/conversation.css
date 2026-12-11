@@ -52,6 +52,14 @@
   max-height: 480px;
   border-radius: 8px;
 }
+.markdown-body .markdown-image-loading {
+  display: inline-block;
+  width: 160px;
+  height: 120px;
+  border-radius: 8px;
+  background: #8881;
+  vertical-align: middle;
+}
 .markdown-body a {
   color: #168ab5;
 }
@@ -634,6 +642,8 @@
 .turn-process-heading { display:flex; align-items:center; gap:.3rem; padding:.4rem 0 .55rem; border-bottom:1px solid var(--line); color:var(--muted); font-size:calc(var(--conversation-font-size, 13px) * var(--ui-scale, 1)); line-height:1.5; cursor:pointer; list-style:none; }
 .turn-process-heading::-webkit-details-marker { display:none; }
 .turn-process-heading:hover { color:inherit; }
+.turn-process-heading.turn-process-static { cursor:default; }
+.turn-process-heading.turn-process-static:hover { color:var(--muted); }
 .turn-process-heading:focus-visible { outline:2px solid #8c9baa; outline-offset:3px; border-radius:3px; }
 .turn-process-heading > svg { width:.75rem; height:.75rem; }
 .turn-process[open] > .turn-process-heading > svg { transform:rotate(90deg); }

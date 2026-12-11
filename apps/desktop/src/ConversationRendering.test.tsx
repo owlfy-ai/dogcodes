@@ -2,7 +2,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { beforeEach, afterEach, it, expect, vi } from "vitest";
-import { MarkdownMessage, localLinkPath } from "./MarkdownMessage";
+import { MarkdownMessage, imageCandidates, localLinkPath } from "./MarkdownMessage";
 import {
   ActivityRow,
   ConversationContent,
@@ -24,6 +24,8 @@ vi.mock("@tauri-apps/api/core", () => ({
   isTauri: () => true,
   invoke: vi.fn(async (command: string) => {
     if (command === "core_open_workspace_file") return null;
+    if (command === "core_workspace_roots") return ["/project", "/project/client"];
+    if (command === "core_workspace_preview") return { text: null, image: "data:image/png;base64,aWNvbg==" };
     if (command === "core_workspace_file_applications") {
       return { absolutePath: "/project/src/example.ts", applications: [], error: null };
     }
@@ -120,6 +122,18 @@ it("opens local file links from the task workspace", async () => {
   expect(localLinkPath("./src/a.ts#L3")).toBe("./src/a.ts");
   expect(localLinkPath("https://example.com/a")).toBeNull();
   expect(localLinkPath("#section")).toBeNull();
+});
+it("renders workspace images as host-read data URLs", async () => {
+  const { invoke } = await import("@tauri-apps/api/core");
+  await act(async () =>
+    root.render(<MarkdownMessage taskId="tsk_img" text={"![icon](/project/client/assets/icon.png)"} />),
+  );
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+  expect(container.querySelector("img")?.getAttribute("src")).toBe("data:image/png;base64,aWNvbg==");
+  expect(invoke).toHaveBeenCalledWith("core_workspace_preview", { taskId: "tsk_img", root: 1, path: "assets/icon.png" });
+  expect(imageCandidates("./a.png", ["/r", "/s"])).toEqual([{ root: 0, path: "a.png" }, { root: 1, path: "a.png" }]);
+  expect(imageCandidates("C:\\w\\a.png", ["C:\\w"])).toEqual([{ root: 0, path: "a.png" }]);
+  expect(imageCandidates("/elsewhere/a.png", ["/r"])).toEqual([]);
 });
 it("routes explicit child records to the correct parent and turn", () => {
   const parent = item("task1", { type: "subagent", childId: "child1" });

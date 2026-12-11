@@ -45,7 +45,7 @@ export default {
     "cta.soon": "即將推出",
     'quota.title': '<span class="nb">每份額度、</span><span class="nb">每次重置，</span><span class="nb">一眼看清。</span>',
     'quota.sub': "各個 Agent 的剩餘額度、重置時間與版本集中呈現（以 Agent 提供的資料為準）。據此安排工作，把每一份 token 用足，任何 Agent 都能一鍵升級。",
-    'acc.t1': '沿用你現有的訂閱', 'acc.p1': 'dog.codes 呼叫你已登入的官方命令列工具——Claude Code、Codex、Cursor 等。無須額外帳號，也沒有額外的 API 帳單。',
+    'acc.t1': "同一個 Agent，多個帳號", 'acc.p1': "可為 Codex、Claude Code 或 Grok Build 新增工作和個人帳號。每個對話都能選擇使用的帳號，各帳號的登入、工作階段和額度彼此獨立。",
     'acc.t2': '自動偵測', 'acc.p2': '啟動時自動偵測已安裝的 Agent 及登入狀態，尚未安裝的提供官方安裝連結。',
     'acc.t3': '本機優先', 'acc.p3': "程式碼和資料留在你自己掌控的機器上。可選的手機連線全程端對端加密。Agent 啟動時只拿到必要的環境變數，你的其他金鑰不會外洩。",
     'review.title': '<span class="nb">讓一個 Agent</span> <span class="nb">審查另一個。</span>',

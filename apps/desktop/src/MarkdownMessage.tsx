@@ -16,7 +16,7 @@ import {
   useRef,
   type ReactNode,
 } from "react";
-import Markdown, { type Components } from "react-markdown";
+import Markdown, { defaultUrlTransform, type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import katex from "katex";
@@ -268,6 +268,61 @@ function WebsiteLink({ href, children }: { href?: string; children: ReactNode })
     void invoke("open_website", { url: href }).catch(() => setError(t("markdown.browserFailed")));
   }}>{children}</a>{error && <small role="alert">{error}</small>}</>;
 }
+const workspaceRoots = new Map<string, Promise<string[]>>();
+function rootsOf(taskId: string): Promise<string[]> {
+  let roots = workspaceRoots.get(taskId);
+  if (!roots) {
+    roots = invoke<string[]>("core_workspace_roots", { taskId });
+    roots.catch(() => workspaceRoots.delete(taskId));
+    workspaceRoots.set(taskId, roots);
+  }
+  return roots;
+}
+/** Every (root, relative path) a local image path may name, most specific first. */
+export function imageCandidates(path: string, roots: string[]): { root: number; path: string }[] {
+  const normalize = (value: string) => value.replaceAll("\\", "/").replace(/\/+$/, "");
+  const target = normalize(path);
+  if (/^(\/|[a-z]:\/)/i.test(target)) {
+    return roots.map((root, index) => ({ root: index, path: normalize(root) }))
+      .filter(root => target.startsWith(`${root.path}/`))
+      .sort((a, b) => b.path.length - a.path.length)
+      .map(root => ({ root: root.root, path: target.slice(root.path.length + 1) }));
+  }
+  const relative = target.replace(/^(\.\/)+/, "");
+  return relative ? roots.map((_, root) => ({ root, path: relative })) : [];
+}
+async function loadLocalImage(taskId: string, path: string): Promise<string | null> {
+  for (const candidate of imageCandidates(path, await rootsOf(taskId))) {
+    try {
+      const preview = await invoke<{ image: string | null }>("core_workspace_preview", { taskId, ...candidate });
+      if (preview.image) return preview.image;
+    } catch { /* try the next root */ }
+  }
+  return null;
+}
+/** A webview cannot load a file path, so a workspace image is read on the host as a data URL. */
+function MarkdownImage({ src, alt }: { src?: string; alt?: string }) {
+  const taskId = useContext(LinkTaskContext);
+  const local = localLinkPath(src);
+  const [loaded, setLoaded] = useState<{ path: string; url: string | null }>();
+  useEffect(() => {
+    if (!local || !taskId || !isTauri()) return;
+    let active = true;
+    void loadLocalImage(taskId, local).catch(() => null)
+      .then(url => { if (active) setLoaded({ path: local, url }); });
+    return () => { active = false; };
+  }, [local, taskId]);
+  const label = alt || translate("markdown.image");
+  if (!local) return <WebsiteLink href={src}><img src={src} alt={label} loading="lazy" /></WebsiteLink>;
+  const url = loaded?.path === local ? loaded.url : undefined;
+  return <WebsiteLink href={src}>
+    {url ? <img src={url} alt={label} /> : url === null || !taskId || !isTauri() ? label : <span className="markdown-image-loading" aria-label={label} />}
+  </WebsiteLink>;
+}
+/** Keep local paths (react-markdown drops `file:` and `C:\` URLs) for the local handlers above. */
+function urlTransform(url: string): string {
+  return localLinkPath(url) ? url : defaultUrlTransform(url);
+}
 const SourceContext = createContext({ text: "", streaming: false });
 const messageComponents: Components = {
   code: ({ children, className }) =>
@@ -294,11 +349,7 @@ const messageComponents: Components = {
   a: ({ children, href }) => (
     <WebsiteLink href={href}>{children}</WebsiteLink>
   ),
-  img: ({ src, alt }) => (
-    <WebsiteLink href={src}>
-      <img src={src} alt={alt ?? translate("markdown.image")} loading="lazy" />
-    </WebsiteLink>
-  ),
+  img: ({ src, alt }) => <MarkdownImage src={typeof src === "string" ? src : undefined} alt={alt} />,
 };
 const remarkPlugins = [remarkGfm, remarkMath];
 const highlightedPlugins: NonNullable<Parameters<typeof Markdown>[0]["rehypePlugins"]> = [
@@ -312,7 +363,7 @@ const MarkdownBlock = memo(function MarkdownBlock({ text, pending }: { text: str
   const openFence = pending && /^ {0,3}(`{3,}|~{3,})[^\n]*\n/.test(text)
     && !/\n {0,3}(`{3,}|~{3,})\s*$/.test(text.trimEnd());
   return <SourceContext.Provider value={source}>
-    <Markdown skipHtml remarkPlugins={remarkPlugins}
+    <Markdown skipHtml remarkPlugins={remarkPlugins} urlTransform={urlTransform}
       rehypePlugins={openFence ? noPlugins : highlightedPlugins} components={messageComponents}>
       {text}
     </Markdown>

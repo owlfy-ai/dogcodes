@@ -63,6 +63,7 @@ Connectez les agents que vous utilisez déjà. Les 14 intégrations ci-dessous s
 - Voyez le quota restant et l'heure de réinitialisation de chaque agent, planifiez votre travail et faites compter chaque token.
 - Gérez les versions des agents au même endroit et mettez-les à jour en un clic.
 - Les agents installés et leur état de connexion sont détectés automatiquement.
+- **Plusieurs comptes pour un même agent.** Ajoutez des comptes Codex, Claude Code ou Grok Build depuis la gestion des agents dans l’application de bureau. Choisissez le compte dans le sélecteur d’agents de la conversation. Chaque compte a sa propre connexion, ses propres sessions et son propre quota.
 
 ![Quotas et consommation en un coup d'œil](../images/readme/en/usage.png)
 

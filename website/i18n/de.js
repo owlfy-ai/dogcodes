@@ -45,7 +45,7 @@ export default {
     "cta.soon": "Demnächst",
     'quota.title': 'Jedes Kontingent, jeder Reset. Auf einen Blick.',
     'quota.sub': "Restkontingent, Reset-Zeiten und Versionen deiner Agents an einem Ort, soweit der Agent sie liefert. Plane deine Arbeit danach, nutze jedes Token und aktualisiere jeden Agent mit einem Klick.",
-    'acc.t1': 'Nutze die Tarife, die du schon hast', 'acc.p1': 'dog.codes steuert die offiziellen CLIs, bei denen du bereits angemeldet bist – Claude Code, Codex, Cursor und mehr. Kein separates Konto, keine zusätzliche API-Rechnung.',
+    'acc.t1': "Mehrere Konten für denselben Agent", 'acc.p1': "Füge für Codex, Claude Code oder Grok Build berufliche und private Konten hinzu. Wähle für jede Unterhaltung das passende Konto. Jedes Konto hat seine eigene Anmeldung, seine eigenen Sitzungen und sein eigenes Kontingent.",
     'acc.t2': 'Automatisch erkannt', 'acc.p2': 'Installierte Agents und ihr Anmeldestatus werden beim Start erkannt, für die übrigen gibt es offizielle Installationslinks.',
     'acc.t3': 'Lokal zuerst – von Grund auf', 'acc.p3': "Dein Code und deine Daten bleiben auf Rechnern, die du kontrollierst. Die optionale Smartphone-Verbindung ist Ende-zu-Ende-verschlüsselt. Agents starten nur mit der Umgebung, die sie brauchen, damit deine übrigen Geheimnisse geheim bleiben.",
     'review.title': 'Lass einen Agent den anderen prüfen.',

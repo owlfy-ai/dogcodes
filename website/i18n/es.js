@@ -45,7 +45,7 @@ export default {
     "cta.soon": "Próximamente",
     'quota.title': 'Cada cuota, cada reinicio. De un vistazo.',
     'quota.sub': "Cuota restante, horas de reinicio y versiones de tus agentes en un solo lugar, siempre que el agente los informe. Planifica tu trabajo en torno a ellas, aprovecha cada token y actualiza cualquier agente con un clic.",
-    'acc.t1': 'Usa los planes que ya tienes', 'acc.p1': 'dog.codes maneja las CLI oficiales en las que ya iniciaste sesión: Claude Code, Codex, Cursor y más. Sin cuenta aparte, sin factura extra de API.',
+    'acc.t1': "Varias cuentas para un mismo agente", 'acc.p1': "Añade cuentas de trabajo y personales para Codex, Claude Code o Grok Build. Elige qué cuenta usar en cada conversación. Cada cuenta tiene su propio inicio de sesión, sus propias sesiones y su propia cuota.",
     'acc.t2': 'Detección automática', 'acc.p2': 'Al abrir la app detecta los agentes instalados y su estado de sesión, y ofrece enlaces oficiales de instalación para el resto.',
     'acc.t3': 'Local primero, por diseño', 'acc.p3': "Tu código y tus datos se quedan en máquinas que tú controlas. La conexión opcional con el móvil va cifrada de extremo a extremo. Los agentes arrancan solo con el entorno que necesitan, así que tus demás secretos siguen siendo tuyos.",
     'review.title': 'Que un agente revise a otro.',

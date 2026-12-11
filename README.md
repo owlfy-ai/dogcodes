@@ -63,6 +63,7 @@ Connect the agents you already use. The 14 integrations below are implemented; a
 - See every agent's remaining quota and reset time, plan your work around them, and make every token count.
 - Manage agent versions in one place and upgrade with a single click.
 - Installed agents are discovered automatically, along with their sign-in status.
+- **Multiple accounts per agent.** Open Agent management in the desktop app to add accounts for Codex, Claude Code, or Grok Build. Choose an account in the conversation's Agent picker. Each account keeps its own sign-in, sessions, and quota.
 
 ![Know your quota and usage at a glance — desktop](docs/images/readme/en/usage.png)
 

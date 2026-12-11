@@ -45,7 +45,7 @@ export default {
     "cta.soon": "Em breve",
     'quota.title': 'Cada cota, cada reinício. Num relance.',
     'quota.sub': "Cota restante, horários de reinício e versões dos seus agentes num só lugar, sempre que o agente informar. Planeje seu trabalho em torno delas, aproveite cada token e atualize qualquer agente com um clique.",
-    'acc.t1': 'Use os planos que você já tem', 'acc.p1': 'O dog.codes opera as CLIs oficiais em que você já está logado: Claude Code, Codex, Cursor e outras. Sem conta separada, sem cobrança extra de API.',
+    'acc.t1': "Várias contas para o mesmo agente", 'acc.p1': "Adicione contas pessoais e de trabalho para Codex, Claude Code ou Grok Build. Escolha a conta de cada conversa. Cada conta tem seu próprio login, suas próprias sessões e sua própria cota.",
     'acc.t2': 'Detecção automática', 'acc.p2': 'Ao abrir, ele detecta os agentes instalados e o estado de login, com links oficiais de instalação para os demais.',
     'acc.t3': 'Local primeiro, por princípio', 'acc.p3': "Seu código e seus dados ficam em máquinas que você controla. A conexão opcional com o celular é criptografada de ponta a ponta. Os agentes iniciam apenas com o ambiente de que precisam, então seus outros segredos continuam seus.",
     'review.title': 'Peça para um agente revisar outro.',
