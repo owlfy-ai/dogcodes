@@ -238,6 +238,48 @@ pub(super) fn ios(tree: &Value) -> Snapshot {
     builder.finish()
 }
 
+/// An `agent-device snapshot -i --json`: a flat list of nodes with `rect` in points
+/// and the screen as `viewport`.
+pub(super) fn ios_reader(data: &Value) -> Snapshot {
+    let size = |key: &str| data["viewport"][key].as_f64().unwrap_or_default();
+    let Some(mut builder) = Builder::new(size("width"), size("height")) else {
+        return Snapshot::default();
+    };
+    for node in data["nodes"].as_array().into_iter().flatten() {
+        let text = |key: &str| node[key].as_str().unwrap_or_default();
+        let role = text("type");
+        // The app itself spans the screen and only names the app.
+        if node["depth"] == 0 || text("subrole") == "UIApplication" {
+            continue;
+        }
+        let (label, value) = (text("label"), text("value"));
+        if label.trim().is_empty()
+            && value.trim().is_empty()
+            && !(IOS_CONTROLS.contains(&role) && node["hittable"] == true)
+        {
+            continue;
+        }
+        let rect = &node["rect"];
+        let (Some(x), Some(y), Some(width), Some(height)) = (
+            rect["x"].as_f64(),
+            rect["y"].as_f64(),
+            rect["width"].as_f64(),
+            rect["height"].as_f64(),
+        ) else {
+            continue;
+        };
+        builder.push(
+            role,
+            label,
+            value,
+            text("identifier"),
+            [x, y, width, height],
+            node["enabled"] == false,
+        );
+    }
+    builder.finish()
+}
+
 /// A `uiautomator dump`: `<node>` elements whose `bounds` are `[x1,y1][x2,y2]` in pixels.
 pub(super) fn android(xml: &str) -> Snapshot {
     let nodes: Vec<Vec<(String, String)>> = xml
@@ -466,6 +508,34 @@ mod tests {
         let empty = ios(&json!({"type":"Application"}));
         assert!(empty.elements.is_empty());
         assert_eq!(empty.summary(), "No accessible elements are on screen.\n");
+    }
+
+    #[test]
+    fn reader_nodes_list_labelled_app_elements() {
+        let data = json!({"viewport": {"width": 390, "height": 844}, "appBundleId": "com.apple.Preferences", "nodes": [
+            {"index": 0, "type": "Other", "subrole": "UIApplication", "label": "Settings", "rect": {"x": 0, "y": 0, "width": 390, "height": 844}, "enabled": true, "depth": 0, "hittable": false, "ref": "e1"},
+            {"index": 1, "type": "NavigationBar", "identifier": "Settings", "rect": {"x": 0, "y": 47, "width": 390, "height": 106}, "enabled": true, "depth": 1, "hittable": true, "ref": "e2"},
+            {"index": 3, "type": "Cell", "rect": {"x": 16, "y": 153, "width": 358, "height": 90.3}, "enabled": true, "depth": 2, "hittable": true, "label": "Apple Account", "ref": "e4"},
+            {"index": 6, "type": "Cell", "rect": {"x": 16, "y": 365.33, "width": 358, "height": 52}, "enabled": true, "depth": 2, "hittable": true, "label": "General", "identifier": "com.apple.settings.general", "ref": "e7"},
+            {"index": 15, "type": "SearchField", "label": "Search", "value": "Search", "rect": {"x": 28, "y": 778, "width": 334, "height": 28}, "enabled": true, "depth": 2, "hittable": true, "ref": "e16"},
+            {"index": 16, "type": "Button", "rect": {"x": 0, "y": 0, "width": 0, "height": 0}, "enabled": true, "depth": 2, "hittable": true}
+        ]});
+        let snapshot = ios_reader(&data);
+        assert_eq!(snapshot.screen, (390, 844));
+        let labels: Vec<_> = snapshot
+            .elements
+            .iter()
+            .map(|element| element.label.as_str())
+            .collect();
+        assert_eq!(labels, ["Apple Account", "General", "Search"]);
+        let general = &snapshot.elements[1];
+        assert_eq!(
+            (general.reference.as_str(), general.id.as_str()),
+            ("e2", "com.apple.settings.general")
+        );
+        let center = general.center();
+        assert!((center.x - 0.5).abs() < 1e-3 && (center.y - 391.33 / 844.0).abs() < 1e-3);
+        assert!(ios_reader(&json!({"nodes": []})).elements.is_empty());
     }
 
     #[test]

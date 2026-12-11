@@ -32,7 +32,8 @@ export const devicePermissions = ["camera", "microphone", "photos", "contacts", 
 export const iosOnlyPermissions = new Set(["reminders", "media-library", "faceid"]);
 
 type DeviceRequest =
-  | { type: "status" | "list" | "apps" | "inspect" | "settings" | "stop" | "setupIos" }
+  | { type: "status" | "list" | "apps" | "settings" | "stop" | "setupIos" }
+  | { type: "inspect"; app?: string }
   | { type: "close"; shutdown?: boolean }
   | { type: "select" | "boot"; device: DeviceRef }
   | { type: "frame"; preview?: boolean; previous?: string }

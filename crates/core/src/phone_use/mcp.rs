@@ -325,7 +325,7 @@ async fn dispatch(
             if session.permission.manual.load(Ordering::Acquire)
                 && !matches!(
                     call,
-                    Call::List | Call::Frame { .. } | Call::Inspect | Call::Apps
+                    Call::List | Call::Frame { .. } | Call::Inspect { .. } | Call::Apps
                 )
             {
                 return tool_error("The user is controlling this device.");
@@ -376,7 +376,9 @@ fn operation(name: &str, args: &Value) -> Result<Call, String> {
             previous: None,
             preview: false,
         },
-        "device_snapshot" => Call::Inspect,
+        "device_snapshot" => Call::Inspect {
+            app: args["app"].as_str().map(str::to_owned),
+        },
         "device_apps" => Call::Apps,
         "device_action" => {
             let action: Action =
@@ -457,8 +459,8 @@ fn catalog() -> Vec<Value> {
         ),
         tool(
             "device_snapshot",
-            "List the elements on screen with refs (e1, e2…), labels, values and positions. Prefer tapping a ref over guessing coordinates.",
-            json!({}),
+            "List the elements on screen with refs (e1, e2…), labels, values and positions. Prefer tapping a ref over guessing coordinates. On iOS, name the app in front for its complete tree; an app launched with device_action is remembered.",
+            json!({"app":{"type":"string","description":"iOS bundle identifier of the app in front"}}),
             &[],
         ),
         tool(

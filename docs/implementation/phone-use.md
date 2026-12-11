@@ -20,6 +20,10 @@ first and mark its current values.
   and live video, select **Set up iOS input** on an Apple silicon host with
   Node.js 20 or newer. This installs the pinned Expo `serve-sim` helper on the
   execution host. Its control server binds to that host's loopback interface.
+  With Node.js 22.12 or newer it also installs Callstack's `agent-device`
+  0.21.41 for element trees inside apps; its first snapshot on a host builds an
+  XCUITest runner, which takes about two minutes and adds a runner app to the
+  simulator.
 - Android needs Android SDK Platform-Tools and an AVD. Starting a stopped AVD
   also requires Android Emulator. Set `ANDROID_HOME` if the SDK uses a custom
   path. Add `ffmpeg` to the host's `PATH` for the live video preview.
@@ -37,11 +41,14 @@ to allow it again.
 
 `device_snapshot` lists the elements on screen as refs (`e1`, `e2`…) with their
 labels, values and positions, and `device_action` can tap a ref from the latest
-snapshot instead of coordinates. Android reads the full uiautomator tree. The
-iOS helper reads a full tree on the home screen, but many apps report almost
-nothing through it; the snapshot then tells the Agent to use a screenshot and
-coordinates. T3 gets complete iOS trees from an XCUITest runner, which DogCodes
-does not install.
+snapshot instead of coordinates. Android reads the full uiautomator tree. On
+iOS, the `serve-sim` helper reads a full tree on the home screen, but many apps
+report almost nothing through it. When the app in front is known, because the
+Agent launched it or passed its bundle ID as `app`, `agent-device` reads that
+app's complete tree through its XCUITest runner, as T3 does. Otherwise, or if
+the reader is unavailable, the snapshot says so and the Agent falls back to a
+screenshot and coordinates. Closing the device stops the reader's daemon and
+runner; it does not quit the app.
 
 Agents can also change test settings: text size, location, app permissions,
 reduce motion, increase contrast, reduce transparency, borders and VoiceOver on
@@ -61,8 +68,10 @@ Run `cargo test --locked -p agent-core phone_use:: --lib` for device-discovery,
 frame and element parsing, and agent-permission tests. The ignored
 `live_elements_and_settings` test needs an already booted iOS simulator
 (`DOGCODES_TEST_IOS_UDID`) and a running Android emulator
-(`DOGCODES_TEST_ANDROID_SERIAL`). It taps elements on both and sets each test
-setting, then turns it back. The ignored `live_simulators` test
+(`DOGCODES_TEST_ANDROID_SERIAL`). It taps elements on both, including one
+inside the iOS Settings app, and sets each test setting, then turns it back.
+`DOGCODES_PHONE_IOS_READER_PATH` and `DOGCODES_PHONE_IOS_READER_STATE` point
+it at a separately installed `agent-device` and its state folder. The ignored `live_simulators` test
 uses a booted test iOS simulator (set `DOGCODES_TEST_IOS_UDID`) and a disposable
 Android AVD (set `DOGCODES_TEST_ANDROID_AVD`). It synchronizes with real SDKs,
 sends gestures and shuts down its test AVD. To use a separately provisioned

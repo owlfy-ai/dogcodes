@@ -242,7 +242,11 @@ pub enum Call {
         #[serde(default)]
         preview: bool,
     },
-    Inspect,
+    Inspect {
+        /// The iOS app in front, for its complete element tree.
+        #[serde(default)]
+        app: Option<String>,
+    },
     Apps,
     Settings,
     Act {
@@ -284,6 +288,8 @@ struct State {
     manual: bool,
     size: Option<(u32, u32)>,
     snapshot: Option<elements::Snapshot>,
+    /// The app last launched here, which is likely the one in front.
+    app: Option<String>,
     revision: u64,
     agent_open: u64,
 }
@@ -294,6 +300,7 @@ impl State {
             self.device = device;
             self.size = None;
             self.snapshot = None;
+            self.app = None;
             self.revision = self.revision.wrapping_add(1);
         }
     }
@@ -539,11 +546,32 @@ impl Session {
                     json!({"image":image,"version":version,"width":size.0,"height":size.1,"device":device,"mimeType":mime_type}),
                 );
             }
-            Call::Inspect => {
+            Call::Inspect { app } => {
+                if let Some(app) = &app {
+                    application(app)?;
+                }
+                let mut note = None;
                 let (snapshot, text) = match device.platform {
                     Platform::Ios => {
-                        let tree = driver.ios.inspect(driver, device.ios_id()?).await?;
-                        (elements::ios(&tree), tree.to_string())
+                        let id = device.ios_id()?;
+                        let app = app.or_else(|| state.app.clone());
+                        let read = match &app {
+                            Some(app) => Some(driver.ios.snapshot(driver, id, app).await),
+                            None => None,
+                        };
+                        match read {
+                            Some(Ok(data)) => (elements::ios_reader(&data), data.to_string()),
+                            fallback => {
+                                note = Some(match fallback {
+                                    Some(Err(error)) => format!(
+                                        "The app's element reader failed ({error}). Listed what the simulator reports instead."
+                                    ),
+                                    _ => "Pass the app's bundle ID as app for its complete element tree.".to_owned(),
+                                });
+                                let tree = driver.ios.inspect(driver, id).await?;
+                                (elements::ios(&tree), tree.to_string())
+                            }
+                        }
                     }
                     Platform::Android => {
                         let file = format!("/data/local/tmp/dogcodes-{}.xml", uuid::Uuid::new_v4());
@@ -557,10 +585,11 @@ impl Session {
                     }
                 };
                 let mut summary = snapshot.summary();
-                // The iOS helper reads a full tree on the home screen, but many apps
+                // The input helper reads a full tree on the home screen, but many apps
                 // report almost nothing through it.
-                if device.platform == Platform::Ios && snapshot.elements.len() < 3 {
-                    summary.push_str("This iOS app reports few accessibility elements. Use device_screenshot and gesture coordinates for anything not listed.\n");
+                if let Some(note) = note.filter(|_| snapshot.elements.len() < 3) {
+                    summary.push_str(&note);
+                    summary.push_str(" Otherwise use device_screenshot and gesture coordinates.\n");
                 }
                 let result = json!({
                     "summary": summary,
@@ -593,6 +622,13 @@ impl Session {
                     return Err("The active simulator changed.".into());
                 }
                 let rotates = matches!(action, Action::Rotate { .. });
+                // Remember the app in front for complete iOS element snapshots.
+                let front = match &action {
+                    Action::Launch { app } => Some(Some(app.clone())),
+                    Action::Terminate { app } if state.app.as_ref() == Some(app) => Some(None),
+                    Action::Key { key: Key::Home } => Some(None),
+                    _ => None,
+                };
                 if let Action::Tap { element } = &action {
                     let snapshot = state
                         .snapshot
@@ -607,6 +643,9 @@ impl Session {
                         .await?;
                 } else {
                     apply(driver, root, &device, state.size, action).await?;
+                }
+                if let Some(front) = front {
+                    state.app = front;
                 }
                 if rotates {
                     state.size = None;
@@ -913,7 +952,7 @@ mod live_checks {
         .await
         .unwrap();
         let hierarchy = i
-            .execute(&driver, root, Call::Inspect, false)
+            .execute(&driver, root, Call::Inspect { app: None }, false)
             .await
             .unwrap();
         assert!(hierarchy["tree"].as_str().unwrap().len() > 100);
@@ -1041,7 +1080,7 @@ mod live_checks {
         tokio::time::timeout(Duration::from_secs(20), async {
             loop {
                 let screen = session
-                    .execute(driver, Path::new("."), Call::Inspect, false)
+                    .execute(driver, Path::new("."), Call::Inspect { app: None }, false)
                     .await
                     .unwrap();
                 if let Some(found) = screen["elements"]
@@ -1076,9 +1115,28 @@ mod live_checks {
             .await
             .unwrap();
         let app = || "com.apple.Preferences".to_owned();
-        act(&ios, &driver, Action::Key { key: Key::Home })
+        // Inside an app the element reader supplies the tree; the launch names the app.
+        act(&ios, &driver, Action::Terminate { app: app() })
+            .await
+            .ok();
+        act(&ios, &driver, Action::Launch { app: app() })
             .await
             .unwrap();
+        let general = element(&ios, &driver, "General").await;
+        act(&ios, &driver, Action::Tap { element: general })
+            .await
+            .unwrap();
+        element(&ios, &driver, "About").await;
+        act(&ios, &driver, Action::Terminate { app: app() })
+            .await
+            .unwrap();
+        // A second Home press shows the first page, where the Maps widget is.
+        for _ in 0..2 {
+            act(&ios, &driver, Action::Key { key: Key::Home })
+                .await
+                .unwrap();
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
         let maps = element(&ios, &driver, "Maps").await;
         act(&ios, &driver, Action::Tap { element: maps })
             .await
@@ -1087,7 +1145,7 @@ mod live_checks {
         tokio::time::timeout(Duration::from_secs(20), async {
             loop {
                 let screen = ios
-                    .execute(&driver, root, Call::Inspect, false)
+                    .execute(&driver, root, Call::Inspect { app: None }, false)
                     .await
                     .unwrap();
                 if !screen["elements"]

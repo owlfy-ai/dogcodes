@@ -1,5 +1,9 @@
 //! The Expo simulator helper handles the `SimulatorKit` input path used by T3.
 //! Run its loopback-only mode and keep its discovery state private to this host connection.
+//!
+//! Its accessibility tree is complete on the home screen but nearly empty inside
+//! many apps, so element snapshots of an app come from Callstack's `agent-device`,
+//! which reads them through an `XCUITest` runner, as T3 does.
 use super::{Key, Orientation, Point, driver::Driver};
 use agent_runtime::{Pipe, create_target_directory, remove_target_directory};
 use serde_json::{Value, json};
@@ -12,11 +16,16 @@ use tokio::{sync::Mutex, task::JoinHandle};
 
 const PACKAGE: &str = "@expo/serve-sim@0.14.6";
 const ENTRY: &str = "node_modules/@expo/serve-sim/dist/serve-sim.js";
+const READER: &str = "agent-device@0.21.41";
+const READER_ENTRY: &str = "node_modules/agent-device/bin/agent-device.mjs";
+const READER_DIRECTORY: &str = ".dogcodes/phone-use/agent-device-0.21.41";
 
 #[derive(Default)]
 pub(super) struct Hid {
     helpers: Mutex<BTreeMap<String, Helper>>,
     setup: Mutex<()>,
+    /// The app each simulator's element reader session is open on.
+    readers: Mutex<BTreeMap<String, String>>,
 }
 
 struct Helper {
@@ -52,8 +61,59 @@ impl Hid {
         Ok(Self::prefix(driver)?.join(ENTRY))
     }
 
+    fn reader(driver: &Driver) -> Result<(PathBuf, PathBuf), String> {
+        let home = || {
+            driver
+                .target
+                .inherited("HOME")
+                .map(|home| PathBuf::from(home).join(READER_DIRECTORY))
+                .ok_or_else(|| "The device host has no home directory.".to_owned())
+        };
+        let entry = match driver.target.inherited("DOGCODES_PHONE_IOS_READER_PATH") {
+            Some(entry) => PathBuf::from(entry),
+            None => home()?.join(READER_ENTRY),
+        };
+        let state = match driver.target.inherited("DOGCODES_PHONE_IOS_READER_STATE") {
+            Some(state) => PathBuf::from(state),
+            None => home()?.join("state"),
+        };
+        Ok((entry, state))
+    }
+
+    async fn install(driver: &Driver, prefix: &Path, package: &str) -> Result<(), String> {
+        let mut command = driver.command("npm");
+        command
+            .args([
+                "install",
+                "--no-audit",
+                "--no-fund",
+                "--ignore-scripts",
+                "--prefix",
+            ])
+            .arg(prefix)
+            .arg(package);
+        driver
+            .run_with_deadline(&mut command, Duration::from_secs(150))
+            .await
+            .map(drop)
+    }
+
     pub(super) async fn setup(&self, driver: &Driver) -> Result<(), String> {
         let _setup = self.setup.lock().await;
+        // The element reader needs Node.js 22.12; without it snapshots fall back to
+        // the input helper's tree, so input setup does not depend on it.
+        if let Ok((entry, _)) = Self::reader(driver)
+            && let Some(path) = entry.to_str()
+            && driver.run("node", &[path, "--version"]).await.is_err()
+            && driver
+                .target
+                .inherited("DOGCODES_PHONE_IOS_READER_PATH")
+                .is_none()
+            && let Some(home) = driver.target.inherited("HOME")
+        {
+            let _ =
+                Self::install(driver, &PathBuf::from(home).join(READER_DIRECTORY), READER).await;
+        }
         let prefix = Self::prefix(driver)?;
         let entry = Self::entry(driver)?;
         if driver
@@ -73,20 +133,7 @@ impl Hid {
         {
             return Err("The configured iOS tool is unavailable.".into());
         }
-        let mut command = driver.command("npm");
-        command
-            .args([
-                "install",
-                "--no-audit",
-                "--no-fund",
-                "--ignore-scripts",
-                "--prefix",
-            ])
-            .arg(&prefix)
-            .arg(PACKAGE);
-        driver
-            .run_with_deadline(&mut command, Duration::from_secs(150))
-            .await?;
+        Self::install(driver, &prefix, PACKAGE).await?;
         driver
             .run(
                 "node",
@@ -187,6 +234,86 @@ impl Hid {
             helper.worker.abort();
             let _ = remove_target_directory(&driver.target, &helper.state).await;
         }
+        let mut readers = self.readers.lock().await;
+        if readers.remove(id).is_some()
+            && readers.is_empty()
+            && let Ok((entry, state)) = Self::reader(driver)
+        {
+            // `close` would quit the user's app; stopping the daemon only ends its sessions
+            // and the XCUITest runner.
+            let mut command = driver.command("node");
+            command
+                .arg(entry)
+                .args(["daemon", "stop", "--clean", "--state-dir"])
+                .arg(state);
+            let _ = driver
+                .run_with_deadline(&mut command, Duration::from_secs(20))
+                .await;
+        }
+    }
+
+    async fn read(
+        driver: &Driver,
+        id: &str,
+        args: &[&str],
+        timeout: Duration,
+    ) -> Result<Value, String> {
+        let (entry, state) = Self::reader(driver)?;
+        let mut command = driver.command("node");
+        command
+            .arg(entry)
+            .args(args)
+            .args(["--json", "--platform", "ios", "--udid", id, "--session"])
+            .arg(format!("dogcodes-{id}"))
+            .arg("--state-dir")
+            .arg(state);
+        // Failures are reported as JSON on stdout with a non-zero status.
+        let child = driver
+            .target
+            .spawn(command.request().clone())
+            .map_err(|e| e.to_string())?;
+        let output = tokio::time::timeout(timeout, child.wait_with_output(16 * 1024 * 1024))
+            .await
+            .map_err(|_| "Reading the app's elements timed out.")?
+            .map_err(|e| e.to_string())?;
+        let value: Value = serde_json::from_slice(&output.stdout).map_err(|_| {
+            let error = String::from_utf8_lossy(&output.stderr);
+            if error.contains("Cannot find module") {
+                "Set up iOS input on this device host to read app elements.".to_owned()
+            } else {
+                "The element reader is unavailable on this device host.".to_owned()
+            }
+        })?;
+        if value["success"] == true {
+            Ok(value["data"].clone())
+        } else {
+            Err(value["error"]["message"]
+                .as_str()
+                .unwrap_or("The element reader failed.")
+                .chars()
+                .take(600)
+                .collect())
+        }
+    }
+
+    /// The element tree of `app`, which is brought to the front if it isn't already.
+    pub(super) async fn snapshot(
+        &self,
+        driver: &Driver,
+        id: &str,
+        app: &str,
+    ) -> Result<Value, String> {
+        let mut readers = self.readers.lock().await;
+        let snapshot = ["snapshot", "-i"];
+        if readers.get(id).is_some_and(|open| open == app)
+            && let Ok(data) = Self::read(driver, id, &snapshot, Duration::from_mins(1)).await
+        {
+            return Ok(data);
+        }
+        // The first session on a host starts the XCUITest runner.
+        Self::read(driver, id, &["open", app], Duration::from_mins(3)).await?;
+        readers.insert(id.to_owned(), app.to_owned());
+        Self::read(driver, id, &snapshot, Duration::from_mins(1)).await
     }
 
     async fn send(&self, driver: &Driver, id: &str, args: &[&str]) -> Result<(), String> {
