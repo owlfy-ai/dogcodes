@@ -235,3 +235,17 @@ async fn desktop_precedence_cli_fallback_remote_isolation_and_scoped_renewal() {
     .collect();
     assert_eq!(env, expected);
 }
+
+#[test]
+fn profile_names_only_the_leased_desktop_account() {
+    let profile = serde_json::json!({
+        "account": {"uuid": "acct-1", "email": "desk@example.com"},
+        "organization": {"name": "Desk Org"}
+    });
+    let named = super::parse_profile(&profile, "acct-1").unwrap();
+    assert_eq!(named.email.as_deref(), Some("desk@example.com"));
+    assert_eq!(named.organization.as_deref(), Some("Desk Org"));
+    // A profile for another account, or without an email, names nobody.
+    assert!(super::parse_profile(&profile, "acct-2").is_none());
+    assert!(super::parse_profile(&serde_json::json!({"account": {"uuid": "acct-1"}}), "acct-1").is_none());
+}

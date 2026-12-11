@@ -2132,9 +2132,10 @@ impl QuotaProvider for ClaudeDriver {
         if let Some(reason) = *self.quota.auth_failure.lock().expect("Claude auth failure") {
             return Err(DriverError::CapabilityUnavailable(reason.into()));
         }
-        let pulled = {
+        let (pulled, account) = {
             let mut cache = self.quota.pull.lock().await;
             let pulled = cache.read(force, self).await;
+            let account = cache.account.clone();
             // Account onboarding must not mask a rejected OAuth credential with
             // an earlier stream push. Session context remains independently usable.
             if ((force || native_session_id.is_none()) && cache.failure.is_some())
@@ -2153,7 +2154,7 @@ impl QuotaProvider for ClaudeDriver {
             }
             // While rate limited the last pull is not current; report the limit so the
             // UI labels its remembered reading as stale instead of presenting it as fresh.
-            pulled.filter(|_| !cache.withholds_reading())
+            (pulled.filter(|_| !cache.withholds_reading()), account)
         };
         // Older native versions may not return limits until a real turn. Keep
         // their observed pushes, with the original collection time, as fallback.
@@ -2207,6 +2208,7 @@ impl QuotaProvider for ClaudeDriver {
             collected_at_unix_ms,
             stale_after_unix_ms: collected_at_unix_ms.saturating_add(CLAUDE_QUOTA_STALE_MS),
             plan_type: None,
+            account,
             source: "native_push".into(),
             confidence: "provider_reported".into(),
             parser_version: "claude-rate-limit-event-v1".into(),
@@ -2388,6 +2390,26 @@ mod tests {
         });
         assert!(matches!(driver.read_quota(None).await,
             Err(DriverError::CapabilityUnavailable(reason)) if reason == "claude_quota_login_required"));
+    }
+
+    #[tokio::test]
+    async fn a_reading_pushed_by_a_turn_keeps_the_account_of_the_last_pull() {
+        let driver = test_driver(PathBuf::from("/unused"));
+        driver.quota.pull.lock().await.account = Some(driver_api::QuotaAccount {
+            email: Some("desk@example.com".into()),
+            organization: None,
+        });
+        driver.quota.plan_windows.lock().unwrap().push(QuotaWindow {
+            id: "five_hour".into(),
+            scope: None,
+            window_minutes: 300,
+            used_percent: Some(20.0),
+            resets_at_unix: None,
+        });
+        driver.quota.windows_at_unix_ms.store(123, Ordering::Release);
+        let pushed = driver.read_quota(Some("session")).await.unwrap();
+        assert_eq!(pushed.source, "native_push");
+        assert_eq!(pushed.account.unwrap().email.as_deref(), Some("desk@example.com"));
     }
 
     #[tokio::test]

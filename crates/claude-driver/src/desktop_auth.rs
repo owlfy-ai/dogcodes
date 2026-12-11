@@ -221,6 +221,71 @@ impl Lease {
     }
 }
 
+static PROFILES: LazyLock<Mutex<Vec<(String, String, driver_api::QuotaAccount)>>> =
+    LazyLock::new(|| Mutex::new(Vec::new()));
+
+impl Lease {
+    /// Who Claude Desktop is signed in as. The desktop token runs this process, so the
+    /// CLI's own `.claude.json` may name a different account. Read once per desktop
+    /// account and organization from the official issuer; failures leave it unnamed.
+    pub(super) async fn profile(&self) -> Option<driver_api::QuotaAccount> {
+        let known = PROFILES
+            .lock()
+            .expect("desktop profiles")
+            .iter()
+            .find(|(account, org, _)| account == &self.account && org == &self.organization)
+            .map(|(_, _, profile)| profile.clone());
+        if known.is_some() {
+            return known;
+        }
+        let client = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(5))
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .ok()?;
+        let response = client
+            .get(format!("{HOST}/api/oauth/profile"))
+            .bearer_auth(self.token.as_str())
+            .header("anthropic-beta", "oauth-2025-04-20")
+            .send()
+            .await
+            .ok()?;
+        if !response.status().is_success() {
+            return None;
+        }
+        let bytes = response.bytes().await.ok()?;
+        if bytes.len() > 256 * 1024 {
+            return None;
+        }
+        let value: Value = serde_json::from_slice(&bytes).ok()?;
+        let profile = parse_profile(&value, &self.account)?;
+        let mut profiles = PROFILES.lock().expect("desktop profiles");
+        if profiles.len() >= 16 {
+            profiles.remove(0);
+        }
+        profiles.push((self.account.clone(), self.organization.clone(), profile.clone()));
+        Some(profile)
+    }
+}
+
+/// The profile must be the lease's own account; anything else is ignored.
+fn parse_profile(value: &Value, account: &str) -> Option<driver_api::QuotaAccount> {
+    let text = |value: &Value| {
+        value
+            .as_str()
+            .map(str::trim)
+            .filter(|text| !text.is_empty() && text.len() <= 320 && !text.chars().any(char::is_control))
+            .map(str::to_owned)
+    };
+    if value["account"]["uuid"].as_str() != Some(account) {
+        return None;
+    }
+    Some(driver_api::QuotaAccount {
+        email: Some(text(&value["account"]["email"])?),
+        organization: text(&value["organization"]["name"]),
+    })
+}
+
 /// Used by business sessions and all control-only helpers, so a refresh callback
 /// is answered before any generic presentation/diagnostic handling can see it.
 pub(super) fn is_request(raw: &Value) -> bool {

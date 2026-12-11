@@ -962,7 +962,11 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
       const executors: { executor: ExecutorRef; detail: string | null }[] = [];
       const accounts = readyAccounts(installation.installationId, installation.providerId);
       // With more than one account of this agent, every row names its own, the default login included.
-      const defaultDetail = accounts.length ? agentAccounts.defaultLogins?.find(login => login.providerId === installation.providerId)?.email
+      // Prefer who the default login's own quota reading says it is: with Claude Desktop's
+      // sign-in that is the desktop account, which the CLI's config file does not know.
+      const defaultExecutor = { providerId: installation.providerId, installationId: installation.installationId };
+      const reportedEmail = quotaViews.find(view => quotaBelongsTo(view, defaultExecutor))?.quota?.account?.email;
+      const defaultDetail = accounts.length ? reportedEmail ?? agentAccounts.defaultLogins?.find(login => login.providerId === installation.providerId)?.email
         ?? t("agentUi.defaultAccount", undefined, resolvedLang) : null;
       if (ready.has(installation.installationId)) executors.push({ executor: { providerId: installation.providerId, installationId: installation.installationId }, detail: defaultDetail });
       for (const { account, executor } of accounts) executors.push({ executor, detail: accountName(account) ?? t("agentUi.unnamedAccount", undefined, resolvedLang) });

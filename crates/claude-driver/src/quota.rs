@@ -16,6 +16,9 @@ pub(super) struct Cache {
     pub(super) next_attempt: i64,
     snapshot: Option<QuotaSnapshot>,
     pub(super) failure: Option<&'static str>,
+    /// Who the last successful pull said this login is. Readings pushed by a running
+    /// session carry no account, so they borrow it instead of going unnamed.
+    pub(super) account: Option<driver_api::QuotaAccount>,
 }
 impl Cache {
     pub(super) fn withholds_reading(&self) -> bool {
@@ -58,6 +61,9 @@ impl Cache {
             .and_then(|value| parse_native(&value, now));
             match result {
                 Ok(snapshot) => {
+                    if snapshot.account.is_some() {
+                        self.account.clone_from(&snapshot.account);
+                    }
                     self.snapshot = Some(snapshot);
                     self.failure = None;
                 }
@@ -199,10 +205,15 @@ async fn pull(
             result = tokio::time::timeout(PROBE_TIMEOUT, async {
                 let init = request(&mut stdin, &mut stdout, "dogcodes-quota-init", json!({"subtype":"initialize","hooks":{}}), desktop_auth.as_mut()).await?;
                 let mut usage = request(&mut stdin, &mut stdout, "dogcodes-quota", json!({"subtype":"get_usage","skip_behaviors":true}), desktop_auth.as_mut()).await?;
-                // The process names the login it actually runs with, which is the desktop
-                // app's when it lends its sign-in, not necessarily the CLI's own.
+                // Name the login this process actually runs with. With Claude Desktop's
+                // sign-in that is the desktop account; the process itself only knows the
+                // CLI's, so the desktop profile is asked for instead.
+                let account = match desktop_auth.as_ref() {
+                    Some(lease) => lease.profile().await.map(|profile| serde_json::to_value(profile).unwrap_or(Value::Null)).unwrap_or(Value::Null),
+                    None => init["account"].clone(),
+                };
                 if let Some(object) = usage.as_object_mut() {
-                    object.insert("dogcodes_account".into(), init["account"].clone());
+                    object.insert("dogcodes_account".into(), account);
                 }
                 Ok(usage)
             }) => Some(result.unwrap_or(Err("claude_quota_timeout"))),
@@ -279,6 +290,19 @@ fn parse_native(value: &Value, now: i64) -> Result<QuotaSnapshot, &'static str> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_reading_carries_the_account_its_process_reported() {
+        let usage = json!({
+            "rate_limits": {"five_hour": {"utilization": 10.0}},
+            "dogcodes_account": {"email": " desk@example.com ", "organization": "Desk Org"}
+        });
+        let account = parse_native(&usage, 1).unwrap().account.unwrap();
+        assert_eq!(account.email.as_deref(), Some("desk@example.com"));
+        assert_eq!(account.organization.as_deref(), Some("Desk Org"));
+        let unnamed = json!({"rate_limits": {"five_hour": {"utilization": 10.0}}, "dogcodes_account": null});
+        assert!(parse_native(&unnamed, 1).unwrap().account.is_none());
+    }
+
     #[test]
     fn native_usage_does_not_invent_limits_from_session_cost_or_empty_readings() {
         assert_eq!(

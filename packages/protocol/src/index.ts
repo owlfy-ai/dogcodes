@@ -520,6 +520,8 @@ export interface QuotaSnapshot {
   collectedAtUnixMs: number;
   staleAfterUnixMs: number;
   planType?: string | null;
+  /** Who the agent process reported it is signed in as when this was read. Never a credential. */
+  account?: { email?: string | null; organization?: string | null } | null;
   /** Date-only vendor reset. Display only; it has no time of day. */
   nativeResetOn?: string | null;
   /** Vendor on-demand billing, when reported. */
