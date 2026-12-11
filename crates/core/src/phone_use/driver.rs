@@ -237,6 +237,7 @@ impl Driver {
                             .get(name)
                             .is_some_and(|child| !child.worker.is_finished()),
                         avd: Some(name.into()),
+                        version: None,
                     }),
             );
         }
@@ -790,10 +791,19 @@ fn ios_devices(bytes: &[u8]) -> Vec<Device> {
         .as_object()
         .into_iter()
         .flatten()
-        .filter(|(runtime, _)| runtime.starts_with("com.apple.CoreSimulator.SimRuntime.iOS-"))
-        .flat_map(|(_, devices)| devices.as_array().into_iter().flatten())
-        .filter(|device| device["isAvailable"].as_bool() == Some(true))
-        .filter_map(|device| {
+        .filter_map(|(runtime, devices)| {
+            let release = runtime.strip_prefix("com.apple.CoreSimulator.SimRuntime.iOS-")?;
+            Some((format!("iOS {}", release.replace('-', ".")), devices))
+        })
+        .flat_map(|(version, devices)| {
+            devices
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(move |device| (version.clone(), device))
+        })
+        .filter(|(_, device)| device["isAvailable"].as_bool() == Some(true))
+        .filter_map(|(version, device)| {
             Some(Device {
                 reference: DeviceRef {
                     platform: Platform::Ios,
@@ -803,6 +813,7 @@ fn ios_devices(bytes: &[u8]) -> Vec<Device> {
                 ready: device["state"].as_str()? == "Booted",
                 starting: device["state"].as_str()? == "Booting",
                 avd: None,
+                version: Some(version),
             })
         })
         .collect()
@@ -830,6 +841,7 @@ fn android_devices(bytes: &[u8]) -> Vec<Device> {
                 ready: true,
                 starting: false,
                 avd: None,
+                version: None,
             })
         })
         .collect()
@@ -851,6 +863,17 @@ mod tests {
         assert!(emulator_port("emulator-+5554").is_none());
         assert!(!avd_name("../Pixel"));
         assert_eq!(shell_arg("a'; echo b"), "'a'\"'\"'; echo b'");
+    }
+
+    #[test]
+    fn names_the_ios_release_of_each_simulator() {
+        let devices = ios_devices(br#"{"devices": {
+            "com.apple.CoreSimulator.SimRuntime.iOS-27-0": [{"udid": "A", "name": "iPhone 17e", "state": "Booted", "isAvailable": true}],
+            "com.apple.CoreSimulator.SimRuntime.watchOS-12-0": [{"udid": "B", "name": "Watch", "state": "Shutdown", "isAvailable": true}]
+        }}"#);
+        assert_eq!(devices.len(), 1);
+        assert_eq!(devices[0].version.as_deref(), Some("iOS 27.0"));
+        assert!(devices[0].ready);
     }
 
     #[test]

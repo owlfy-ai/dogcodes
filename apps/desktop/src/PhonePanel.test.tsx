@@ -21,7 +21,7 @@ it("previews the selected simulator and stops capturing when the panel closes", 
   const onBrowser = vi.fn();
   const onWorkspaceTab = vi.fn();
   const devices = [
-    { platform: "ios", id: "ipad", name: "iPad", ready: false },
+    { platform: "ios", id: "ipad", name: "iPad", ready: false, version: "iOS 27.0" },
     { platform: "android", id: "emulator-5554", name: "Pixel", ready: true },
   ];
   let selected: DeviceRef | null = null;
@@ -29,6 +29,10 @@ it("previews the selected simulator and stops capturing when the panel closes", 
   mock.mockImplementation(async (_, payload) => {
     const call = (payload as { call: { type: string; device?: DeviceRef } }).call;
     if (call.type === "list") return { devices, available: true, session: { ...noDevice, selected } };
+    if (call.type === "close") {
+      selected = null;
+      return { ...noDevice, selected };
+    }
     if (call.type === "select" || call.type === "boot") {
       selected = call.device ?? null;
       if (call.type === "boot") devices[0]!.ready = true;
@@ -46,19 +50,22 @@ it("previews the selected simulator and stops capturing when the panel closes", 
     await act(async () => click("Browser"));
     expect(onBrowser).toHaveBeenCalledOnce();
     expect(host.querySelector("img")).toBeNull();
-    const choose = (value: string) => act(async () => {
-      const picker = host.querySelector("select")!;
-      picker.value = value;
-      picker.dispatchEvent(new Event("change", { bubbles: true }));
-    });
-    await choose("ios:ipad");
-    await act(async () => click("Start"));
+    // Devices are listed by platform with their release and state.
+    expect([...host.querySelectorAll(".phone-device-group h3")].map(heading => heading.textContent)).toEqual(["iOS Simulators", "Android Emulators"]);
+    expect(host.querySelector(".phone-device-text")?.textContent).toBe("iPadiOS 27.0 · Stopped");
+    await act(async () => click("Start iPad"));
     expect(mock).toHaveBeenCalledWith("core_phone_use", { taskId: "task", call: { type: "boot", device: { platform: "ios", id: "ipad" } } });
     await act(async () => vi.advanceTimersByTimeAsync(1800));
     expect(host.querySelector("img")?.alt).toBe("iPad");
+    // iOS has no Back or Recents buttons.
+    expect(host.querySelector('[role="toolbar"] button[aria-label="Back"]')).toBeNull();
 
-    await choose("android:emulator-5554");
+    await act(async () => click("All devices"));
+    expect(mock).toHaveBeenCalledWith("core_phone_use", { taskId: "task", call: { type: "close" } });
+    await act(async () => click("Open Pixel"));
+    await act(async () => vi.advanceTimersByTimeAsync(200));
     expect(host.querySelector("img")?.alt).toBe("Pixel");
+    expect(host.querySelector('[role="toolbar"] button[aria-label="Back"]')).not.toBeNull();
     expect(mock).toHaveBeenCalledWith("core_phone_use", { taskId: "task", call: { type: "frame", previous: undefined, preview: true } });
 
     await act(async () => click("Hide device panel"));

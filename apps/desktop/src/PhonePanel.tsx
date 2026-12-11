@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent, type PointerEvent } from "react";
+import { useEffect, useRef, useState, type PointerEvent } from "react";
 import { AppDialog, ConfirmDialog, DialogButton } from "./AppDialog";
 import { InlineError } from "./InlineError";
 import { LoadingStatus } from "./LoadingStatus";
@@ -10,6 +10,7 @@ import { startPreviewRecording } from "./previewRecording";
 import { useI18n } from "./i18n";
 import { userFacingError } from "./userFacingError";
 import { deviceKey, devicePermissions, iosOnlyPermissions, noDevice, phoneCall, phoneScreenshot, type Device, type DeviceAction, type DeviceFrame, type DeviceInventory, type DeviceSetting, type DeviceSettings, type DeviceState, type Point } from "./phoneUse";
+import "./agentManagement.css";
 import "./phonePanel.css";
 
 const glyphs = {
@@ -22,6 +23,12 @@ const glyphs = {
   screenshot: "M4 7h4l2-3h4l2 3h4v13H4zM15.5 13a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0Z",
   tools: "M4 6h16M4 12h16M4 18h16M8 4v4m8 2v4m-7 2v4",
   more: "M5 12h.1m6.9 0h.1m6.9 0h.1",
+  chevron: "m15 5-7 7 7 7",
+  open: "M7 17 17 7M9 7h8v8",
+  play: "M8 5.5v13l10.5-6.5Z",
+  record: "M12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10Z",
+  sun: "M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8Zm0-5v2m0 14v2M5.6 5.6 7 7m10 10 1.4 1.4M3 12h2m14 0h2M5.6 18.4 7 17M17 7l1.4-1.4",
+  moon: "M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z",
 } as const;
 
 function Glyph({ icon }: { icon: keyof typeof glyphs }) {
@@ -74,6 +81,9 @@ export function PhonePanel({ taskId, onClose, onAttach, onBrowser, onWorkspaceTa
   const [toolOutput, setToolOutput] = useState("");
   const [toolError, setToolError] = useState("");
   const [toolLoading, setToolLoading] = useState(false);
+  const [appearance, setAppearance] = useState<string | null>(null);
+  // The device being started or opened from the list; listings wait until that finishes.
+  const [opening, setOpening] = useState<string>();
   const pointer = useRef<{ id: number; start: Point } | undefined>(undefined);
   const field = useRef<HTMLTextAreaElement>(null);
   const buttons = useRef<HTMLButtonElement>(null);
@@ -151,6 +161,17 @@ export function PhonePanel({ taskId, onClose, onAttach, onBrowser, onWorkspaceTa
     void renderFrame();
     return () => { disposed = true; clearTimeout(timer); };
   }, [taskId, ready, selectedKey, failed]);
+
+  // The appearance button shows the one it switches to, so read the current one.
+  useEffect(() => {
+    setAppearance(null);
+    if (!ready) return;
+    let disposed = false;
+    void phoneCall<DeviceSettings>(taskId, { type: "settings" })
+      .then(settings => { if (!disposed) setAppearance(settings.appearance ?? null); })
+      .catch(() => {});
+    return () => { disposed = true; };
+  }, [taskId, ready, selectedKey]);
 
   async function operation<T>(call: Parameters<typeof phoneCall>[1], done?: (result: T) => void) {
     if (busy) return;
@@ -305,77 +326,48 @@ export function PhonePanel({ taskId, onClose, onAttach, onBrowser, onWorkspaceTa
   }
   const close = t("phoneUse.hide");
   const title = tool ? t(`phoneUse.${tool}`) : "";
-  const choice = (event: FormEvent<HTMLSelectElement>) => {
-    const device = inventory?.devices.find(device => deviceKey(device) === event.currentTarget.value);
-    if (device) void operation<DeviceState>({ type: "select", device: { id: device.id, platform: device.platform } }, setSession);
+  const openDevice = (device: Device) => {
+    const ref = { id: device.id, platform: device.platform };
+    setOpening(deviceKey(device));
+    void operation<DeviceState>(device.ready ? { type: "select", device: ref } : { type: "boot", device: ref }, setSession)
+      .finally(() => { if (mounted.current) setOpening(undefined); });
   };
-  const controls = [
-    { icon: "back", label: t("phoneUse.back"), action: { type: "key", key: "back" } },
+  const leave = () => void operation<DeviceState>({ type: "close" }, setSession);
+  const setAgent = (enabled: boolean) => void operation({ type: "allowAgent", enabled }, () => {
+    setSession(state => ({ ...state, agentEnabled: enabled }));
+  });
+  const landscape = Boolean(currentFrame && currentFrame.width > currentFrame.height);
+  const android = session.selected?.platform === "android";
+  const nextAppearance = appearance === "dark" ? "light" : "dark";
+  const controls: { icon: keyof typeof glyphs; label: string; action: DeviceAction; hidden?: boolean }[] = [
+    { icon: "back", label: t("phoneUse.back"), action: { type: "key", key: "back" }, hidden: !android },
     { icon: "home", label: t("phoneUse.home"), action: { type: "key", key: "home" } },
-    { icon: "recents", label: t("phoneUse.recents"), action: { type: "key", key: "recents" } },
-    { icon: "rotate", label: t("phoneUse.rotate"), action: { type: "rotate", orientation: currentFrame && currentFrame.width > currentFrame.height ? "portrait" : "landscape" } },
-  ] as const;
+    { icon: "recents", label: t("phoneUse.recents"), action: { type: "key", key: "recents" }, hidden: !android },
+    { icon: "rotate", label: t("phoneUse.rotate"), action: { type: "rotate", orientation: landscape ? "portrait" : "landscape" } },
+  ];
+  const state = (device: Device) => t(device.ready ? "phoneUse.running" : device.starting ? "phoneUse.starting" : "phoneUse.stopped");
+  const describe = (device: Device) => `${device.version ?? (device.platform === "ios" ? "iOS" : "Android")} · ${state(device)}`;
+  const screenLabel = selected?.name ?? t("phoneUse.simulator");
 
-  return <aside className="phone-panel" data-compact={compactTabs || undefined} aria-label={t("phoneUse.title")}>
-    <header className="phone-panel-header">
-      {onWorkspaceTab ? <WorkspaceTabs value="phone" onChange={onWorkspaceTab} onBrowser={onBrowser} onPhone={() => {}} compact={compactTabs} />
-        : <><PhoneIcon /><strong>{t("phoneUse.title")}</strong></>}
-      <button className="panel-toggle" type="button" aria-label={close} data-tooltip={close} onClick={onClose}><Glyph icon="close" /></button>
-    </header>
-    <div className="phone-panel-toolbar">
-      <select aria-label={t("phoneUse.simulator")} value={selectedKey} disabled={busy || !inventory?.devices.length} onChange={choice}>
-        <option value="" disabled>{t("phoneUse.simulator")}</option>
-        {inventory?.devices.map(device => <option key={deviceKey(device)} value={deviceKey(device)}>
-          {device.platform === "ios" ? "iOS" : "Android"} · {device.name}
-        </option>)}
-      </select>
-      {selected && !ready && <DialogButton tone="primary" disabled={busy || !canInput || selected.starting}
-        onClick={() => void operation<DeviceState>({ type: "boot", device: { id: selected.id, platform: selected.platform } }, setSession)}>
-        {t("phoneUse.boot")}
-      </DialogButton>}
+  const deviceView = <>
+    <div className="phone-device-bar">
+      <button type="button" className="panel-toggle" aria-label={t("phoneUse.allDevices")} data-tooltip={t("phoneUse.allDevices")}
+        disabled={busy} onClick={leave}><Glyph icon="chevron" /></button>
+      <div className="phone-device-title">
+        <strong>{screenLabel}</strong>
+        {selected && <span>{describe(selected)}</span>}
+      </div>
+      {selected && !ready && !selected.starting && <DialogButton tone="primary" disabled={busy || !canInput}
+        onClick={() => openDevice(selected)}>{t("phoneUse.boot")}</DialogButton>}
       <button ref={stopButton} className="panel-toggle" type="button" aria-label={t("phoneUse.more")} data-tooltip={t("phoneUse.more")} aria-haspopup="menu"
         onClick={event => showContextMenu(event, [
-          { label: t("phoneUse.allowAgent"), hint: session.agentEnabled ? "✓" : undefined,
-            onSelect: () => void operation({ type: "allowAgent", enabled: !session.agentEnabled }, () => {
-              setSession(state => ({ ...state, agentEnabled: !state.agentEnabled }));
-            }) },
+          { label: t("phoneUse.allowAgent"), hint: session.agentEnabled ? "✓" : undefined, onSelect: () => setAgent(!session.agentEnabled) },
           inventory?.iosAvailable && { label: t("phoneUse.setupIos"), disabled: busy, onSelect: () => void operation({ type: "setupIos" }) },
-          (recording || currentFrame) && { label: t(recording ? "phoneUse.stopRecording" : "phoneUse.record"), onSelect: toggleRecording },
           clip && { label: t("phoneUse.saveRecording"), onSelect: () => void saveRecording() },
           ready && canInput && { label: t("phoneUse.lock"), onSelect: () => act({ type: "key", key: "lock" }) },
-          ready && { label: t("phoneUse.detach"), onSelect: () => void operation<DeviceState>({ type: "close" }, setSession) },
           ready && canInput && { label: `${t("phoneUse.stop")}…`, onSelect: () => setConfirmStop(true) },
         ], event.currentTarget)}><Glyph icon="more" /></button>
     </div>
-    {ready && <div className="phone-panel-controls">
-      {controls.map(({ icon, label, action }) => <button key={icon} type="button" className="panel-toggle" data-tooltip={label}
-        aria-label={label} disabled={!canInput || busy} onClick={() => act(action)}><Glyph icon={icon} /></button>)}
-      <span className="phone-panel-spacer" />
-      <button type="button" className="panel-toggle" data-tooltip={t(onAttach ? "phoneUse.attach" : "phoneUse.screenshot")}
-        aria-label={t(onAttach ? "phoneUse.attach" : "phoneUse.screenshot")} disabled={!currentFrame} onClick={screenshot}><Glyph icon="screenshot" /></button>
-      <button ref={buttons} type="button" className="panel-toggle" data-tooltip={t("phoneUse.tools")} aria-label={t("phoneUse.tools")} aria-haspopup="menu"
-        onClick={event => showContextMenu(event, [
-          { label: t("phoneUse.inspect"), onSelect: () => openTool("inspect") },
-          { label: t("phoneUse.apps"), onSelect: () => openTool("apps") },
-          "separator",
-          ...(["text", "launch", "install", "openUrl"] as const).map(item => ({
-            label: `${t(`phoneUse.${item}`)}…`, disabled: !canInput, onSelect: () => openTool(item),
-          })),
-          "separator",
-          { label: t("phoneUse.light"), disabled: !canInput, onSelect: () => act({ type: "appearance", appearance: "light" }) },
-          { label: t("phoneUse.dark"), disabled: !canInput, onSelect: () => act({ type: "appearance", appearance: "dark" }) },
-          { label: t("phoneUse.textSize"), disabled: !canInput, onSelect: textSizeMenu },
-          { label: t("phoneUse.accessibility"), disabled: !canInput, onSelect: accessibilityMenu },
-          "separator",
-          { label: `${t("phoneUse.location")}…`, disabled: !canInput, onSelect: () => openTool("location") },
-          ios && { label: t("phoneUse.clearLocation"), disabled: !canInput, onSelect: () => act({ type: "clearLocation" }) },
-          { label: `${t("phoneUse.permission")}…`, disabled: !canInput, onSelect: () => openTool("permission") },
-          ios && { label: `${t("phoneUse.push")}…`, disabled: !canInput, onSelect: () => openTool("push") },
-        ], event.currentTarget)}><Glyph icon="tools" /></button>
-    </div>}
-    {recording && <button type="button" className="phone-panel-recording" onClick={toggleRecording}>
-      <span aria-hidden="true" />{t("phoneUse.stopRecording")}
-    </button>}
     {session.agentEnabled && <div className="phone-panel-access">
       <span>{t(session.manual ? "phoneUse.userControl" : "phoneUse.agentControl")}</span>
       <DialogButton disabled={busy} onClick={() => {
@@ -387,28 +379,60 @@ export function PhonePanel({ taskId, onClose, onAttach, onBrowser, onWorkspaceTa
       }}>{t(session.manual ? "phoneUse.release" : "phoneUse.takeover")}</DialogButton>
     </div>}
     {(error || frameError || listError) && <InlineError className="phone-panel-error">{error || frameError || listError}</InlineError>}
-    <div className="phone-panel-screen">
-      {currentFrame?.image && <img ref={imageNode} src={`data:${currentFrame.mimeType ?? "image/png"};base64,${currentFrame.image}`} alt={selected?.name} draggable={false}
-        className={canInput ? "is-interactive" : undefined}
-        onPointerDown={event => {
-          if (!canInput || busy || event.button !== 0 || !event.isPrimary || !event.currentTarget.naturalWidth) return;
-          event.currentTarget.setPointerCapture(event.pointerId);
-          pointer.current = { id: event.pointerId, start: point(event) };
-        }}
-        onPointerUp={event => {
-          const start = pointer.current;
-          pointer.current = undefined;
-          if (start?.id !== event.pointerId || !canInput) return;
-          act({ type: "gesture", start: start.start, end: point(event) });
-          field.current?.focus({ preventScroll: true });
-        }}
-        onPointerCancel={() => { pointer.current = undefined; }} />}
-      {!currentFrame && (!listError && !inventory || ready && !frameError || busy || selected?.starting) && <LoadingStatus layout="panel">{t("phoneUse.loading")}</LoadingStatus>}
-      {selected && !ready && !busy && !selected.starting && <p className="phone-panel-status">{t("phoneUse.startPreview")}</p>}
-      {inventory && !selected && !busy && <div className="phone-panel-empty">
-        <PhoneIcon />
-        <strong>{t(inventory.devices.length ? "phoneUse.choose" : "phoneUse.emptyTitle")}</strong>
-        {!inventory.devices.length && <p>{t(inventory.available ? "phoneUse.empty" : "phoneUse.setup")}</p>}
+    <div className="phone-stage" data-rail={ready || undefined}>
+      <div className="phone-frame" data-platform={session.selected?.platform} data-landscape={landscape || undefined}>
+        {currentFrame?.image
+          ? <img ref={imageNode} src={`data:${currentFrame.mimeType ?? "image/png"};base64,${currentFrame.image}`} alt={screenLabel} draggable={false}
+            className={canInput ? "is-interactive" : undefined}
+            onPointerDown={event => {
+              if (!canInput || busy || event.button !== 0 || !event.isPrimary || !event.currentTarget.naturalWidth) return;
+              event.currentTarget.setPointerCapture(event.pointerId);
+              pointer.current = { id: event.pointerId, start: point(event) };
+            }}
+            onPointerUp={event => {
+              const start = pointer.current;
+              pointer.current = undefined;
+              if (start?.id !== event.pointerId || !canInput) return;
+              act({ type: "gesture", start: start.start, end: point(event) });
+              field.current?.focus({ preventScroll: true });
+            }}
+            onPointerCancel={() => { pointer.current = undefined; }} />
+          : <div className="phone-frame-screen">
+            {selected && !ready && !busy && !selected.starting
+              ? <p className="phone-panel-status">{t("phoneUse.startPreview")}</p>
+              : !frameError && <LoadingStatus layout="panel">{t(selected?.starting || busy ? "phoneUse.starting" : "phoneUse.loading")}</LoadingStatus>}
+          </div>}
+      </div>
+      {ready && <div className="phone-rail" role="toolbar" aria-orientation="vertical" aria-label={t("phoneUse.controls")}>
+        {controls.filter(control => !control.hidden).map(({ icon, label, action }) => <button key={icon} type="button" data-tooltip={label}
+          aria-label={label} disabled={!canInput || busy} onClick={() => act(action)}><Glyph icon={icon} /></button>)}
+        <span className="phone-rail-divider" aria-hidden="true" />
+        <button type="button" data-tooltip={t(`phoneUse.${nextAppearance}`)} aria-label={t(`phoneUse.${nextAppearance}`)} disabled={!canInput || busy}
+          onClick={() => { act({ type: "appearance", appearance: nextAppearance }); setAppearance(nextAppearance); }}>
+          <Glyph icon={nextAppearance === "dark" ? "moon" : "sun"} />
+        </button>
+        <button type="button" data-tooltip={t(onAttach ? "phoneUse.attach" : "phoneUse.screenshot")}
+          aria-label={t(onAttach ? "phoneUse.attach" : "phoneUse.screenshot")} disabled={!currentFrame} onClick={screenshot}><Glyph icon="screenshot" /></button>
+        <button type="button" className={recording ? "is-recording" : undefined} aria-pressed={recording}
+          data-tooltip={t(recording ? "phoneUse.stopRecording" : "phoneUse.record")} aria-label={t(recording ? "phoneUse.stopRecording" : "phoneUse.record")}
+          disabled={!recording && !currentFrame} onClick={toggleRecording}><Glyph icon="record" /></button>
+        <button ref={buttons} type="button" data-tooltip={t("phoneUse.tools")} aria-label={t("phoneUse.tools")} aria-haspopup="menu"
+          onClick={event => showContextMenu(event, [
+            { label: t("phoneUse.inspect"), onSelect: () => openTool("inspect") },
+            { label: t("phoneUse.apps"), onSelect: () => openTool("apps") },
+            "separator",
+            ...(["text", "launch", "install", "openUrl"] as const).map(item => ({
+              label: `${t(`phoneUse.${item}`)}…`, disabled: !canInput, onSelect: () => openTool(item),
+            })),
+            "separator",
+            { label: t("phoneUse.textSize"), disabled: !canInput, onSelect: textSizeMenu },
+            { label: t("phoneUse.accessibility"), disabled: !canInput, onSelect: accessibilityMenu },
+            "separator",
+            { label: `${t("phoneUse.location")}…`, disabled: !canInput, onSelect: () => openTool("location") },
+            ios && { label: t("phoneUse.clearLocation"), disabled: !canInput, onSelect: () => act({ type: "clearLocation" }) },
+            { label: `${t("phoneUse.permission")}…`, disabled: !canInput, onSelect: () => openTool("permission") },
+            ios && { label: `${t("phoneUse.push")}…`, disabled: !canInput, onSelect: () => openTool("push") },
+          ], event.currentTarget)}><Glyph icon="tools" /></button>
       </div>}
       {currentFrame && canInput && <textarea className="phone-keyboard" ref={field} tabIndex={-1} aria-label={t("phoneUse.text")}
         autoComplete="off" spellCheck={false} onCompositionStart={() => { composition.current = true; }}
@@ -431,6 +455,55 @@ export function PhonePanel({ taskId, onClose, onAttach, onBrowser, onWorkspaceTa
           }
         }} />}
     </div>
+  </>;
+
+  const groups = (["ios", "android"] as const)
+    .map(platform => ({ platform, devices: inventory?.devices.filter(device => device.platform === platform) ?? [] }))
+    .filter(group => group.devices.length);
+  const deviceList = <div className="phone-devices">
+    {(error || listError) && <InlineError className="phone-panel-error">{error || listError}</InlineError>}
+    {!inventory && !listError && <LoadingStatus layout="panel">{t("phoneUse.finding")}</LoadingStatus>}
+    {inventory && !groups.length && <div className="phone-panel-empty">
+      <PhoneIcon />
+      <strong>{t("phoneUse.emptyTitle")}</strong>
+      <p>{t(inventory.available ? "phoneUse.empty" : "phoneUse.setup")}</p>
+    </div>}
+    {groups.map(({ platform, devices }) => <section key={platform} className="phone-device-group" aria-labelledby={`phone-group-${platform}`}>
+      <h3 id={`phone-group-${platform}`}>{t(platform === "ios" ? "phoneUse.iosSimulators" : "phoneUse.androidEmulators")}</h3>
+      <ul>
+        {devices.map(device => {
+          const label = t(device.ready ? "phoneUse.open" : "phoneUse.boot");
+          return <li key={deviceKey(device)} className="phone-device-row" data-running={device.ready || undefined}>
+            <span className="phone-device-tile" aria-hidden="true"><PhoneIcon /></span>
+            <span className="phone-device-text"><strong>{device.name}</strong><span>{describe(device)}</span></span>
+            {device.starting || opening === deviceKey(device) && !device.ready
+              ? <LoadingStatus>{t("phoneUse.starting")}</LoadingStatus>
+              : <DialogButton tone={device.ready ? "primary" : "default"} aria-label={`${label} ${device.name}`}
+                disabled={busy || (!device.ready && !canInput)} onClick={() => openDevice(device)}>
+                <Glyph icon={device.ready ? "open" : "play"} />{label}
+              </DialogButton>}
+          </li>;
+        })}
+      </ul>
+    </section>)}
+    {inventory && <div className="phone-devices-footer">
+      <label className="phone-agent-toggle">
+        <button type="button" role="switch" className="agent-enabled-switch" aria-checked={session.agentEnabled} disabled={busy}
+          onClick={() => setAgent(!session.agentEnabled)}><span /></button>
+        {t("phoneUse.allowAgent")}
+      </label>
+      {inventory.iosAvailable && <button type="button" className="phone-link" disabled={busy}
+        onClick={() => void operation({ type: "setupIos" })}>{t("phoneUse.setupIos")}</button>}
+    </div>}
+  </div>;
+
+  return <aside className="phone-panel" data-compact={compactTabs || undefined} aria-label={t("phoneUse.title")}>
+    <header className="phone-panel-header">
+      {onWorkspaceTab ? <WorkspaceTabs value="phone" onChange={onWorkspaceTab} onBrowser={onBrowser} onPhone={() => {}} compact={compactTabs} />
+        : <><PhoneIcon /><strong>{t("phoneUse.title")}</strong></>}
+      <button className="panel-toggle" type="button" aria-label={close} data-tooltip={close} onClick={onClose}><Glyph icon="close" /></button>
+    </header>
+    {session.selected ? deviceView : deviceList}
     {confirmStop && <ConfirmDialog title={t("phoneUse.stop")} tone="danger" returnFocus={stopButton} confirmLabel={t("phoneUse.stop")}
       busy={busy} onCancel={() => setConfirmStop(false)}
       onConfirm={() => void operation<DeviceState>({ type: "stop" }, state => { setSession(state); setConfirmStop(false); })} />}

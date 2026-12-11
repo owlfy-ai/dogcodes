@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 
 type Platform = "ios" | "android";
 export type DeviceRef = { platform: Platform; id: string };
-export type Device = DeviceRef & { name: string; ready: boolean; starting?: boolean; avd?: string };
+export type Device = DeviceRef & { name: string; ready: boolean; starting?: boolean; avd?: string; version?: string };
 export type DeviceState = { selected: DeviceRef | null; agentEnabled: boolean; manual: boolean; agentOpen: number };
 export type DeviceInventory = { devices: Device[]; available: boolean; session: DeviceState; iosAvailable?: boolean };
 export type DeviceFrame = { image: string | null; version: string; width: number; height: number; device: DeviceRef; mimeType: "image/png" | "image/jpeg" };

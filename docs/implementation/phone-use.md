@@ -1,12 +1,17 @@
 # Phone Use
 
-Open **Device** from a conversation's header. Choose a simulator on the
-project's execution host and select **Start** if it is stopped. Closing the
-sidebar stops the viewer. Use **Detach device** to clear the conversation's
-selection or **Power off simulator** to stop the simulator.
+Open **Device** from a conversation's header. The sidebar lists the iOS
+simulators and Android emulators on the project's execution host, with their
+release and whether they run. **Open** shows a running one and **Start** boots
+a stopped one. Closing the sidebar stops the viewer. **All devices** clears the
+conversation's selection and returns to the list; **Power off simulator** in the
+device's menu stops the simulator. The list's switch allows Agent control.
 
-Click or drag on the display and type into the focused simulator. The toolbar
-also exposes navigation, rotation, screenshots, recording, and device tools.
+The open device is shown in a phone frame. Click or drag on the display and
+type into the focused simulator. The control bar beside it holds Home (and Back
+and Recents on Android), rotation, appearance, screenshots, recording, and
+device tools. `apps/desktop/phone-panel-fixture.html` previews these states
+with sample devices.
 A screenshot can be attached to the conversation. The tools menu can list the
 elements on screen, list and launch apps, install a project-relative `.app` or
 `.apk` build, open an HTTP(S) URL, and change appearance, text size,

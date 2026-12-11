@@ -71,6 +71,9 @@ struct Device {
     ready: bool,
     starting: bool,
     avd: Option<String>,
+    /// The OS release, such as `iOS 27.0`, when the listing names it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    version: Option<String>,
 }
 
 #[derive(Clone, Copy, Deserialize)]
