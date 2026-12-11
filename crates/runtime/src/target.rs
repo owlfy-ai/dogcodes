@@ -97,6 +97,11 @@ pub trait ExecutionTarget: Send + Sync {
     fn runs_as_root(&self) -> bool {
         false
     }
+    /// Signed in with one of the agent's managed accounts, so nothing may sign the
+    /// agent in as anyone else, such as the login of the agent's desktop app.
+    fn managed_account(&self) -> bool {
+        false
+    }
 }
 
 pub type SharedTarget = Arc<dyn ExecutionTarget>;

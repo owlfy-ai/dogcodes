@@ -40,12 +40,19 @@ pub const CODEX_ACCOUNT: AccountEnvironment = AccountEnvironment {
     overriding_credentials: &["OPENAI_API_KEY", "CODEX_API_KEY"],
 };
 
+/// Grok Build keeps its login in `$GROK_HOME/auth.json`.
+pub const GROK_ACCOUNT: AccountEnvironment = AccountEnvironment {
+    directory_variable: "GROK_HOME",
+    overriding_credentials: &["XAI_API_KEY", "GROK_DEPLOYMENT_KEY"],
+};
+
 /// The environment a provider's accounts use, for providers that support them.
 #[must_use]
 pub fn account_environment(provider_id: &str) -> Option<AccountEnvironment> {
     match provider_id {
         "claude-code" => Some(CLAUDE_ACCOUNT),
         "codex" => Some(CODEX_ACCOUNT),
+        "grok" => Some(GROK_ACCOUNT),
         _ => None,
     }
 }
@@ -133,6 +140,9 @@ impl ExecutionTarget for AccountTarget {
     }
     fn runs_as_root(&self) -> bool {
         self.inner.runs_as_root()
+    }
+    fn managed_account(&self) -> bool {
+        true
     }
 }
 

@@ -218,6 +218,7 @@ export const ko: TranslationDict = {
     "accountsHint": "이 Agent에 로그인을 추가합니다. 각 계정의 로그인, 세션, 할당량은 별도로 관리됩니다.",
     "addAccount": "계정 추가",
     "unnamedAccount": "새 계정",
+    "defaultAccount": "기본 계정",
     "accountReady": "사용 가능",
     "accountSignedOut": "로그인되지 않음",
     "accountStarting": "연결 중…",

@@ -14,6 +14,7 @@ mod computer_use;
 pub mod daemon;
 mod execution_targets;
 mod external_links;
+mod project_icon;
 mod project_registry;
 mod project_runs;
 mod remote_workspace;
@@ -1441,6 +1442,7 @@ pub fn run() {
             review_commands::core_review_ignore,
             core_pick_project_directory,
             core_reveal_local_project,
+            project_icon::core_project_icons,
             core_register_local_project,
             core_update_local_project,
             restart_application,
@@ -1881,6 +1883,8 @@ async fn register_ready_acp_drivers(
             launch.args.insert(0, "--disable-auto-update".into());
         }
         register_probed_acp_driver(&core, manifest, installation, launch).await;
+        // Accounts sign in on their own, so they run even when the default login does not.
+        agent_accounts::register_account_drivers(&core, installation, false).await;
     }
 }
 

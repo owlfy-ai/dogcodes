@@ -210,10 +210,12 @@ mod tests {
 
 /// Optional on-disk telemetry from the exact bound native session. Never scan
 /// other workspaces, create a session, or read credentials to fill missing fields.
+/// `grok_home` is `GROK_HOME` as the agent process sees it: a managed account has its own.
 pub(super) fn read_native(
     provider: &str,
     cwd: &std::path::Path,
     id: &str,
+    grok_home: Option<&std::path::Path>,
 ) -> Option<SessionUsageSnapshot> {
     use std::{io::Read, path::PathBuf};
     if !matches!(provider, "grok" | "codebuddy")
@@ -228,8 +230,7 @@ pub(super) fn read_native(
     let cwd = cwd.canonicalize().ok()?;
     let path = if provider == "grok" {
         use std::fmt::Write;
-        let root = std::env::var_os("GROK_HOME")
-            .map_or_else(|| PathBuf::from(&home).join(".grok"), PathBuf::from);
+        let root = grok_home.map_or_else(|| PathBuf::from(&home).join(".grok"), PathBuf::from);
         let mut encoded = String::new();
         for b in cwd.to_str()?.bytes() {
             if b.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&b) {

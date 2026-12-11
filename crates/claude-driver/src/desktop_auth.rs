@@ -135,7 +135,12 @@ pub(super) async fn apply(
     native_version: Option<&str>,
     command: &mut TargetCommand,
 ) -> Option<Lease> {
-    if !executable.target.is_local() || !verified_host_auth(native_version) {
+    // A managed account signs in with its own directory; the desktop app's login would
+    // run its conversations and read its quota as someone else.
+    if !executable.target.is_local()
+        || executable.target.managed_account()
+        || !verified_host_auth(native_version)
+    {
         return None;
     }
     let mut selected: Option<Lease> = None;

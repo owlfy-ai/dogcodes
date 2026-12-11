@@ -37,3 +37,6 @@
 .removed-projects { margin: 8px 7px; color: var(--muted); font-size: 12px; }
 .removed-projects button { display: block; width: 100%; padding: 6px; border: 0; background: transparent; color: inherit; text-align: left; cursor: pointer; }
 @media (hover: none) { .project-action { opacity: 1; } }
+/* Larger than the folder, which is a line drawing; the negative margin keeps titles aligned. */
+img.project-icon { width: calc(19px * var(--ui-scale, 1)); height: calc(19px * var(--ui-scale, 1)); margin: calc(-2px * var(--ui-scale, 1)) calc(-2px * var(--ui-scale, 1)); object-fit: contain; border-radius: calc(4px * var(--ui-scale, 1)); }
+.project-hover-card img.project-icon { width: 22px; height: 22px; margin: -3px; border-radius: 5px; }

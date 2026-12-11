@@ -945,8 +945,12 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
       || readyAccounts(installation.installationId, installation.providerId).length > 0), item => item.providerId, agentPreferences);
     for (const installation of candidates) {
       const executors: { executor: ExecutorRef; detail: string | null }[] = [];
-      if (ready.has(installation.installationId)) executors.push({ executor: { providerId: installation.providerId, installationId: installation.installationId }, detail: null });
-      for (const { account, executor } of readyAccounts(installation.installationId, installation.providerId)) executors.push({ executor, detail: accountName(account) });
+      const accounts = readyAccounts(installation.installationId, installation.providerId);
+      // With more than one account of this agent, every row names its own, the default login included.
+      const defaultDetail = accounts.length ? agentAccounts.defaultLogins?.find(login => login.providerId === installation.providerId)?.email
+        ?? t("agentUi.defaultAccount", undefined, resolvedLang) : null;
+      if (ready.has(installation.installationId)) executors.push({ executor: { providerId: installation.providerId, installationId: installation.installationId }, detail: defaultDetail });
+      for (const { account, executor } of accounts) executors.push({ executor, detail: accountName(account) ?? t("agentUi.unnamedAccount", undefined, resolvedLang) });
       for (const { executor, detail } of executors) options.push({
         key: executorKey(executor),
         executor,
@@ -955,7 +959,7 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
       });
     }
     return options;
-  }, [snapshot?.installations, selectedProjectTarget, quotaViews, agentPreferences, agentAccounts]);
+  }, [snapshot?.installations, selectedProjectTarget, quotaViews, agentPreferences, agentAccounts, resolvedLang]);
 
 
   const selectedMapping = snapshot?.sessionMaps.find(mapping => mapping.taskId === selectedTask?.taskId

@@ -63,7 +63,14 @@ export interface AgentAccountView extends AgentAccount {
   /** A driver runs for it: conversations and quota can use it now. */
   ready: boolean;
 }
-export interface AgentAccountsView { revision: number; accounts: AgentAccountView[] }
+/** Who an agent's own login (not a managed account) is signed in as. */
+export interface DefaultLoginView { providerId: string; email: string | null; organization: string | null; plan: string | null }
+export interface AgentAccountsView {
+  revision: number;
+  accounts: AgentAccountView[];
+  /** Absent from older services. */
+  defaultLogins?: DefaultLoginView[];
+}
 
 /** Host-wide settings; per-device drafts and visual layout remain local. */
 export interface AgentPreferences { order: string[]; disabled: string[] }

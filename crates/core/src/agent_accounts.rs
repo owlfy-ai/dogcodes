@@ -19,7 +19,7 @@ pub const STREAM_ID: &str = "preferences.agent_accounts";
 pub const EVENT_TYPE: &str = "preferences.agent_accounts.updated";
 
 /// Agents whose sign-in lives in one directory chosen by an environment variable.
-pub const SUPPORTED_PROVIDERS: &[&str] = &["claude-code", "codex"];
+pub const SUPPORTED_PROVIDERS: &[&str] = &["claude-code", "codex", "grok"];
 const MAX_ACCOUNTS: usize = 64;
 const MAX_LABEL_CHARS: usize = 64;
 

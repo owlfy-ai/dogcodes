@@ -2,7 +2,7 @@ import { useEffect, useSyncExternalStore } from "react";
 import type { AgentAccountView, AgentAccountsView, CoreClient, ExecutorRef } from "@dogcodes/protocol";
 
 /** Agents whose sign-in lives in one directory chosen by an environment variable. */
-export const ACCOUNT_PROVIDERS = ["claude-code", "codex"] as const;
+export const ACCOUNT_PROVIDERS = ["claude-code", "codex", "grok"] as const;
 export const supportsAccounts = (providerId: string) => (ACCOUNT_PROVIDERS as readonly string[]).includes(providerId);
 
 const EMPTY: AgentAccountsView = { revision: 0, accounts: [] };

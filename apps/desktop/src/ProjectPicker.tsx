@@ -3,7 +3,7 @@ import type { ProjectId, ProjectSummary } from "@dogcodes/protocol";
 import { FloatingPopover } from "./FloatingPopover";
 import { DropdownChevron } from "./DropdownChevron";
 import { homeRelativePath, useHomeDirectory } from "./homeRelativePath";
-import { FolderIcon } from "./ProjectHoverCard";
+import { FolderIcon, ProjectIcon } from "./ProjectHoverCard";
 import { SidebarNavIcon } from "./SidebarNavIcon";
 import { useI18n } from "./i18n";
 import { SCRATCH_PROJECT_NAME } from "./displayNames";
@@ -94,7 +94,7 @@ export function ProjectPicker({ projects, selectedProject, disabled, onSelect, o
     <button className="project-picker-trigger" type="button" ref={trigger} disabled={disabled}
       data-tooltip={selectedProject ? [selectedProject.path, ...selectedProject.additionalDirectories].join("\n") : undefined} aria-label={t("projectPicker.selectDirectory")} aria-expanded={open} aria-haspopup="dialog"
       onClick={() => { setQuery(""); setOpen(!open); }}>
-      <FolderIcon /><b>{noProject ? t("app.noProject") : selectedProject.displayName}</b>{!!selectedProject?.additionalDirectories?.length && <small>{t("projectPicker.directoryCount", { count: selectedProject.additionalDirectories.length + 1 })}</small>}<DropdownChevron />
+      {noProject ? <FolderIcon /> : <ProjectIcon project={selectedProject} />}<b>{noProject ? t("app.noProject") : selectedProject.displayName}</b>{!!selectedProject?.additionalDirectories?.length && <small>{t("projectPicker.directoryCount", { count: selectedProject.additionalDirectories.length + 1 })}</small>}<DropdownChevron />
     </button>
     {open && <FloatingPopover align="start" className="project-picker-menu" role="dialog" aria-label={t("projectPicker.selectWorkspace")}
       onMouseOver={event => { if (hostsOpen && !hostsMenu.current?.contains(event.target as Node)) setHostsOpen(false); }}>
@@ -115,7 +115,7 @@ export function ProjectPicker({ projects, selectedProject, disabled, onSelect, o
             </p>}
             {members.map(project => <button type="button" key={project.projectId}
               data-tooltip={[project.path, ...project.additionalDirectories].join("\n")} aria-pressed={project.projectId === selectedProject?.projectId} onClick={() => choose(project.projectId)}>
-              <FolderIcon /><span className="project-picker-copy">{project.displayName}</span>
+              <ProjectIcon project={project} /><span className="project-picker-copy">{project.displayName}</span>
               {project.projectId === selectedProject?.projectId && <span className="project-picker-check" aria-hidden="true">✓</span>}
             </button>)}
           </div>;

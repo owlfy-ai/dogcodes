@@ -914,6 +914,13 @@ impl AcpDriver {
 
     /// Authenticates with a metadata session and keeps the initialized process.
     /// Actual tasks still create distinct sessions with their own workspace/MCP.
+    /// Marks this driver as one managed account of its agent.
+    #[must_use]
+    pub fn with_account_id(mut self, account_id: Option<String>) -> Self {
+        self.executor.account_id = account_id;
+        self
+    }
+
     pub async fn connect_ready(
         provider_id: &str,
         installation_id: &str,
@@ -3542,12 +3549,23 @@ impl QuotaProvider for AcpDriver {
             let provider = self.executor.provider_id.to_string();
             let session = id.to_owned();
             let before = self.shared.quota.usage.get(Some(id));
+            // A managed account keeps its sessions in its own GROK_HOME.
+            let grok_home = self
+                .shared
+                .launch
+                .executable
+                .target
+                .inherited("GROK_HOME")
+                .filter(|value| !value.is_empty())
+                .map(std::path::PathBuf::from);
             if let Ok(Some(usage)) = tokio::task::spawn_blocking(move || {
-                let old = session_usage::read_native(&provider, &directory, &session);
+                let grok_home = grok_home.as_deref();
+                let old = session_usage::read_native(&provider, &directory, &session, grok_home);
                 if provider == "codebuddy" {
                     return old;
                 }
-                if let Some(mut next) = request_usage::read_native(&provider, &directory, &session)
+                if let Some(mut next) =
+                    request_usage::read_native(&provider, &directory, &session, grok_home)
                 {
                     if let Some(old) = old {
                         next.context_used_tokens = old.context_used_tokens;

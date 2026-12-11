@@ -218,6 +218,7 @@ export const es: TranslationDict = {
     "accountsHint": "Añade más inicios de sesión de este agente. Cada uno tiene su propio inicio de sesión, sesiones y cuota.",
     "addAccount": "Añadir cuenta",
     "unnamedAccount": "Cuenta nueva",
+    "defaultAccount": "Cuenta predeterminada",
     "accountReady": "Lista",
     "accountSignedOut": "Sin iniciar sesión",
     "accountStarting": "Conectando…",

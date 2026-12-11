@@ -218,6 +218,7 @@ export const ptBR: TranslationDict = {
     "accountsHint": "Adicione mais logins deste agente. Cada um tem seu próprio login, sessões e cota.",
     "addAccount": "Adicionar conta",
     "unnamedAccount": "Nova conta",
+    "defaultAccount": "Conta padrão",
     "accountReady": "Pronta",
     "accountSignedOut": "Não conectada",
     "accountStarting": "Conectando…",

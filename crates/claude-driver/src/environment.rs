@@ -65,6 +65,9 @@ impl ExecutionTarget for ClaudeTarget {
     fn runs_as_root(&self) -> bool {
         self.inner.runs_as_root()
     }
+    fn managed_account(&self) -> bool {
+        self.inner.managed_account()
+    }
 }
 
 /// Resolve once when the installation connects, never in the middle of a turn.

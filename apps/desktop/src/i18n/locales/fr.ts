@@ -218,6 +218,7 @@ export const fr: TranslationDict = {
     "accountsHint": "Ajoutez d’autres connexions à cet agent. Chacune a sa propre connexion, ses sessions et son quota.",
     "addAccount": "Ajouter un compte",
     "unnamedAccount": "Nouveau compte",
+    "defaultAccount": "Compte par défaut",
     "accountReady": "Prêt",
     "accountSignedOut": "Non connecté",
     "accountStarting": "Connexion…",

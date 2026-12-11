@@ -188,6 +188,17 @@ async fn desktop_precedence_cli_fallback_remote_isolation_and_scoped_renewal() {
             .is_some(),
         "a new desktop grant is eligible again"
     );
+    let managed = agent_runtime::with_account(
+        executable.clone(),
+        agent_runtime::CLAUDE_ACCOUNT,
+        home.path(),
+    );
+    assert!(
+        apply(&managed, Some("2.1.325"), &mut managed.command())
+            .await
+            .is_none(),
+        "a managed account never runs with the desktop app's login"
+    );
 
     let remote = TargetExecutable::new(
         Arc::new(Capture {

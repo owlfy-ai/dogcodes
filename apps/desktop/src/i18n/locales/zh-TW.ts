@@ -218,6 +218,7 @@ export const zhTW: TranslationDict = {
     "accountsHint": "為此 Agent 新增更多登入帳號，每個帳號的登入、工作階段和額度彼此獨立。",
     "addAccount": "新增帳號",
     "unnamedAccount": "新帳號",
+    "defaultAccount": "預設帳號",
     "accountReady": "可用",
     "accountSignedOut": "未登入",
     "accountStarting": "正在連線…",

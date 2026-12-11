@@ -92,6 +92,7 @@ fn shared_entries(provider_id: &str) -> &'static [&'static str] {
             "output-styles",
         ],
         "codex" => &["config.toml", "AGENTS.md", "prompts", "skills", "rules"],
+        "grok" => &["config.toml", "AGENTS.md", "skills", "hooks", "vendor"],
         _ => &[],
     }
 }
@@ -103,6 +104,7 @@ fn user_agent_directory(provider_id: &str) -> Option<PathBuf> {
     match provider_id {
         "claude-code" => Some(home.join(".claude")),
         "codex" => Some(home.join(".codex")),
+        "grok" => Some(home.join(".grok")),
         _ => None,
     }
 }
@@ -289,8 +291,35 @@ async fn start_account_driver(
             let driver = std::sync::Arc::new(driver);
             Some((driver.clone(), driver))
         }
+        "grok" => {
+            let launch = acp_driver::AcpLaunch {
+                executable: agent_runtime::with_account(executable, environment, &home),
+                args: launch_args(&installation.provider_id),
+            };
+            let driver = acp_driver::AcpDriver::connect_ready(
+                &installation.provider_id,
+                installation.installation_id.as_str(),
+                launch,
+                installation.version.clone(),
+            )
+            .await
+            .ok()?
+            .with_account_id(Some(account_id));
+            let driver = std::sync::Arc::new(driver);
+            Some((driver.clone(), driver))
+        }
         _ => None,
     }
+}
+
+/// The arguments that start the agent's ACP server, from its built-in manifest.
+fn launch_args(provider_id: &str) -> Vec<String> {
+    crate::BUILTIN_AGENT_MANIFESTS
+        .iter()
+        .filter_map(|source| agent_registry::ProviderManifest::parse_toml(source).ok())
+        .find(|manifest| manifest.id.as_str() == provider_id)
+        .map(|manifest| manifest.discovery.launch_args)
+        .unwrap_or_default()
 }
 
 /// The accounts as the agent page shows them: the saved list, who each one is signed in
@@ -300,6 +329,19 @@ async fn start_account_driver(
 pub struct AgentAccountsView {
     pub revision: u64,
     pub accounts: Vec<AgentAccountView>,
+    /// Who each agent's own login (not a managed account) is signed in as, so menus can
+    /// tell it apart from the managed accounts of the same agent.
+    #[serde(default)]
+    pub default_logins: Vec<DefaultLoginView>,
+}
+
+#[derive(Clone, Debug, Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DefaultLoginView {
+    pub provider_id: String,
+    pub email: Option<String>,
+    pub organization: Option<String>,
+    pub plan: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, serde::Deserialize)]
@@ -344,10 +386,46 @@ pub(crate) async fn view(core: &agent_core::Core) -> Result<AgentAccountsView, S
             }
         })
         .collect();
+    let default_logins = ["claude-code", "codex", "grok"]
+        .into_iter()
+        .filter_map(|provider_id| {
+            let identity = default_identity(provider_id)?;
+            Some(DefaultLoginView {
+                provider_id: provider_id.to_owned(),
+                email: identity.email,
+                organization: identity.organization,
+                plan: identity.plan,
+            })
+        })
+        .collect();
     Ok(AgentAccountsView {
         revision: snapshot.revision,
         accounts,
+        default_logins,
     })
+}
+
+/// Who the agent's own login is signed in as, read where the agent itself keeps it:
+/// Claude Code's `.claude.json` in its config directory or the home directory, and
+/// Codex's `auth.json` in `CODEX_HOME` or `~/.codex`.
+fn default_identity(provider_id: &str) -> Option<AccountIdentity> {
+    let custom = |name: &str| {
+        std::env::var_os(name)
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from)
+    };
+    let user_home = || {
+        std::env::var_os("HOME")
+            .or_else(|| std::env::var_os("USERPROFILE"))
+            .map(PathBuf::from)
+    };
+    let home = match provider_id {
+        "claude-code" => custom("CLAUDE_CONFIG_DIR").or_else(user_home)?,
+        "codex" => custom("CODEX_HOME").or_else(|| Some(user_home()?.join(".codex")))?,
+        "grok" => custom("GROK_HOME").or_else(|| Some(user_home()?.join(".grok")))?,
+        _ => return None,
+    };
+    identity(provider_id, &home)
 }
 
 /// After an account is added, signed in or removed. `replace` restarts running
@@ -381,6 +459,7 @@ pub(crate) fn identity(provider_id: &str, home: &Path) -> Option<AccountIdentity
     match provider_id {
         "claude-code" => claude_identity(home),
         "codex" => codex_identity(home),
+        "grok" => grok_identity(home),
         _ => None,
     }
 }
@@ -432,6 +511,20 @@ fn codex_identity(home: &Path) -> Option<AccountIdentity> {
     .filter(|identity| identity.email.is_some())
 }
 
+/// `auth.json` maps each sign-in (`<issuer>::<id>`) to its session; any one with an
+/// email names the account.
+fn grok_identity(home: &Path) -> Option<AccountIdentity> {
+    let auth = read_json(&home.join("auth.json"))?;
+    auth.as_object()?
+        .values()
+        .find_map(|login| text(&login["email"]))
+        .map(|email| AccountIdentity {
+            email: Some(email),
+            organization: None,
+            plan: None,
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -476,6 +569,20 @@ mod tests {
         let codex = identity("codex", directory.path()).unwrap();
         assert_eq!(codex.email.as_deref(), Some("b@example.com"));
         assert_eq!(codex.plan.as_deref(), Some("plus"));
+
+        fs::write(
+            directory.path().join("auth.json"),
+            r#"{"https://auth.x.ai::id":{"key":"fixture","email":"c@example.com"}}"#,
+        )
+        .unwrap();
+        let grok = identity("grok", directory.path()).unwrap();
+        assert_eq!(grok.email.as_deref(), Some("c@example.com"));
+        fs::write(
+            directory.path().join("auth.json"),
+            r#"{"https://auth.x.ai::id":{"key":"fixture"}}"#,
+        )
+        .unwrap();
+        assert!(identity("grok", directory.path()).is_none());
     }
 
     #[test]

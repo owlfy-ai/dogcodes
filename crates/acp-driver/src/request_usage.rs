@@ -63,7 +63,13 @@ fn bound(value: &Value, id: &str, cwd: &Path) -> bool {
             .as_deref()
             == Some(cwd)
 }
-pub(super) fn read_native(provider: &str, cwd: &Path, id: &str) -> Option<SessionUsageSnapshot> {
+/// `grok_home` is `GROK_HOME` as the agent process sees it: a managed account has its own.
+pub(super) fn read_native(
+    provider: &str,
+    cwd: &Path,
+    id: &str,
+    grok_home: Option<&Path>,
+) -> Option<SessionUsageSnapshot> {
     if id.is_empty()
         || !id
             .bytes()
@@ -76,8 +82,8 @@ pub(super) fn read_native(provider: &str, cwd: &Path, id: &str) -> Option<Sessio
         "deepseek-harness" => dsh(&cwd, id),
         "opencode" => opencode(&cwd, id),
         "kimi" => kimi(&cwd, id),
-        "grok" => grok(&cwd, id),
-        "codebuddy" => super::session_usage::read_native(provider, &cwd, id),
+        "grok" => grok(&cwd, id, grok_home),
+        "codebuddy" => super::session_usage::read_native(provider, &cwd, id, grok_home),
         _ => None,
     }
 }
@@ -194,8 +200,11 @@ pub(super) fn grok_report(update: &Value, report: &mut RequestUsageReport) {
         });
     }
 }
-fn grok(cwd: &Path, id: &str) -> Option<SessionUsageSnapshot> {
-    let root = configured("GROK_HOME", home()?.join(".grok"));
+fn grok(cwd: &Path, id: &str, grok_home: Option<&Path>) -> Option<SessionUsageSnapshot> {
+    let root = match grok_home {
+        Some(root) => root.to_owned(),
+        None => home()?.join(".grok"),
+    };
     let dir = session_dir(&root.join("sessions"), id)?;
     let encoded = dir.parent()?.file_name()?.to_str()?;
     let url = url::Url::parse(&format!("file:///{encoded}")).ok()?;
@@ -362,8 +371,14 @@ mod live {
         let provider = std::env::var("DOGCODES_USAGE_PROVIDER").unwrap();
         let cwd = std::env::var("DOGCODES_USAGE_CWD").unwrap();
         let id = std::env::var("DOGCODES_USAGE_SESSION").unwrap();
-        let usage = super::read_native(&provider, std::path::Path::new(&cwd), &id)
-            .expect("native source unavailable");
+        let grok_home = std::env::var_os("GROK_HOME").map(std::path::PathBuf::from);
+        let usage = super::read_native(
+            &provider,
+            std::path::Path::new(&cwd),
+            &id,
+            grok_home.as_deref(),
+        )
+        .expect("native source unavailable");
         println!("{}", serde_json::to_string(&usage).unwrap());
         if let Ok(expected) = std::env::var("DOGCODES_USAGE_EXPECTED_REQUESTS") {
             assert_eq!(

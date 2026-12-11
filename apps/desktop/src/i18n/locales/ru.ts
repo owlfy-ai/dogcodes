@@ -218,6 +218,7 @@ export const ru: TranslationDict = {
     "accountsHint": "Добавьте другие входы для этого агента. У каждого свой вход, сеансы и квота.",
     "addAccount": "Добавить аккаунт",
     "unnamedAccount": "Новый аккаунт",
+    "defaultAccount": "Основной аккаунт",
     "accountReady": "Готов",
     "accountSignedOut": "Вход не выполнен",
     "accountStarting": "Подключение…",

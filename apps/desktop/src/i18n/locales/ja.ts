@@ -218,6 +218,7 @@ export const ja: TranslationDict = {
     "accountsHint": "この Agent にサインインを追加します。各アカウントのログイン、セッション、クォータは個別に管理されます。",
     "addAccount": "アカウントを追加",
     "unnamedAccount": "新しいアカウント",
+    "defaultAccount": "デフォルトアカウント",
     "accountReady": "利用可能",
     "accountSignedOut": "未サインイン",
     "accountStarting": "接続中…",
