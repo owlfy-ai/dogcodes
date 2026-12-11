@@ -151,6 +151,21 @@ function ToolActivity({ item, active }: { item: TimelineItem; active: boolean })
   );
 }
 
+type DeliveryTone = "delivered" | "queued" | "unconfirmed" | "failed";
+const deliveryIcons: Record<DeliveryTone, ReactNode> = {
+  delivered: <path d="m3.5 8.5 3 3 6-7" />,
+  queued: <><circle cx="8" cy="8" r="5.5" /><path d="M8 5v3.2l2 1.3" /></>,
+  unconfirmed: <><circle cx="8" cy="8" r="5.5" /><path d="M8 5v3.5M8 10.8v.2" /></>,
+  failed: <><circle cx="8" cy="8" r="5.5" /><path d="m6 6 4 4m0-4-4 4" /></>,
+};
+/** How a message sent while the agent was working reached it, under the message bubble. */
+function DeliveryNote({ tone, children }: { tone: DeliveryTone; children: ReactNode }) {
+  return <small className={`message-delivery ${tone}`} role="status">
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{deliveryIcons[tone]}</svg>
+    <span>{children}</span>
+  </small>;
+}
+
 const TimelineEntry = memo(function TimelineEntry({ item, active = false }: { item: TimelineItem; active?: boolean }) {
   const { t, resolvedLanguage } = useI18n();
   const role = timelineItemRole(item.kind);
@@ -158,17 +173,17 @@ const TimelineEntry = memo(function TimelineEntry({ item, active = false }: { it
   if (role === "tool") return <ToolActivity item={item} active={active} />;
   if (role === "user") {
     const name = item.providerId ? providerLabel(item.providerId, resolvedLanguage) : "Agent";
-    let feedback = "";
-    if (item.kind === "followup_queued") feedback = t("composer.followupQueued", { name });
-    else if (item.kind === "followup_failed") feedback = t("composer.followupFailed", { name });
-    else if (item.kind === "steer_rejected") feedback = t("composer.steerRejected");
-    else if (item.kind === "steer_unconfirmed") feedback = t("composer.steerUnconfirmed");
-    else if (item.itemId.startsWith("steer-")) feedback = item.providerId ? t("composer.steerSuccess", { name }) : t("composer.steerAccepted");
+    let feedback: { tone: DeliveryTone; text: string } | null = null;
+    if (item.kind === "followup_queued") feedback = { tone: "queued", text: t("composer.followupQueued", { name }) };
+    else if (item.kind === "followup_failed") feedback = { tone: "failed", text: t("composer.followupFailed", { name }) };
+    else if (item.kind === "steer_rejected") feedback = { tone: "failed", text: t("composer.steerRejected") };
+    else if (item.kind === "steer_unconfirmed") feedback = { tone: "unconfirmed", text: t("composer.steerUnconfirmed") };
+    else if (item.itemId.startsWith("steer-")) feedback = { tone: "delivered", text: item.providerId ? t("composer.steerSuccess", { name }) : t("composer.steerAccepted") };
     return (
       <article className="message user-message" data-tooltip={t("app.userMessageTooltip", { time })}>
-        {feedback && <small role="status">{feedback}</small>}
         {item.text && <p>{item.text === REVIEW_REPAIR_PROMPT ? t("backendText.reviewRepairPrompt") : item.text === QUOTA_CONTINUE_PROMPT ? t("backendText.quotaContinuePrompt") : item.text}</p>}
         <SentAttachments items={item.attachments} />
+        {feedback && <DeliveryNote tone={feedback.tone}>{feedback.text}</DeliveryNote>}
       </article>
     );
   }

@@ -256,7 +256,7 @@ it.each([true, false])("accepts a prompt while Stop remains available (native st
 });
 
 it.each([
-  ["steer-id", "user_message", "Codex 已成功插话"],
+  ["steer-id", "user_message", "Codex 已在本轮收到补充"],
   ["followup-id", "followup_queued", "Codex 不支持插话，结束本轮后响应"],
 ])("renders the originating agent on %s", async (itemId, kind, label) => {
   history = { lastSequence: snapshot.lastSequence + 1, items: [{

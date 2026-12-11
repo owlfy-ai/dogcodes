@@ -341,7 +341,7 @@ export const zhTW: TranslationDict = {
   },
   composer: {
     steer: "補充到目前回合",
-    steerSuccess: "{name} 已成功插話",
+    steerSuccess: "{name} 已在本回合收到補充",
     followupQueued: "{name} 不支援插話，將於本回合結束後回應",
     followupFailed: "無法將排隊訊息傳送給 {name}",
     steerAccepted: "已提交補充訊息",

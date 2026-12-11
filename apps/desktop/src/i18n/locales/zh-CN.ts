@@ -99,7 +99,7 @@ export const zhCN: TranslationDict = {
   },
   composer: {
     steer: "补充到当前轮",
-    steerSuccess: "{name} 已成功插话",
+    steerSuccess: "{name} 已在本轮收到补充",
     followupQueued: "{name} 不支持插话，结束本轮后响应",
     followupFailed: "未能向 {name} 发送排队消息",
     steerAccepted: "已提交补充消息",
