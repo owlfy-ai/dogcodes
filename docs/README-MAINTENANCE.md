@@ -52,7 +52,7 @@ Playwright 不在项目运行依赖中；也可通过 `--playwright-module /abso
 
 ## Agent 图标标签
 
-`docs/images/readme/agents/` 包含 12 个本地 PNG 标签。图标来自 `apps/desktop/src/assets/`，标签外框与文字为本项目说明页制作；源图标的声明见[素材来源](../apps/desktop/src/assets/licenses/README.md)。首页的应用图标引用现有 Tauri 图标。
+`docs/images/readme/agents/` 包含 14 个本地 PNG 标签。图标来自 `apps/desktop/src/assets/`，标签外框与文字为本项目说明页制作；源图标的声明见[素材来源](../apps/desktop/src/assets/licenses/README.md)。首页的应用图标引用现有 Tauri 图标。
 
 新增或移除 Agent 时，同步全部语言页的标签、数量和能力说明；以实际驱动接入为依据。各标签指向对应 Agent 的主页，链接取自本仓库 `drivers/manifests/`。
 

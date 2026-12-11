@@ -428,14 +428,14 @@ h1, h2 { text-wrap: balance; }
 
 /* ---------- Supported agents ---------- */
 .agents-sec { border-top: 1px solid #141414; }
-.agent-grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 12px; margin-top: 56px; }
+.agent-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 12px; margin-top: 56px; }
 .agent-card { display: flex; flex-direction: column; align-items: center; gap: 14px; padding: 26px 12px 22px; border-radius: 18px; border: 1px solid #1f1f1f; background: #0b0b0b; text-align: center; transition: border-color .3s, transform .3s var(--ease), opacity .9s var(--ease); }
 .agent-card:hover { border-color: rgba(183, 243, 76, .5); transform: translateY(-3px); }
 .agent-card .ic { width: 52px; height: 52px; border-radius: 14px; display: grid; place-items: center; border: 1px solid #222; }
 .agent-card .ic img { width: 38px; height: 38px; }
 .agent-card b { font-size: 14.5px; font-weight: 600; color: #ededE8; white-space: nowrap; }
 .agents-note { margin: 28px 0 0; text-align: center; color: #6d6d68; font-size: 14px; }
-@media (max-width: 1080px) { .agent-grid { grid-template-columns: repeat(4, 1fr); } }
+@media (max-width: 1160px) { .agent-grid { grid-template-columns: repeat(4, 1fr); } }
 @media (max-width: 720px) { .agent-grid { grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 40px; } .agent-card { padding: 18px 8px 16px; gap: 10px; } .agent-card .ic { width: 42px; height: 42px; } .agent-card .ic img { width: 31px; height: 31px; } .agent-card b { font-size: 12.5px; white-space: normal; } }
 
 /* ---------- Phone remote ---------- */

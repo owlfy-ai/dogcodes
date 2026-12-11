@@ -17,7 +17,7 @@ dog.codes 把编程 Agent、对话、代码变更和项目运行命令放进同�
 
 ## 支持的 Agent
 
-连接你已经在用的编程助手。以下 12 家 Agent 均已有接入；可用模型、审批、用量数据及恢复能力因 Agent 和安装版本而异。请先通过各 Agent 的官方工具完成安装与登录。
+连接你已经在用的编程助手。以下 14 种 Agent 均已有接入；可用模型、审批、用量数据及恢复能力因 Agent 和安装版本而异。请先通过各 Agent 的官方工具完成安装与登录。
 
 <p align="center">
   <a href="https://developers.openai.com/codex/"><img src="../../docs/images/readme/agents/codex.png" alt="Codex" height="36" /></a>
@@ -25,14 +25,17 @@ dog.codes 把编程 Agent、对话、代码变更和项目运行命令放进同�
   <a href="https://cursor.com/"><img src="../../docs/images/readme/agents/cursor.png" alt="Cursor" height="36" /></a>
   <a href="https://www.kimi.com/"><img src="../../docs/images/readme/agents/kimi.png" alt="Kimi Code" height="36" /></a>
   <a href="https://grok.com/"><img src="../../docs/images/readme/agents/grok.png" alt="Grok Build" height="36" /></a>
-  <a href="https://z.ai/"><img src="../../docs/images/readme/agents/zcode.png" alt="ZCode" height="36" /></a>
   <br />
+  <a href="https://z.ai/"><img src="../../docs/images/readme/agents/zcode.png" alt="ZCode" height="36" /></a>
   <a href="https://antigravity.google/"><img src="../../docs/images/readme/agents/antigravity.png" alt="Antigravity" height="36" /></a>
   <a href="https://www.codebuddy.ai/"><img src="../../docs/images/readme/agents/codebuddy.png" alt="CodeBuddy" height="36" /></a>
   <a href="https://pi.dev/"><img src="../../docs/images/readme/agents/pi.png" alt="Pi" height="36" /></a>
   <a href="https://opencode.ai/"><img src="../../docs/images/readme/agents/opencode.png" alt="OpenCode" height="36" /></a>
+  <br />
   <a href="https://github.com/deepseek-ai/deepseek-harness"><img src="../../docs/images/readme/agents/deepseek-harness.png" alt="DeepSeek Harness" height="36" /></a>
   <a href="https://kiro.dev/"><img src="../../docs/images/readme/agents/kiro.png" alt="Kiro" height="36" /></a>
+  <a href="https://code.minimax.cn/"><img src="../../docs/images/readme/agents/minimax-code.png" alt="MiniMax Code" height="36" /></a>
+  <a href="https://qoder.com/"><img src="../../docs/images/readme/agents/qoder.png" alt="Qoder" height="36" /></a>
 </p>
 
 ## 把开发流程放在一起
@@ -55,7 +58,7 @@ dog.codes 把编程 Agent、对话、代码变更和项目运行命令放进同�
 
 ### 随时掌握额度与用量
 
-**集中管理 12 种 Coding Agent 的额度、用量、重置时间与版本。**
+**集中管理 14 种 Coding Agent 的额度、用量、重置时间与版本。**
 
 - 每个 Agent 的剩余额度和重置时间一目了然，方便安排工作，把每一份 token 都用足。
 - 统一管理各 Agent 的版本，一键升级。
@@ -241,6 +244,8 @@ dog.codes 通过本地进程接口连接各个 Agent。ACP 指 Agent Client Prot
 | OpenCode | ACP（`opencode acp`） | 客户端 + CLI |
 | DeepSeek Harness | ACP（`dsh --profile acp`） | 客户端 + CLI |
 | Kiro | ACP（`kiro-cli acp`） | CLI |
+| MiniMax Code | ACP（`mcode acp`） | CLI |
+| Qoder / [Qoder CN](https://qoder.com.cn/) | ACP（`qodercli --acp` / `qoderclicn --acp`） | 客户端 + CLI |
 
 “客户端”指复用客户端附带或安装的 CLI／无界面运行时，并非操控原客户端的图形界面。客户端支持以实际安装了对应运行时为前提，发现路径和可用性随操作系统与版本而异。OpenCode 客户端内置运行时目前已接入 Windows 自动发现。
 

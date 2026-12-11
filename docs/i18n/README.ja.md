@@ -17,7 +17,7 @@ dog.codes は、コーディングエージェント、会話、コードの変�
 
 ## 対応エージェント
 
-普段使っているエージェントを接続できます。以下の 12 種類との連携は実装済みです。モデル、承認、使用量データ、復旧機能はエージェントとバージョンによって異なります。先に公式ツールでインストールとログインを済ませてください。
+普段使っているエージェントを接続できます。以下の 14 種類との連携は実装済みです。モデル、承認、使用量データ、復旧機能はエージェントとバージョンによって異なります。先に公式ツールでインストールとログインを済ませてください。
 
 <p align="center">
   <a href="https://developers.openai.com/codex/"><img src="../../docs/images/readme/agents/codex.png" alt="Codex" height="36" /></a>
@@ -25,14 +25,17 @@ dog.codes は、コーディングエージェント、会話、コードの変�
   <a href="https://cursor.com/"><img src="../../docs/images/readme/agents/cursor.png" alt="Cursor" height="36" /></a>
   <a href="https://www.kimi.com/"><img src="../../docs/images/readme/agents/kimi.png" alt="Kimi Code" height="36" /></a>
   <a href="https://grok.com/"><img src="../../docs/images/readme/agents/grok.png" alt="Grok Build" height="36" /></a>
-  <a href="https://z.ai/"><img src="../../docs/images/readme/agents/zcode.png" alt="ZCode" height="36" /></a>
   <br />
+  <a href="https://z.ai/"><img src="../../docs/images/readme/agents/zcode.png" alt="ZCode" height="36" /></a>
   <a href="https://antigravity.google/"><img src="../../docs/images/readme/agents/antigravity.png" alt="Antigravity" height="36" /></a>
   <a href="https://www.codebuddy.ai/"><img src="../../docs/images/readme/agents/codebuddy.png" alt="CodeBuddy" height="36" /></a>
   <a href="https://pi.dev/"><img src="../../docs/images/readme/agents/pi.png" alt="Pi" height="36" /></a>
   <a href="https://opencode.ai/"><img src="../../docs/images/readme/agents/opencode.png" alt="OpenCode" height="36" /></a>
+  <br />
   <a href="https://github.com/deepseek-ai/deepseek-harness"><img src="../../docs/images/readme/agents/deepseek-harness.png" alt="DeepSeek Harness" height="36" /></a>
   <a href="https://kiro.dev/"><img src="../../docs/images/readme/agents/kiro.png" alt="Kiro" height="36" /></a>
+  <a href="https://code.minimax.cn/"><img src="../../docs/images/readme/agents/minimax-code.png" alt="MiniMax Code" height="36" /></a>
+  <a href="https://qoder.com/"><img src="../../docs/images/readme/agents/qoder.png" alt="Qoder" height="36" /></a>
 </p>
 
 ## 開発の流れをひとつに
@@ -55,7 +58,7 @@ dog.codes は、コーディングエージェント、会話、コードの変�
 
 ### クォータと使用量をひと目で把握
 
-**対応する 12 種類のコーディングエージェントのクォータ、使用量、リセット時刻、バージョンをまとめて管理します。**
+**対応する 14 種類のコーディングエージェントのクォータ、使用量、リセット時刻、バージョンをまとめて管理します。**
 
 - 各エージェントの残りクォータとリセット時刻がひと目でわかり、作業を計画してトークンを無駄なく使えます。
 - エージェントのバージョンを一元管理し、ワンクリックでアップグレードできます。
@@ -241,6 +244,8 @@ dog.codes は各エージェントのローカルプロセスのインターフ�
 | OpenCode | ACP（`opencode acp`） | デスクトップクライアント + CLI |
 | DeepSeek Harness | ACP（`dsh --profile acp`） | デスクトップクライアント + CLI |
 | Kiro | ACP（`kiro-cli acp`） | CLI |
+| MiniMax Code | ACP（`mcode acp`） | CLI |
+| Qoder / [Qoder CN](https://qoder.com.cn/) | ACP（`qodercli --acp` / `qoderclicn --acp`） | デスクトップクライアント + CLI |
 
 「デスクトップクライアント」は、そのクライアントが同梱またはインストールした CLI／ヘッドレス実行環境を再利用することを指し、元の GUI を自動操作する意味ではありません。対応する実行環境の導入が必要で、検出パスと利用可否は OS やバージョンによって異なります。OpenCode のデスクトップ内蔵実行環境の自動検出は、現在 Windows に実装されています。
 

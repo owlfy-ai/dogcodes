@@ -17,7 +17,7 @@ dog.codes brings your coding agents, conversations, code changes, and project co
 
 ## Supported agents
 
-Connect the agents you already use. The 12 integrations below are implemented; available models, approvals, usage data, and recovery behavior vary by agent and installed version. Install and sign in to your chosen agent through its own tools first.
+Connect the agents you already use. The 14 integrations below are implemented; available models, approvals, usage data, and recovery behavior vary by agent and installed version. Install and sign in to your chosen agent through its own tools first.
 
 <p align="center">
   <a href="https://developers.openai.com/codex/"><img src="docs/images/readme/agents/codex.png" alt="Codex" height="36" /></a>
@@ -25,14 +25,17 @@ Connect the agents you already use. The 12 integrations below are implemented; a
   <a href="https://cursor.com/"><img src="docs/images/readme/agents/cursor.png" alt="Cursor" height="36" /></a>
   <a href="https://www.kimi.com/"><img src="docs/images/readme/agents/kimi.png" alt="Kimi Code" height="36" /></a>
   <a href="https://grok.com/"><img src="docs/images/readme/agents/grok.png" alt="Grok Build" height="36" /></a>
-  <a href="https://z.ai/"><img src="docs/images/readme/agents/zcode.png" alt="ZCode" height="36" /></a>
   <br />
+  <a href="https://z.ai/"><img src="docs/images/readme/agents/zcode.png" alt="ZCode" height="36" /></a>
   <a href="https://antigravity.google/"><img src="docs/images/readme/agents/antigravity.png" alt="Antigravity" height="36" /></a>
   <a href="https://www.codebuddy.ai/"><img src="docs/images/readme/agents/codebuddy.png" alt="CodeBuddy" height="36" /></a>
   <a href="https://pi.dev/"><img src="docs/images/readme/agents/pi.png" alt="Pi" height="36" /></a>
   <a href="https://opencode.ai/"><img src="docs/images/readme/agents/opencode.png" alt="OpenCode" height="36" /></a>
+  <br />
   <a href="https://github.com/deepseek-ai/deepseek-harness"><img src="docs/images/readme/agents/deepseek-harness.png" alt="DeepSeek Harness" height="36" /></a>
   <a href="https://kiro.dev/"><img src="docs/images/readme/agents/kiro.png" alt="Kiro" height="36" /></a>
+  <a href="https://code.minimax.cn/"><img src="docs/images/readme/agents/minimax-code.png" alt="MiniMax Code" height="36" /></a>
+  <a href="https://qoder.com/"><img src="docs/images/readme/agents/qoder.png" alt="Qoder" height="36" /></a>
 </p>
 
 ## One place to work
@@ -55,7 +58,7 @@ Connect the agents you already use. The 12 integrations below are implemented; a
 
 ### Know your quota and usage at a glance
 
-**Track quotas, usage, reset times, and versions for all 12 supported coding agents in one place.**
+**Track quotas, usage, reset times, and versions for all 14 supported coding agents in one place.**
 
 - See every agent's remaining quota and reset time, plan your work around them, and make every token count.
 - Manage agent versions in one place and upgrade with a single click.
@@ -251,6 +254,8 @@ dog.codes connects to each agent through its local process interface. ACP means 
 | OpenCode | ACP (`opencode acp`) | Desktop client + CLI |
 | DeepSeek Harness | ACP (`dsh --profile acp`) | Desktop client + CLI |
 | Kiro | ACP (`kiro-cli acp`) | CLI |
+| MiniMax Code | ACP (`mcode acp`) | CLI |
+| Qoder / [Qoder CN](https://qoder.com.cn/) | ACP (`qodercli --acp` / `qoderclicn --acp`) | Desktop client + CLI |
 
 “Desktop client” means reusing the CLI or headless runtime shipped or installed by that client, rather than automating its graphical interface. Client support requires that runtime to be present; discovery paths and availability vary by operating system and installed version. OpenCode desktop-runtime discovery is currently implemented on Windows.
 

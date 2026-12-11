@@ -14,10 +14,11 @@ const AGENTS = [
   ['Claude Code', 'claude-code.svg'], ['Codex', 'chatgpt.svg'], ['Grok Build', 'grok.svg'], ['Cursor', 'cursor.svg'],
   ['Antigravity', 'antigravity.svg'], ['OpenCode', 'opencode.png'], ['Pi', 'pi.svg'], ['Kiro', 'kiro.svg'],
   ['DeepSeek Harness', 'deepseek-harness.png'], ['ZCode', 'zcode.svg'], ['Kimi Code', 'kimi.svg'], ['CodeBuddy', 'codebuddy.svg'],
+  ['MiniMax Code', 'minimax-code.png'], ['Qoder', 'qoder.png'],
 ];
 const icon = name => `assets/agents/${AGENTS.find(a => a[0] === name)[1]}`;
 // Logos that are already a filled tile are shown as they are; the rest sit on a white tile.
-const OWN_TILE = new Set(['Kimi Code', 'CodeBuddy', 'OpenCode', 'Kiro']);
+const OWN_TILE = new Set(['Kimi Code', 'CodeBuddy', 'OpenCode', 'Kiro', 'Qoder']);
 const tone = name => (OWN_TILE.has(name) ? 'own-tile' : 'on-light');
 // Optical size: thin or open marks are drawn larger so every logo reads at the same weight.
 const SCALE = { 'Claude Code': 1.06, Codex: 1.2, 'Grok Build': 1.2, Cursor: 1.16, Antigravity: 1.12, Pi: 1.06, 'DeepSeek Harness': 1.22, ZCode: 1.13 };

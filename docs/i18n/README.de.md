@@ -17,7 +17,7 @@ dog.codes vereint Coding-Agenten, Gespräche, Codeänderungen und Projektbefehle
 
 ## Unterstützte Agenten
 
-Verbinde die Agenten, die du bereits nutzt. Die folgenden 12 Integrationen sind implementiert. Modelle, Freigaben, Verbrauchsdaten und Wiederaufnahme hängen vom Agenten und seiner Version ab. Installiere den jeweiligen Agenten zuerst über seine offiziellen Werkzeuge und melde dich dort an.
+Verbinde die Agenten, die du bereits nutzt. Die folgenden 14 Integrationen sind implementiert. Modelle, Freigaben, Verbrauchsdaten und Wiederaufnahme hängen vom Agenten und seiner Version ab. Installiere den jeweiligen Agenten zuerst über seine offiziellen Werkzeuge und melde dich dort an.
 
 <p align="center">
   <a href="https://developers.openai.com/codex/"><img src="../../docs/images/readme/agents/codex.png" alt="Codex" height="36" /></a>
@@ -25,14 +25,17 @@ Verbinde die Agenten, die du bereits nutzt. Die folgenden 12 Integrationen sind 
   <a href="https://cursor.com/"><img src="../../docs/images/readme/agents/cursor.png" alt="Cursor" height="36" /></a>
   <a href="https://www.kimi.com/"><img src="../../docs/images/readme/agents/kimi.png" alt="Kimi Code" height="36" /></a>
   <a href="https://grok.com/"><img src="../../docs/images/readme/agents/grok.png" alt="Grok Build" height="36" /></a>
-  <a href="https://z.ai/"><img src="../../docs/images/readme/agents/zcode.png" alt="ZCode" height="36" /></a>
   <br />
+  <a href="https://z.ai/"><img src="../../docs/images/readme/agents/zcode.png" alt="ZCode" height="36" /></a>
   <a href="https://antigravity.google/"><img src="../../docs/images/readme/agents/antigravity.png" alt="Antigravity" height="36" /></a>
   <a href="https://www.codebuddy.ai/"><img src="../../docs/images/readme/agents/codebuddy.png" alt="CodeBuddy" height="36" /></a>
   <a href="https://pi.dev/"><img src="../../docs/images/readme/agents/pi.png" alt="Pi" height="36" /></a>
   <a href="https://opencode.ai/"><img src="../../docs/images/readme/agents/opencode.png" alt="OpenCode" height="36" /></a>
+  <br />
   <a href="https://github.com/deepseek-ai/deepseek-harness"><img src="../../docs/images/readme/agents/deepseek-harness.png" alt="DeepSeek Harness" height="36" /></a>
   <a href="https://kiro.dev/"><img src="../../docs/images/readme/agents/kiro.png" alt="Kiro" height="36" /></a>
+  <a href="https://code.minimax.cn/"><img src="../../docs/images/readme/agents/minimax-code.png" alt="MiniMax Code" height="36" /></a>
+  <a href="https://qoder.com/"><img src="../../docs/images/readme/agents/qoder.png" alt="Qoder" height="36" /></a>
 </p>
 
 ## Alles an einem Ort
@@ -55,7 +58,7 @@ Verbinde die Agenten, die du bereits nutzt. Die folgenden 12 Integrationen sind 
 
 ### Kontingente und Verbrauch auf einen Blick
 
-**Kontingente, Verbrauch, Rücksetzzeiten und Versionen aller 12 unterstützten Coding-Agenten an einem Ort.**
+**Kontingente, Verbrauch, Rücksetzzeiten und Versionen aller 14 unterstützten Coding-Agenten an einem Ort.**
 
 - Sieh das Restkontingent und die Rücksetzzeit jedes Agenten, plane deine Arbeit danach und nutze jedes Token.
 - Verwalte die Versionen der Agenten zentral und aktualisiere sie mit einem Klick.
@@ -241,6 +244,8 @@ dog.codes verbindet sich über die lokale Prozessschnittstelle mit jedem Agenten
 | OpenCode | ACP (`opencode acp`) | Desktop-Client + CLI |
 | DeepSeek Harness | ACP (`dsh --profile acp`) | Desktop-Client + CLI |
 | Kiro | ACP (`kiro-cli acp`) | CLI |
+| MiniMax Code | ACP (`mcode acp`) | CLI |
+| Qoder / [Qoder CN](https://qoder.com.cn/) | ACP (`qodercli --acp` / `qoderclicn --acp`) | Desktop-Client + CLI |
 
 „Desktop-Client“ bedeutet, die vom Client mitgelieferte oder installierte CLI bzw. Laufzeit ohne grafische Oberfläche zu verwenden, nicht seine Oberfläche zu automatisieren. Die entsprechende Laufzeit muss installiert sein; Erkennungspfade und Verfügbarkeit hängen von Betriebssystem und Version ab. Die automatische Erkennung der mit OpenCode Desktop gelieferten Laufzeit ist derzeit unter Windows implementiert.
 
