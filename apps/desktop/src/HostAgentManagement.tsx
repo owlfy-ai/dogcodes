@@ -168,8 +168,8 @@ export function HostAgentManagement({ api, entry, visible, offlineBanner, onRunI
           </button>
         </div>
         {failure && <div className="remote-error" role="alert">{failure}</div>}
-        <div className="agent-management-summary"><span>{t("agentManagement.installedCount", { count: installed.length })}</span><span>{t("agentManagement.quotaCalculation")}<QuotaCollectedTime views={views.filter(view => ids.some(id => id === view.installationId))} /></span></div>
-        <QuotaPanel views={views} installations={installed} agentUpdates={updates} onDetect={async () => { await detect(); }} management host={host} />
+        <QuotaPanel views={views} installations={installed} agentUpdates={updates} onDetect={async () => { await detect(); }} management host={host}
+          summary={<>{t("agentManagement.quotaCalculation")}<QuotaCollectedTime views={views.filter(view => ids.some(id => id === view.installationId))} /></>} />
       </div>
     </div>
   </div>;

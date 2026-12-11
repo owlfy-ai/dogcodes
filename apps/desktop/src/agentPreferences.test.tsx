@@ -20,7 +20,7 @@ function Fixture() {
     <AgentPickerMenu options={readyAgentInstallations(installations).map(executor => ({ key: executor.providerId, executor }))} selectedKey="" title="选择 Agent" label="测试 Agent 列表" onSelect={() => {}} /></>;
 }
 const menuNames = () => [...document.querySelectorAll('.agent-picker-option')].map(node => node.getAttribute('aria-label'));
-const cardNames = () => [...host.querySelectorAll('.agent-management-card')].map(node => node.getAttribute('aria-label'));
+const cardNames = () => [...host.querySelectorAll('.agent-row')].map(node => node.getAttribute('aria-label'));
 beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); localStorage.clear(); host = document.createElement("div"); document.body.append(host); root = createRoot(host); });
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); localStorage.clear(); vi.unstubAllGlobals(); });
 it("keeps preference order and disabled state by provider across replacement installs", () => {
@@ -77,7 +77,7 @@ it("re-detects only the uninstalled agents from management", async () => {
 it("updates open menus immediately and restores a disabled Agent in its saved position", async () => {
   await act(async () => root.render(<Fixture />));
   expect(menuNames()).toEqual(["Codex", "Kimi"]);
-  // Known but uninstalled Agents are listed compactly with an install link, never as sortable cards or menu candidates.
+  // Known but uninstalled Agents are listed compactly with an install link, never as sortable rows or menu candidates.
   expect(cardNames()).toEqual(["Codex", "Cursor", "Kimi"]);
   const missing = host.querySelector('.agent-uninstalled li[aria-label="Claude Code"]')!;
   expect(missing.querySelector('[role="switch"], .agent-drag-handle')).toBeNull();
@@ -101,17 +101,16 @@ function dragHarness() {
   });
   return { transfer, dispatch };
 }
-const card = (name: string) => host.querySelector<HTMLElement>(`.agent-management-card[aria-label="${name}"]`)!;
+const card = (name: string) => host.querySelector<HTMLElement>(`.agent-row[aria-label="${name}"]`)!;
 const handle = (name: string) => host.querySelector(`[aria-label="调整 ${name} 排序"]`)!;
-const edges = () => [...host.querySelectorAll('.agent-management-card')].map(node => node.getAttribute('data-drop-edge'));
-/** Lays the cards out at fixed boxes: one column stacks them, two columns fill rows left to right. */
-function layOut(columns: 1 | 2) {
-  const grid = host.querySelector<HTMLElement>('.agent-management-grid')!;
-  grid.style.gridTemplateColumns = columns === 2 ? "500px 500px" : "500px";
-  grid.getBoundingClientRect = () => ({ left: 0, top: 0, right: 1016, bottom: 1000, width: 1016, height: 1000 }) as DOMRect;
-  host.querySelectorAll<HTMLElement>('.agent-management-card').forEach((node, index) => {
-    const left = columns === 2 ? (index % 2) * 516 : 0, top = (columns === 2 ? Math.floor(index / 2) : index) * 216;
-    node.getBoundingClientRect = () => ({ left, top, right: left + 500, bottom: top + 200, width: 500, height: 200 }) as DOMRect;
+const edges = () => [...host.querySelectorAll('.agent-row')].map(node => node.getAttribute('data-drop-edge'));
+/** Lays the rows out at fixed boxes, stacked with a gap between them. */
+function layOut() {
+  const list = host.querySelector<HTMLElement>('.agent-list')!;
+  list.getBoundingClientRect = () => ({ left: 0, top: 0, right: 1016, bottom: 1000, width: 1016, height: 1000 }) as DOMRect;
+  host.querySelectorAll<HTMLElement>('.agent-row').forEach((node, index) => {
+    const top = index * 216;
+    node.getBoundingClientRect = () => ({ left: 0, top, right: 500, bottom: top + 200, width: 500, height: 200 }) as DOMRect;
   });
 }
 it("computes insertion slots and ignores drops that keep the order", () => {
@@ -128,7 +127,7 @@ it("computes insertion slots and ignores drops that keep the order", () => {
 });
 it("shows the drop slot while dragging and drops exactly there, then applies it to the shared picker", async () => {
   await act(async () => root.render(<Fixture />));
-  layOut(1);
+  layOut();
   const { dispatch } = dragHarness();
   await dispatch(handle("Kimi"), "dragstart");
   await act(async () => { await new Promise(resolve => requestAnimationFrame(resolve)); });
@@ -136,12 +135,12 @@ it("shows the drop slot while dragging and drops exactly there, then applies it 
   // Lower half of Codex: between Codex and Cursor.
   await dispatch(card("Codex"), "dragover", { clientX: 100, clientY: 150 });
   expect(card("Codex").getAttribute("data-drop-edge")).toBe("after");
-  expect(host.querySelector('.agent-management-grid')!.getAttribute("data-dragging")).toBe("y");
+  expect(host.querySelector('.agent-list')!.hasAttribute("data-dragging")).toBe(true);
   // Upper half of Codex: first place.
   await dispatch(card("Codex"), "dragover", { clientX: 100, clientY: 20 });
   expect(edges()).toEqual(["before", null, null]);
   // The gap between cards keeps the last indicator.
-  await dispatch(host.querySelector('.agent-management-grid')!, "dragover", { clientX: 100, clientY: 208 });
+  await dispatch(host.querySelector('.agent-list')!, "dragover", { clientX: 100, clientY: 208 });
   expect(edges()).toEqual(["before", null, null]);
   await dispatch(card("Codex"), "drop", { clientX: 100, clientY: 20 });
   expect(cardNames()).toEqual(["Kimi", "Codex", "Cursor"]);
@@ -152,26 +151,9 @@ it("shows the drop slot while dragging and drops exactly there, then applies it 
   expect(cardNames()[0]).toBe("Kimi");
   expect(menuNames()).toEqual(["Kimi", "Codex"]);
 });
-it("uses left and right halves in the two-column grid", async () => {
-  await act(async () => root.render(<Fixture />));
-  layOut(2); // Codex | Cursor / Kimi
-  const { dispatch } = dragHarness();
-  await dispatch(handle("Codex"), "dragstart");
-  // Vertically high on Kimi but in its right half: after Kimi, i.e. last.
-  await dispatch(card("Kimi"), "dragover", { clientX: 400, clientY: 230 });
-  expect(card("Kimi").getAttribute("data-drop-edge")).toBe("after");
-  expect(host.querySelector('.agent-management-grid')!.getAttribute("data-dragging")).toBe("x");
-  // Left half of Cursor is right after Codex itself: no indicator, no change.
-  await dispatch(card("Cursor"), "dragover", { clientX: 560, clientY: 100 });
-  expect(edges()).toEqual([null, null, null]);
-  await dispatch(card("Cursor"), "dragover", { clientX: 900, clientY: 100 });
-  expect(card("Cursor").getAttribute("data-drop-edge")).toBe("after");
-  await dispatch(card("Cursor"), "drop", { clientX: 900, clientY: 100 });
-  expect(cardNames()).toEqual(["Cursor", "Codex", "Kimi"]);
-});
 it("keeps the order when dropped in place or after leaving the cards", async () => {
   await act(async () => root.render(<Fixture />));
-  layOut(1);
+  layOut();
   const { dispatch } = dragHarness();
   await dispatch(handle("Cursor"), "dragstart");
   await dispatch(card("Cursor"), "dragover", { clientX: 100, clientY: 230 });
@@ -183,7 +165,7 @@ it("keeps the order when dropped in place or after leaving the cards", async () 
   await dispatch(handle("Cursor"), "dragstart");
   await dispatch(card("Codex"), "dragover", { clientX: 100, clientY: 20 });
   expect(edges()).toEqual(["before", null, null]);
-  await dispatch(host.querySelector('.agent-management-grid')!, "dragleave", { clientX: 2000, clientY: 20 });
+  await dispatch(host.querySelector('.agent-list')!, "dragleave", { clientX: 2000, clientY: 20 });
   expect(edges()).toEqual([null, null, null]);
   await dispatch(handle("Cursor"), "dragend");
   expect(cardNames()).toEqual(["Codex", "Cursor", "Kimi"]);

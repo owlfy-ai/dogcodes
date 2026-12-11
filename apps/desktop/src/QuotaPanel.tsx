@@ -1,8 +1,8 @@
-import { useRef, useState, type DragEvent, type ReactNode } from "react";
+import { useId, useRef, useState, type DragEvent, type ReactNode } from "react";
 import type { InstallationSummary, QuotaSnapshot, QuotaSnapshotView } from "@dogcodes/protocol";
 import { t, useI18n, type ResolvedLanguage } from "./i18n";
 import { AgentLogin, agentAccountIssue, needsAgentLogin } from "./AgentLogin";
-import { AGENT_DRAG_TYPE, AgentManagementControls } from "./AgentManagementControls";
+import { AGENT_DRAG_TYPE, AgentDragHandle, AgentEnabledToggle } from "./AgentManagementControls";
 import { InstallationLink, supportedAgents } from "./AgentWelcome";
 import { agentDropSlot, moveAgentToSlot, orderAgents, useAgentPreferences } from "./agentPreferences";
 import { AgentIcon, providerLabel } from "./agentPresentation";
@@ -81,7 +81,62 @@ export function QuotaWindows({ quota, lang }: { quota: QuotaSnapshot; lang: Reso
   </div>;
 }
 
-/// Overall quota panel: every connected agent with a quota source.
+const EXPANDED_KEY = "dogcodes.agents.expanded.v1";
+function readExpanded(): string[] {
+  try {
+    const value: unknown = JSON.parse(localStorage.getItem(EXPANDED_KEY) ?? "[]");
+    return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
+  } catch { return []; }
+}
+/** Which agent rows show their details; remembered so the page opens the way it was left. */
+function useExpandedAgents() {
+  const [expanded, setExpanded] = useState<string[]>(readExpanded);
+  const update = (next: string[]) => {
+    setExpanded(next);
+    try { localStorage.setItem(EXPANDED_KEY, JSON.stringify(next)); } catch { /* Not remembering is harmless. */ }
+  };
+  return [expanded, update] as const;
+}
+
+function windowLabel(window: QuotaSnapshot["windows"][number], lang: ResolvedLanguage) {
+  const scope = quotaScopeLabel(window.scope);
+  return `${scope ? `${scope} · ` : ""}${quotaWindowLabel(window.windowMinutes, window.id, lang)}`;
+}
+
+/** The first quota windows of a reading in a row: what is left, as small meters. The rest are in the details. */
+function QuotaSummary({ quota, diagnostic, lang }: { quota: QuotaSnapshot | null; diagnostic?: string | null; lang: ResolvedLanguage }) {
+  if (!quota || (!quota.windows.length && !quota.balances?.length)) return <span className="agent-row-placeholder" data-tooltip={quotaDiagnostic(diagnostic, lang)}>{t("agentUi.quotaUnavailable", undefined, lang)}</span>;
+  const outdated = quota.windows.length > 0 && quotaShowsLastReading(diagnostic);
+  const shown = quota.windows.slice(0, 2);
+  const more = quota.windows.slice(2);
+  return <div className="agent-quota-summary" data-outdated={outdated || undefined}>
+    {!quota.windows.length && quota.balances!.slice(0, 2).map(balance => <div className="agent-mini-quota" data-balance="" key={`${balance.label}:${balance.currency}`}>
+      <span>{balance.label}</span><b>{formatProviderBalance(balance.amount, balance.currency, lang)}</b>
+    </div>)}
+    {shown.map(window => {
+      const reset = quotaWindowHasReset(window);
+      const remaining = reset ? null : remainingPercent(window.usedPercent);
+      const label = windowLabel(window, lang);
+      const resetLabel = window.resetsAtUnix ? t("agentUi.resetAt", { time: formatResetTime(window.resetsAtUnix, Date.now(), lang) }, lang) : quotaNativeResetLabel(quota, window, lang);
+      const value = reset ? t("agentUi.refreshPending", undefined, lang) : remaining == null ? t("agentUi.unknown", undefined, lang) : formatQuotaPercent(remaining, lang);
+      return <div className="agent-mini-quota" key={window.id} data-tooltip={[`${label} · ${value}`, resetLabel].filter(Boolean).join("\n")}>
+        <span>{label}</span>
+        <span className="agent-quota-meter" role={remaining == null ? undefined : "progressbar"} aria-label={`${label}${lang.startsWith("zh") ? "" : " "}${t("agentUi.remainingQuota", undefined, lang)}`}
+          aria-valuemin={remaining == null ? undefined : 0} aria-valuemax={remaining == null ? undefined : 100} aria-valuenow={remaining ?? undefined} data-unknown={remaining == null || undefined}>
+          {remaining != null && <i style={{ width: `${remaining}%`, background: quotaColor(remaining) }} />}
+        </span>
+        <b style={remaining === 0 ? { color: quotaColor(0) } : undefined}>{value}</b>
+      </div>;
+    })}
+    {more.length > 0 && <span className="agent-quota-more" data-tooltip={more.map(window => windowLabel(window, lang)).join("\n")} aria-label={t("agentUi.moreQuota", { count: more.length }, lang)}>+{more.length}</span>}
+  </div>;
+}
+
+function Chevron() {
+  return <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m6 4 4 4-4 4" /></svg>;
+}
+
+/// The management list of agents: one row each, with details that open below it.
 export function QuotaPanel({
   views,
   installations = [],
@@ -90,14 +145,17 @@ export function QuotaPanel({
   onDetect,
   host,
   accounts,
+  summary,
 }: {
   management?: boolean;
-  /** This machine's managed accounts of an agent, shown inside its card. */
+  /** This machine's managed accounts of an agent, shown in its details. */
   accounts?: (providerId: string, installationId: string) => ReactNode;
   /** The agents of a server: what it can run and how to act on them over there. */
   host?: HostAgentActions;
   /** Scans for the given agents again, so ones installed after first launch can be enabled. */
   onDetect?: (providerIds: string[]) => Promise<void>;
+  /** Shown at the end of the list's toolbar, such as when quotas were read. */
+  summary?: ReactNode;
   views: QuotaSnapshotView[];
   installations?: Array<Pick<InstallationSummary, "installationId" | "version"> & Partial<Pick<InstallationSummary, "providerId" | "status" | "diagnostic" | "executable">>>;
   agentUpdates?: AgentUpdateActions;
@@ -105,48 +163,49 @@ export function QuotaPanel({
   const { resolvedLanguage: lang } = useI18n();
   const preferences = useAgentPreferences();
   const [dragged, setDragged] = useState<string | null>(null);
-  // The drag source is read synchronously from a ref; the state only styles the card a frame later,
-  // so the drag image captured at dragstart is the card at full opacity.
+  // The drag source is read synchronously from a ref; the state only styles the row a frame later,
+  // so the drag image captured at dragstart is the row at full opacity.
   const draggedRef = useRef<string | null>(null);
   const [drop, setDrop] = useState<{ providerId: string; edge: "before" | "after"; slot: number } | null>(null);
-  const [axis, setAxis] = useState<"x" | "y">("y");
   const [announcement, setAnnouncement] = useState("");
   const [detecting, setDetecting] = useState(false);
+  const [expanded, setExpanded] = useExpandedAgents();
+  const listId = useId();
   const installedViews = management ? installations.filter(item => item.providerId && item.providerId !== "fake").map(item =>
     views.find(view => view.installationId === item.installationId && !view.accountId) ?? { providerId: item.providerId!, installationId: item.installationId, quota: null, diagnostic: null }) : visibleQuotaViews(views, installations);
   // Only installed agents take part in ordering; known but missing ones are listed compactly below.
   const uninstalled = management ? supportedAgents.filter(agent => (!host || host.supports(agent.id)) && !installedViews.some(view => view.providerId === agent.id)) : [];
   const visible = orderAgents(installedViews, item => item.providerId, preferences);
   const providerOrder = visible.map(view => view.providerId);
-  // The page shows when quotas were read; a card repeats it only when it lags behind.
+  const sortable = management && !host;
+  // The page shows when quotas were read; a row repeats it only when it lags behind.
   const newest = latestQuotaCollection(visible);
+  const allExpanded = visible.length > 0 && visible.every(view => expanded.includes(view.providerId));
+  const toggle = (providerId: string) => setExpanded(expanded.includes(providerId) ? expanded.filter(id => id !== providerId) : [...expanded, providerId]);
   const endDrag = () => { draggedRef.current = null; setDragged(null); setDrop(null); };
   const announce = (providerId: string, position: number) => setAnnouncement(t("agentUi.movedTo", { name: providerLabel(providerId, lang), position: position + 1, total: providerOrder.length }, lang));
   const startDrag = (event: DragEvent<HTMLButtonElement>, providerId: string) => {
     event.dataTransfer.setData(AGENT_DRAG_TYPE, providerId);
     event.dataTransfer.effectAllowed = "move";
-    const card = event.currentTarget.closest<HTMLElement>(".agent-management-card");
-    const grid = card?.parentElement;
-    if (card && event.dataTransfer.setDragImage) {
-      const rect = card.getBoundingClientRect();
-      event.dataTransfer.setDragImage(card, event.clientX - rect.left, event.clientY - rect.top);
+    const row = event.currentTarget.closest<HTMLElement>(".agent-row");
+    if (row && event.dataTransfer.setDragImage) {
+      const rect = row.getBoundingClientRect();
+      event.dataTransfer.setDragImage(row, event.clientX - rect.left, event.clientY - rect.top);
     }
-    // Two columns: cards sit side by side in reading order, so the halves are left/right; one column: top/bottom.
-    setAxis(grid && getComputedStyle(grid).gridTemplateColumns.trim().split(/\s+/).filter(Boolean).length > 1 ? "x" : "y");
     draggedRef.current = providerId;
     setAnnouncement("");
     requestAnimationFrame(() => { if (draggedRef.current === providerId) setDragged(providerId); });
   };
   const dragOver = (event: DragEvent<HTMLDivElement>) => {
     const source = draggedRef.current;
-    if (!management || !source || !event.dataTransfer.types.includes(AGENT_DRAG_TYPE)) return;
+    if (!source || !event.dataTransfer.types.includes(AGENT_DRAG_TYPE)) return;
     event.preventDefault();
-    const card = (event.target as Element).closest<HTMLElement>(".agent-management-card[data-provider-id]");
-    // Gaps between cards keep the last indicator, so it does not flicker while crossing them.
-    if (!card) { event.dataTransfer.dropEffect = drop ? "move" : "none"; return; }
-    const rect = card.getBoundingClientRect();
-    const edge = axis === "x" ? (event.clientX < rect.left + rect.width / 2 ? "before" : "after") : (event.clientY < rect.top + rect.height / 2 ? "before" : "after");
-    const providerId = card.dataset.providerId!;
+    const row = (event.target as Element).closest<HTMLElement>(".agent-row[data-provider-id]");
+    // Outside any row (the header, a border) the last indicator stays, so it does not flicker.
+    if (!row) { event.dataTransfer.dropEffect = drop ? "move" : "none"; return; }
+    const rect = row.getBoundingClientRect();
+    const edge = event.clientY < rect.top + rect.height / 2 ? "before" : "after";
+    const providerId = row.dataset.providerId!;
     const slot = agentDropSlot(source, providerId, edge, providerOrder);
     event.dataTransfer.dropEffect = slot == null ? "none" : "move";
     const next = slot == null ? null : { providerId, edge, slot } as const;
@@ -157,7 +216,7 @@ export function QuotaPanel({
     const inside = event.clientX >= rect.left && event.clientX <= rect.right && event.clientY >= rect.top && event.clientY <= rect.bottom;
     if (!inside) setDrop(null);
   };
-  const dropCard = (event: DragEvent<HTMLDivElement>) => {
+  const dropRow = (event: DragEvent<HTMLDivElement>) => {
     const source = draggedRef.current;
     if (!source || event.dataTransfer.getData(AGENT_DRAG_TYPE) !== source) return;
     event.preventDefault();
@@ -172,55 +231,99 @@ export function QuotaPanel({
     if (desktop) return t("agentUi.clientEngine", { client: desktop, engine: engine ?? t("agentUi.unknownVersion", undefined, lang) }, lang);
     return provider === "codex" || provider === "zcode" ? t("agentUi.engine", { version: engine ?? t("agentUi.unknownVersion", undefined, lang) }, lang) : engine ?? t("agentUi.unknownVersion", undefined, lang);
   };
-  const cards = <div className="quota-panel agent-management-grid" data-dragging={management && (dragged || drop) ? axis : undefined}
-    onDragOver={management ? dragOver : undefined} onDragLeave={management ? dragLeave : undefined} onDrop={management ? dropCard : undefined}>
-    {visible.map(view => {
+  const timeOf = (unixMs: number) => {
+    const date = new Date(unixMs);
+    return <time className="agent-row-updated" dateTime={date.toISOString()} data-tooltip={date.toLocaleString(lang)}>{t("agentUi.updatedAt", { time: date.toLocaleTimeString(lang, { hour: "2-digit", minute: "2-digit" }) }, lang)}</time>;
+  };
+  const list = <div className="agent-list" data-static={!sortable || undefined} data-plain={!management || undefined} data-dragging={sortable && (dragged || drop) ? "" : undefined}
+    onDragOver={sortable ? dragOver : undefined} onDragLeave={sortable ? dragLeave : undefined} onDrop={sortable ? dropRow : undefined}>
+    <div className="agent-list-header" aria-hidden="true">
+      {sortable && <span />}
+      <span>{t("agentUi.listAgent", undefined, lang)}</span>
+      <span>{t("agentUi.listQuota", undefined, lang)}</span>
+      <span>{t("agentUi.listVersion", undefined, lang)}</span>
+      {sortable && <span>{t("agentUi.listStatus", undefined, lang)}</span>}
+      {management && <span />}
+    </div>
+    {visible.map((view, index) => {
       const quota = view.quota;
-      const installed = installations.some(item => item.installationId === view.installationId);
       const installation = installations.find(item => item.installationId === view.installationId);
+      const installed = !!installation;
       const loginAgent = supportedAgents.find(agent => agent.id === view.providerId);
       const accountIssue = agentAccountIssue(installation, view, lang);
       // A server's only way to sign in is its own terminal, so any missing login gets offered.
       const loginRequired = management && loginAgent && (needsAgentLogin(installation, view) || (!!host && installation?.status === "not_configured"));
       const enabled = !preferences.disabled.includes(view.providerId);
-      return <section className="agent-management-card" key={view.installationId} aria-label={providerLabel(view.providerId, lang)}
+      // Outside management the panel is a plain reading: every row shows its details.
+      const open = !management || expanded.includes(view.providerId);
+      const name = providerLabel(view.providerId, lang);
+      const detailsId = `${listId}-details-${index}`;
+      const lagging = quota && (newest == null || newest - quota.collectedAtUnixMs > 5 * 60_000);
+      const notice = quota ? ((!quota.windows.length && !quota.balances?.length) || quotaShowsLastReading(view.diagnostic)) : true;
+      return <section className="agent-row" key={view.installationId} aria-label={name}
+        data-expanded={open || undefined} data-attention={loginRequired || undefined}
         data-disabled={management && !enabled || undefined} data-provider-id={management ? view.providerId : undefined}
-        data-dragging={management && dragged === view.providerId || undefined} data-drop-edge={drop?.providerId === view.providerId ? drop.edge : undefined}>
-        <header className="agent-card-heading">
-          {management && !host && <AgentManagementControls providerId={view.providerId} enabled={enabled} order={providerOrder}
+        data-dragging={sortable && dragged === view.providerId || undefined} data-drop-edge={drop?.providerId === view.providerId ? drop.edge : undefined}>
+        <div className="agent-row-main" data-toggle={management || undefined} onClick={!management ? undefined : event => {
+          // The row opens from anywhere but its own controls.
+          if ((event.target as Element).closest("button, a, input, [role='switch'], .agent-update, .agent-login")) return;
+          if (window.getSelection()?.toString()) return;
+          toggle(view.providerId);
+        }}>
+          {sortable && <AgentDragHandle providerId={view.providerId} order={providerOrder}
             onDragStart={event => startDrag(event, view.providerId)} onDragEnd={endDrag} onMoved={announce} />}
-          <AgentIcon providerId={view.providerId} />
-          <div className="agent-card-identity"><h3><span className="agent-runtime-name">{providerLabel(view.providerId, lang)}</span><AgentRuntimeBadge installation={installation} /></h3>
-            {loginRequired ? <span className="agent-card-login-status">{accountIssue!.label}{host
-              ? <button type="button" className="agent-login-button" aria-label={t("agentUi.loginAction", { name: loginAgent.name }, lang)} onClick={() => host.login(view.installationId, view.providerId)}>{t("agentUi.login", undefined, lang)}</button>
-              : <AgentLogin installationId={view.installationId} name={loginAgent.name} />}</span>
-              : <span>{accountIssue?.label ?? (quota ? quotaPlanLabel(quota, lang) || (quota.balances?.length ? t("agentUi.providerBalance", undefined, lang) : t("agentUi.subscriptionQuota", undefined, lang)) : t("agentUi.quotaUnavailable", undefined, lang))}</span>}
+          <div className="agent-row-identity">
+            <AgentIcon providerId={view.providerId} />
+            <div className="agent-card-identity">
+              <h3><span className="agent-runtime-name">{name}</span><AgentRuntimeBadge installation={installation} /></h3>
+              {loginRequired ? <span className="agent-card-login-status">{accountIssue!.label}{host
+                ? <button type="button" className="agent-login-button" aria-label={t("agentUi.loginAction", { name: loginAgent.name }, lang)} onClick={() => host.login(view.installationId, view.providerId)}>{t("agentUi.login", undefined, lang)}</button>
+                : <AgentLogin installationId={view.installationId} name={loginAgent.name} />}</span>
+                : <span>{accountIssue?.label ?? (quota ? quotaPlanLabel(quota, lang) || (quota.balances?.length ? t("agentUi.providerBalance", undefined, lang) : t("agentUi.subscriptionQuota", undefined, lang)) : t("agentUi.quotaUnavailable", undefined, lang))}</span>}
+            </div>
           </div>
-          {quota && (!management || newest == null || newest - quota.collectedAtUnixMs > 5 * 60_000) && <time className="agent-card-updated" dateTime={new Date(quota.collectedAtUnixMs).toISOString()} data-tooltip={new Date(quota.collectedAtUnixMs).toLocaleString(lang)}>{t("agentUi.updatedAt", { time: new Date(quota.collectedAtUnixMs).toLocaleTimeString(lang, { hour: "2-digit", minute: "2-digit" }) }, lang)}</time>}
-        </header>
-        <div className="agent-card-content">
-          {quota ? <>
-            {!!quota.balances?.length && <div className="agent-provider-balances" aria-label={t("agentUi.providerBalance", undefined, lang)}>
+          <div className="agent-row-quota"><QuotaSummary quota={quota} diagnostic={view.diagnostic} lang={lang} />{lagging && quota && timeOf(quota.collectedAtUnixMs)}</div>
+          <div className="agent-row-version">
+            {installed && <>
+              <span className="agent-row-version-text" data-tooltip={versionFor(view.installationId)} data-tooltip-overflow="">{versionFor(view.installationId)}</span>
+              <AgentUpdateControl id={view.installationId} actions={agentUpdates} />
+            </>}
+          </div>
+          {sortable && <AgentEnabledToggle providerId={view.providerId} enabled={enabled} />}
+          {management && <button type="button" className="agent-row-toggle" aria-expanded={open} aria-controls={detailsId}
+            aria-label={t(open ? "agentUi.hideDetails" : "agentUi.showDetails", { name }, lang)} data-tooltip={t(open ? "agentUi.hideDetails" : "agentUi.showDetails", { name }, lang)}
+            onClick={() => toggle(view.providerId)}><Chevron /></button>}
+        </div>
+        <div className="agent-row-details" id={detailsId} hidden={!open}>
+          <div className="agent-card-content">
+            {quota && !!quota.balances?.length && <div className="agent-provider-balances" aria-label={t("agentUi.providerBalance", undefined, lang)}>
               {quota.balances.map(balance => <div className="agent-quota-label" key={`${balance.label}:${balance.currency}`}><span>{balance.label}</span><strong>{formatProviderBalance(balance.amount, balance.currency, lang)}</strong></div>)}
             </div>}
-            <QuotaWindows quota={quota} lang={lang} />
-            {((!quota.windows.length && !quota.balances?.length) || quotaShowsLastReading(view.diagnostic)) && <p className="agent-quota-notice" data-outdated={quota.windows.length > 0 || undefined}>{quotaDiagnostic(view.diagnostic, lang)}{quota.windows.length > 0 && t("agentUi.previousReading", undefined, lang)}</p>}
-            {quota.context && <div className="agent-context"><span>{t("agentUi.sessionContext", undefined, lang)}</span><b>{quota.context.usedTokens.toLocaleString(lang)} / {quota.context.windowTokens.toLocaleString(lang)}</b>{quota.context.cacheHitRatePercent != null && <small>{t("agentUi.cacheHit", { percent: new Intl.NumberFormat(lang, { minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(quota.context.cacheHitRatePercent) }, lang)}</small>}</div>}
-          </> : <p className="agent-quota-notice">{quotaDiagnostic(view.diagnostic, lang)}</p>}
+            {quota && quota.windows.length > 0 && <QuotaWindows quota={quota} lang={lang} />}
+            {notice && <p className="agent-quota-notice" data-outdated={(quota?.windows.length ?? 0) > 0 || undefined}>{quotaDiagnostic(view.diagnostic, lang)}{(quota?.windows.length ?? 0) > 0 && t("agentUi.previousReading", undefined, lang)}</p>}
+            {quota?.context && <div className="agent-context"><span>{t("agentUi.sessionContext", undefined, lang)}</span><b>{quota.context.usedTokens.toLocaleString(lang)} / {quota.context.windowTokens.toLocaleString(lang)}</b>{quota.context.cacheHitRatePercent != null && <small>{t("agentUi.cacheHit", { percent: new Intl.NumberFormat(lang, { minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(quota.context.cacheHitRatePercent) }, lang)}</small>}</div>}
+          </div>
+          {sortable && accounts?.(view.providerId, view.installationId)}
+          {installed && <dl className="agent-row-facts">
+            <div><dt>{t("agentUi.listVersion", undefined, lang)}</dt><dd className="agent-card-version">{versionFor(view.installationId)}</dd></div>
+            {installation?.executable && <div><dt>{t("agentUi.detailsExecutable", undefined, lang)}</dt><dd><code data-tooltip={installation.executable} data-tooltip-overflow="">{installation.executable}</code></dd></div>}
+            {quota && <div><dt>{t("agentUi.detailsQuota", undefined, lang)}</dt><dd>{timeOf(quota.collectedAtUnixMs)}</dd></div>}
+          </dl>}
         </div>
-        {management && !host && accounts?.(view.providerId, view.installationId)}
-        {installed && <footer className="agent-card-footer">
-          <div className="agent-card-version" data-tooltip={versionFor(view.installationId)} data-tooltip-overflow="">{versionFor(view.installationId)}</div>
-          <AgentUpdateControl id={view.installationId} actions={agentUpdates} />
-        </footer>}
       </section>;
     })}
   </div>;
-  const status = management && !host && <span className="agent-order-status" role="status" aria-live="polite">{announcement}</span>;
-  if (!uninstalled.length) return <>{cards}{status}</>;
-  return <>{cards}{status}
+  const toolbar = management && visible.length > 0 && <div className="agent-management-summary">
+    <span>{t("agentManagement.installedCount", { count: visible.length }, lang)}</span>
+    <span className="agent-management-meta">{summary}
+      {visible.length > 1 && <button type="button" className="agent-expand-all" onClick={() => setExpanded(allExpanded ? [] : providerOrder)}>{t(allExpanded ? "agentUi.collapseAll" : "agentUi.expandAll", undefined, lang)}</button>}
+    </span>
+  </div>;
+  const status = sortable && <span className="agent-order-status" role="status" aria-live="polite">{announcement}</span>;
+  if (!uninstalled.length) return <>{toolbar}{list}{status}</>;
+  return <>{toolbar}{list}{status}
     <section className="agent-uninstalled" aria-labelledby="agent-uninstalled-title">
-      <header><h3 id="agent-uninstalled-title">{t("agentUi.notInstalled", undefined, lang)}</h3><span>{t(host ? "agentUi.installOnHostHint" : "agentUi.installRescanHint", undefined, lang)}</span>
+      <header><h3 id="agent-uninstalled-title">{t("agentUi.notInstalled", undefined, lang)}<span className="agent-uninstalled-count">{uninstalled.length}</span></h3><span>{t(host ? "agentUi.installOnHostHint" : "agentUi.installRescanHint", undefined, lang)}</span>
         {onDetect && <button className="agent-detect-button" type="button" disabled={detecting} aria-busy={detecting}
           onClick={() => { setDetecting(true); void onDetect(uninstalled.map(agent => agent.id)).finally(() => setDetecting(false)); }}>
           {detecting && <span className="task-running-spinner" aria-hidden="true" />}{detecting ? t("agentUi.rescanning", undefined, lang) : t("agentUi.rescan", undefined, lang)}
@@ -242,4 +345,3 @@ export function QuotaPanel({
       })}</ul>
     </section></>;
 }
-

@@ -230,6 +230,17 @@ export const agentUiEn = {
   "accountSaveFailed": "Couldn't save the accounts. Try again.",
   "accountLoginHint": "Finish signing in in the terminal, then click Check sign-in.",
   "accountCount": "{count} more accounts",
+  "listAgent": "Agent",
+  "listQuota": "Remaining quota",
+  "listVersion": "Version",
+  "listStatus": "Status",
+  "expandAll": "Expand all",
+  "collapseAll": "Collapse all",
+  "showDetails": "Show details for {name}",
+  "hideDetails": "Hide details for {name}",
+  "moreQuota": "{count} more quota windows",
+  "detailsExecutable": "Executable",
+  "detailsQuota": "Quota",
 } as const;
 
 export type AgentUiMessages = { [K in keyof typeof agentUiEn]: string };
@@ -466,4 +477,15 @@ export const agentUiZh: AgentUiMessages = {
   "accountSaveFailed": "无法保存账号，请重试。",
   "accountLoginHint": "在终端中完成登录后，点击“检查登录”。",
   "accountCount": "另有 {count} 个账号",
+  "listAgent": "Agent",
+  "listQuota": "剩余额度",
+  "listVersion": "版本",
+  "listStatus": "状态",
+  "expandAll": "全部展开",
+  "collapseAll": "全部收起",
+  "showDetails": "展开 {name} 详情",
+  "hideDetails": "收起 {name} 详情",
+  "moreQuota": "另有 {count} 项额度",
+  "detailsExecutable": "可执行文件",
+  "detailsQuota": "额度",
 };

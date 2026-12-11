@@ -671,7 +671,7 @@ describe("connections page", () => {
         await act(async () => { finish(); });
         expect(api.quota).toHaveBeenCalledWith("ins_kimi_new", true);
         expect(api.agentUpdate).toHaveBeenCalledWith("tgt_one", "ins_kimi_new", true);
-        expect(section("Kimi").querySelector(".agent-card-version")?.textContent).toContain("2");
+        expect(section("Kimi").querySelector(".agent-row-version-text")?.textContent).toContain("2");
         expect(button("Refresh Status")?.disabled).toBe(false);
       });
 
@@ -734,7 +734,7 @@ describe("connections page", () => {
         await page(api);
         await act(async () => { manage().click(); });
         await flush();
-        expect([...container.querySelectorAll(".agent-management-card")].map(node => node.getAttribute("data-provider-id"))).toEqual(["codex"]);
+        expect([...container.querySelectorAll(".agent-row")].map(node => node.getAttribute("data-provider-id"))).toEqual(["codex"]);
         expect(container.querySelector(".agent-management-summary")?.textContent).toContain("1 installed Agent");
         for (const name of ["Kimi Code", "Cursor", "Pi"]) {
           expect(installButton(name).textContent).toContain("Try again");

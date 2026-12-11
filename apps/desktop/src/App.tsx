@@ -1783,8 +1783,8 @@ export function QuotaCenter({
             : refreshProgress.unavailable ? t("agentUi.refreshPartial", { count: refreshProgress.unavailable }, lang)
             : t("agentManagement.refreshSuccess", { count: refreshProgress.total }, lang)}
         </p>}
-        <div className="agent-management-summary"><span>{t("agentManagement.installedCount", { count: installations.filter(item => item.providerId !== "fake").length }, lang)}</span><span>{t("agentManagement.quotaCalculation", undefined, lang)}<QuotaCollectedTime views={views} /></span></div>
         <QuotaPanel views={views} installations={installations} agentUpdates={agentUpdates} onDetect={onDetect} management
+          summary={<>{t("agentManagement.quotaCalculation", undefined, lang)}<QuotaCollectedTime views={views} /></>}
           accounts={client ? (providerId, installationId) => <AgentAccountsSection client={client} providerId={providerId} installationId={installationId} views={views} lang={lang} /> : undefined} />
       </div>
     </section></I18nProvider>
