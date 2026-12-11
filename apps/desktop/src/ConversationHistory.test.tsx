@@ -226,10 +226,9 @@ it("offers permanent deletion only for archived tasks without a deleted list", a
 });
 
 
-it("collapses each section independently, persists it, and opens project creation from plus", async () => {
+it("collapses each section independently and persists it", async () => {
   localStorage.setItem("dogcodes.history.preferences.v1", JSON.stringify({[tasks[0].taskId]: "pinned", [tasks[1].taskId]: "archived"}));
-  const create = vi.fn();
-  const draw = () => root.render(<ConversationHistory projects={[project]} tasks={tasks} selectedTaskId={null} onSelect={select} onCreateProject={create} />);
+  const draw = () => root.render(<ConversationHistory projects={[project]} tasks={tasks} selectedTaskId={null} onSelect={select} />);
   await act(async () => draw());
   for (const section of ["pinned", "projects", "archived"]) {
     const toggle = container.querySelector<HTMLButtonElement>(`.history-${section} .history-section-toggle`)!;
@@ -240,8 +239,7 @@ it("collapses each section independently, persists it, and opens project creatio
   expect(container.querySelector<HTMLElement>(".history-pinned .history-section-body")?.hidden).toBe(true);
   expect(container.querySelector<HTMLElement>(".history-projects .history-section-body")?.hidden).toBe(true);
   expect(container.querySelector<HTMLElement>(".history-archived .history-section-body")?.hidden).toBe(false);
-  await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="新建项目"]')!.click());
-  expect(create).toHaveBeenCalledOnce();
+  expect(container.querySelector('.history-projects .history-section-header [aria-label="新建项目"]')).toBeNull();
   await act(async () => root.unmount()); root = createRoot(container);
   await act(async () => draw());
   expect(container.querySelector<HTMLElement>(".history-projects .history-section-body")?.hidden).toBe(true);

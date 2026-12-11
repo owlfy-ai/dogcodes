@@ -6,7 +6,9 @@ import { App } from "./App";
 import { DemoCoreClient } from "./demoClient";
 
 let root: Root, element: HTMLDivElement, client: DemoCoreClient;
-const button = (label: string) => [...element.querySelectorAll("button")].find(b => b.textContent?.includes(label))!;
+const button = (label: string) => [...element.querySelectorAll("button")].find(b => b.textContent?.includes(label) || b.getAttribute("aria-label") === label)!;
+const PICKER = '[aria-label="选择 Agent、模型和思考强度"]';
+const effortButton = (label: string) => [...element.querySelectorAll(".composer-model-efforts button")].find(b => b.querySelector("span")?.textContent === label)!;
 const click = async (target: Element) => act(async () => { (target as HTMLElement).click(); });
 const typePrompt = async (text: string) => act(async () => {
   const input = element.querySelector("textarea")!;
@@ -62,15 +64,20 @@ beforeEach(async () => {
 });
 afterEach(async () => { await act(async () => root.unmount()); element.remove(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 it("changes a saved session's model and can select the first model again", async () => {
-  await click(element.querySelector('[aria-label="选择模型"]')!);
+  await click(element.querySelector(PICKER)!);
   await click(button("New model"));
-  expect(element.querySelector('[aria-label="选择思考强度"]')).toBeNull();
+  expect(element.querySelector('.composer-model-effort')).toBeNull();
   await sync(); // A refresh with the old mapping must not overwrite the choice.
   await typePrompt("use new model"); await send();
   expect(client.submitTurn).toHaveBeenLastCalledWith(expect.anything(), "use new model", "new", null, null, [], expect.any(String));
-  await click(element.querySelector('[aria-label="选择模型"]')!);
-  expect(element.querySelector(".model-menu")?.textContent).not.toContain("默认（推荐）");
+  await click(element.querySelector(PICKER)!);
+  expect(element.querySelector(".composer-model-menu")?.textContent).not.toContain("默认（推荐）");
+  // A model with efforts only shows them; the selection changes when an effort is picked.
   await click(button("Old model"));
+  expect(element.querySelector(".composer-model-menu")).not.toBeNull();
+  expect(element.querySelector(".composer-model-name")?.textContent).toBe("New model");
+  await click(effortButton("高"));
+  expect(element.querySelector(".composer-model-menu")).toBeNull();
   await typePrompt("use defaults"); await send();
   expect(client.submitTurn).toHaveBeenLastCalledWith(expect.anything(), "use defaults", "old", "high", null, [], expect.any(String));
 });
@@ -79,8 +86,8 @@ it("allows selecting next-turn thinking during an active run without dispatching
   task.activePrimaryRun = { runId: "run_active", turnId: "trn_active", executor: task.preferredExecutor, state: "running", startedAt: new Date().toISOString() };
   await sync();
   expect(element.querySelector('[aria-label="停止"]')).not.toBeNull();
-  await click(element.querySelector('[aria-label="选择思考强度"]')!);
-  await click(button("低"));
+  await click(element.querySelector(PICKER)!);
+  await click(effortButton("低"));
   expect(client.submitTurn).not.toHaveBeenCalled();
   task.activePrimaryRun = null; await sync();
   await typePrompt("lower effort"); await send();
@@ -104,34 +111,30 @@ it("shows a saved Antigravity XHigh model as an effort and lets the user change 
   ] });
   Object.assign(client, { availableModels });
   await act(async () => root.render(<App key="antigravity" client={client} />));
-  const modelButton = element.querySelector('[aria-label="选择模型"]')!;
-  const effortButton = element.querySelector('[aria-label="选择思考强度"]')!;
-  expect(modelButton.textContent).toBe("Gemini 4 Neon");
-  expect(effortButton.textContent).toBe("超高");
-  await click(modelButton);
-  expect(element.querySelector(".model-options")?.textContent).toBe("Gemini 4 Neon✓");
-  await click(effortButton);
-  expect(element.querySelector(".model-options .selected")?.textContent).toContain("超高");
-  await click([...element.querySelectorAll(".model-options button")].find(option => option.textContent === "高")!);
+  expect(element.querySelector(".composer-model-name")?.textContent).toBe("Gemini 4 Neon");
+  expect(element.querySelector(".composer-model-effort")?.textContent).toBe("超高");
+  await click(element.querySelector(PICKER)!);
+  expect(element.querySelector(".composer-model-list .composer-model-option.selected")?.textContent).toBe("Gemini 4 Neon");
+  expect(element.querySelector(".composer-model-efforts .selected")?.textContent).toContain("超高");
+  await click(effortButton("高"));
   await typePrompt("change the effort"); await send();
   expect(client.submitTurn).toHaveBeenLastCalledWith(expect.anything(), "change the effort", model, "high", null, [], expect.any(String));
 });
 
 it.each([false, true])("restores a rejected selection without overwriting a newer draft (new draft: %s)", async newer => {
-  await click(element.querySelector('[aria-label="选择模型"]')!);
+  await click(element.querySelector(PICKER)!);
   await click(button("New model"));
   await typePrompt("use new model"); await send();
   if (newer) {
-    await click(element.querySelector('[aria-label="选择模型"]')!);
+    await click(element.querySelector(PICKER)!);
     await click(button("Old model"));
-    await click(element.querySelector('[aria-label="选择思考强度"]')!);
-    await click(button("低"));
+    await click(effortButton("低"));
   }
   await act(async () => {
     notify({ type: "event", data: { schemaVersion: 1, sequence: ++snapshot.lastSequence, eventId: `evt_${snapshot.lastSequence}`, stream: { streamType: "task", streamId: snapshot.tasks[0].taskId }, streamVersion: snapshot.lastSequence, eventType: "turn.failed", occurredAt: new Date().toISOString(), recordedAt: new Date().toISOString(), correlationId: "cor_test", causationId: null, source: { kind: "hub" }, payload: { failureKind: "selection_rejected" }, vendorExtensions: null } });
     await new Promise(resolve => setTimeout(resolve, 70));
   });
-  expect(element.querySelector('[aria-label="选择模型"]')?.textContent).toContain("Old model");
+  expect(element.querySelector(PICKER)?.textContent).toContain("Old model");
   await typePrompt("retry"); await send();
   expect(client.submitTurn).toHaveBeenLastCalledWith(expect.anything(), "retry", "old", newer ? "low" : "high", null, [], expect.any(String));
 });
@@ -145,9 +148,9 @@ it("refreshes a failed model's catalog and preserves the choice until the user r
     await new Promise(resolve=>setTimeout(resolve,70));
   });
   expect(available.mock.calls.length).toBeGreaterThan(before);
-  await click(element.querySelector('[aria-label="选择模型"]')!);
+  await click(element.querySelector(PICKER)!);
   expect(element.textContent).toContain("已选模型不在当前列表中");
-  expect(element.querySelector(".model-menu")?.textContent).not.toContain("默认模型不可用");
+  expect(element.querySelector(".composer-model-menu")?.textContent).not.toContain("默认模型不可用");
   await click(button("New model"));
   await typePrompt("retry with new model"); await send();
   expect(client.submitTurn).toHaveBeenLastCalledWith(expect.anything(),"retry with new model","new",null,null,[],expect.any(String));
@@ -169,11 +172,11 @@ it.each([null, "ins_old_cursor"])("loads the restored Agent's models when its in
   // A remount models a reload: the saved task still refers to the old installation,
   // while discovery and runtime registration expose only the current executable.
   await act(async () => root.render(<App key="reload" client={client} />));
-  expect(element.querySelector('[aria-label="选择模型"]')?.textContent).toContain("Cursor Auto");
+  expect(element.querySelector(PICKER)?.textContent).toContain("Cursor Auto");
   expect(permissionCatalog).toHaveBeenCalledWith(executor, undefined);
   expect(element.querySelector('[aria-label^="权限策略"]')?.textContent).not.toContain("不可用");
-  await click(element.querySelector('[aria-label="选择模型"]')!);
-  expect(element.querySelector('.model-menu')?.textContent).not.toContain("正在获取");
+  await click(element.querySelector(PICKER)!);
+  expect(element.querySelector('.composer-model-menu')?.textContent).not.toContain("正在获取");
   expect(availableModels).toHaveBeenCalledTimes(1);
   expect(availableModels).toHaveBeenCalledWith(executor, null, undefined);
   expect(availableModels).toHaveBeenCalledWith(executor, null, undefined);
@@ -194,17 +197,17 @@ it.each([false, true])("recovers a replaced installation after delayed registrat
   await act(async () => root.render(<App key="reload" client={client} />));
   if (draft) await click(button("新建对话"));
   await typePrompt("keep my draft");
-  expect(element.querySelector('[aria-label="选择模型"]')?.textContent).toContain("Original model");
+  expect(element.querySelector(PICKER)?.textContent).toContain("Original model");
   const executor = { providerId: "codex", installationId: "ins_replaced" } as const;
   snapshot.installations = [{ ...snapshot.installations[0], ...executor }];
   await sync();
-  await click(element.querySelector('[aria-label="选择模型"]')!);
-  expect(element.querySelector('.model-menu .model-refresh')?.getAttribute("aria-busy")).toBe("true");
-  expect(element.querySelector('.model-menu .loading-status')).toBeNull();
+  await click(element.querySelector(PICKER)!);
+  expect(element.querySelector('.composer-model-menu .model-refresh')?.getAttribute("aria-busy")).toBe("true");
+  expect(element.querySelector('.composer-model-menu .loading-status')).toBeNull();
   registered = [executor];
   await act(async () => { listeners.forEach(callback => callback()); });
-  expect(element.querySelector('[aria-label="选择模型"]')?.textContent).toContain("Recovered model");
-  expect(element.querySelector('.model-menu')?.textContent).not.toContain("正在获取");
+  expect(element.querySelector(PICKER)?.textContent).toContain("Recovered model");
+  expect(element.querySelector('.composer-model-menu')?.textContent).not.toContain("正在获取");
   expect(element.querySelector('textarea')?.value).toBe("keep my draft");
   expect(availableModels).toHaveBeenCalledWith(executor, null, undefined);
   // A new draft queries native defaults without sending its synthetic view-model ID.
@@ -227,12 +230,11 @@ it.each(["antigravity", "claude-code", "codebuddy", "codex", "cursor", "deepseek
     await act(async () => root.render(<App key={providerId} client={client} />));
     await click(button("新建对话"));
     expect(availableModels).toHaveBeenLastCalledWith(executor, null, undefined);
-    await click(element.querySelector('[aria-label="选择模型"]')!);
-    expect(element.querySelector('.model-menu')?.textContent).toContain("Native model");
-    expect(element.querySelector('.model-menu')?.textContent).not.toContain("暂时无法获取模型");
-    expect(element.querySelector('.model-menu')?.textContent).not.toContain("正在获取");
-    await click(element.querySelector('[aria-label="选择思考强度"]')!);
-    expect(element.querySelector('.model-menu')?.textContent).toContain("高");
+    await click(element.querySelector(PICKER)!);
+    expect(element.querySelector('.composer-model-menu')?.textContent).toContain("Native model");
+    expect(element.querySelector('.composer-model-menu')?.textContent).not.toContain("暂时无法获取模型");
+    expect(element.querySelector('.composer-model-menu')?.textContent).not.toContain("正在获取");
+    expect(element.querySelector('.composer-model-efforts')?.textContent).toContain("高");
     expect(client.submitTurn).not.toHaveBeenCalled();
   },
 );
@@ -242,12 +244,12 @@ it("keeps the running executor until the turn completes before reconciling insta
   task.activePrimaryRun = { runId: "run_active", turnId: "trn_active", executor: task.preferredExecutor, state: "running", startedAt: new Date().toISOString() };
   snapshot.installations = [{ ...snapshot.installations[0], installationId: "ins_replaced" }];
   await sync();
-  expect(element.querySelector('[aria-label="选择模型"]')?.textContent).toContain("Old model");
+  expect(element.querySelector(PICKER)?.textContent).toContain("Old model");
   expect(element.querySelector('[aria-label="停止"]')).not.toBeNull();
   snapshot.sessionMaps = [];
   task.activePrimaryRun = null;
   await sync();
-  await click(element.querySelector('[aria-label="选择 Coding Agent"]')!);
+  await click(element.querySelector(PICKER)!);
   expect(element.querySelector('.agent-picker-option[aria-pressed="true"]')?.getAttribute("aria-label")).toBe("Codex");
 });
 
@@ -259,12 +261,12 @@ it("queries the selected model's thinking options and refreshes without resettin
   Object.assign(client,{availableModels});
   await act(async()=>root.render(<App key="efforts" client={client}/>));
   expect(availableModels).toHaveBeenLastCalledWith(snapshot.tasks[0].preferredExecutor,"old",undefined);
-  await click(element.querySelector('[aria-label="选择模型"]')!);await click(button("New model"));
+  await click(element.querySelector(PICKER)!);await click(button("New model"));
   expect(availableModels).toHaveBeenLastCalledWith(snapshot.tasks[0].preferredExecutor,"new",undefined);
-  await click(element.querySelector('[aria-label="选择思考强度"]')!);
-  await click(element.querySelector('[aria-label="刷新思考强度列表"]')!);
-  expect(element.querySelector('[aria-label="选择模型"]')?.textContent).toContain("New model");
-  expect(element.querySelector('.model-options')?.textContent).toContain("低");
+  await click(element.querySelector(PICKER)!);
+  await click(element.querySelector('[aria-label="刷新模型列表"]')!);
+  expect(element.querySelector(PICKER)?.textContent).toContain("New model");
+  expect(element.querySelector('.composer-model-efforts')?.textContent).toContain("低");
   expect(client.submitTurn).not.toHaveBeenCalled();
 });
 
@@ -280,7 +282,7 @@ it("waits for the catalog and submits its first model instead of the native defa
   {id:"first",label:"First model",thinkingOptions:[{id:"low",label:"Low"}],defaultThinking:"low"},
   {id:"second",label:"Native default",thinkingOptions:[],defaultThinking:null},
  ]}));
- expect(element.querySelector('[aria-label="选择模型"]')?.textContent).toContain("First model");
+ expect(element.querySelector(PICKER)?.textContent).toContain("First model");
  await send();
  expect(client.submitTurn).toHaveBeenLastCalledWith(expect.anything(),"use the first model","first","low",null,[],expect.any(String));
 });
@@ -294,12 +296,12 @@ it("does not submit an implicit default when the Agent reports no available mode
 });
 
 it("starts a new conversation with the model last picked for that Agent, keeping the old conversation's model", async () => {
-  expect(element.querySelector('[aria-label="选择模型"]')?.textContent).toContain("Old model");
-  await click(element.querySelector('[aria-label="选择模型"]')!);
+  expect(element.querySelector(PICKER)?.textContent).toContain("Old model");
+  await click(element.querySelector(PICKER)!);
   await click(button("New model"));
   await click(button("新建对话"));
   expect(element.querySelector(".welcome-stage")).not.toBeNull();
-  expect(element.querySelector('[aria-label="选择模型"]')?.textContent).toContain("New model");
+  expect(element.querySelector(PICKER)?.textContent).toContain("New model");
   await typePrompt("draft with remembered model"); await send();
   expect(client.submitTurn).toHaveBeenLastCalledWith(expect.anything(), "draft with remembered model", "new", null, null, [], expect.any(String));
 });
@@ -307,5 +309,5 @@ it("starts a new conversation with the model last picked for that Agent, keeping
 it("starts a new conversation with the first model when the remembered one is gone", async () => {
   localStorage.setItem("dogcodes.agents.models.v1", JSON.stringify({ [snapshot.tasks[0].preferredExecutor.providerId]: { model: "retired", thinking: null } }));
   await click(button("新建对话"));
-  expect(element.querySelector('[aria-label="选择模型"]')?.textContent).toContain("Old model");
+  expect(element.querySelector(PICKER)?.textContent).toContain("Old model");
 });

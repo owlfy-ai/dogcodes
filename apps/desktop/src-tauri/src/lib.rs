@@ -31,6 +31,7 @@ pub mod terminal_host;
 mod terminal_installation;
 mod turn_review;
 mod turn_timing;
+mod voice_input;
 mod window_geometry;
 #[cfg(all(windows, test))]
 mod windows_test_manifest;
@@ -1151,6 +1152,7 @@ pub fn run() {
     builder
         .manage(agent_updates::AgentUpdates::default())
         .manage(app_update::AppUpdates::default())
+        .manage(voice_input::VoiceInput::default())
         .manage(workspace_browser::WorkspaceWatchers::default())
         .on_window_event(|window, event| {
             if window.label() == "main"
@@ -1363,6 +1365,10 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            voice_input::voice_input_install,
+            voice_input::voice_input_start,
+            voice_input::voice_input_cancel,
+            voice_input::voice_input_finish,
             core_remote_control,
             core_execution_target,
             external_links::open_website,

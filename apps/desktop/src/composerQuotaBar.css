@@ -41,3 +41,24 @@
 @keyframes composer-quota-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .composer-quota-refresh[data-refreshing] svg { animation: none; } }
 .composer-quota-caption { margin-right: calc(-2px * var(--ui-scale, 1)); padding-left: calc(4px * var(--ui-scale, 1)); color: var(--muted); }
+
+/* The hover card: one agent's whole reading, in the Agent page's row layout. */
+.composer-quota-entry { display: inline-flex; }
+.composer-quota-card {
+  width: max-content; min-width: calc(260px * var(--ui-scale, 1)); max-width: calc(100vw - 32px); padding: calc(12px * var(--ui-scale, 1)) calc(14px * var(--ui-scale, 1));
+  border: 1px solid var(--line); border-radius: 12px; color: var(--text); background: var(--panel-raised, var(--panel));
+  box-shadow: 0 1px 2px #0000000d, 0 16px 40px -14px #00000059; text-align: left;
+}
+.composer-quota-card > header { display: flex; align-items: center; gap: 8px; min-width: 0; margin-bottom: 10px; font-size: calc(13px * var(--ui-scale, 1)); }
+.composer-quota-card > header .agent-icon.small { width: calc(18px * var(--ui-scale, 1)); height: calc(18px * var(--ui-scale, 1)); margin: 0; flex: none; }
+.composer-quota-card > header b { flex: none; font-weight: 600; }
+.composer-quota-card-account { min-width: 0; overflow: hidden; color: var(--muted); text-overflow: ellipsis; white-space: nowrap; }
+.composer-quota-card > header small { margin-left: auto; flex: none; color: var(--muted); font-size: calc(12px * var(--ui-scale, 1)); }
+/* One grid for all rows: labels are never cut, and bars, shares and resets line up down the card. */
+.composer-quota-card .agent-quota-summary {
+  max-width: none; grid-template-columns: max-content calc(72px * var(--ui-scale, 1)) max-content max-content;
+  column-gap: 12px; row-gap: 7px; font-size: calc(12px * var(--ui-scale, 1));
+}
+.composer-quota-card .agent-mini-quota { display: contents; }
+.composer-quota-card .agent-mini-quota > span:first-child { overflow: visible; }
+.composer-quota-card .agent-mini-quota > b { text-align: right; }

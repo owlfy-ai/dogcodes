@@ -71,6 +71,7 @@ export interface TranslationDict extends UiMessages {
   languages: Record<UiLanguage, string>;
   nav: {
     newConversation: string;
+    conversations: string;
     creating: string;
     agentManagement: string;
     mainNav: string;
@@ -108,6 +109,7 @@ export interface TranslationDict extends UiMessages {
     openFolder: string;
     selectProject: string;
   };
+  voiceInput: Record<string, string>;
   composer: {
     steer: string;
     steerSuccess: string;

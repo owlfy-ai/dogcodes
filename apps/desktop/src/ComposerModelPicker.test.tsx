@@ -1,0 +1,86 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import type { ExecutorRef, ModelCatalog } from "@dogcodes/protocol";
+import { ComposerModelPicker } from "./ComposerModelPicker";
+import { ModelCatalogCache } from "./modelCatalogCache";
+
+let root: Root;
+let container: HTMLDivElement;
+const claude: ExecutorRef = { providerId: "claude-code", installationId: "ins_claude" };
+const codex: ExecutorRef = { providerId: "codex", installationId: "ins_codex" };
+const claudeModels: ModelCatalog = { defaultModel: "opus", models: [
+  { id: "opus", label: "Opus 5.5", thinkingOptions: [{ id: "low", label: "Low" }, { id: "medium", label: "Medium" }, { id: "high", label: "High" }], defaultThinking: "medium" },
+  { id: "sonnet", label: "Sonnet 5.5", thinkingOptions: [{ id: "low", label: "Low" }], defaultThinking: "low" },
+] };
+const codexModels: ModelCatalog = { defaultModel: "gpt", models: [{ id: "gpt", label: "GPT Codex", thinkingOptions: [], defaultThinking: null }] };
+const choose = vi.fn();
+const selectAgent = vi.fn();
+
+beforeEach(() => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  choose.mockReset(); selectAgent.mockReset();
+  container = document.createElement("div"); document.body.append(container); root = createRoot(container);
+});
+afterEach(async () => { await act(async () => root.unmount()); container.remove(); vi.unstubAllGlobals(); });
+const click = async (node: Element) => act(async () => { (node as HTMLElement).click(); });
+const type = async (text: string) => act(async () => {
+  const input = document.querySelector<HTMLInputElement>(".composer-model-search input")!;
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, text);
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+});
+
+async function render() {
+  const cache = new ModelCatalogCache(async executor => executor.providerId === "codex" ? codexModels : claudeModels);
+  await act(async () => root.render(<ComposerModelPicker
+    options={[{ key: "claude", executor: claude }, { key: "codex", executor: codex }]} current={claude}
+    catalog={claudeModels} model="opus" thinking="high" loading={false} error={null} disabled={false}
+    modelCache={cache} versionOf={() => null} onRetry={() => {}} onSelectAgent={selectAgent} onChoose={choose} />));
+}
+
+it("shows the agent, model and reasoning as one control", async () => {
+  await render();
+  const trigger = container.querySelector(".composer-model-trigger")!;
+  expect(trigger.querySelector(".composer-model-name")?.textContent).toBe("Opus 5.5");
+  expect(trigger.querySelector(".composer-model-effort")?.textContent).toBe("高");
+  expect(trigger.querySelector(".agent-icon")).not.toBeNull();
+});
+
+it("lists the agent's models and the reasoning of the model under the pointer", async () => {
+  await render();
+  await click(container.querySelector(".composer-model-trigger")!);
+  expect([...document.querySelectorAll(".composer-model-option")].map(node => node.textContent)).toEqual(["Opus 5.5", "Sonnet 5.5"]);
+  expect(document.querySelector(".composer-model-efforts .selected")?.textContent).toBe("高");
+  expect(document.querySelector(".composer-model-efforts")?.textContent).toContain("默认");
+  await click([...document.querySelectorAll(".composer-model-efforts button")][0]);
+  expect(choose).toHaveBeenLastCalledWith(claude, "opus", "low");
+  expect(document.querySelector(".composer-model-menu")).toBeNull();
+});
+
+it("changes the model only when one of its efforts is picked", async () => {
+  await render();
+  await click(container.querySelector(".composer-model-trigger")!);
+  await click([...document.querySelectorAll(".composer-model-option")].find(node => node.textContent === "Sonnet 5.5")!);
+  expect(choose).not.toHaveBeenCalled();
+  expect(document.querySelector(".composer-model-menu")).not.toBeNull();
+  expect(document.querySelector(".composer-model-option.focused")?.textContent).toBe("Sonnet 5.5");
+  expect(document.querySelector(".composer-model-option.selected")?.textContent).toBe("Opus 5.5");
+  expect(document.querySelector(".composer-model-efforts > header")?.textContent).toContain("Sonnet 5.5");
+  await click([...document.querySelectorAll(".composer-model-efforts button")][0]);
+  expect(choose).toHaveBeenCalledWith(claude, "sonnet", "low");
+  expect(document.querySelector(".composer-model-menu")).toBeNull();
+});
+
+it("switches agent from the rail and finds other agents' models by search", async () => {
+  await render();
+  await click(container.querySelector(".composer-model-trigger")!);
+  await click(document.querySelector('.agent-picker-option[aria-label="Codex"]')!);
+  expect(selectAgent).toHaveBeenCalledWith(codex);
+  await type("codex");
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+  const result = document.querySelector(".composer-model-option")!;
+  expect(result.textContent).toContain("GPT Codex");
+  await click(result);
+  expect(choose).toHaveBeenLastCalledWith(codex, "gpt", null);
+});

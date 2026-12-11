@@ -106,7 +106,8 @@ function windowLabel(window: QuotaSnapshot["windows"][number], lang: ResolvedLan
 }
 
 /** The first quota windows of a reading in a row: what is left, as small meters. The rest are in the details. */
-function QuotaSummary({ quota, diagnostic, lang }: { quota: QuotaSnapshot | null; diagnostic?: string | null; lang: ResolvedLanguage }) {
+/** With `all`, every window and balance of the reading, as the status bar's hover card shows them. */
+export function QuotaSummary({ quota, diagnostic, lang, all = false }: { quota: QuotaSnapshot | null; diagnostic?: string | null; lang: ResolvedLanguage; all?: boolean }) {
   // Time left until a reset is shown in minutes, like the Agent picker; keep it current while the page is open.
   const mode = useQuotaDisplay();
   const [, tick] = useState(0);
@@ -118,9 +119,12 @@ function QuotaSummary({ quota, diagnostic, lang }: { quota: QuotaSnapshot | null
   const outdated = quota.windows.length > 0 && quotaShowsLastReading(diagnostic);
     // A row shows only the first model group (such as Gemini's 5-hour and weekly windows); other groups are in the details.
   const scope = quota.windows[0]?.scope ?? null;
-  const shown = quota.windows.filter(window => (window.scope ?? null) === scope).slice(0, 2);
+  // All windows keep each model group together, in the order the groups first appear.
+  const groups = [...new Set(quota.windows.map(window => window.scope ?? null))];
+  const shown = all ? groups.flatMap(group => quota.windows.filter(window => (window.scope ?? null) === group))
+    : quota.windows.filter(window => (window.scope ?? null) === scope).slice(0, 2);
   return <div className="agent-quota-summary" data-outdated={outdated || undefined}>
-    {!quota.windows.length && quota.balances!.slice(0, 2).map(balance => <div className="agent-mini-quota" data-balance="" key={`${balance.label}:${balance.currency}`}>
+    {!quota.windows.length && quota.balances!.slice(0, all ? undefined : 2).map(balance => <div className="agent-mini-quota" data-balance="" key={`${balance.label}:${balance.currency}`}>
       <span>{balance.label}</span><b>{formatProviderBalance(balance.amount, balance.currency, lang)}</b>
     </div>)}
     {shown.map(window => {

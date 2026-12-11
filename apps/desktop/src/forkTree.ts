@@ -35,3 +35,19 @@ export function forkTree(tasks: TaskSummary[], sections: ReadonlyMap<TaskId, str
 export function forkWorkspaceProjects(tasks: TaskSummary[]) {
   return new Set(tasks.filter(task => task.forkedFrom).map(task => forkWorkspaceProjectId(task.taskId)));
 }
+
+/** The conversations that belong to a project: its own, and forks whose first source is one of them. */
+export function tasksInProject(tasks: TaskSummary[], projectId: string): TaskSummary[] {
+  const byId = new Map(tasks.map(task => [task.taskId, task]));
+  const root = (task: TaskSummary) => {
+    const seen = new Set([task.taskId]);
+    let current = task;
+    for (let source = current.forkedFrom; source && !seen.has(source); source = current.forkedFrom) {
+      const next = byId.get(source);
+      if (!next) break;
+      seen.add(source); current = next;
+    }
+    return current;
+  };
+  return tasks.filter(task => task.projectId === projectId || root(task).projectId === projectId);
+}

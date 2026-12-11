@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { CoreClient, ModelCatalog, PermissionCatalog, ProjectId, ProjectSummary } from "@dogcodes/protocol";
 import { PermissionPicker } from "../PermissionPicker";
-import { ModelPicker } from "../ModelPicker";
+import { ComposerModelPicker } from "../ComposerModelPicker";
 import { ProjectPicker } from "../ProjectPicker";
 import { SCRATCH_PROJECT_NAME } from "../displayNames";
 import { I18nProvider, LOCALES, type ResolvedLanguage } from "./index";
@@ -101,11 +101,12 @@ it("keeps native mode text and still distinguishes icons for unknown ACP agents"
 });
 
 it("translates known reasoning efforts and keeps unknown agent labels", async () => {
-  await act(async () => root.render(<I18nProvider language="en"><ModelPicker catalog={models} model={null} thinking={null} loading={false} error={null} disabled={false} onChange={() => {}} onRetry={() => {}} /></I18nProvider>));
-  await click(host.querySelector('[aria-label="Select reasoning effort"]')!);
-  const options = [...host.querySelectorAll(".model-options button")].map(node => node.textContent);
-  expect(options).toEqual(["Low✓", "Extra high", "Ultra", "Turbo Mode"]);
-  expect(host.querySelector('[role="dialog"]')?.getAttribute("aria-label")).toBe("Reasoning effort");
+  const executor = { providerId: "codex", installationId: "ins_codex" };
+  await act(async () => root.render(<I18nProvider language="en"><ComposerModelPicker options={[{ key: "codex", executor }]} current={executor} catalog={models} model={null} thinking={null} loading={false} error={null} disabled={false} onRetry={() => {}} onSelectAgent={() => {}} onChoose={() => {}} /></I18nProvider>));
+  await click(host.querySelector('[aria-label="Choose agent, model and reasoning"]')!);
+  const options = [...host.querySelectorAll(".composer-model-efforts button span")].map(node => node.textContent);
+  expect(options).toEqual(["Low", "Extra high", "Ultra", "Turbo Mode"]);
+  expect(host.querySelector(".composer-model-efforts > header")?.textContent).toContain("Reasoning effort");
   expect(visibleText()).not.toMatch(/\p{Script=Han}/u);
 });
 

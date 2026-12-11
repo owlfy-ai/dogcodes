@@ -5,7 +5,7 @@ import { expect, it, vi } from "vitest";
 import type { CoreClient, TaskSummary } from "@dogcodes/protocol";
 import { ComposerFooter } from "./App";
 import { PermissionPicker } from "./PermissionPicker";
-import { ModelPicker } from "./ModelPicker";
+import { ComposerModelPicker } from "./ComposerModelPicker";
 
 it("replaces both agent controls without leaving duplicate permission menus", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -28,20 +28,24 @@ it("replaces both agent controls without leaving duplicate permission menus", as
         selectedQuota={null} turnQuotaExhausted={false} executorOptions={[]}
         sending={false} cancelling={false} draft="" onSelect={() => {}} onCancel={() => {}}
         permissionPicker={<PermissionPicker key={key} client={client} executor={executor} taskId="tsk_test" disabled={false} onChange={() => {}} />}
-        modelPicker={<ModelPicker key={key} catalog={{ models: [], defaultModel: null }} model={null} thinking={null} loading={false} error={null} disabled={false} onChange={() => {}} onRetry={() => {}} />}
+        modelPicker={<ComposerModelPicker key={key} options={[{ key, executor }]} current={executor} catalog={{ models: [], defaultModel: null }} model={null} thinking={null} loading={false} error={null} disabled={false} onRetry={() => {}} onSelectAgent={() => {}} onChoose={() => {}} />}
       />));
       expect(container.querySelectorAll('[aria-label^="权限策略"]')).toHaveLength(1);
-      expect(container.querySelectorAll('[aria-label="选择模型"]')).toHaveLength(1);
-      const picker = container.querySelector<HTMLDetailsElement>(".agent-picker")!;
-      picker.open = true;
-      picker.querySelector("summary")!.dispatchEvent(new Event("pointerdown", { bubbles: true }));
-      expect(picker.open).toBe(true);
-      document.body.dispatchEvent(new Event("pointerdown", { bubbles: true }));
-      expect(picker.open).toBe(false);
-      picker.open = true;
-      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-      expect(picker.open).toBe(false);
-      expect(document.activeElement).toBe(picker.querySelector("summary"));
+      // One control picks the agent, model and reasoning; no separate agent menu remains.
+      const trigger = container.querySelectorAll<HTMLButtonElement>('[aria-label="选择 Agent、模型和思考强度"]');
+      expect(trigger).toHaveLength(1);
+      expect(container.querySelector(".agent-picker")).toBeNull();
+      const menu = () => document.querySelector(".composer-model-menu");
+      await act(async () => trigger[0].click());
+      expect(menu()).not.toBeNull();
+      await act(async () => { trigger[0].dispatchEvent(new Event("pointerdown", { bubbles: true })); });
+      expect(menu()).not.toBeNull();
+      await act(async () => { document.body.dispatchEvent(new Event("pointerdown", { bubbles: true })); });
+      expect(menu()).toBeNull();
+      await act(async () => trigger[0].click());
+      await act(async () => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+      expect(menu()).toBeNull();
+      expect(document.activeElement).toBe(trigger[0]);
     }
     expect(errors.mock.calls.some(args => args.some(value => typeof value === "string" && value.includes("same key")))).toBe(false);
   } finally {

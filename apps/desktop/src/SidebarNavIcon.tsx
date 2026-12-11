@@ -1,8 +1,11 @@
-export function SidebarNavIcon({ kind }: { kind: "conversation" | "agent" | "quota" | "phone" | "server" }) {
+export function SidebarNavIcon({ kind }: { kind: "chat" | "compose" | "agent" | "quota" | "phone" | "server" }) {
   return <svg className="sidebar-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-    {kind === "conversation" ? <>
-      <circle cx="12" cy="12" r="9" />
-      <path d="M8 12h8m-4-4v8" />
+    {kind === "chat" ? <>
+      <path d="M4 6.5A2.5 2.5 0 0 1 6.5 4h11A2.5 2.5 0 0 1 20 6.5v8a2.5 2.5 0 0 1-2.5 2.5H10l-4.5 3.5V17A2.5 2.5 0 0 1 4 14.5Z" />
+      <path d="M8.5 9h7M8.5 12.5h4.5" />
+    </> : kind === "compose" ? <>
+      <path d="M12 4H6.5A2.5 2.5 0 0 0 4 6.5v11A2.5 2.5 0 0 0 6.5 20h11a2.5 2.5 0 0 0 2.5-2.5V12" />
+      <path d="M17.6 3.6a1.9 1.9 0 0 1 2.8 2.8L12.5 14.3 9 15l.7-3.5Z" />
     </> : kind === "phone" ? <>
       <rect x="6" y="2.5" width="12" height="19" rx="3" />
       <path d="M10 5.5h4M11 18.5h2" />

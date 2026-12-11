@@ -36,8 +36,9 @@
   transition: color .12s;
 }
 :root .app-shell .sidebar :is(
-  .primary-nav button, .project-heading-trigger, .history-section-toggle
-):is(:hover, :focus-visible):not(:disabled) > svg {
+  .sidebar-rail button, .sidebar-new-conversation, .sidebar-project-trigger, .project-heading-trigger, .history-section-toggle
+):is(:hover, :focus-visible):not(:disabled) > svg,
+:root .app-shell .sidebar .sidebar-rail button.active > svg {
   color: var(--sidebar-icon-hover);
 }
 

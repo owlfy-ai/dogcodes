@@ -11,7 +11,7 @@ import type { ArtifactChunk, ArtifactMetadata, CoreClient, TimelineItem } from "
 import { loadTurnArtifact } from "./turnArtifactCache";
 
 let root: Root, element: HTMLDivElement, client: DemoCoreClient;
-const button = (label: string) => [...element.querySelectorAll("button")].find(b => b.textContent?.includes(label))!;
+const button = (label: string) => [...element.querySelectorAll("button")].find(b => b.textContent?.includes(label) || b.getAttribute("aria-label") === label)!;
 const click = async (target: Element) => act(async () => { (target as HTMLElement).click(); });
 const typePrompt = async (text: string) => act(async () => {
   const input = element.querySelector("textarea")!;
@@ -47,9 +47,8 @@ it.each(["MacIntel", "Win32"])("opens quota and a new draft with the %s shortcut
   await act(async () => root.render(<App client={client} />));
   const mac = platform === "MacIntel";
   const modifiers = mac ? { metaKey: true } : { ctrlKey: true };
-  expect(button("新建对话").querySelector("kbd")?.textContent).toBe(mac ? "⌘N" : "Ctrl+N");
-  expect(button("Agent 管理").querySelector("kbd")?.textContent).toBe(mac ? "⌘U" : "Ctrl+U");
-  expect(button("Agent 管理").querySelector("small")).toBeNull();
+  expect(button("新建对话").getAttribute("data-tooltip")).toBe(`新建对话 ${mac ? "⌘N" : "Ctrl+N"}`);
+  expect(button("Agent 管理").getAttribute("data-tooltip")).toBe(`Agent 管理 ${mac ? "⌘U" : "Ctrl+U"}`);
   expect((await pressShortcut("u", modifiers)).defaultPrevented).toBe(true);
   expect(element.textContent).toContain("拖拽调整顺序");
   expect((await pressShortcut("n", modifiers)).defaultPrevented).toBe(true);
@@ -106,7 +105,11 @@ it("keeps repeated new conversations and project choices local until the first m
 it("creates an unassigned conversation only on send and retries a failed send in that conversation", async () => {
   const scratch = (await client.bootstrap()).projects.find(p => p.displayName === SCRATCH_PROJECT_NAME)!;
   vi.mocked(client.submitTurn).mockRejectedValueOnce(new Error("发送失败测试"));
+  // A new conversation starts in the open conversation's project; the welcome picker moves it out.
   await click(button("新建对话"));
+  expect(element.querySelector(".welcome-project-bar .project-picker-trigger")?.textContent).not.toContain("无项目");
+  await click(element.querySelector(".welcome-project-bar .project-picker-trigger")!);
+  await click([...element.querySelectorAll(".project-picker-actions button")].find(node => node.textContent?.includes("不在项目中工作"))!);
   await typePrompt("无项目消息"); await send();
   expect(client.createTask).toHaveBeenCalledExactlyOnceWith(scratch.projectId, UNTITLED_TASK_TITLE, expect.any(Object), expect.objectContaining({ operationId: expect.any(String), taskId: expect.any(String) }));
   expect(element.querySelector("textarea")?.value).toBe("无项目消息");
@@ -277,8 +280,8 @@ it("refreshes installed Agents, their model catalogs, and quotas from Agent mana
   expect(button("刷新状态").disabled).toBe(false);
   expect(element.querySelector('.quota-refresh-status')?.textContent).toMatch(/已刷新|已完成刷新/);
   await click(button("新建对话"));
-  await click(element.querySelector('[aria-label="选择模型"]')!);
-  expect(element.querySelector(".model-options")?.textContent).toContain("Refreshed model");
+  await click(element.querySelector('[aria-label="选择 Agent、模型和思考强度"]')!);
+  expect(element.querySelector(".composer-model-list")?.textContent).toContain("Refreshed model");
 });
 
 const visible = (selector: string) => [...element.querySelectorAll(selector)].filter(node => !node.closest("[hidden]"));
@@ -493,12 +496,13 @@ it("keeps the selected Agent's quota ring in a new conversation and updates it w
     quota: { ...readings[0].quota!, context: null, windows: [{ id: "cursor-models", windowMinutes: 43200, usedPercent: 20 }] },
   }]);
   await act(async () => root.render(<App key="draft-quota" client={client} />));
-  const ring = () => element.querySelector('.agent-picker > summary .quota-ring-value');
-  expect(ring()?.textContent).toBe("61%");
+  // The selected agent's quota is the highlighted item of the strip under the message box: its tightest window.
+  const ring = () => element.querySelector('.composer-quota-item[data-selected] .composer-quota-value');
+  expect(ring()?.textContent).toBe("37%");
   await click(button("新建对话"));
   expect(element.querySelector(".welcome-stage")).not.toBeNull();
-  expect(ring()?.textContent).toBe("61%");
-  await click(element.querySelector('.agent-picker > summary')!);
+  expect(ring()?.textContent).toBe("37%");
+  await click(element.querySelector('[aria-label="选择 Agent、模型和思考强度"]')!);
   await click(element.querySelector('.agent-picker-option[aria-label="Cursor"]')!);
   expect(ring()?.textContent).toBe("80%");
   expect(client.createTask).not.toHaveBeenCalled();

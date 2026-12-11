@@ -1,4 +1,8 @@
+import { useEffect, useRef, useState } from "react";
 import type { ExecutorRef, QuotaSnapshotView } from "@dogcodes/protocol";
+import { FloatingPopover } from "./FloatingPopover";
+import { QuotaSummary } from "./QuotaPanel";
+import { quotaPlanLabel } from "./quotaPresentation";
 import { AgentIcon, providerLabel } from "./agentPresentation";
 import { t, type ResolvedLanguage } from "./i18n";
 import { composerQuotaWindows, pickerWindowLabel, quotaIsLow, quotaWindowHasReset, remainingPercent } from "./quotaPresentation";
@@ -45,12 +49,14 @@ export function ComposerQuotaBar({ options, current, disabled, refreshing = fals
       const agent = [providerLabel(option.executor.providerId, lang), option.detail].filter(Boolean).join(" · ");
       const label = t(mode === "used" ? "agentUi.quotaBarItemUsed" : "agentUi.quotaBarItem", { agent, window: reading!.label, percent: `${percent(reading!.remaining)}%` }, lang);
       const selected = executorKey(option.executor) === currentKey;
-      return <button type="button" key={option.key} className="composer-quota-item" data-selected={selected || undefined}
-        data-low={quotaIsLow(reading!.remaining) || undefined} data-tooltip={label} aria-label={label} aria-pressed={selected}
-        disabled={disabled && !selected} onClick={() => { if (!selected) onSelect(option.executor); }}>
-        <AgentIcon providerId={option.executor.providerId} size="small" />
-        <span className="composer-quota-value">{percent(reading!.remaining)}<small>%</small></span>
-      </button>;
+      return <QuotaHover key={option.key} option={option} lang={lang}>{open =>
+        <button type="button" className="composer-quota-item" data-selected={selected || undefined}
+          data-low={quotaIsLow(reading!.remaining) || undefined} aria-label={label} aria-pressed={selected} aria-expanded={open}
+          disabled={disabled && !selected} onClick={() => { if (!selected) onSelect(option.executor); }}>
+          <AgentIcon providerId={option.executor.providerId} size="small" />
+          <span className="composer-quota-value">{percent(reading!.remaining)}<small>%</small></span>
+        </button>}
+      </QuotaHover>;
     })}
     {missing.length > 0 && <span className="composer-quota-missing" role="img" data-tooltip={missingLabel} aria-label={missingLabel}>
       <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.2 14.2 13H1.8L8 2.2Z" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" /><path d="M8 6.4v3.2M8 11.3v.1" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" /></svg>
@@ -60,4 +66,35 @@ export function ComposerQuotaBar({ options, current, disabled, refreshing = fals
       <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13.2 6.4A5.4 5.4 0 0 0 3.3 4.6M2.8 9.6a5.4 5.4 0 0 0 9.9 1.8" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" /><path d="M3.1 2.2v2.6h2.6M12.9 13.8v-2.6h-2.6" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" /></svg>
     </button>
   </nav>;
+}
+
+/**
+ * Hovering or focusing an agent's figure shows its whole reading, laid out as on the
+ * Agent page: every window with its meter, share and time to reset, and any balances.
+ */
+function QuotaHover({ option, lang, children }: { option: QuotaBarOption; lang: ResolvedLanguage; children: (open: boolean) => React.ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const timer = useRef<number | undefined>(undefined);
+  const later = (next: boolean, delay: number) => {
+    window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => setOpen(next), delay);
+  };
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+  const quota = option.quota ?? null;
+  const plan = quota ? quotaPlanLabel(quota, lang) : null;
+  return <span className="composer-quota-entry"
+    onPointerEnter={() => later(true, 180)} onPointerLeave={() => later(false, 140)}
+    onFocus={() => later(true, 0)} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) later(false, 0); }}
+    onKeyDown={event => { if (event.key === "Escape" && open) { event.stopPropagation(); setOpen(false); } }}>
+    {children(open)}
+    {open && <FloatingPopover className="composer-quota-card" role="tooltip">
+      <header>
+        <AgentIcon providerId={option.executor.providerId} size="small" />
+        <b>{providerLabel(option.executor.providerId, lang)}</b>
+        {option.detail && <span className="composer-quota-card-account">{option.detail}</span>}
+        {plan && <small>{plan}</small>}
+      </header>
+      <QuotaSummary quota={quota} lang={lang} all />
+    </FloatingPopover>}
+  </span>;
 }

@@ -4,10 +4,12 @@ import type { HistorySort, SectionPreference } from "./historySections";
 import { useI18n } from "./i18n";
 import "./historySections.css";
 
-export function HistorySection({ label, className, preference, onToggle, onSort, onCreate, sortDisabled, children }: {
+export function HistorySection({ label, className, preference, onToggle, onSort, sortDisabled, headless = false, children }: {
+  /** Only the items: no heading to fold or sort them under. */
+  headless?: boolean;
   label: string; className: string; preference: SectionPreference; onToggle: () => void;
   sortDisabled?: boolean;
-  onSort: (sort: HistorySort) => boolean; onCreate?: () => void; children: ReactNode;
+  onSort: (sort: HistorySort) => boolean; children: ReactNode;
 }) {
   const { t } = useI18n();
   const [menuOpen, setMenuOpen] = useState(false);
@@ -21,6 +23,7 @@ export function HistorySection({ label, className, preference, onToggle, onSort,
     document.addEventListener("pointerdown", outside);
     return () => document.removeEventListener("pointerdown", outside);
   }, [menuOpen]);
+  if (headless) return <section className={`history-section ${className}`} aria-label={label}>{children}</section>;
   return <section className={`history-section ${className}`} aria-label={label}>
     <header className="history-section-header">
       <h2 className="history-section-label"><button type="button" className="history-section-toggle" aria-expanded={!preference.collapsed} aria-controls={bodyId} onClick={onToggle}>
@@ -34,7 +37,6 @@ export function HistorySection({ label, className, preference, onToggle, onSort,
         <button ref={trigger} type="button" className="history-section-action" disabled={sortDisabled} aria-label={t("nav.sectionSortBy", { section: label })} data-tooltip={t("nav.sortBy")} aria-haspopup="menu" aria-expanded={menuOpen} aria-controls={menuOpen ? menuId : undefined} onClick={() => setMenuOpen(open => !open)}>
           <svg className="history-sort-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M4 4v12m-3-3 3 3 3-3M10 5h7M10 10h5M10 15h3" /></svg>
         </button>
-        {onCreate && <button type="button" className="history-section-action" aria-label={t("nav.newProject")} data-tooltip={t("nav.newProject")} onClick={onCreate}>＋</button>}
         {menuOpen && <FloatingPopover id={menuId} placement="bottom" className="history-sort-menu" role="menu" aria-label={t("nav.sectionSortBy", { section: label })} onKeyDown={event => {
           const items = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')];
           const index = items.indexOf(document.activeElement as HTMLButtonElement);

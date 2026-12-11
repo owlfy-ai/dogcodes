@@ -76,7 +76,8 @@
 .agent-row-quota { display: grid; gap: 4px; min-width: 0; }
 .agent-quota-summary { display: grid; grid-template-columns: minmax(0, 1fr); align-items: center; gap: 5px; min-width: 0; max-width: 480px; }
 .agent-mini-quota { display: grid; grid-template-columns: minmax(0, 1fr) minmax(40px, 64px) 3.8em minmax(9.6em, max-content); align-items: center; gap: 10px; min-width: 0; font-size: calc(12px * var(--ui-scale, 1)); line-height: 1.4; }
-.agent-mini-quota[data-balance] { grid-template-columns: minmax(0, 1fr) auto; }
+/* Balances share the windows' columns: the amount ends where the percentages end, the reset column stays empty. */
+.agent-mini-quota[data-balance] > b { grid-column: 2 / 4; }
 .agent-mini-reset { display: inline-flex; align-items: center; gap: 4px; min-width: 0; overflow: hidden; color: var(--muted); font-size: calc(11px * var(--ui-scale, 1)); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .agent-mini-reset svg { flex: none; opacity: .75; }
 .agent-mini-quota > span:first-child { overflow: hidden; color: var(--muted); text-overflow: ellipsis; white-space: nowrap; }

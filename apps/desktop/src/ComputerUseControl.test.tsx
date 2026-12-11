@@ -51,3 +51,30 @@ it("shows failures and permits turning off an enabled preference even if the dri
     expect(button.getAttribute("aria-checked")).toBe("true");
   } finally { await act(async () => root.unmount()); vi.unstubAllGlobals(); }
 });
+
+it("slides the switch at once while the host applies the change, like the other menu switches", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  let finish!: () => void;
+  const computerUse = vi.fn((call: { type: string; enabled?: boolean }) => call.type === "set"
+    ? new Promise(resolve => { finish = () => resolve({ available: true, enabled: call.enabled!, active: false, externalInput: false }); })
+    : Promise.resolve({ available: true, enabled: false, active: false, externalInput: false }));
+  const client = { computerUse } as unknown as CoreClient;
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  try {
+    await act(async () => root.render(<ComputerUseControl client={client} />));
+    const button = container.querySelector<HTMLButtonElement>('[role="switch"]')!;
+    const track = button.querySelector(".computer-use-switch");
+    await act(async () => button.click());
+    expect(button.getAttribute("aria-checked")).toBe("true");
+    expect(button.getAttribute("aria-busy")).toBe("true");
+    expect(button.disabled).toBe(false);
+    expect(button.querySelector(".computer-use-switch")).toBe(track);
+    await act(async () => button.click());
+    expect(computerUse).toHaveBeenCalledTimes(2);
+    await act(async () => finish());
+    expect(button.getAttribute("aria-checked")).toBe("true");
+    expect(button.hasAttribute("aria-busy")).toBe(false);
+    expect(button.querySelector(".computer-use-switch")).toBe(track);
+  } finally { await act(async () => root.unmount()); vi.unstubAllGlobals(); }
+});

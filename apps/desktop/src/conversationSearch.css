@@ -1,4 +1,9 @@
 .conversation-search { flex: none; display: flex; align-items: center; gap: 7px; height: calc(30px * var(--ui-scale, 1)); margin: 0 0 10px; padding: 0 8px; border: 1px solid #8883; border-radius: 8px; color: var(--muted); }
+.conversation-search-row { flex: none; display: flex; align-items: center; gap: 6px; margin: 0 0 10px; }
+.conversation-search-row > .conversation-search { flex: 1; min-width: 0; margin: 0; }
+.sidebar-new-conversation, .sidebar-project-trigger { flex: none; display: grid; place-items: center; box-sizing: border-box; width: calc(30px * var(--ui-scale, 1)); height: calc(30px * var(--ui-scale, 1)); padding: 0; border: 1px solid #8883; border-radius: 8px; color: inherit; background: transparent; cursor: pointer; }
+.sidebar-new-conversation:hover:not(:disabled), .sidebar-project-trigger:hover { background: #8882; }
+.sidebar-new-conversation:disabled { cursor: default; opacity: .5; }
 .conversation-search:focus-within { border-color: #8887; }
 .conversation-search > svg { flex: none; width: calc(14px * var(--ui-scale, 1)); height: calc(14px * var(--ui-scale, 1)); }
 .conversation-search input { flex: 1; min-width: 0; padding: 0; border: 0; outline: 0; color: var(--text, inherit); background: transparent; font: inherit; font-size: calc(13px * var(--ui-scale, 1)); }
@@ -18,3 +23,15 @@
 .timeline-item-revealed .assistant-message, .timeline-item-revealed .user-message p { border-radius: 10px; animation: timeline-item-reveal 2.2s ease-out; }
 /* No end state: each message returns to its own background, which a user's bubble has. */
 @keyframes timeline-item-reveal { 0%, 40% { background-color: #e0a82e44; } }
+
+/* Projects menu beside the search: highlighted while the list shows one project. */
+.sidebar-project-menu { flex: none; display: flex; }
+.sidebar-project-trigger .workspace-folder { width: calc(16px * var(--ui-scale, 1)); height: calc(16px * var(--ui-scale, 1)); stroke: currentColor; stroke-width: 1.5; stroke-linejoin: round; }
+.sidebar-project-trigger[data-active] { border-color: color-mix(in srgb, var(--accent, #2f6fed) 45%, transparent); color: var(--accent, #2f6fed); background: color-mix(in srgb, var(--accent, #2f6fed) 12%, transparent); }
+.sidebar-project-popover { min-width: calc(250px * var(--ui-scale, 1)); }
+.sidebar-project-popover .sidebar-project-add { border-top: 0; border-bottom: 1px solid var(--line); }
+.sidebar-project-list > button { display: flex; align-items: center; }
+.sidebar-project-host { display: inline-flex; align-items: center; gap: 3px; flex: none; max-width: 40%; margin-left: auto; overflow: hidden; color: var(--muted); font-size: calc(11px * var(--ui-scale, 1)); text-overflow: ellipsis; white-space: nowrap; }
+.sidebar-project-host svg { width: 12px; height: 12px; flex: none; }
+.sidebar-project-host + .project-picker-check { margin-left: 6px; }
+

@@ -1,11 +1,11 @@
 import { useSharedHistoryPreferences, retrySharedHistoryPreferences } from "./sharedHistoryPreferences";
 import { useEffect, useId, useMemo, useRef, useState, type DragEvent, type HTMLAttributes, type ReactElement } from "react";
-import type { ProjectSummary, TaskId, TaskSummary } from "@dogcodes/protocol";
+import type { ProjectId, ProjectSummary, TaskId, TaskSummary } from "@dogcodes/protocol";
 import { loadHistoryPreferences, saveHistoryPreference, type HistoryPreferences } from "./historyPreferences";
 import { HistorySection } from "./HistorySection";
 import { loadSectionPreferences, saveSectionPreferences, withSharedHistory, COLLAPSED_STORAGE_KEY, SECTION_STORAGE_KEY, orderHistory, historyTime, moveHistoryItem, type HistorySectionId, type HistorySort, type SectionPreferences } from "./historySections";
 import { groupTasksByWorkspace } from "./workspaceGroups";
-import { forkTree, forkWorkspaceProjects } from "./forkTree";
+import { forkTree, forkWorkspaceProjects, tasksInProject } from "./forkTree";
 
 import { ProjectHoverCard } from "./ProjectHoverCard";
 import { DeleteConversation, DeleteConversationDialog } from "./DeleteConversation";
@@ -41,15 +41,16 @@ function HistoryStatus({ task, kind }: { task: TaskSummary; kind?: AttentionKind
   </span>;
 }
 
-export function ConversationHistory({ attention = NO_ATTENTION, projects, tasks, selectedTaskId, onSelect, onRename, onDelete, onEditProject, onCreateProject, onRevealProject, onCreateProjectConversation, createConversationDisabled, activeReviewTasks = [], selectionVisible = true }: {
+export function ConversationHistory({ attention = NO_ATTENTION, projects, tasks: allTasks, projectFilter = null, selectedTaskId, onSelect, onRename, onDelete, onEditProject, onRevealProject, onCreateProjectConversation, createConversationDisabled, activeReviewTasks = [], selectionVisible = true }: {
   projects: ProjectSummary[];
   tasks: TaskSummary[];
+  /** Only this project's conversations, listed flat without its heading. */
+  projectFilter?: ProjectId | null;
   selectedTaskId: TaskId | null;
   onSelect: (taskId: TaskId) => void;
   onRename?: (task: TaskSummary, title: string) => Promise<void>;
   onDelete?: (task: TaskSummary) => Promise<void>;
   onEditProject?: (project: ProjectSummary) => void;
-  onCreateProject?: () => void;
   onRevealProject?: (project: ProjectSummary) => Promise<void>;
   onCreateProjectConversation?: (project: ProjectSummary) => void;
   createConversationDisabled?: boolean;
@@ -57,6 +58,7 @@ export function ConversationHistory({ attention = NO_ATTENTION, projects, tasks,
   selectionVisible?: boolean;
   attention?: ConversationAttention;
 }) {
+  const tasks = useMemo(() => projectFilter ? tasksInProject(allTasks, projectFilter) : allTasks, [allTasks, projectFilter]);
   const [localPreferences, setPreferences] = useState<HistoryPreferences>(() => {
     try { return loadHistoryPreferences(); } catch { return {}; }
   });
@@ -156,15 +158,16 @@ export function ConversationHistory({ attention = NO_ATTENTION, projects, tasks,
   const projectTimes = new Map(projects.map(project => [project.projectId, historyTime(project.updatedAt)]));
   for (const task of tasks) projectTimes.set(task.projectId, Math.max(projectTimes.get(task.projectId) ?? 0, taskTime(task)));
   const orderedProjects = orderHistory(projects, sectionPreferences.sections.projects.sort, sectionPreferences.orders.projects, project => project.projectId, project => projectTimes.get(project.projectId) ?? 0);
-  const visibleProjects = orderedProjects.filter(project => projectPreferences[project.projectId] !== "removed")
+  const visibleProjects = orderedProjects.filter(project => projectFilter ? project.projectId === projectFilter : projectPreferences[project.projectId] !== "removed")
     .sort((a, b) => Number(projectPreferences[b.projectId] === "pinned") - Number(projectPreferences[a.projectId] === "pinned"));
-  const removedProjects = projects.filter(project => projectPreferences[project.projectId] === "removed");
+  const removedProjects = projectFilter ? [] : projects.filter(project => projectPreferences[project.projectId] === "removed");
   const updateProjectPreference = (id: string, state: "pinned" | "removed" | null) => {
     try { setProjectPreferences(saveProjectHistoryPreference(id, state)); setError(null); }
     catch { setError(translate("history.projectSettingsFailed")); }
   };
   // Forks are listed under their source conversation, not as rows of their own.
-  const listedProjects = new Set(visibleProjects.map(project => project.projectId));
+  // Filtered, every conversation in scope is listed: a fork's worktree has a project of its own.
+  const listedProjects = new Set([...visibleProjects.map(project => project.projectId), ...(projectFilter ? tasks.map(task => task.projectId) : [])]);
   const forkSections = new Map<TaskId, string>();
   for (const task of tasks) {
     if (preferences[task.taskId] === "pinned") forkSections.set(task.taskId, "pinned");
@@ -289,9 +292,10 @@ export function ConversationHistory({ attention = NO_ATTENTION, projects, tasks,
     {pinned.length > 0 && <HistorySection className="history-pinned" label={t("nav.pinnedSection")} {...sectionProps("pinned")}>
       {pinned.flatMap(task => withForks(task, item => row(item, true)))}
     </HistorySection>}
-    <HistorySection className="history-projects" label={t("nav.projectsSection")} {...sectionProps("projects")} onCreate={onCreateProject}>
+    <HistorySection className="history-projects" label={t("nav.projectsSection")} {...sectionProps("projects")} headless={!!projectFilter}>
     {groups.map(group => {
-      const isExpanded = expanded.has(group.key);
+      // A filtered list is that one project, all of its conversations at once.
+      const isExpanded = !!projectFilter || expanded.has(group.key);
       const collapsed = collapsedProjects.has(group.key);
       const listId = `${projectListsId}-${group.key}`;
       // Keep the selected conversation, ongoing work and whatever needs the person
@@ -313,7 +317,7 @@ export function ConversationHistory({ attention = NO_ATTENTION, projects, tasks,
         <div id={listId} className="project-conversations" hidden={collapsed}>
         {visible.flatMap(task => withForks(task, item => row(item, false, `project:${group.key}`, group.tasks.map(entry => entry.taskId))))}
         {group.tasks.length === 0 && <p className="history-empty">{t("history.empty")}</p>}
-        {(hiddenCount > 0 || isExpanded && group.tasks.length > PREVIEW_COUNT) && <button type="button"
+        {!projectFilter && (hiddenCount > 0 || isExpanded && group.tasks.length > PREVIEW_COUNT) && <button type="button"
           className="history-show-more" aria-expanded={isExpanded}
           onClick={() => setExpanded(current => {
             const next = new Set(current);

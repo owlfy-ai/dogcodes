@@ -55,6 +55,9 @@ it("reopens the last viewed conversation and loads only its timeline", async () 
   expect(timeline).not.toHaveBeenCalledWith(first.taskId);
 });
 
+// The selected agent's quota is the highlighted strip item under the message box: its tightest window.
+const selectedQuota = () => host.querySelector(".composer-quota-item[data-selected] .composer-quota-value")?.textContent;
+
 it("keeps account quota visible during a switch without carrying over session context", async () => {
   const initial = (await client.quotaSnapshots())[0];
   initial.quota!.sessionUsage = { contextUsedPercent: 25, observedAtUnixMs: Date.now() };
@@ -64,18 +67,18 @@ it("keeps account quota visible during a switch without carrying over session co
     return taskId === second.taskId ? new Promise(resolve => pending.push(resolve)) : [structuredClone(initial)];
   });
   await mount();
-  expect(host.querySelector(".composer-controls .quota-ring-value")?.textContent).toBe("61%");
+  expect(selectedQuota()).toBe("37%");
   expect(host.querySelector(".context-usage-ring")?.textContent).toBe("25%");
   await open(second);
   expect(title()).toBe(second.title);
   expect(pending.length).toBeGreaterThan(0);
-  expect(host.querySelector(".composer-controls .quota-ring-value")?.textContent).toBe("61%");
+  expect(selectedQuota()).toBe("37%");
   expect(host.querySelector(".context-usage-ring")).toBeNull();
   const updated = structuredClone(initial);
-  updated.quota!.windows[0].usedPercent = 20;
+  updated.quota!.windows.forEach(window => { window.usedPercent = 20; });
   updated.quota!.sessionUsage!.contextUsedPercent = 50;
   await act(async () => pending.forEach(resolve => resolve([updated])));
-  expect(host.querySelector(".composer-controls .quota-ring-value")?.textContent).toBe("80%");
+  expect(selectedQuota()).toBe("80%");
   expect(host.querySelector(".context-usage-ring")?.textContent).toBe("50%");
 });
 
@@ -93,7 +96,7 @@ it("ignores a late quota response from the conversation the user left", async ()
   late.quota!.windows[0].usedPercent = 100;
   await act(async () => pending.forEach(resolve => resolve([late])));
   expect(title()).toBe(first.title);
-  expect(host.querySelector(".composer-controls .quota-ring-value")?.textContent).toBe("61%");
+  expect(selectedQuota()).toBe("37%");
   expect(host.querySelector(".quota-switch-notice")).toBeNull();
 });
 
@@ -105,11 +108,11 @@ it("does not show another installation's quota when the selected agent has no re
   vi.spyOn(client as CoreClient, "quotaSnapshots").mockImplementation(async (_taskId, installationId) =>
     !installationId || installationId === initial.installationId ? [structuredClone(initial)] : []);
   await mount();
-  expect(host.querySelector(".composer-controls .quota-ring-value")?.textContent).toBe("61%");
+  expect(selectedQuota()).toBe("37%");
   await open(other);
-  expect(host.querySelector(".composer-controls .quota-ring-value")?.textContent).toBe("?");
+  expect(selectedQuota()).toBeUndefined();
   await open(first);
-  expect(host.querySelector(".composer-controls .quota-ring-value")?.textContent).toBe("61%");
+  expect(selectedQuota()).toBe("37%");
 });
 
 it.each(["上一个会话", "下一个会话"])("remembers selection made with %s", async label => {
@@ -124,7 +127,7 @@ it.each(["上一个会话", "下一个会话"])("remembers selection made with %
 it("keeps the last viewed conversation when closing on an unsent draft", async () => {
   await mount();
   await open(second);
-  await click([...host.querySelectorAll("button")].find(button => button.textContent?.includes("新建对话"))!);
+  await click([...host.querySelectorAll("button")].find(button => button.getAttribute("aria-label") === "新建对话")!);
   expect(host.querySelector(".welcome-stage")).not.toBeNull();
   await reopen();
   expect(title()).toBe(second.title);

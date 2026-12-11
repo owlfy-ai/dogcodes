@@ -56,7 +56,8 @@
     ],
     "targets": "all",
     "macOS": {
-      "minimumSystemVersion": "12.3"
+      "minimumSystemVersion": "12.3",
+      "entitlements": "VoiceInput.entitlements"
     },
     "linux": {
       "deb": {

@@ -52,7 +52,7 @@ it("lets a conversation move on from an agent that's out of quota, keeping what 
   expect(notice()).toBeNull();
   expect(host.querySelector<HTMLTextAreaElement>("form.composer textarea")!.value).toBe("keep me");
   expect(host.querySelector<HTMLButtonElement>(".composer-submit")!.disabled).toBe(false);
-  expect(host.querySelector(".agent-picker summary")?.getAttribute("data-tooltip")).not.toContain("Codex");
+  expect(host.querySelector(".composer-model-trigger")?.getAttribute("data-tooltip")).not.toContain("Codex");
 });
 
 it("picks up a turn that ran out of quota on the agent the person switches to", async () => {

@@ -61,7 +61,7 @@ import { useModelCatalog } from "./useModelCatalog";
 import { initialModelChoice, normalizeLegacyModelChoice, rememberModel } from "./modelPreferences";
 import { useCatalogWarmup } from "./useCatalogWarmup";
 import { PermissionPicker } from "./PermissionPicker";
-import { ModelPicker } from "./ModelPicker";
+import { ComposerModelPicker } from "./ComposerModelPicker";
 import { useReviewWindow } from "./reviewWindow";
 import { ConversationLoading } from "./ConversationLoading";
 import { StreamingTimeline, isTimelineDelta } from "./streamingTimeline";
@@ -88,6 +88,8 @@ import type {
   TimelineItem,
 } from "@dogcodes/protocol";
 import { ProjectPicker } from "./ProjectPicker";
+import { loadProjectFilter, saveProjectFilter, SidebarProjectMenu } from "./SidebarProjectMenu";
+import { tasksInProject } from "./forkTree";
 import { ProjectDialog } from "./ProjectDialog";
 import { DemoCoreClient } from "./demoClient";
 import "./terminal.css";
@@ -114,6 +116,7 @@ import { accountQuotaReading, quotaShowsLastReading } from "./quotaFallback";
 import { currentAgentExecutor, readyAgentInstallations, installationsOnTarget, quotaBelongsTo, sameExecutor, executorKey as signInKey, visibleAgentInstallations } from "./agentOptions";
 import { accountName, useAgentAccounts } from "./agentAccounts";
 import { ComposerQuotaBar } from "./ComposerQuotaBar";
+import { ComposerVoiceInput } from "./ComposerVoiceInput";
 import { setQuotaDisplay, shownDetail, shownFigure, shownPercent, useQuotaDisplay, type QuotaDisplay } from "./quotaDisplay";
 
 
@@ -422,8 +425,8 @@ function PreferencesMenu({
           ))}
         </span>
       </div>
-      {isTauri() && <button type="button" role="menuitemcheckbox" aria-checked={notifications} className="preferences-check" onClick={() => onNotifications(!notifications)}>
-        <PreferencesIcon kind="notifications" /><span>{t("attention.notifications")}</span>{notifications && <span aria-hidden="true">✓</span>}
+      {isTauri() && <button type="button" role="switch" aria-checked={notifications} aria-label={t("attention.notifications")} className="computer-use-settings-toggle" onClick={() => onNotifications(!notifications)}>
+        <PreferencesIcon kind="notifications" /><span>{t("attention.notifications")}</span><span className="computer-use-switch" aria-hidden="true"><span /></span>
       </button>}
       <ComputerUseControl client={client} />
       {optionMenu}
@@ -513,6 +516,8 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
   const openSubagent = useCallback((id: string) => { setSubagentItemId(id); setReviewOpen(false); }, [setReviewOpen]);
   const [editingProject, setEditingProject] = useState<ProjectSummary | null>(null);
   const [projectDialogOpen, setProjectDialogOpen] = useState(false);
+  const [projectFilter, setProjectFilterState] = useState<ProjectId | null>(loadProjectFilter);
+  const setProjectFilter = useCallback((projectId: ProjectId | null) => { setProjectFilterState(projectId); saveProjectFilter(projectId); }, []);
   const creatingTask = sending && selectedTaskId === null;
   const [error, setError] = useState<string | null>(null);
   const switchBusy = useRef(false);
@@ -1037,11 +1042,22 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
   // Display legacy XHigh choices in the effort menu while keeping the saved native session selection.
   const displayedModelChoice = activeModel ? normalizeLegacyModelChoice(selectedTask?.preferredExecutor.providerId, nativeModels.models,
     { model: activeModel, thinking: activeThinking }) : null;
-  const modelPicker = selectedTask && selectedTask.preferredExecutor.providerId !== "fake" ? <ModelPicker key={modelSelectionKey}
-    catalog={nativeModels} model={displayedModelChoice?.model ?? activeModel} thinking={displayedModelChoice?.thinking ?? activeThinking} loading={modelLoading} refreshing={modelCatalog.refreshing} error={modelError}
-    disabled={sending}
-    onChange={(model, thinking) => { rememberModel(selectedTask.preferredExecutor.providerId, model, thinking); setNewSessionModel({ key: modelSelectionKey, model, thinking }); }}
-    onRetry={modelCatalog.refresh} onOpen={modelCatalog.check} refreshDisabled={!!selectedTask.activePrimaryRun} /> : null;
+  // One control picks the agent, its model and the reasoning effort together.
+  const modelPicker = selectedTask ? <ComposerModelPicker
+    options={executorOptions} current={selectedTask.preferredExecutor}
+    currentDetail={executorOptions.find(option => sameExecutor(option.executor, selectedTask.preferredExecutor))?.detail ?? null}
+    catalog={nativeModels} model={displayedModelChoice?.model ?? activeModel} thinking={displayedModelChoice?.thinking ?? activeThinking}
+    loading={modelLoading} refreshing={modelCatalog.refreshing} error={modelError} disabled={sending}
+    modelCache={modelCache}
+    versionOf={executor => snapshot?.installations.find(installation => installation.installationId === executor.installationId)?.version ?? null}
+    onRetry={modelCatalog.refresh} onOpen={modelCatalog.check} refreshDisabled={!!selectedTask.activePrimaryRun}
+    onSelectAgent={executor => switchAgent(executor)}
+    onChoose={(executor, model, thinking) => {
+      rememberModel(executor.providerId, model, thinking);
+      if (sameExecutor(executor, selectedTask.preferredExecutor)) { setNewSessionModel({ key: modelSelectionKey, model, thinking }); return; }
+      switchAgent(executor);
+      setNewSessionModel({ key: `${selectedTask.taskId}:${signInKey(executor)}`, model, thinking });
+    }} /> : null;
 
   const selectedQuota = useMemo(() => {
     if (!selectedTask) return null;
@@ -1148,6 +1164,17 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
     clearAttachments();
   }, [sending, creatingTask, createConversation, clearAttachments]);
 
+  // A filter on a project that is gone shows nothing; drop it once the projects are known.
+  const filteredProject = snapshot?.projects.find(project => project.projectId === projectFilter) ?? null;
+  useEffect(() => { if (snapshot && projectFilter && !filteredProject) setProjectFilter(null); }, [snapshot, projectFilter, filteredProject, setProjectFilter]);
+  const listedTasks = useMemo(() => snapshot && filteredProject ? tasksInProject(snapshot.tasks, filteredProject.projectId) : snapshot?.tasks ?? [], [snapshot, filteredProject]);
+  // A new conversation starts in the project being looked at: the filtered one, else that of the
+  // open conversation, else in no project. The welcome page's project picker can still change it.
+  const startConversation = useCallback(() => {
+    const projectId = filteredProject?.projectId ?? selectedTask?.projectId;
+    const project = snapshot?.projects.find(item => item.projectId === projectId && item.displayName !== SCRATCH_PROJECT_NAME);
+    if (project) createProjectConversation(project); else createConversation();
+  }, [filteredProject, selectedTask?.projectId, snapshot, createProjectConversation, createConversation]);
   const openProjectFolder = useCallback(() => {
     if (creatingTask || switchBusy.current) return;
     setProjectDialogOpen(true);
@@ -1399,6 +1426,12 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
   }
 
   const runningSendEnabled = Boolean(client.steerTurn && selectedTask.activePrimaryRun?.state === "running");
+  const voiceScope = composerContext.current;
+  const voiceInput = isTauri() ? <ComposerVoiceInput key={voiceScope} lang={resolvedLang}
+    disabled={sending || attachments.pending > 0} onTranscript={text => {
+      if (composerContext.current !== voiceScope) return;
+      setDraft(previous => previous + (previous && !/\s$/u.test(previous) ? " " : "") + text);
+    }} /> : undefined;
 
   return (
     <I18nProvider language={uiLanguage}>
@@ -1407,18 +1440,31 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
         <header className="sidebar-titlebar" data-tauri-drag-region="deep">
           {!sidebarCollapsed && windowControls}
         </header>
-        <nav className="primary-nav" aria-label={t("nav.mainNav", undefined, resolvedLang)}>
-          <button ref={newConversationButton} aria-keyshortcuts={`${shortcutKey}+N`} className="primary-action" type="button" disabled={sending || creatingTask || snapshot.projects.length === 0} onClick={() => void createConversation()}>
-            <SidebarNavIcon kind="conversation" /><b>{t("nav.newConversation", undefined, resolvedLang)}</b><kbd>{shortcutLabel("N")}</kbd>
-          </button>
-          <button ref={quotaButton} aria-keyshortcuts={`${shortcutKey}+U`} className={activeView === "quota" ? "active" : ""} type="button" onClick={() => setActiveView("quota")}><SidebarNavIcon kind="quota" /><b>{t("nav.agentManagement", undefined, resolvedLang)}</b><kbd>{shortcutLabel("U")}</kbd></button>
-          <button className={activeView === "remote" ? "active" : ""} type="button" aria-current={activeView === "remote" ? "page" : undefined} onClick={() => setActiveView("remote")}><SidebarNavIcon kind="phone" /><b>{t("remoteDevices.title", undefined, resolvedLang)}</b></button>
-          {isTauri() && <button className={activeView === "targets" ? "active" : ""} type="button" aria-current={activeView === "targets" ? "page" : undefined} onClick={() => setActiveView("targets")}><SidebarNavIcon kind="server" /><b>{t("executionTargets.title", undefined, resolvedLang)}</b></button>}
+        <div className="sidebar-body">
+        <nav className="sidebar-rail" aria-label={t("nav.mainNav", undefined, resolvedLang)}>
+          {([
+            ["conversation", "chat", t("nav.conversations", undefined, resolvedLang), null],
+            ["quota", "quota", t("nav.agentManagement", undefined, resolvedLang), "U"],
+            ["remote", "phone", t("remoteDevices.title", undefined, resolvedLang), null],
+            ...(isTauri() ? [["targets", "server", t("executionTargets.title", undefined, resolvedLang), null] as const] : []),
+          ] as const).map(([view, icon, label, shortcut]) => (
+            <button key={view} ref={view === "quota" ? quotaButton : undefined} type="button" className={activeView === view ? "active" : ""}
+              aria-current={activeView === view ? "page" : undefined} aria-keyshortcuts={shortcut ? `${shortcutKey}+${shortcut}` : undefined}
+              data-tooltip={shortcut ? `${label} ${shortcutLabel(shortcut)}` : label} onClick={() => setActiveView(view)}>
+              <SidebarNavIcon kind={icon} /><span className="sidebar-rail-label">{label}</span>
+            </button>
+          ))}
         </nav>
-        <div className="sidebar-divider" />
-        <ConversationSearch client={client} tasks={snapshot.tasks} projects={snapshot.projects} shortcutKey={shortcutKey} onOpen={openSearchResult} onReveal={() => { if (sidebarCollapsed) toggleSidebar(); }}>
+        <div className="sidebar-panel">
+        <ConversationSearch client={client} tasks={listedTasks} projects={snapshot.projects} shortcutKey={shortcutKey} onOpen={openSearchResult} onReveal={() => { if (sidebarCollapsed) toggleSidebar(); }}
+          action={<><SidebarProjectMenu projects={snapshot.projects} filter={filteredProject?.projectId ?? null} onFilter={setProjectFilter} onOpenFolder={openProjectFolder}
+            onChooseHost={isTauri() ? entry => setHostFlow({ entry }) : undefined} onNewHost={isTauri() ? () => setHostFlow({ entry: null }) : undefined} />
+          <button ref={newConversationButton} aria-keyshortcuts={`${shortcutKey}+N`} className="sidebar-new-conversation" type="button" aria-label={t("nav.newConversation", undefined, resolvedLang)}
+            data-tooltip={`${t("nav.newConversation", undefined, resolvedLang)} ${shortcutLabel("N")}`} disabled={sending || creatingTask || snapshot.projects.length === 0} onClick={startConversation}>
+            <SidebarNavIcon kind="compose" />
+          </button></>}>
         <MemoConversationHistory onRevealProject={revealLocalProject} onCreateProjectConversation={createProjectConversation} createConversationDisabled={sending || creatingTask}
-          onCreateProject={openProjectFolder} onEditProject={client.updateProject ? setEditingProject : undefined} projects={snapshot.projects} tasks={snapshot.tasks} selectedTaskId={selectedTaskId}
+          onEditProject={client.updateProject ? setEditingProject : undefined} projects={snapshot.projects} tasks={snapshot.tasks} projectFilter={filteredProject?.projectId ?? null} selectedTaskId={selectedTaskId}
           activeReviewTasks={activeReviewTasks} selectionVisible={activeView === "conversation"} onDelete={client.deleteTask ? deleteHistoryTask : undefined}
           onRename={client.renameTask ? renameHistoryTask : undefined} onSelect={selectHistoryTask} attention={attention} />
         </ConversationSearch>
@@ -1457,6 +1503,8 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
             onQuotaDisplay={setQuotaDisplay}
             onScale={action => setUiScale(current => adjustUiScale(current, action))}
           />
+        </div>
+        </div>
         </div>
       </aside>
 
@@ -1534,6 +1582,7 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
             <ComposerFooter
               lang={resolvedLang}
               modelPicker={modelPicker}
+              voiceInput={voiceInput}
               permissionPicker={permissionPicker}
               submissionPending={submissionPending}
               modelSelectionPending={modelSelectionBlocked}
@@ -1573,6 +1622,7 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
               <ComposerFooter
                 lang={resolvedLang}
                 modelPicker={modelPicker}
+                voiceInput={voiceInput}
               permissionPicker={permissionPicker}
                 submissionPending={submissionPending}
               modelSelectionPending={modelSelectionBlocked}
@@ -1890,6 +1940,7 @@ export function ComposerFooter({
   lang,
   permissionPicker,
   modelPicker,
+  voiceInput,
   modelSelectionPending = false,
   submissionPending = false,
   selectedTask,
@@ -1912,6 +1963,7 @@ export function ComposerFooter({
   lang?: ResolvedLanguage;
   permissionPicker?: ReactNode;
   modelPicker?: ReactNode;
+  voiceInput?: ReactNode;
   modelSelectionPending?: boolean;
   submissionPending?: boolean;
   selectedTask: TaskSummary;
@@ -1942,8 +1994,7 @@ export function ComposerFooter({
       <Fragment key="permission-control">{permissionPicker ?? <span className="mode-chip">{t("composer.localExecution", undefined, lang)}</span>}</Fragment>
       <div className="spacer" />
       <ContextUsageRing quota={selectedQuota} providerId={selectedTask.preferredExecutor.providerId} />
-      <Fragment key="model-control">{modelPicker}</Fragment>
-      <AgentPicker
+      {modelPicker ? <Fragment key="model-control">{modelPicker}</Fragment> : <AgentPicker
         current={selectedTask.preferredExecutor}
         currentDetail={currentReading?.detail ?? null}
         options={executorOptions}
@@ -1956,7 +2007,8 @@ export function ComposerFooter({
           diagnostic={quotaDiagnosticCode}
           turnQuotaExhausted={turnQuotaExhausted}
         />}
-      />
+      />}
+      {voiceInput}
       {selectedTask.activePrimaryRun && !showRunningSend ? (
         <button
           className="stop composer-submit"

@@ -65,11 +65,13 @@ export function revealTimelineItem(itemId: string, turnId: string | null, done: 
   return () => clearTimeout(timer);
 }
 
-export function ConversationSearch({ client, tasks, projects, shortcutKey, onOpen, onReveal, children }: {
+export function ConversationSearch({ client, tasks, projects, shortcutKey, onOpen, onReveal, action, children }: {
   client: CoreClient; tasks: TaskSummary[]; projects: ProjectSummary[]; shortcutKey: string;
   onOpen: (taskId: TaskId, message?: { itemId: string; turnId: string | null }) => void;
   /** The field is about to be needed, so a collapsed sidebar has to open. */
   onReveal: () => void;
+  /** Sits to the right of the field, such as a new-conversation button. */
+  action?: ReactNode;
   children: ReactNode;
 }) {
   const [query, setQuery] = useState("");
@@ -122,8 +124,7 @@ export function ConversationSearch({ client, tasks, projects, shortcutKey, onOpe
   };
   const open = (result: ConversationSearchResult) => onOpen(result.task.taskId, result.message && { itemId: result.message.itemId, turnId: result.message.turnId });
 
-  return <>
-    <div className="conversation-search" role="search">
+  const field = <div className="conversation-search" role="search">
       <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true"><circle cx="9" cy="9" r="5.5" /><path d="m13.2 13.2 3.8 3.8" /></svg>
       <input ref={input} type="text" role="combobox" value={query} maxLength={200} spellCheck={false} autoComplete="off"
         placeholder={t("conversationSearch.placeholder")} aria-label={t("conversationSearch.placeholder")}
@@ -144,7 +145,10 @@ export function ConversationSearch({ client, tasks, projects, shortcutKey, onOpe
       {query
         ? <button type="button" aria-label={t("conversationSearch.clear")} data-tooltip={t("conversationSearch.clear")} onClick={() => { setQuery(""); input.current?.focus(); }}><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true"><path d="m6 6 8 8M14 6l-8 8" /></svg></button>
         : <small aria-hidden="true">{/Mac|iPhone|iPad/.test(navigator.platform) ? "⌘⇧F" : "Ctrl+Shift+F"}</small>}
-    </div>
+    </div>;
+
+  return <>
+    {action ? <div className="conversation-search-row">{field}{action}</div> : field}
     {/* Kept mounted, so what's expanded in the list survives a search. */}
     <div style={{ display: searching ? "none" : "contents" }}>{children}</div>
     {searching && <div className="conversation-list conversation-search-results">

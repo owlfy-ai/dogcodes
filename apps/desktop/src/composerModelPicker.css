@@ -1,0 +1,89 @@
+/* The composer's single agent · model · reasoning control and its three-column menu. */
+.composer-model-picker { position: relative; min-width: 0; }
+.composer-model-trigger {
+  display: inline-flex; align-items: center; gap: calc(7px * var(--ui-scale, 1)); min-width: 0; max-width: 100%;
+  height: calc(31px * var(--ui-scale, 1)); padding: 0 calc(9px * var(--ui-scale, 1)); border: 0; border-radius: 8px;
+  color: inherit; background: transparent; font: inherit; font-size: calc(13.5px * var(--ui-scale, 1)); cursor: pointer;
+  white-space: nowrap; transition: background-color .12s ease;
+}
+.composer-model-trigger:hover:not(:disabled), .composer-model-trigger[aria-expanded="true"] { background: color-mix(in srgb, var(--muted) 16%, transparent); }
+.composer-model-trigger:disabled { cursor: default; opacity: .6; }
+.composer-model-trigger .agent-icon.small { width: calc(17px * var(--ui-scale, 1)); height: calc(17px * var(--ui-scale, 1)); margin: 0; flex: none; pointer-events: none; }
+.composer-model-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 500; }
+.composer-model-effort { flex: none; color: var(--muted); }
+
+.composer-model-menu {
+  --cmm-bg: #252624; --cmm-fg: #d5d7cf; --cmm-muted: #8e9289; --cmm-border: #3e423b; --cmm-hover: #30332e; --cmm-active: #3a3d37; --cmm-shadow: #000a;
+  width: min(calc(600px * var(--ui-scale, 1)), calc(100vw - 32px)); height: min(calc(420px * var(--ui-scale, 1)), 70vh);
+  padding: 0; border: 1px solid var(--cmm-border); border-radius: 14px; background: var(--cmm-bg); color: var(--cmm-fg);
+  box-shadow: 0 1px 2px #0000000d, 0 18px 44px -12px var(--cmm-shadow);
+  font-size: calc(14px * var(--ui-scale, 1)); line-height: 1.4; text-align: left;
+}
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) .composer-model-menu { --cmm-bg: #fff; --cmm-fg: #2f2f2b; --cmm-muted: #8d8d87; --cmm-border: #e6e6e1; --cmm-hover: #f4f4f1; --cmm-active: #ebebe7; --cmm-shadow: #0000002e; }
+}
+:root[data-theme="light"] .composer-model-menu { --cmm-bg: #fff; --cmm-fg: #2f2f2b; --cmm-muted: #8d8d87; --cmm-border: #e6e6e1; --cmm-hover: #f4f4f1; --cmm-active: #ebebe7; --cmm-shadow: #0000002e; }
+
+.composer-model-search { display: flex; align-items: center; gap: 10px; flex: none; padding: calc(12px * var(--ui-scale, 1)) 16px; border-bottom: 1px solid var(--cmm-border); }
+.composer-model-search svg { width: calc(17px * var(--ui-scale, 1)); height: calc(17px * var(--ui-scale, 1)); flex: none; fill: none; stroke: var(--cmm-muted); stroke-width: 1.6; stroke-linecap: round; }
+.composer-model-search input { flex: 1; min-width: 0; padding: 0; border: 0; outline: 0; color: inherit; background: transparent; font: inherit; font-size: calc(15px * var(--ui-scale, 1)); }
+.composer-model-search input::placeholder { color: var(--cmm-muted); }
+.composer-model-search input::-webkit-search-cancel-button { display: none; }
+
+.composer-model-body { display: grid; grid-template-columns: calc(56px * var(--ui-scale, 1)) minmax(0, 1fr) minmax(calc(170px * var(--ui-scale, 1)), .72fr); flex: 1; min-height: 0; }
+.composer-model-body > * { min-height: 0; overflow-y: auto; scrollbar-width: thin; }
+
+.composer-model-rail { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px 0; border-right: 1px solid var(--cmm-border); }
+.composer-model-rail > button.agent-picker-option {
+  position: relative; display: grid; place-items: center; flex: none; width: calc(40px * var(--ui-scale, 1)); height: calc(40px * var(--ui-scale, 1));
+  padding: 0; margin: 0; border: 0; border-radius: 10px; color: inherit; background: transparent; cursor: pointer; transition: background-color .12s ease;
+}
+.composer-model-rail > button.agent-picker-option:hover { background: var(--cmm-hover); }
+.composer-model-rail > button.agent-picker-option.active { background: var(--cmm-active); }
+.composer-model-rail > button.agent-picker-option:focus-visible { outline: 2px solid #7e9eca; outline-offset: -2px; }
+.composer-model-rail .agent-icon.small { width: calc(22px * var(--ui-scale, 1)); height: calc(22px * var(--ui-scale, 1)); margin: 0; pointer-events: none; }
+/* Two logins of one agent share its icon; the account's initial tells them apart. */
+.composer-model-account {
+  position: absolute; right: 2px; bottom: 2px; min-width: 13px; height: 13px; padding: 0 2px; border-radius: 7px;
+  color: var(--cmm-bg); background: var(--cmm-muted); font-size: 9px; font-weight: 700; line-height: 13px; text-align: center; pointer-events: none;
+}
+
+.composer-model-list { padding: 6px 0; border-right: 1px solid var(--cmm-border); }
+.composer-model-list > header, .composer-model-efforts > header {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: calc(30px * var(--ui-scale, 1));
+  padding: 2px 16px 6px; color: var(--cmm-muted); font-size: calc(12.5px * var(--ui-scale, 1));
+}
+.composer-model-list > header > span, .composer-model-efforts > header > small { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.composer-model-list .model-refresh { display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 6px; color: var(--cmm-muted); background: transparent; cursor: pointer; }
+.composer-model-list .model-refresh:hover:not(:disabled) { background: var(--cmm-hover); color: var(--cmm-fg); }
+.composer-model-list .model-refresh:disabled { cursor: default; opacity: .5; }
+.composer-model-list > button.composer-model-option, .composer-model-efforts > button {
+  display: flex; align-items: center; gap: 10px; width: 100%; min-height: calc(40px * var(--ui-scale, 1)); padding: 6px 16px; margin: 0; border: 0; border-radius: 0;
+  color: inherit; background: transparent; font: inherit; font-size: calc(14.5px * var(--ui-scale, 1)); text-align: left; cursor: pointer;
+}
+/* The highlighted row is the model whose efforts are showing; the check marks what is in use. */
+.composer-model-list > button.composer-model-option:hover, .composer-model-efforts > button:hover { background: var(--cmm-hover); }
+.composer-model-list > button.composer-model-option.focused { background: var(--cmm-active); }
+.composer-model-list > button.composer-model-option.focused::after {
+  content: ""; width: 6px; height: 6px; margin-left: 4px; flex: none; border-top: 1.5px solid var(--cmm-muted); border-right: 1.5px solid var(--cmm-muted); transform: rotate(45deg);
+}
+.composer-model-list > button.composer-model-option.selected .composer-model-check { margin-left: auto; }
+.composer-model-list > button.composer-model-option:focus-visible, .composer-model-efforts > button:focus-visible { outline: 2px solid #7e9eca; outline-offset: -2px; }
+.composer-model-list > button.composer-model-option:disabled { cursor: default; opacity: .6; }
+.composer-model-option .agent-icon.small { width: calc(18px * var(--ui-scale, 1)); height: calc(18px * var(--ui-scale, 1)); margin: 0; flex: none; pointer-events: none; }
+.composer-model-option .model-option-label { display: grid; flex: 1; min-width: 0; }
+.composer-model-option .model-option-label small { overflow: hidden; color: var(--cmm-muted); font-size: calc(11.5px * var(--ui-scale, 1)); text-overflow: ellipsis; white-space: nowrap; }
+.composer-model-option.unavailable .model-option-label { color: var(--cmm-muted); }
+.composer-model-check { width: 15px; height: 15px; flex: none; margin-left: auto; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+
+.composer-model-efforts { padding: 6px 0; }
+.composer-model-efforts > button > span { flex: 1; }
+.composer-model-efforts > button > small { margin-left: auto; color: var(--cmm-muted); font-size: calc(12.5px * var(--ui-scale, 1)); }
+.composer-model-efforts > button.selected { font-weight: 500; }
+.composer-model-menu .model-message { margin: 6px 16px; color: var(--cmm-muted); font-size: calc(12.5px * var(--ui-scale, 1)); }
+.composer-model-menu .loading-status { margin: 8px 16px; }
+
+/* Narrow windows keep the three columns but give the models the room. */
+@media (max-width: 560px) {
+  .composer-model-body { grid-template-columns: calc(52px * var(--ui-scale, 1)) minmax(0, 1fr) minmax(calc(120px * var(--ui-scale, 1)), .6fr); }
+}

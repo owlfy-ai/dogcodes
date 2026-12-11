@@ -154,6 +154,36 @@ async fn read_catalog(
     ))
 }
 
+fn resolved_model_label(model: &str) -> Option<String> {
+    let (model, context) = match model.split_once('[') {
+        Some((model, context)) => (model, Some(context.strip_suffix(']')?)),
+        None => (model, None),
+    };
+    let (family, version) = model.strip_prefix("claude-")?.split_once('-')?;
+    let family = match family {
+        "opus" => "Opus",
+        "sonnet" => "Sonnet",
+        "haiku" => "Haiku",
+        "fable" => "Fable",
+        _ => return None,
+    };
+    let version = version
+        .rsplit_once('-')
+        .filter(|(_, date)| date.len() == 8 && date.bytes().all(|byte| byte.is_ascii_digit()))
+        .map_or(version, |(version, _)| version);
+    if !version
+        .split('-')
+        .all(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()))
+    {
+        return None;
+    }
+    let mut label = format!("{family} {}", version.replace('-', "."));
+    if let Some(context) = context {
+        label.push_str(&format!(" ({} context)", context.to_ascii_uppercase()));
+    }
+    Some(label)
+}
+
 pub(super) fn catalog(value: &Value) -> Result<(ModelCatalog, bool), DriverError> {
     let rows = value
         .get("models")
@@ -167,7 +197,16 @@ pub(super) fn catalog(value: &Value) -> Result<(ModelCatalog, bool), DriverError
         if catalog.models.iter().any(|m| m.id == id) {
             continue;
         }
-        let mut model = ModelOption::new(id, row["displayName"].as_str().unwrap_or(id));
+        let label = if id == "default" {
+            None
+        } else {
+            row["resolvedModel"].as_str().and_then(resolved_model_label)
+        };
+        let label = label
+            .as_deref()
+            .or(row["displayName"].as_str())
+            .unwrap_or(id);
+        let mut model = ModelOption::new(id, label);
         model.thinking_options = ["off", "auto", "low", "medium", "high", "xhigh", "max"]
             .iter()
             .map(|id| ThinkingOption {
@@ -184,7 +223,7 @@ pub(super) fn catalog(value: &Value) -> Result<(ModelCatalog, bool), DriverError
         ));
     }
     catalog.default_model = catalog.models.first().map(|model| model.id.clone());
-    // Third-party aliases can resolve to the same display name.
+    // Multiple selectors can resolve to the same display name.
     let labels: Vec<_> = catalog.models.iter().map(|m| m.label.clone()).collect();
     for model in &mut catalog.models {
         if labels.iter().filter(|label| **label == model.label).count() > 1 {
@@ -214,6 +253,47 @@ mod installed_tests {
         );
         assert_eq!(catalog.default_model.as_deref(), Some("first"));
     }
+
+    #[test]
+    fn catalog_names_models_by_resolved_version_and_preserves_native_selectors() {
+        for (opus_name, fable_id, fable_name) in [
+            ("Opus", "claude-fable-5-2[1m]", "Fable"),
+            ("Opus 5.5", "fable", "Fable 5.2"),
+        ] {
+            let (catalog, _) = catalog(&serde_json::json!({"models": [
+                {"value":"default", "displayName":"Default (recommended)", "resolvedModel":"claude-opus-5-5"},
+                {"value":"opus", "displayName":opus_name, "resolvedModel":"claude-opus-5-5"},
+                {"value":fable_id, "displayName":fable_name, "resolvedModel":"claude-fable-5-2"},
+                {"value":"haiku", "displayName":"Haiku", "resolvedModel":"claude-haiku-4-5-20251001"},
+                {"value":"sonnet[1m]", "displayName":"Sonnet", "resolvedModel":"claude-sonnet-5[1m]"},
+                {"value":"router", "displayName":"My gateway", "resolvedModel":"provider/claude-opus-5-5"},
+                {"value":"legacy", "displayName":"Legacy"},
+                {"value":"unnamed"}
+            ]}))
+            .unwrap();
+
+            let models: Vec<_> = catalog
+                .models
+                .iter()
+                .map(|model| (model.id.as_str(), model.label.as_str()))
+                .collect();
+            assert_eq!(
+                models,
+                [
+                    ("default", "Default (recommended)"),
+                    ("opus", "Opus 5.5"),
+                    (fable_id, "Fable 5.2"),
+                    ("haiku", "Haiku 4.5"),
+                    ("sonnet[1m]", "Sonnet 5 (1M context)"),
+                    ("router", "My gateway"),
+                    ("legacy", "Legacy"),
+                    ("unnamed", "unnamed"),
+                ]
+            );
+            assert_eq!(catalog.default_model.as_deref(), Some("default"));
+        }
+    }
+
     #[tokio::test]
     #[ignore = "reads the locally installed Claude model catalog, no model turn"]
     async fn local_model_catalog() {

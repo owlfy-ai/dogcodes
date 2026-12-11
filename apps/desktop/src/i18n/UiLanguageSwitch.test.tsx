@@ -149,11 +149,13 @@ describe("UiLanguage switching across international languages", () => {
     expect(localStorage.getItem(UI_LANGUAGE_KEY)).toBe("en");
     expect(document.documentElement.lang).toBe("en");
 
-    expect(element.textContent).toContain("New conversation");
+    expect(element.querySelector(".conversation-search-row .sidebar-new-conversation")?.getAttribute("aria-label")).toBe("New conversation");
     expect(element.textContent).toContain("Agent Management");
-    const navigation = element.querySelector(".primary-nav")!;
+    const navigation = element.querySelector(".sidebar-rail")!;
     const entries = [...navigation.querySelectorAll("button")];
-    expect(entries.map(button => button.textContent)).toEqual([expect.stringContaining("New conversation"), expect.stringContaining("Agent Management"), "Connect phone"]);
+    expect(entries.map(button => button.textContent)).toEqual(["Conversations", "Agent Management", "Connect phone"]);
+    expect(entries[0].getAttribute("aria-current")).toBe("page");
+    expect(element.querySelector(".primary-nav")).toBeNull();
     expect(entries[2].hasAttribute("aria-haspopup")).toBe(false);
     await click(trigger);
     expect(document.querySelector(".preferences-popover")?.textContent).not.toContain("Connect phone");
@@ -167,7 +169,7 @@ describe("UiLanguage switching across international languages", () => {
 
   it("opens phone pairing as a page and cancels its invitation only when navigating away", async () => {
     vi.mocked(invoke).mockClear().mockResolvedValue({ configured: false, connected: false, devices: [] });
-    const entries = [...element.querySelectorAll<HTMLButtonElement>(".primary-nav button")];
+    const entries = [...element.querySelectorAll<HTMLButtonElement>(".sidebar-rail button")];
     await click(entries[2]);
     expect(element.querySelector(".global-content > .remote-page")?.getAttribute("aria-label")).toBe(entries[2].textContent);
     expect(element.querySelector(".task-heading h1")?.textContent).toBe(entries[2].textContent);
@@ -207,9 +209,9 @@ describe("UiLanguage switching across international languages", () => {
     expect(localStorage.getItem(UI_LANGUAGE_KEY)).toBe("ja");
     expect(document.documentElement.lang).toBe("ja");
 
-    expect(element.textContent).toContain("新規チャット");
+    expect(element.querySelector(".sidebar-new-conversation")?.getAttribute("aria-label")).toBe("新規チャット");
     expect(element.textContent).toContain("Agent 管理");
-    expect(element.querySelector(".primary-nav")?.textContent).toContain("スマートフォンを接続");
+    expect(element.querySelector(".sidebar-rail")?.textContent).toContain("スマートフォンを接続");
   });
 
   it("switches interface language to French", async () => {
@@ -230,7 +232,7 @@ describe("UiLanguage switching across international languages", () => {
     expect(localStorage.getItem(UI_LANGUAGE_KEY)).toBe("fr");
     expect(document.documentElement.lang).toBe("fr");
 
-    expect(element.textContent).toContain("Nouvelle conversation");
+    expect(element.querySelector(".sidebar-new-conversation")?.getAttribute("aria-label")).toBe("Nouvelle conversation");
   });
 
   it("switches interface language to Traditional Chinese", async () => {
@@ -251,6 +253,6 @@ describe("UiLanguage switching across international languages", () => {
     expect(localStorage.getItem(UI_LANGUAGE_KEY)).toBe("zh-TW");
     expect(document.documentElement.lang).toBe("zh-TW");
 
-    expect(element.textContent).toContain("新增對話");
+    expect(element.querySelector(".sidebar-new-conversation")?.getAttribute("aria-label")).toBe("新增對話");
   });
 });

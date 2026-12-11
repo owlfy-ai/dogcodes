@@ -1,0 +1,45 @@
+.composer-voice-button {
+  border-radius: 50%;
+}
+.composer-voice-button:hover:not(:disabled) {
+  background: color-mix(in srgb, currentColor 12%, transparent);
+}
+.composer-controls > .composer-voice-button[aria-pressed="true"] {
+  color: #ea5b58;
+  background: color-mix(in srgb, currentColor 15%, transparent);
+}
+.composer-voice-button:disabled {
+  opacity: .45;
+  cursor: default;
+}
+.composer-voice-spinner {
+  transform-origin: 10px 10px;
+  animation: composer-voice-spin .9s linear infinite;
+}
+@keyframes composer-voice-spin {
+  to { transform: rotate(360deg); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .composer-voice-spinner { animation: none; }
+}
+.composer-voice-status {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.composer-voice-hotwords,
+.composer-voice-progress {
+  box-sizing: border-box;
+  width: 100%;
+}
+.composer-voice-hotwords {
+  font: inherit;
+  padding: 8px;
+  border: 1px solid color-mix(in srgb, currentColor 30%, transparent);
+  border-radius: 6px;
+  color: inherit;
+  background: transparent;
+  resize: vertical;
+}
