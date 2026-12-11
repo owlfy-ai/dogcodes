@@ -1,6 +1,6 @@
 use super::{
     Appearance, Decision, Device, DeviceRef, Orientation, Permission, Platform, Point, Setting,
-    TextSize,
+    TextSize, access::DeviceAccess,
 };
 use agent_runtime::{
     Pipe, SharedTarget, TargetCommand, create_target_directory, remove_target_directory,
@@ -11,6 +11,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     ffi::{OsStr, OsString},
     path::{Path, PathBuf},
+    sync::{Arc, Mutex as StdMutex, PoisonError, Weak},
     time::Duration,
 };
 use tokio::{
@@ -27,6 +28,7 @@ pub(super) struct Driver {
     // Keep children started in DogCodes alive after closing the panel.
     android: Mutex<BTreeMap<String, Emulator>>,
     adb: OnceCell<OsString>,
+    devices: StdMutex<BTreeMap<DeviceRef, Weak<DeviceAccess>>>,
     pub ios: super::ios::Hid,
     pub streams: super::stream::Streams,
 }
@@ -48,9 +50,26 @@ impl Driver {
             target,
             android: Mutex::default(),
             adb: OnceCell::new(),
+            devices: StdMutex::default(),
             ios: super::ios::Hid::default(),
             streams: super::stream::Streams::default(),
         }
+    }
+
+    pub(super) fn access(&self, device: &DeviceRef) -> Arc<DeviceAccess> {
+        let mut devices = self.devices.lock().unwrap_or_else(PoisonError::into_inner);
+        devices.retain(|_, access| access.strong_count() != 0);
+        let access = devices.entry(device.clone()).or_default();
+        if let Some(existing) = access.upgrade() {
+            return existing;
+        }
+        let fresh = Arc::new(DeviceAccess::default());
+        *access = Arc::downgrade(&fresh);
+        fresh
+    }
+
+    pub(super) fn join(&self, base: &Path, suffix: &str) -> PathBuf {
+        join_host_path(self.target.is_local(), base, suffix)
     }
 
     pub fn command(&self, program: impl AsRef<OsStr>) -> TargetCommand {
@@ -129,14 +148,20 @@ impl Driver {
             .collect();
         if let Some(home) = self.target.inherited("HOME") {
             let home = PathBuf::from(home);
-            roots.extend([home.join("Library/Android/sdk"), home.join("Android/Sdk")]);
+            roots.extend([
+                self.join(&home, "Library/Android/sdk"),
+                self.join(&home, "Android/Sdk"),
+            ]);
         }
         if let Some(home) = self.target.inherited("LOCALAPPDATA") {
-            roots.push(PathBuf::from(home).join("Android/Sdk"));
+            roots.push(self.join(Path::new(&home), "Android/Sdk"));
         }
         roots
             .into_iter()
-            .map(|root| root.join(directory).join(&executable).into_os_string())
+            .map(|root| {
+                self.join(&root, &format!("{directory}/{executable}"))
+                    .into_os_string()
+            })
             .chain(std::iter::once(executable.clone().into()))
             .collect()
     }
@@ -323,7 +348,7 @@ impl Driver {
                     .await
                     .map_err(|e| e.to_string())?;
                 let result = async {
-                    let path = directory.join("screen.png");
+                    let path = self.join(&directory, "screen.png");
                     let path = path.to_str().ok_or("Invalid screenshot path.")?;
                     self.simctl(&["io", id, "screenshot", "--type=png", path])
                         .await?;
@@ -622,7 +647,7 @@ impl Driver {
             .await
             .map_err(|e| e.to_string())?;
         let result = async {
-            let path = directory.join("payload.apns");
+            let path = self.join(&directory, "payload.apns");
             let path = path.to_str().ok_or("Invalid notification path.")?;
             write_target_file(&self.target, path, payload.as_bytes())
                 .await
@@ -847,6 +872,19 @@ fn android_devices(bytes: &[u8]) -> Vec<Device> {
         .collect()
 }
 
+// SSH execution targets use POSIX paths. The controller can be Windows.
+fn join_host_path(local: bool, base: &Path, suffix: &str) -> PathBuf {
+    if local {
+        return base.join(suffix);
+    }
+    let mut path = base.as_os_str().to_owned();
+    if !base.as_os_str().to_string_lossy().ends_with('/') {
+        path.push("/");
+    }
+    path.push(suffix);
+    path.into()
+}
+
 fn shell_arg(arg: &str) -> String {
     format!("'{}'", arg.replace('\'', "'\"'\"'"))
 }
@@ -854,6 +892,27 @@ fn shell_arg(arg: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn builds_paths_in_the_execution_hosts_format() {
+        let root = Path::new("/Users/Example/Library/Android/sdk/");
+        let sdk_tool = join_host_path(false, root, "platform-tools/adb");
+        assert_eq!(
+            sdk_tool.as_os_str(),
+            "/Users/Example/Library/Android/sdk/platform-tools/adb"
+        );
+        let remote_project = Path::new("/home/example/project");
+        let artifact = join_host_path(false, remote_project, "build/Example.apk");
+        assert_eq!(
+            artifact.as_os_str(),
+            "/home/example/project/build/Example.apk"
+        );
+        let local = Path::new("sdk");
+        assert_eq!(
+            join_host_path(true, local, "emulator"),
+            local.join("emulator")
+        );
+    }
 
     #[test]
     fn lists_only_ready_android_emulators() {

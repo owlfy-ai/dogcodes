@@ -112,6 +112,8 @@ export const uiKo: UiMessages = {
     permFaceId: "Face ID",
     userControl: "사용자가 기기를 제어 중",
     agentControl: "에이전트가 기기를 제어할 수 있음",
+    controlBlocked: "다른 대화에서 이 기기를 제어하고 있습니다",
+    prepareInspector: "앱 검사 준비",
     takeover: "제어권 가져오기",
     release: "에이전트에 반환",
     choose: "시뮬레이터 선택",

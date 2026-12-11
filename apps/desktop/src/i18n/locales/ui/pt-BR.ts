@@ -112,6 +112,8 @@ export const uiPtBR: UiMessages = {
     permFaceId: "Face ID",
     userControl: "Você controla o dispositivo",
     agentControl: "O agente pode controlar o dispositivo",
+    controlBlocked: "Outra conversa está controlando este dispositivo",
+    prepareInspector: "Preparar a inspeção do app",
     takeover: "Assumir controle",
     release: "Devolver ao agente",
     choose: "Escolha um simulador",

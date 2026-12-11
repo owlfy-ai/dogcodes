@@ -23,7 +23,6 @@ const MAX_CONNECTIONS: usize = 32;
 #[derive(Default)]
 pub(super) struct Permission {
     allowed: AtomicBool,
-    manual: AtomicBool,
     epoch: watch::Sender<u64>,
 }
 
@@ -33,11 +32,6 @@ impl Permission {
     }
     pub(super) fn allow(&self, enabled: bool) {
         self.allowed.store(enabled, Ordering::Release);
-        self.epoch
-            .send_modify(|epoch| *epoch = epoch.wrapping_add(1));
-    }
-    pub(super) fn manual(&self, enabled: bool) {
-        self.manual.store(enabled, Ordering::Release);
         self.epoch
             .send_modify(|epoch| *epoch = epoch.wrapping_add(1));
     }
@@ -322,14 +316,6 @@ async fn dispatch(
     let name = params["name"].as_str().unwrap_or_default();
     let result = match operation(name, &params["arguments"]) {
         Ok(call) => {
-            if session.permission.manual.load(Ordering::Acquire)
-                && !matches!(
-                    call,
-                    Call::List | Call::Frame { .. } | Call::Inspect { .. } | Call::Apps
-                )
-            {
-                return tool_error("The user is controlling this device.");
-            }
             tokio::select! {
                 biased;
                 _ = turns.changed() => Err("This Agent turn ended.".into()),
@@ -345,7 +331,7 @@ async fn dispatch(
             {"type":"text","text":format!("{} × {}. Gesture coordinates use fractions of the image.",result["width"],result["height"])}
         ]}),
         Ok(result) if name == "device_snapshot" => json!({"content":[{"type":"text","text":format!(
-            "Elements on screen. Tap one with device_action {{\"type\":\"tap\",\"element\":\"e1\"}}; refs refresh on every snapshot. Positions are fractions of the screen.\n{}",
+            "Elements on screen. To tap, pass action.type=tap and the full action.element ref (including @version) to device_action. Refresh after any input. Positions are fractions of the screen.\n{}",
             result["summary"].as_str().unwrap_or_default()
         )}]}),
         Ok(result) => json!({"content":[{"type":"text","text":result.to_string()}]}),
@@ -415,7 +401,8 @@ fn catalog() -> Vec<Value> {
         variant("terminate","app",json!({"type":"string"})),
         variant("openUrl","url",json!({"type":"string"})),
         variant("install","path",json!({"type":"string","description":"Project-relative .app or .apk built for the simulator"})),
-        variant("tap","element",json!({"type":"string","pattern":"^e[0-9]+$","description":"A ref from the latest device_snapshot"})),
+        variant("tap","element",json!({"type":"string","pattern":"^e[0-9]+@[0-9]+$","description":"The full versioned ref from the latest device_snapshot"})),
+        variant("prepareInspector","app",json!({"type":"string","description":"iOS only. Bring this bundle to the foreground and prepare its element reader."})),
         variant("textSize","size",json!({"enum":["small","default","large","extraLarge"]})),
         {"type":"object","required":["type","latitude","longitude"],"properties":{"type":{"const":"location"},
             "latitude":{"type":"number","minimum":-90,"maximum":90},"longitude":{"type":"number","minimum":-180,"maximum":180}}},
@@ -459,7 +446,7 @@ fn catalog() -> Vec<Value> {
         ),
         tool(
             "device_snapshot",
-            "List the elements on screen with refs (e1, e2…), labels, values and positions. Prefer tapping a ref over guessing coordinates. On iOS, name the app in front for its complete tree; an app launched with device_action is remembered.",
+            "Read the screen without switching apps. Returns versioned refs, labels, values and positions. On iOS, use device_action with prepareInspector first for the full app tree, then pass the same bundle ID or omit app to read the prepared app.",
             json!({"app":{"type":"string","description":"iOS bundle identifier of the app in front"}}),
             &[],
         ),
@@ -536,16 +523,28 @@ mod tests {
             true
         );
         session.permission.allow(true);
-        let lease = endpoint.lease(
-            Arc::new(Driver::new(agent_runtime::local_target())),
-            ".".into(),
-        );
-        session.permission.manual(true);
+        let driver = Arc::new(Driver::new(agent_runtime::local_target()));
+        session
+            .execute(
+                &driver,
+                Path::new("."),
+                Call::Select {
+                    device: DeviceRef {
+                        platform: super::super::Platform::Android,
+                        id: "emulator-5554".into(),
+                    },
+                },
+                false,
+            )
+            .await
+            .unwrap();
+        let lease = endpoint.lease(driver.clone(), ".".into());
+        session.manual(&driver, true, None).await.unwrap();
         assert_eq!(
             dispatch(&session, &mut endpoint.active.subscribe(), &command).await["isError"],
             true
         );
-        session.permission.manual(false);
+        session.manual(&driver, false, None).await.unwrap();
         assert!(
             dispatch(&session, &mut endpoint.active.subscribe(), &command)
                 .await

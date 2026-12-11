@@ -112,6 +112,8 @@ export const uiJa: UiMessages = {
     permFaceId: "Face ID",
     userControl: "あなたがデバイスを操作中です",
     agentControl: "エージェントがデバイスを操作できます",
+    controlBlocked: "別の会話がこのデバイスを操作しています",
+    prepareInspector: "アプリの検査を準備",
     takeover: "操作を引き継ぐ",
     release: "エージェントに戻す",
     choose: "シミュレーターを選択",

@@ -112,6 +112,8 @@ export const uiRu: UiMessages = {
     permFaceId: "Face ID",
     userControl: "Вы управляете устройством",
     agentControl: "Агент может управлять устройством",
+    controlBlocked: "Устройством управляет другой диалог",
+    prepareInspector: "Подготовить инспектор приложения",
     takeover: "Взять управление",
     release: "Вернуть агенту",
     choose: "Выберите симулятор",

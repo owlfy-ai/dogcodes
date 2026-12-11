@@ -3,7 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 type Platform = "ios" | "android";
 export type DeviceRef = { platform: Platform; id: string };
 export type Device = DeviceRef & { name: string; ready: boolean; starting?: boolean; avd?: string; version?: string };
-export type DeviceState = { selected: DeviceRef | null; agentEnabled: boolean; manual: boolean; agentOpen: number };
+export type DeviceState = { selected: DeviceRef | null; agentEnabled: boolean; manual: boolean; controlBlocked?: boolean; agentOpen: number };
 export type DeviceInventory = { devices: Device[]; available: boolean; session: DeviceState; iosAvailable?: boolean };
 export type DeviceFrame = { image: string | null; version: string; width: number; height: number; device: DeviceRef; mimeType: "image/png" | "image/jpeg" };
 export type Point = { x: number; y: number };
@@ -13,7 +13,7 @@ export type DeviceAction =
   | { type: "key"; key: "home" | "back" | "recents" | "lock" | "enter" }
   | { type: "rotate"; orientation: "portrait" | "landscape" }
   | { type: "appearance"; appearance: "light" | "dark" }
-  | { type: "launch" | "terminate"; app: string }
+  | { type: "launch" | "terminate" | "prepareInspector"; app: string }
   | { type: "openUrl"; url: string }
   | { type: "install"; path: string }
   | { type: "tap"; element: string }
@@ -37,7 +37,8 @@ type DeviceRequest =
   | { type: "close"; shutdown?: boolean }
   | { type: "select" | "boot"; device: DeviceRef }
   | { type: "frame"; preview?: boolean; previous?: string }
-  | { type: "allowAgent" | "manual"; enabled: boolean }
+  | { type: "allowAgent"; enabled: boolean }
+  | { type: "manual"; enabled: boolean; owner?: string }
   | { type: "act"; action: DeviceAction; device?: DeviceRef };
 
 export const deviceKey = ({ platform, id }: DeviceRef) => `${platform}:${id}`;

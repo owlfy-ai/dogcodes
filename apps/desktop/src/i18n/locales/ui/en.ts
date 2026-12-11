@@ -112,6 +112,8 @@ export const uiEn = {
     permFaceId: "Face ID",
     userControl: "You control the device",
     agentControl: "Agent can control the device",
+    controlBlocked: "Another conversation is controlling this device",
+    prepareInspector: "Prepare app inspection",
     takeover: "Take control",
     release: "Return to Agent",
     choose: "Choose a simulator",

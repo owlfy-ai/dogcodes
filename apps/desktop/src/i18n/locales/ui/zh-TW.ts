@@ -112,6 +112,8 @@ export const uiZhTW: UiMessages = {
     permFaceId: "Face ID",
     userControl: "目前由你控制裝置",
     agentControl: "Agent 可控制裝置",
+    controlBlocked: "另一個對話正在操作此模擬器",
+    prepareInspector: "準備檢查應用程式",
     takeover: "接管",
     release: "交還給 Agent",
     choose: "選擇模擬器",

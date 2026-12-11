@@ -1,4 +1,5 @@
 //! Conversation-scoped device state shared by the sidebar, paired clients and Agents.
+mod access;
 mod driver;
 mod elements;
 mod ios;
@@ -6,6 +7,7 @@ mod mcp;
 mod stream;
 
 use crate::Core;
+use access::{Attachment, DeviceAccess};
 use agent_domain::{TargetId, TaskId};
 use agent_runtime::{SharedTarget, local_target};
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -15,7 +17,7 @@ use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, btree_map::Entry},
     path::{Component, Path, PathBuf},
-    sync::{Arc, RwLock},
+    sync::{Arc, Mutex as StdMutex, MutexGuard, PoisonError, RwLock},
 };
 use tokio::sync::{Mutex, watch};
 
@@ -60,6 +62,18 @@ impl DeviceRef {
             }
         }
         Ok(())
+    }
+    fn normalized(mut self) -> Result<Self, String> {
+        self.validate()?;
+        match self.platform {
+            Platform::Ios => self.id.make_ascii_uppercase(),
+            Platform::Android => {
+                if let Some(port) = driver::emulator_port(&self.id) {
+                    self.id = format!("emulator-{port}");
+                }
+            }
+        }
+        Ok(self)
     }
 }
 
@@ -176,6 +190,9 @@ pub enum Action {
     Tap {
         element: String,
     },
+    PrepareInspector {
+        app: String,
+    },
     Text {
         text: String,
     },
@@ -263,6 +280,8 @@ pub enum Call {
     },
     Manual {
         enabled: bool,
+        #[serde(default)]
+        owner: Option<String>,
     },
 }
 
@@ -286,11 +305,8 @@ impl Default for Host {
 
 #[derive(Default)]
 struct State {
-    device: Option<DeviceRef>,
-    agent_enabled: bool,
-    manual: bool,
     size: Option<(u32, u32)>,
-    snapshot: Option<elements::Snapshot>,
+    snapshot: Option<(u64, elements::Snapshot)>,
     /// The app last launched here, which is likely the one in front.
     app: Option<String>,
     revision: u64,
@@ -298,28 +314,34 @@ struct State {
 }
 
 impl State {
-    fn selection(&mut self, device: Option<DeviceRef>) {
-        if self.device != device {
-            self.device = device;
-            self.size = None;
-            self.snapshot = None;
-            self.app = None;
-            self.revision = self.revision.wrapping_add(1);
-        }
-    }
-
-    fn status(&self) -> Value {
-        json!({"selected":self.device,"agentEnabled":self.agent_enabled,"manual":self.manual,"revision":self.revision,"agentOpen":self.agent_open})
+    fn reset_device(&mut self) {
+        self.size = None;
+        self.snapshot = None;
+        self.app = None;
+        self.revision = self.revision.wrapping_add(1);
     }
 }
 
-#[derive(Default)]
 struct Session {
+    id: uuid::Uuid,
     state: Mutex<State>,
+    // Control requests must be able to interrupt a native input before waiting
+    // for the session state lock held by that input.
+    attachment: StdMutex<Option<Attachment>>,
     endpoints: Mutex<BTreeMap<String, mcp::Endpoint>>,
-    // Separate from the state lock so manual takeover or stopping a turn can
-    // cancel a call even while an adapter command is waiting.
     permission: mcp::Permission,
+}
+
+impl Default for Session {
+    fn default() -> Self {
+        Self {
+            id: uuid::Uuid::new_v4(),
+            state: Mutex::default(),
+            attachment: StdMutex::default(),
+            endpoints: Mutex::default(),
+            permission: mcp::Permission::default(),
+        }
+    }
 }
 
 impl Core {
@@ -344,8 +366,13 @@ impl Core {
         if matches!(call, Call::Status) {
             let session = self.phone_use.sessions.lock().await.get(task).cloned();
             return Ok(match session {
-                Some(session) => session.state.lock().await.status(),
-                None => State::default().status(),
+                Some(session) => {
+                    let state = session.state.lock().await;
+                    session.status(&state)
+                }
+                None => {
+                    json!({"selected":null,"agentEnabled":false,"manual":false,"controlBlocked":false,"revision":0,"agentOpen":0})
+                }
             });
         }
         let workspace = self
@@ -357,15 +384,15 @@ impl Core {
             .workspace;
         let adapter = self.phone_use.driver(workspace.target_id.as_ref())?;
         let session = self.phone_use.session(task).await;
-        if let Call::Manual { enabled } = call {
-            session.permission.manual(enabled);
-            session.state.lock().await.manual = enabled;
-            return Ok(Value::Null);
+        if let Call::Manual { enabled, owner } = call {
+            session.manual(&adapter, enabled, owner).await?;
+            let state = session.state.lock().await;
+            return Ok(session.status(&state));
         }
         if let Call::AllowAgent { enabled } = call {
             session.permission.allow(enabled);
-            session.state.lock().await.agent_enabled = enabled;
-            return Ok(Value::Null);
+            let state = session.state.lock().await;
+            return Ok(session.status(&state));
         }
         session
             .execute(&adapter, Path::new(&workspace.path), call, false)
@@ -442,6 +469,125 @@ impl Host {
 }
 
 impl Session {
+    fn attachment(&self) -> MutexGuard<'_, Option<Attachment>> {
+        self.attachment
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn selected(&self) -> Option<DeviceRef> {
+        self.attachment()
+            .as_ref()
+            .map(|attached| attached.device.clone())
+    }
+
+    fn status(&self, state: &State) -> Value {
+        let attached = self.attachment();
+        let owner = attached
+            .as_ref()
+            .and_then(|attached| attached.access.owner());
+        json!({
+            "selected":attached.as_ref().map(|attached| &attached.device),
+            "agentEnabled":self.permission.allowed(),"manual":owner == Some(self.id),
+            "controlBlocked":owner.is_some_and(|owner| owner != self.id),
+            "revision":state.revision,"agentOpen":state.agent_open
+        })
+    }
+
+    fn bound_access(&self, driver: &Arc<Driver>) -> Option<(DeviceRef, Arc<DeviceAccess>)> {
+        self.attachment()
+            .as_ref()
+            .filter(|attached| attached.driver.ptr_eq(&Arc::downgrade(driver)))
+            .map(|attached| (attached.device.clone(), attached.access.clone()))
+    }
+
+    fn unbind(&self, state: &mut State, agent: bool) -> Result<(), String> {
+        let mut attachment = self.attachment();
+        if agent
+            && attachment
+                .as_ref()
+                .is_some_and(|attached| attached.access.owner() == Some(self.id))
+        {
+            return Err("The user is controlling this device.".into());
+        }
+        if attachment.take().is_some() {
+            state.reset_device();
+        }
+        Ok(())
+    }
+
+    fn bind(
+        &self,
+        state: &mut State,
+        driver: &Arc<Driver>,
+        device: DeviceRef,
+        access: Arc<DeviceAccess>,
+        agent: bool,
+    ) -> Result<(), String> {
+        if self
+            .bound_access(driver)
+            .is_some_and(|(selected, _)| selected == device)
+        {
+            return Ok(());
+        }
+        self.unbind(state, agent)?;
+        *self.attachment() = Some(Attachment::new(driver, device, access, self.id));
+        state.reset_device();
+        Ok(())
+    }
+
+    async fn restore_attachment(
+        &self,
+        state: &mut State,
+        driver: &Arc<Driver>,
+    ) -> Result<(), String> {
+        if self.bound_access(driver).is_some() {
+            return Ok(());
+        }
+        if let Some(device) = self.selected() {
+            let access = driver.access(&device);
+            let _operations = access.operations.lock().await;
+            self.bind(state, driver, device, access.clone(), false)?;
+        }
+        Ok(())
+    }
+
+    async fn manual(
+        &self,
+        driver: &Arc<Driver>,
+        enabled: bool,
+        owner: Option<String>,
+    ) -> Result<(), String> {
+        if owner
+            .as_ref()
+            .is_some_and(|owner| owner.is_empty() || owner.len() > 128)
+        {
+            return Err("Invalid device control owner.".into());
+        }
+        if enabled && self.bound_access(driver).is_none() {
+            let mut state = self.state.lock().await;
+            self.restore_attachment(&mut state, driver).await?;
+        }
+        let access = {
+            let guard = self.attachment();
+            let Some(attached) = guard
+                .as_ref()
+                .filter(|attached| attached.driver.ptr_eq(&Arc::downgrade(driver)))
+            else {
+                return if enabled {
+                    Err("Open a simulator first.".into())
+                } else {
+                    Ok(())
+                };
+            };
+            attached.access.set_manual(self.id, enabled, owner)?;
+            attached.access.clone()
+        };
+        // The ownership change wakes active writers before we wait for them.
+        let _operations = access.operations.lock().await;
+        Ok(())
+    }
+
     async fn execute(
         &self,
         driver: &Arc<Driver>,
@@ -456,11 +602,10 @@ impl Session {
         if matches!(call, Call::List) {
             let mut inventory = driver.list().await;
             let mut state = self.state.lock().await;
+            self.restore_attachment(&mut state, driver).await?;
             // A stopped Android AVD acquires its adb serial only after it starts.
-            if let Some(name) = state
-                .device
-                .as_ref()
-                .and_then(|device| device.id.strip_prefix("avd:"))
+            if let Some(selected) = self.selected()
+                && let Some(name) = selected.id.strip_prefix("avd:")
                 && let Some(device) = inventory["devices"]
                     .as_array()
                     .into_iter()
@@ -470,62 +615,76 @@ impl Session {
                     json!({"platform":"android","id":device["id"]}),
                 )
             {
-                state.selection(Some(reference));
+                let access = driver.access(&reference);
+                let _operations = access.operations.lock().await;
+                self.bind(&mut state, driver, reference, access.clone(), false)?;
             }
-            inventory["session"] = state.status();
+            inventory["session"] = self.status(&state);
             return Ok(inventory);
         }
 
         let mut state = self.state.lock().await;
-        if !agent
-            && state.agent_enabled
-            && !state.manual
+        if agent
             && matches!(
                 call,
-                Call::Act { .. } | Call::Stop | Call::Boot { .. } | Call::Close { shutdown: true }
+                Call::Select { .. } | Call::Boot { .. } | Call::Close { .. }
             )
+            && self
+                .bound_access(driver)
+                .is_some_and(|(_, access)| access.owner() == Some(self.id))
         {
-            return Err("Take control in the Device panel before sending input.".into());
+            return Err("The user is controlling this device.".into());
         }
-        match call {
-            Call::Status => return Ok(state.status()),
-            Call::Select { device } => {
-                device.validate()?;
-                state.selection(Some(device));
-                if agent {
-                    state.agent_open = state.agent_open.wrapping_add(1);
-                }
-                return Ok(state.status());
-            }
-            Call::Boot { device } => {
-                device.validate()?;
-                driver.boot(&device).await?;
-                state.selection(Some(device));
-                if agent {
-                    state.agent_open = state.agent_open.wrapping_add(1);
-                }
-                return Ok(state.status());
-            }
-            Call::Close { shutdown } => {
-                if let Some(device) = state.device.clone() {
-                    if shutdown {
-                        driver.streams.reset(&device).await;
-                        driver.stop(&device).await?;
-                    } else if device.platform == Platform::Ios {
-                        driver.ios.close(driver, &device.id).await;
+        match &call {
+            Call::Status => return Ok(self.status(&state)),
+            Call::Select { device } | Call::Boot { device } => {
+                let boot = matches!(call, Call::Boot { .. });
+                let device = device.clone().normalized()?;
+                let access = driver.access(&device);
+                if boot {
+                    let mut control = access.authorize(self.id, agent, false)?;
+                    tokio::select! {
+                        biased;
+                        () = cancelled(&mut control) => return Err("Device control changed.".into()),
+                        result = async {
+                            let _operations = access.operations.lock().await;
+                            access.invalidate_snapshot();
+                            driver.boot(&device).await?;
+                            self.bind(&mut state, driver, device, access.clone(), agent)
+                        } => result?,
                     }
+                } else {
+                    let _operations = access.operations.lock().await;
+                    self.bind(&mut state, driver, device, access.clone(), agent)?;
                 }
-                state.selection(None);
-                return Ok(state.status());
+                if agent {
+                    state.agent_open = state.agent_open.wrapping_add(1);
+                }
+                return Ok(self.status(&state));
+            }
+            Call::Close { shutdown: false } => {
+                self.unbind(&mut state, agent)?;
+                return Ok(self.status(&state));
             }
             _ => {}
         }
-        let device = state.device.clone().ok_or("Open a simulator first.")?;
+        self.restore_attachment(&mut state, driver).await?;
+        let (device, access) = self.bound_access(driver).ok_or("Open a simulator first.")?;
         match call {
-            Call::Stop => {
-                driver.streams.reset(&device).await;
-                driver.stop(&device).await?;
-                state.selection(None);
+            Call::Stop | Call::Close { shutdown: true } => {
+                let mut control =
+                    access.authorize(self.id, agent, !agent && self.permission.allowed())?;
+                tokio::select! {
+                    biased;
+                    () = cancelled(&mut control) => return Err("Device control changed.".into()),
+                    result = async {
+                        let _operations = access.operations.lock().await;
+                        access.invalidate_snapshot();
+                        driver.streams.reset(&device).await;
+                        driver.stop(&device).await
+                    } => result?,
+                }
+                self.unbind(&mut state, false)?;
             }
             Call::Frame { previous, preview } => {
                 use sha2::{Digest, Sha256};
@@ -550,11 +709,13 @@ impl Session {
                 );
             }
             Call::Inspect { app } => {
+                let _operations = access.operations.lock().await;
+                state.snapshot = None;
                 if let Some(app) = &app {
                     application(app)?;
                 }
                 let mut note = None;
-                let (snapshot, text) = match device.platform {
+                let (mut snapshot, text) = match device.platform {
                     Platform::Ios => {
                         let id = device.ios_id()?;
                         let app = app.or_else(|| state.app.clone());
@@ -569,7 +730,7 @@ impl Session {
                                     Some(Err(error)) => format!(
                                         "The app's element reader failed ({error}). Listed what the simulator reports instead."
                                     ),
-                                    _ => "Pass the app's bundle ID as app for its complete element tree.".to_owned(),
+                                    _ => "Use prepareInspector to open an iOS app for its complete element tree.".to_owned(),
                                 });
                                 let tree = driver.ios.inspect(driver, id).await?;
                                 (elements::ios(&tree), tree.to_string())
@@ -587,6 +748,7 @@ impl Session {
                         (elements::android(&xml), xml)
                     }
                 };
+                snapshot.stamp();
                 let mut summary = snapshot.summary();
                 // The input helper reads a full tree on the home screen, but many apps
                 // report almost nothing through it.
@@ -600,7 +762,7 @@ impl Session {
                     "omitted": snapshot.omitted,
                     "tree": text.chars().take(96_000).collect::<String>(),
                 });
-                state.snapshot = Some(snapshot);
+                state.snapshot = Some((access.revision(), snapshot));
                 return Ok(result);
             }
             Call::Settings => return driver.settings(&device).await,
@@ -621,31 +783,49 @@ impl Session {
                 action,
                 device: expected,
             } => {
-                if expected.is_some_and(|expected| expected != device) {
+                if expected
+                    .map(DeviceRef::normalized)
+                    .transpose()?
+                    .is_some_and(|expected| expected != device)
+                {
                     return Err("The active simulator changed.".into());
                 }
                 let rotates = matches!(action, Action::Rotate { .. });
                 // Remember the app in front for complete iOS element snapshots.
                 let front = match &action {
-                    Action::Launch { app } => Some(Some(app.clone())),
+                    Action::Launch { app } | Action::PrepareInspector { app } => {
+                        Some(Some(app.clone()))
+                    }
                     Action::Terminate { app } if state.app.as_ref() == Some(app) => Some(None),
                     Action::Key { key: Key::Home } => Some(None),
                     _ => None,
                 };
-                if let Action::Tap { element } = &action {
-                    let snapshot = state
-                        .snapshot
-                        .as_ref()
-                        .ok_or("Inspect the screen before tapping an element.")?;
-                    let target = snapshot.find(element).ok_or_else(|| {
-                        format!("No element {element} in the latest screen inspection.")
-                    })?;
-                    let point = target.center();
-                    driver
-                        .gesture(&device, point, point, snapshot.screen)
-                        .await?;
-                } else {
-                    apply(driver, root, &device, state.size, action).await?;
+                let mut control =
+                    access.authorize(self.id, agent, !agent && self.permission.allowed())?;
+                tokio::select! {
+                    biased;
+                    () = cancelled(&mut control) => return Err("Device control changed.".into()),
+                    result = async {
+                        let _operations = access.operations.lock().await;
+                        if let Action::Tap { element } = &action {
+                            let (revision, screen) = state.snapshot.as_ref()
+                                .ok_or("Inspect the screen before tapping an element.")?;
+                            if *revision != access.revision() {
+                                return Err("The device changed. Inspect it again before tapping.".into());
+                            }
+                            let target = screen.find(element).ok_or("Element reference is stale. Inspect the screen again.")?;
+                            if target.disabled { return Err("This element is disabled.".into()); }
+                            let (point, size) = (target.center(), screen.screen);
+                            state.snapshot = None;
+                            access.invalidate_snapshot();
+                            driver.gesture(&device, point, point, size).await
+                        } else {
+                            // A native command can still change the screen if it fails later.
+                            state.snapshot = None;
+                            access.invalidate_snapshot();
+                            apply(driver, root, &device, state.size, action).await
+                        }
+                    } => result?,
                 }
                 if let Some(front) = front {
                     state.app = front;
@@ -658,7 +838,7 @@ impl Session {
             }
             _ => return Err("Unknown device operation.".into()),
         }
-        Ok(state.status())
+        Ok(self.status(&state))
     }
 }
 
@@ -681,6 +861,16 @@ async fn apply(
     action: Action,
 ) -> Result<(), String> {
     match action {
+        Action::PrepareInspector { app } => {
+            application(&app)?;
+            if device.platform != Platform::Ios {
+                return Err("Android can inspect the foreground screen directly.".into());
+            }
+            driver
+                .ios
+                .prepare_inspector(driver, device.ios_id()?, &app)
+                .await?;
+        }
         Action::Gesture { start, end } => {
             if !start.valid() || !end.valid() {
                 return Err("Touch coordinates must be in 0–1.".into());
@@ -798,7 +988,7 @@ async fn apply(
             {
                 return Err(format!("Select a project-relative .{extension} build."));
             }
-            driver.install(device, &root.join(relative)).await?;
+            driver.install(device, &driver.join(root, &path)).await?;
         }
         Action::Tap { .. } => return Err("Inspect the screen before tapping an element.".into()),
         Action::TextSize { size } => driver.text_size(device, size).await?,
@@ -856,6 +1046,138 @@ fn application(app: &str) -> Result<(), String> {
 
 async fn cancelled(channel: &mut watch::Receiver<u64>) {
     let _ = channel.changed().await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    async fn select(session: &Session, driver: &Arc<Driver>, device: DeviceRef) -> Value {
+        session
+            .execute(driver, Path::new("."), Call::Select { device }, false)
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn takeover_blocks_writes_across_conversations_and_inspect_cannot_open_apps() {
+        let driver = Arc::new(Driver::new(local_target()));
+        let viewer = Session::default();
+        let owner = Session::default();
+        let mut device = DeviceRef {
+            platform: Platform::Ios,
+            id: "01234567-abcd-4321-8765-0123456789ab".into(),
+        };
+        select(&viewer, &driver, device.clone()).await;
+        device.id.make_ascii_uppercase();
+        select(&owner, &driver, device.clone()).await;
+        let access = driver.access(&device);
+        let waiting_writer = access.authorize(viewer.id, true, false).unwrap();
+        owner
+            .manual(&driver, true, Some("desktop-view".into()))
+            .await
+            .unwrap();
+        assert!(waiting_writer.has_changed().unwrap());
+        assert!(access.authorize(viewer.id, false, false).is_err());
+        assert!(access.authorize(owner.id, false, true).is_ok());
+        let root = Path::new(".");
+        let status = viewer
+            .execute(&driver, root, Call::Status, true)
+            .await
+            .unwrap();
+        assert_eq!(status["controlBlocked"], true);
+        assert_eq!(status["manual"], false);
+
+        let app = || "com.example.App".to_owned();
+        for (call, error) in [
+            (
+                Call::Act {
+                    action: Action::PrepareInspector { app: app() },
+                    device: None,
+                },
+                "The user is controlling this device.",
+            ),
+            // No helper has been started, so Inspect must fail without starting
+            // either helper or launching the app provided by the agent.
+            (
+                Call::Inspect { app: Some(app()) },
+                "Open the simulator preview or prepare the app inspector first.",
+            ),
+        ] {
+            assert_eq!(
+                viewer.execute(&driver, root, call, true).await.unwrap_err(),
+                error
+            );
+        }
+        viewer
+            .execute(&driver, root, Call::Close { shutdown: false }, true)
+            .await
+            .unwrap();
+        assert_eq!(access.owner(), Some(owner.id));
+        owner
+            .manual(&driver, false, Some("old-view".into()))
+            .await
+            .unwrap();
+        assert_eq!(access.owner(), Some(owner.id));
+        owner
+            .manual(&driver, false, Some("desktop-view".into()))
+            .await
+            .unwrap();
+        assert_eq!(access.owner(), None);
+        select(&viewer, &driver, device).await;
+        assert!(access.authorize(viewer.id, true, false).is_ok());
+    }
+
+    #[tokio::test]
+    async fn element_refs_expire_after_a_new_snapshot_or_an_action_in_another_conversation() {
+        let driver = Arc::new(Driver::new(local_target()));
+        let viewer = Session::default();
+        let other = Session::default();
+        let device = DeviceRef {
+            platform: Platform::Android,
+            id: "emulator-5554".into(),
+        };
+        select(&viewer, &driver, device.clone()).await;
+        select(&other, &driver, device.clone()).await;
+        let access = driver.access(&device);
+        let capture = || {
+            let mut snapshot =
+                elements::android(r#"<node class="Button" text="Open" bounds="[0,0][20,20]" />"#);
+            snapshot.stamp();
+            snapshot
+        };
+        let first = capture().elements[0].reference.clone();
+        let latest = capture();
+        let current = latest.elements[0].reference.clone();
+        assert_ne!(first, current);
+        viewer.state.lock().await.snapshot = Some((access.revision(), latest));
+        let root = Path::new(".");
+        let tap = |element| Call::Act {
+            action: Action::Tap { element },
+            device: None,
+        };
+        assert_eq!(
+            viewer
+                .execute(&driver, root, tap(first), true)
+                .await
+                .unwrap_err(),
+            "Element reference is stale. Inspect the screen again."
+        );
+        // Even failed mutations invalidate cached coordinates. A subprocess
+        // might have changed the screen before reporting a failure.
+        let invalid = Call::Act {
+            action: Action::Launch { app: String::new() },
+            device: None,
+        };
+        assert!(other.execute(&driver, root, invalid, false).await.is_err());
+        assert_eq!(
+            viewer
+                .execute(&driver, root, tap(current), true)
+                .await
+                .unwrap_err(),
+            "The device changed. Inspect it again before tapping."
+        );
+    }
 }
 
 #[cfg(test)]
@@ -1118,11 +1440,11 @@ mod live_checks {
             .await
             .unwrap();
         let app = || "com.apple.Preferences".to_owned();
-        // Inside an app the element reader supplies the tree; the launch names the app.
+        // Preparing the inspector opens the app and gives it an element reader.
         act(&ios, &driver, Action::Terminate { app: app() })
             .await
             .ok();
-        act(&ios, &driver, Action::Launch { app: app() })
+        act(&ios, &driver, Action::PrepareInspector { app: app() })
             .await
             .unwrap();
         let general = element(&ios, &driver, "General").await;
@@ -1169,12 +1491,12 @@ mod live_checks {
                 &ios,
                 &driver,
                 Action::Tap {
-                    element: "e9999".into()
+                    element: "e9999@1".into()
                 }
             )
             .await
             .unwrap_err()
-            .contains("No element e9999")
+            .contains("Element reference is stale")
         );
 
         act(

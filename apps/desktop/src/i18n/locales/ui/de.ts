@@ -112,6 +112,8 @@ export const uiDe: UiMessages = {
     permFaceId: "Face ID",
     userControl: "Du steuerst das Gerät",
     agentControl: "Der Agent kann das Gerät steuern",
+    controlBlocked: "Eine andere Unterhaltung steuert dieses Gerät",
+    prepareInspector: "App-Inspektion vorbereiten",
     takeover: "Steuerung übernehmen",
     release: "An Agent zurückgeben",
     choose: "Simulator auswählen",

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type PointerEvent } from "react";
+import { ulid } from "ulid";
 import { AppDialog, ConfirmDialog, DialogButton } from "./AppDialog";
 import { InlineError } from "./InlineError";
 import { LoadingStatus } from "./LoadingStatus";
@@ -46,7 +47,7 @@ function point(event: PointerEvent<HTMLImageElement>): Point {
 
 const unsavedClips = new Map<string, Blob>();
 
-type Tool = "inspect" | "apps" | "install" | "launch" | "openUrl" | "text" | "location" | "push" | "permission";
+type Tool = "inspect" | "prepareInspector" | "apps" | "install" | "launch" | "openUrl" | "text" | "location" | "push" | "permission";
 type Permission = typeof devicePermissions[number];
 const permissionLabels: Record<Permission, string> = {
   camera: "permCamera", microphone: "permMicrophone", photos: "permPhotos", contacts: "permContacts", calendar: "permCalendar",
@@ -96,11 +97,13 @@ export function PhonePanel({ taskId, onClose, onAttach, onBrowser, onWorkspaceTa
   const typingTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const composition = useRef(false);
   const manual = useRef(false);
+  const [controlOwner] = useState(ulid);
+  const controlRequest = useRef<Promise<void> | null>(null);
   const selected = inventory?.devices.find(device => sameDevice(session, device));
   const selectedKey = session.selected ? deviceKey(session.selected) : "";
   const ready = selected?.ready === true;
   const currentFrame = frame && deviceKey(frame.device) === selectedKey ? frame : undefined;
-  const canInput = !session.agentEnabled || session.manual;
+  const canInput = !session.controlBlocked && (!session.agentEnabled || session.manual);
   const failed = t("phoneUse.failed");
 
   useEffect(() => {
@@ -109,9 +112,14 @@ export function PhonePanel({ taskId, onClose, onAttach, onBrowser, onWorkspaceTa
       mounted.current = false;
       clearTimeout(typingTimer.current);
       stopRecording.current?.();
-      if (manual.current) void phoneCall(taskId, { type: "manual", enabled: false }).catch(() => {});
+      const request = controlRequest.current;
+      if (manual.current || request) {
+        void (request ?? Promise.resolve())
+          .then(() => phoneCall(taskId, { type: "manual", enabled: false, owner: controlOwner }))
+          .catch(() => {});
+      }
     };
-  }, [taskId]);
+  }, [taskId, controlOwner]);
 
   useEffect(() => {
     let disposed = false;
@@ -192,6 +200,17 @@ export function PhonePanel({ taskId, onClose, onAttach, onBrowser, onWorkspaceTa
     }
   }
 
+  function toggleControl() {
+    const enabled = !session.manual;
+    const owner = enabled ? controlOwner : undefined;
+    const request = operation<DeviceState>({ type: "manual", enabled, owner }, result => {
+      manual.current = enabled && result.manual;
+      setSession(result);
+    });
+    controlRequest.current = request;
+    void request.finally(() => { if (controlRequest.current === request) controlRequest.current = null; });
+  }
+
   function act(action: DeviceAction) {
     if (!canInput || !ready || busy || pending.current > 8) return;
     ++pending.current;
@@ -239,7 +258,8 @@ export function PhonePanel({ taskId, onClose, onAttach, onBrowser, onWorkspaceTa
     let action: DeviceAction;
     switch (tool) {
       case "install": action = { type: tool, path: value }; break;
-      case "launch": action = { type: tool, app: value }; break;
+      case "launch":
+      case "prepareInspector": action = { type: tool, app: value }; break;
       case "openUrl": action = { type: tool, url: value }; break;
       case "text": action = { type: tool, text: toolValue }; break;
       case "push":
@@ -333,9 +353,7 @@ export function PhonePanel({ taskId, onClose, onAttach, onBrowser, onWorkspaceTa
       .finally(() => { if (mounted.current) setOpening(undefined); });
   };
   const leave = () => void operation<DeviceState>({ type: "close" }, setSession);
-  const setAgent = (enabled: boolean) => void operation({ type: "allowAgent", enabled }, () => {
-    setSession(state => ({ ...state, agentEnabled: enabled }));
-  });
+  const setAgent = (enabled: boolean) => void operation<DeviceState>({ type: "allowAgent", enabled }, setSession);
   const landscape = Boolean(currentFrame && currentFrame.width > currentFrame.height);
   const android = session.selected?.platform === "android";
   const nextAppearance = appearance === "dark" ? "light" : "dark";
@@ -368,15 +386,11 @@ export function PhonePanel({ taskId, onClose, onAttach, onBrowser, onWorkspaceTa
           ready && canInput && { label: `${t("phoneUse.stop")}…`, onSelect: () => setConfirmStop(true) },
         ], event.currentTarget)}><Glyph icon="more" /></button>
     </div>
-    {session.agentEnabled && <div className="phone-panel-access">
-      <span>{t(session.manual ? "phoneUse.userControl" : "phoneUse.agentControl")}</span>
-      <DialogButton disabled={busy} onClick={() => {
-        const enabled = !session.manual;
-        void operation({ type: "manual", enabled }, () => {
-          manual.current = enabled;
-          setSession(state => ({ ...state, manual: enabled }));
-        });
-      }}>{t(session.manual ? "phoneUse.release" : "phoneUse.takeover")}</DialogButton>
+    {(session.agentEnabled || session.manual || session.controlBlocked) && <div className="phone-panel-access">
+      <span>{t(session.controlBlocked ? "phoneUse.controlBlocked" : session.manual ? "phoneUse.userControl" : "phoneUse.agentControl")}</span>
+      {!session.controlBlocked && <DialogButton disabled={busy} onClick={toggleControl}>
+        {t(session.manual ? "phoneUse.release" : "phoneUse.takeover")}
+      </DialogButton>}
     </div>}
     {(error || frameError || listError) && <InlineError className="phone-panel-error">{error || frameError || listError}</InlineError>}
     <div className="phone-stage" data-rail={ready || undefined}>
@@ -419,6 +433,7 @@ export function PhonePanel({ taskId, onClose, onAttach, onBrowser, onWorkspaceTa
         <button ref={buttons} type="button" data-tooltip={t("phoneUse.tools")} aria-label={t("phoneUse.tools")} aria-haspopup="menu"
           onClick={event => showContextMenu(event, [
             { label: t("phoneUse.inspect"), onSelect: () => openTool("inspect") },
+            ios && { label: `${t("phoneUse.prepareInspector")}…`, disabled: !canInput, onSelect: () => openTool("prepareInspector") },
             { label: t("phoneUse.apps"), onSelect: () => openTool("apps") },
             "separator",
             ...(["text", "launch", "install", "openUrl"] as const).map(item => ({
@@ -521,9 +536,9 @@ export function PhonePanel({ taskId, onClose, onAttach, onBrowser, onWorkspaceTa
         : <>
           {tool === "push" && <input data-dialog-default aria-label={t("phoneUse.appId")} value={toolApp} placeholder="com.example.app"
             onChange={event => setToolApp(event.currentTarget.value)} />}
-          <input data-dialog-default={tool === "push" ? undefined : true} aria-label={tool === "push" ? t("phoneUse.message") : tool === "permission" ? t("phoneUse.appId") : title}
+          <input data-dialog-default={tool === "push" ? undefined : true} aria-label={tool === "push" ? t("phoneUse.message") : tool === "permission" || tool === "prepareInspector" ? t("phoneUse.appId") : title}
             value={toolValue} onChange={event => setToolValue(event.currentTarget.value)}
-            placeholder={tool === "install" ? "build/MyApp.app" : tool === "launch" || tool === "permission" ? "com.example.app" : tool === "openUrl" ? "https://example.com" : tool === "location" ? "37.3349, -122.0090" : undefined} />
+            placeholder={tool === "install" ? "build/MyApp.app" : tool === "launch" || tool === "permission" || tool === "prepareInspector" ? "com.example.app" : tool === "openUrl" ? "https://example.com" : tool === "location" ? "37.3349, -122.0090" : undefined} />
           {tool === "permission" && <div className="phone-tool-row">
             <select aria-label={t("phoneUse.permissionKind")} value={permission} onChange={event => setPermission(event.currentTarget.value as Permission)}>
               {devicePermissions.filter(item => ios || !iosOnlyPermissions.has(item)).map(item => <option key={item} value={item}>{t(`phoneUse.${permissionLabels[item]}`)}</option>)}

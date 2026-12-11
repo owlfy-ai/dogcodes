@@ -26,7 +26,7 @@ first and mark its current values.
   Node.js 20 or newer. This installs the pinned Expo `serve-sim` helper on the
   execution host. Its control server binds to that host's loopback interface.
   With Node.js 22.12 or newer it also installs Callstack's `agent-device`
-  0.21.41 for element trees inside apps; its first snapshot on a host builds an
+  0.21.41 for element trees inside apps. Preparing the inspector on a new host builds an
   XCUITest runner, which takes about two minutes and adds a runner app to the
   simulator.
 - Android needs Android SDK Platform-Tools and an AVD. Starting a stopped AVD
@@ -41,19 +41,23 @@ first and mark its current values.
 
 Enable **Allow Agent control** in the device menu before starting a turn.
 Compatible agents receive the same `device_*` MCP tools on local and SSH
-projects. Use **Take control** to interrupt agent input and **Return to Agent**
-to allow it again.
+projects. **Take control** interrupts agent input and other conversations'
+input on the same simulator. **Return to Agent** releases control. Other
+conversations can keep viewing the simulator while you control it.
 
-`device_snapshot` lists the elements on screen as refs (`e1`, `e2`…) with their
-labels, values and positions, and `device_action` can tap a ref from the latest
-snapshot instead of coordinates. Android reads the full uiautomator tree. On
-iOS, the `serve-sim` helper reads a full tree on the home screen, but many apps
-report almost nothing through it. When the app in front is known, because the
-Agent launched it or passed its bundle ID as `app`, `agent-device` reads that
-app's complete tree through its XCUITest runner, as T3 does. Otherwise, or if
-the reader is unavailable, the snapshot says so and the Agent falls back to a
-screenshot and coordinates. Closing the device stops the reader's daemon and
-runner; it does not quit the app.
+`device_snapshot` lists elements with references such as `e1@12` alongside
+their labels, values and positions. To tap an element, pass its full reference
+from the latest snapshot to `device_action`. Inspect again after input from any
+conversation on the same device.
+
+Android reads the full uiautomator tree. On iOS, the `serve-sim` preview helper
+reads the home screen tree and provides limited results within apps. To read
+an app's full tree, choose **Prepare app inspection** in the Device panel or
+call `device_action` with `type: "prepareInspector"` and the bundle ID. This
+opens the app and starts the XCUITest reader. Subsequent snapshots read the
+prepared app without opening another app. If the reader is unavailable, use
+a screenshot and coordinates. Detaching the last conversation stops the
+simulator's preview helper and releases its reader. The app stays open.
 
 Agents can also change test settings: text size, location, app permissions,
 reduce motion, increase contrast, reduce transparency, borders and VoiceOver on
@@ -66,6 +70,8 @@ life of the service.
 
 The paired-owner workspace API also advertises `phone_use`. Like the desktop
 sidebar, requests are scoped to a task and use the project's execution host.
+The phone's Device page refreshes the simulator inventory and frames after a
+reconnect. It never replays an operation submitted on the previous connection.
 
 ## Verification
 

@@ -4,10 +4,12 @@
 use super::Point;
 use serde::Serialize;
 use serde_json::Value;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Enough for a dense settings screen while keeping a snapshot a few thousand tokens.
 const LIMIT: usize = 250;
 const TEXT_LIMIT: usize = 120;
+static SCREEN_INSPECTION: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub(super) struct Element {
@@ -46,6 +48,14 @@ impl Element {
 }
 
 impl Snapshot {
+    pub(super) fn stamp(&mut self) {
+        use std::fmt::Write;
+        let version = SCREEN_INSPECTION.fetch_add(1, Ordering::Relaxed);
+        for element in &mut self.elements {
+            let _ = write!(element.reference, "@{version}");
+        }
+    }
+
     pub fn find(&self, reference: &str) -> Option<&Element> {
         self.elements
             .iter()

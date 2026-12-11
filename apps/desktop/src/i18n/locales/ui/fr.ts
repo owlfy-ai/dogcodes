@@ -112,6 +112,8 @@ export const uiFr: UiMessages = {
     permFaceId: "Face ID",
     userControl: "Vous contrôlez l’appareil",
     agentControl: "L’agent peut contrôler l’appareil",
+    controlBlocked: "Une autre conversation contrôle cet appareil",
+    prepareInspector: "Préparer l’inspection de l’app",
     takeover: "Prendre le contrôle",
     release: "Rendre à l’agent",
     choose: "Choisir un simulateur",

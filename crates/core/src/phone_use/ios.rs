@@ -25,7 +25,7 @@ pub(super) struct Hid {
     helpers: Mutex<BTreeMap<String, Helper>>,
     setup: Mutex<()>,
     /// The app each simulator's element reader session is open on.
-    readers: Mutex<BTreeMap<String, String>>,
+    readers: Mutex<BTreeMap<String, Option<String>>>,
 }
 
 struct Helper {
@@ -45,7 +45,7 @@ impl Hid {
         driver
             .target
             .inherited("HOME")
-            .map(|home| PathBuf::from(home).join(".dogcodes/phone-use/serve-sim-0.14.6"))
+            .map(|home| driver.join(Path::new(&home), ".dogcodes/phone-use/serve-sim-0.14.6"))
             .ok_or_else(|| "The device host has no home directory.".into())
     }
 
@@ -58,7 +58,7 @@ impl Hid {
         if let Some(entry) = driver.target.inherited("DOGCODES_PHONE_IOS_TOOL_PATH") {
             return Ok(PathBuf::from(entry));
         }
-        Ok(Self::prefix(driver)?.join(ENTRY))
+        Ok(driver.join(&Self::prefix(driver)?, ENTRY))
     }
 
     fn reader(driver: &Driver) -> Result<(PathBuf, PathBuf), String> {
@@ -66,16 +66,16 @@ impl Hid {
             driver
                 .target
                 .inherited("HOME")
-                .map(|home| PathBuf::from(home).join(READER_DIRECTORY))
+                .map(|home| driver.join(Path::new(&home), READER_DIRECTORY))
                 .ok_or_else(|| "The device host has no home directory.".to_owned())
         };
         let entry = match driver.target.inherited("DOGCODES_PHONE_IOS_READER_PATH") {
             Some(entry) => PathBuf::from(entry),
-            None => home()?.join(READER_ENTRY),
+            None => driver.join(&home()?, READER_ENTRY),
         };
         let state = match driver.target.inherited("DOGCODES_PHONE_IOS_READER_STATE") {
             Some(state) => PathBuf::from(state),
-            None => home()?.join("state"),
+            None => driver.join(&home()?, "state"),
         };
         Ok((entry, state))
     }
@@ -111,8 +111,12 @@ impl Hid {
                 .is_none()
             && let Some(home) = driver.target.inherited("HOME")
         {
-            let _ =
-                Self::install(driver, &PathBuf::from(home).join(READER_DIRECTORY), READER).await;
+            let _ = Self::install(
+                driver,
+                &driver.join(Path::new(&home), READER_DIRECTORY),
+                READER,
+            )
+            .await;
         }
         let prefix = Self::prefix(driver)?;
         let entry = Self::entry(driver)?;
@@ -252,12 +256,7 @@ impl Hid {
         }
     }
 
-    async fn read(
-        driver: &Driver,
-        id: &str,
-        args: &[&str],
-        timeout: Duration,
-    ) -> Result<Value, String> {
+    async fn read(driver: &Driver, id: &str, args: &[&str]) -> Result<Value, String> {
         let (entry, state) = Self::reader(driver)?;
         let mut command = driver.command("node");
         command
@@ -272,9 +271,9 @@ impl Hid {
             .target
             .spawn(command.request().clone())
             .map_err(|e| e.to_string())?;
-        let output = tokio::time::timeout(timeout, child.wait_with_output(16 * 1024 * 1024))
+        let output = child
+            .wait_with_output(16 * 1024 * 1024)
             .await
-            .map_err(|_| "Reading the app's elements timed out.")?
             .map_err(|e| e.to_string())?;
         let value: Value = serde_json::from_slice(&output.stdout).map_err(|_| {
             let error = String::from_utf8_lossy(&output.stderr);
@@ -296,24 +295,47 @@ impl Hid {
         }
     }
 
-    /// The element tree of `app`, which is brought to the front if it isn't already.
+    /// Open the reader only through an explicit, device-authorized write.
+    pub(super) async fn prepare_inspector(
+        &self,
+        driver: &Driver,
+        id: &str,
+        app: &str,
+    ) -> Result<(), String> {
+        let mut readers = self.readers.lock().await;
+        // Track the reader even if the command is interrupted after starting its daemon.
+        readers.insert(id.to_owned(), None);
+        // Stay below the MCP proxy deadline even during the first runner build.
+        tokio::time::timeout(Duration::from_secs(135), async {
+            Self::read(driver, id, &["open", app]).await?;
+            // The normal snapshot can start the runner and activate its app.
+            // Warm it here so later reads can require observation without activation.
+            Self::read(driver, id, &["snapshot", "-i"]).await
+        })
+        .await
+        .map_err(|_| "Preparing the app inspector timed out.")??;
+        readers.insert(id.to_owned(), Some(app.to_owned()));
+        Ok(())
+    }
+
     pub(super) async fn snapshot(
         &self,
         driver: &Driver,
         id: &str,
         app: &str,
     ) -> Result<Value, String> {
-        let mut readers = self.readers.lock().await;
-        let snapshot = ["snapshot", "-i"];
-        if readers.get(id).is_some_and(|open| open == app)
-            && let Ok(data) = Self::read(driver, id, &snapshot, Duration::from_mins(1)).await
-        {
-            return Ok(data);
+        let readers = self.readers.lock().await;
+        if readers.get(id).and_then(Option::as_deref) != Some(app) {
+            return Err(
+                "Prepare the inspector for this app before inspecting its full tree.".into(),
+            );
         }
-        // The first session on a host starts the XCUITest runner.
-        Self::read(driver, id, &["open", app], Duration::from_mins(3)).await?;
-        readers.insert(id.to_owned(), app.to_owned());
-        Self::read(driver, id, &snapshot, Duration::from_mins(1)).await
+        tokio::time::timeout(
+            Duration::from_mins(1),
+            Self::read(driver, id, &["snapshot", "-i", "--observe-only"]),
+        )
+        .await
+        .map_err(|_| "Reading the app's elements timed out.".to_owned())?
     }
 
     async fn send(&self, driver: &Driver, id: &str, args: &[&str]) -> Result<(), String> {
@@ -445,7 +467,15 @@ impl Hid {
     }
 
     pub(super) async fn inspect(&self, driver: &Driver, id: &str) -> Result<Value, String> {
-        let (_, port) = self.start(driver, id).await?;
+        // A read must not start a preview helper, which can boot a stopped simulator.
+        let port = self
+            .helpers
+            .lock()
+            .await
+            .get(id)
+            .filter(|helper| !helper.worker.is_finished())
+            .map(|helper| helper.port)
+            .ok_or("Open the simulator preview or prepare the app inspector first.")?;
         let bytes = driver
             .run(
                 "curl",
@@ -460,5 +490,67 @@ impl Hid {
             )
             .await?;
         serde_json::from_slice(&bytes).map_err(|e| e.to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::phone_use::{Call, DeviceRef, Platform, Session};
+    use std::sync::Arc;
+
+    #[tokio::test]
+    async fn keeps_the_ios_helper_until_the_last_conversation_detaches() {
+        let driver = Arc::new(Driver::new(agent_runtime::local_target()));
+        let device = DeviceRef {
+            platform: Platform::Ios,
+            id: "01234567-ABCD-4321-8765-0123456789AB".into(),
+        };
+        let first = Session::default();
+        let second = Session::default();
+        let root = Path::new(".");
+        for session in [&first, &second] {
+            session
+                .execute(
+                    &driver,
+                    root,
+                    Call::Select {
+                        device: device.clone(),
+                    },
+                    false,
+                )
+                .await
+                .unwrap();
+        }
+        let directory = tempfile::tempdir().unwrap();
+        let worker = tokio::spawn(std::future::pending());
+        let lifetime = worker.abort_handle();
+        driver.ios.helpers.lock().await.insert(
+            device.id.clone(),
+            Helper {
+                state: directory.path().to_path_buf(),
+                port: 1,
+                worker,
+            },
+        );
+
+        first
+            .execute(&driver, root, Call::Close { shutdown: false }, false)
+            .await
+            .unwrap();
+        assert!(driver.ios.helpers.lock().await.contains_key(&device.id));
+        assert!(!lifetime.is_finished());
+
+        second
+            .execute(&driver, root, Call::Close { shutdown: false }, false)
+            .await
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while !lifetime.is_finished() || directory.path().exists() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the last viewer releases the helper and its state");
     }
 }
