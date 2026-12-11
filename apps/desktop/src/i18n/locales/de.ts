@@ -243,7 +243,6 @@ export const de: TranslationDict = {
     "collapseAll": "Alle zuklappen",
     "showDetails": "Details zu {name} anzeigen",
     "hideDetails": "Details zu {name} ausblenden",
-    "moreQuota": "{count} weitere Kontingentfenster",
     "detailsExecutable": "Programmdatei",
     "detailsQuota": "Kontingent",
   },
@@ -443,6 +442,10 @@ export const de: TranslationDict = {
     fetchingList: "Agent-Liste wird abgerufen…",
     noRefreshable: "Keine aktualisierbaren Agents vorhanden. Bitte zuerst die lokale Erkennung abschließen.",
     progress: "Aktualisiere {completed}/{total} Agents…",
+    refreshDone: "{count} Agents aktualisiert",
+    refreshPartialShort: "Aktualisiert · {count} unvollständig",
+    refreshFailedShort: "Aktualisierung fehlgeschlagen",
+    noRefreshableShort: "Nichts zu aktualisieren",
   },
   agentWelcome: {
     title: "Agent verbinden",

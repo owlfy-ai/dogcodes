@@ -4,7 +4,6 @@
 .agent-management .quota-center-intro,
 .agent-management .agent-list,
 .agent-management .agent-uninstalled,
-.agent-management .quota-refresh-status,
 .agent-management .quota-empty,
 .agent-management-summary { width: min(var(--page-content-width), 100%); box-sizing: border-box; margin-inline: auto; }
 .agent-management .quota-center-intro { align-items: center; margin-bottom: 20px; gap: 20px; }
@@ -12,7 +11,27 @@
 .agent-management-description { color: var(--muted); font-size: calc(13px * var(--ui-scale, 1)); line-height: 1.6; }
 .agent-management .quota-refresh-button { border-radius: 8px; padding: 7px 14px; background: var(--panel); }
 .agent-management .quota-refresh-button:hover:not(:disabled) { background: var(--panel-raised); }
-.agent-management .quota-refresh-status { margin-top: 0; margin-bottom: 16px; }
+/* Refresh: progress lives in the button, the outcome beside it, never a line of its own. */
+.agent-refresh { display: flex; align-items: center; justify-content: flex-end; gap: 12px; flex-shrink: 0; min-width: 0; }
+.agent-management .quota-refresh-status { display: inline-flex; align-items: center; gap: 6px; width: auto; max-width: 280px; margin: 0; color: var(--muted); font-size: calc(12px * var(--ui-scale, 1)); line-height: 1.4; white-space: nowrap; transition: opacity .4s ease; animation: agent-refresh-outcome .2s ease-out; }
+.agent-management .quota-refresh-status > span[aria-hidden] { overflow: hidden; text-overflow: ellipsis; }
+.quota-refresh-status[data-tone="success"] .agent-refresh-outcome-icon { color: var(--green); }
+.quota-refresh-status[data-tone="warning"] { color: var(--w-warning, #b0741b); }
+.quota-refresh-status[data-tone="error"] { color: #c4553f; }
+.agent-refresh-outcome-icon { flex: none; }
+@keyframes agent-refresh-outcome { from { opacity: 0; transform: translateX(4px); } }
+.agent-refresh-spoken { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+.agent-management .quota-refresh-button { position: relative; overflow: hidden; font-variant-numeric: tabular-nums; }
+.agent-management .quota-refresh-button[data-running] { opacity: 1; cursor: progress; color: var(--muted); }
+/* A thin bar along the button's bottom edge fills as agents finish. */
+.agent-management .quota-refresh-button[data-running]::after { content: ""; position: absolute; left: 0; bottom: 0; height: 2px; width: var(--refresh-progress, 0%); background: var(--green); transition: width .3s ease; }
+.agent-refresh-count { min-width: 3.2em; color: var(--text, currentColor); font-weight: 550; text-align: left; }
+.agent-refresh-ring { flex: none; color: var(--green); }
+.agent-refresh-ring circle:last-child { transition: stroke-dashoffset .3s ease; }
+.agent-refresh-ring[data-indeterminate] { animation: agent-refresh-spin .9s linear infinite; }
+@keyframes agent-refresh-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .agent-refresh-ring[data-indeterminate], .quota-refresh-status { animation: none; } .agent-refresh-ring circle:last-child, .quota-refresh-button::after { transition: none; } }
+@container (max-width: 560px) { .agent-management .quota-refresh-status { max-width: 160px; } }
 
 /* Toolbar above the list: how many, when quotas were read, expand all. */
 .agent-management-summary { display: flex; align-items: center; justify-content: space-between; gap: 8px 12px; flex-wrap: wrap; margin-bottom: 10px; font-size: calc(12px * var(--ui-scale, 1)); color: var(--muted); }
@@ -55,13 +74,12 @@
 
 /* Quota in a row: up to two small meters, the rest counted. */
 .agent-row-quota { display: grid; gap: 4px; min-width: 0; }
-.agent-quota-summary { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 5px 8px; min-width: 0; max-width: 400px; }
-.agent-mini-quota { grid-column: 1; display: grid; grid-template-columns: minmax(0, 1fr) minmax(40px, 64px) 3.8em; align-items: center; gap: 10px; min-width: 0; font-size: calc(12px * var(--ui-scale, 1)); line-height: 1.4; }
+.agent-quota-summary { display: grid; grid-template-columns: minmax(0, 1fr); align-items: center; gap: 5px; min-width: 0; max-width: 400px; }
+.agent-mini-quota { display: grid; grid-template-columns: minmax(0, 1fr) minmax(40px, 64px) 3.8em; align-items: center; gap: 10px; min-width: 0; font-size: calc(12px * var(--ui-scale, 1)); line-height: 1.4; }
 .agent-mini-quota[data-balance] { grid-template-columns: minmax(0, 1fr) auto; }
 .agent-mini-quota > span:first-child { overflow: hidden; color: var(--muted); text-overflow: ellipsis; white-space: nowrap; }
 .agent-mini-quota > b { font-weight: 600; font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
 .agent-mini-quota .agent-quota-meter { height: 4px; }
-.agent-quota-more { grid-column: 2; grid-row: 1 / span 2; padding: 1px 6px; border-radius: 999px; background: color-mix(in srgb, currentColor 8%, transparent); color: var(--muted); font-size: calc(11px * var(--ui-scale, 1)); font-variant-numeric: tabular-nums; }
 .agent-quota-summary[data-outdated] .agent-mini-quota { opacity: .6; }
 .agent-quota-summary[data-outdated] .agent-quota-meter i { filter: grayscale(1); }
 .agent-row-placeholder { color: var(--muted); font-size: calc(12px * var(--ui-scale, 1)); }
@@ -176,3 +194,4 @@ button.agent-install-link:disabled { cursor: default; opacity: .75; }
 .agent-install-error { width: 100%; color: #d9622b; font-size: calc(11px * var(--ui-scale, 1)); }
 .agent-uninstalled-name > .agent-runtime-name { flex: 0 0 auto; max-width: 100%; }
 .agent-uninstalled-name > .agent-runtime-badge { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.agent-management .quota-refresh-status[data-faded] { opacity: 0; pointer-events: none; }

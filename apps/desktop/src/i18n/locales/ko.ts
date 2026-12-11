@@ -243,7 +243,6 @@ export const ko: TranslationDict = {
     "collapseAll": "모두 접기",
     "showDetails": "{name} 세부 정보 보기",
     "hideDetails": "{name} 세부 정보 숨기기",
-    "moreQuota": "할당량 {count}개 더 있음",
     "detailsExecutable": "실행 파일",
     "detailsQuota": "할당량",
   },
@@ -443,6 +442,10 @@ export const ko: TranslationDict = {
     fetchingList: "Agent 목록을 가져오는 중…",
     noRefreshable: "새로고침 가능한 Agent가 없습니다. 먼저 로컬 감지를 완료하세요.",
     progress: "{completed}/{total}개 Agent 새로고침 중…",
+    refreshDone: "Agent {count}개 새로고침됨",
+    refreshPartialShort: "새로고침됨 · {count}개 일부 미완료",
+    refreshFailedShort: "새로고침 실패",
+    noRefreshableShort: "새로고침할 Agent 없음",
   },
   agentWelcome: {
     title: "Agent 연결",

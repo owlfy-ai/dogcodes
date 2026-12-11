@@ -201,6 +201,10 @@ export const zhCN: TranslationDict = {
     fetchingList: "正在获取 Agent 列表…",
     noRefreshable: "暂无可刷新的 Agent，请先完成本机 Agent 探测。",
     progress: "正在刷新 {completed}/{total} 个 Agent…",
+    refreshDone: "已刷新 {count} 个 Agent",
+    refreshPartialShort: "已刷新 · {count} 个未完整更新",
+    refreshFailedShort: "刷新失败",
+    noRefreshableShort: "暂无可刷新的 Agent",
   },
   agentWelcome: {
     title: "连接 Agent",

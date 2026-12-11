@@ -201,6 +201,10 @@ export const en: TranslationDict = {
     fetchingList: "Fetching Agent list…",
     noRefreshable: "No Agents available for refresh. Please complete local detection first.",
     progress: "Refreshing {completed}/{total} Agents…",
+    refreshDone: "Refreshed {count} Agents",
+    refreshPartialShort: "Refreshed · {count} incomplete",
+    refreshFailedShort: "Refresh failed",
+    noRefreshableShort: "Nothing to refresh",
   },
   agentWelcome: {
     title: "Connect Agent",

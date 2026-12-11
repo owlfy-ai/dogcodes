@@ -243,7 +243,6 @@ export const ja: TranslationDict = {
     "collapseAll": "すべて折りたたむ",
     "showDetails": "{name} の詳細を表示",
     "hideDetails": "{name} の詳細を隠す",
-    "moreQuota": "ほかに {count} 件のクォータ",
     "detailsExecutable": "実行ファイル",
     "detailsQuota": "クォータ",
   },
@@ -443,6 +442,10 @@ export const ja: TranslationDict = {
     fetchingList: "Agent リストを取得中…",
     noRefreshable: "更新可能な Agent がありません。まずローカルの検出を完了してください。",
     progress: "{completed}/{total} 個の Agent を更新中…",
+    refreshDone: "{count} 個の Agent を更新しました",
+    refreshPartialShort: "更新完了 · {count} 個は一部未更新",
+    refreshFailedShort: "更新に失敗しました",
+    noRefreshableShort: "更新できる Agent がありません",
   },
   agentWelcome: {
     title: "Agent に接続",

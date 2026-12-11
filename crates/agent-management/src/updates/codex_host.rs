@@ -2,11 +2,65 @@
 use super::{AgentUpdate, get, newer};
 use agent_domain::user_text;
 use serde::Deserialize;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 // Verified against codexSparkleFeedUrl in the production desktop's package metadata.
+// It lists every published release, including ones still in staged rollout.
 const FEED: &str = "https://persistent.oaistatic.com/codex-app-prod/appcast.xml";
+// The desktop's own Sparkle feed once `backendAppcastEnabled` is set: the server redirects
+// each installation to the appcast of the release it is currently rolled out to.
+const BACKEND_FEED: &str = "https://updates.oaistatic.com/codex/app/appcast";
 const BUNDLE_ID: &str = "com.openai.codex";
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AppcastBootstrap {
+    #[serde(default)]
+    backend_appcast_enabled: bool,
+    installation_id: Option<String>,
+}
+
+fn bootstrap_path() -> Option<PathBuf> {
+    agent_registry::DiscoveryContext::from_current_process()
+        .home_dir
+        .map(|home| {
+            home.join("Library/Application Support")
+                .join(BUNDLE_ID)
+                .join("production-appcast-bootstrap.json")
+        })
+}
+
+/// The installation ID the desktop sends to the backend appcast, only when it uses that feed.
+fn backend_installation_id(json: &str) -> Option<String> {
+    let state: AppcastBootstrap = serde_json::from_str(json).ok()?;
+    let id = state.installation_id?.trim().to_owned();
+    (state.backend_appcast_enabled
+        && !id.is_empty()
+        && id.chars().all(|c| c.is_ascii_hexdigit() || c == '-'))
+    .then_some(id)
+}
+
+/// Mirrors the desktop's query: Node's `process.arch`, `app.getVersion()` and
+/// `process.getSystemVersion()`; the plan type is unknown to us, as it is to the
+/// desktop before it reads the account.
+fn backend_feed_url(installation_id: &str, app_version: &str, os: &str) -> String {
+    let arch = if cfg!(target_arch = "aarch64") {
+        "arm64"
+    } else {
+        "x64"
+    };
+    let mut os_parts: Vec<&str> = os.trim().split('.').collect();
+    os_parts.resize(os_parts.len().max(3), "0");
+    let mut url = url::Url::parse(BACKEND_FEED).expect("valid backend appcast URL");
+    url.query_pairs_mut()
+        .append_pair("installation_id", installation_id)
+        .append_pair("arch", arch)
+        .append_pair("app_version", app_version)
+        .append_pair("beta", "false")
+        .append_pair("os-version", &os_parts.join("."))
+        .append_pair("plan_type", "unknown");
+    url.into()
+}
 
 #[derive(Deserialize)]
 struct Appcast {
@@ -132,7 +186,14 @@ pub async fn inspect(app: &Path, out: AgentUpdate) -> Result<AgentUpdate, String
     } else {
         "x86_64"
     };
-    let latest = latest_release(&get(FEED).await?, Some(arch), Some(&os))?;
+    let installation_id = bootstrap_path()
+        .and_then(|path| std::fs::read_to_string(path).ok())
+        .and_then(|json| backend_installation_id(&json));
+    let feed = match installation_id {
+        Some(id) => backend_feed_url(&id, &current, &os),
+        None => FEED.to_owned(),
+    };
+    let latest = latest_release(&get(&feed).await?, Some(arch), Some(&os))?;
     finish(out, current, latest)
 }
 
@@ -197,6 +258,41 @@ mod tests {
         ].concat());
         assert_eq!(latest_release(&xml, None, None).unwrap(), "26.1120.50957");
         assert!(newer("26.1117.31558", &latest_release(&xml, None, None).unwrap()).unwrap());
+    }
+
+    #[test]
+    fn uses_backend_feed_only_when_the_desktop_does() {
+        let id = "0f8e2c4a-1b3d-4e5f-8a9b-0c1d2e3f4a5b";
+        assert_eq!(
+            backend_installation_id(&format!(
+                r#"{{"backendAppcastEnabled":true,"installationId":"{id}"}}"#
+            ))
+            .as_deref(),
+            Some(id)
+        );
+        for json in [
+            format!(r#"{{"backendAppcastEnabled":false,"installationId":"{id}"}}"#),
+            format!(r#"{{"installationId":"{id}"}}"#),
+            r#"{"backendAppcastEnabled":true}"#.into(),
+            r#"{"backendAppcastEnabled":true,"installationId":"a&b=c"}"#.into(),
+            "not json".into(),
+        ] {
+            assert_eq!(backend_installation_id(&json), None, "{json}");
+        }
+    }
+
+    #[test]
+    fn backend_feed_url_matches_desktop_query() {
+        let url = url::Url::parse(&backend_feed_url("abc-123", "26.1204.51411", "27.0")).unwrap();
+        assert_eq!(url.origin().ascii_serialization(), "https://updates.oaistatic.com");
+        assert_eq!(url.path(), "/codex/app/appcast");
+        let query: std::collections::HashMap<_, _> = url.query_pairs().into_owned().collect();
+        assert_eq!(query["installation_id"], "abc-123");
+        assert_eq!(query["app_version"], "26.1204.51411");
+        assert_eq!(query["beta"], "false");
+        assert_eq!(query["os-version"], "27.0.0");
+        assert_eq!(query["plan_type"], "unknown");
+        assert!(["arm64", "x64"].contains(&query["arch"].as_str()));
     }
 
     #[test]

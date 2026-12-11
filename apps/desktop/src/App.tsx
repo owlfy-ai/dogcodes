@@ -1769,26 +1769,63 @@ export function QuotaCenter({
       <div className="quota-center-content">
         <div className="quota-center-intro">
           <p className="agent-management-description">{t("agentManagement.description", undefined, lang)}</p>
-          <button className="quota-refresh-button" type="button" disabled={refreshProgress?.running}
-            onClick={onRefresh} aria-busy={refreshProgress?.running ?? false}>
-            {refreshProgress?.running ? <span className="task-running-spinner" aria-hidden="true" /> : <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5M6 7a7 7 0 0 1 12-1l2 6M4 12l2 6a7 7 0 0 0 12-1" /></svg>}
-            {refreshProgress?.running ? t("agentManagement.refreshing", undefined, lang) : t("agentManagement.refreshStatus", undefined, lang)}
-          </button>
+          <AgentRefreshControl progress={refreshProgress} onRefresh={onRefresh} lang={lang} />
         </div>
-        {refreshProgress && <p className="quota-refresh-status" role="status">
-          {refreshProgress.running
-            ? refreshProgress.total ? t("agentManagement.progress", { completed: refreshProgress.completed, total: refreshProgress.total }, lang) : t("agentManagement.fetchingList", undefined, lang)
-            : refreshProgress.failed ? t("agentManagement.refreshFailed", undefined, lang)
-            : !refreshProgress.total ? t("agentManagement.noRefreshable", undefined, lang)
-            : refreshProgress.unavailable ? t("agentUi.refreshPartial", { count: refreshProgress.unavailable }, lang)
-            : t("agentManagement.refreshSuccess", { count: refreshProgress.total }, lang)}
-        </p>}
         <QuotaPanel views={views} installations={installations} agentUpdates={agentUpdates} onDetect={onDetect} management
           summary={<>{t("agentManagement.quotaCalculation", undefined, lang)}<QuotaCollectedTime views={views} /></>}
           accounts={client ? (providerId, installationId) => <AgentAccountsSection client={client} providerId={providerId} installationId={installationId} views={views} lang={lang} /> : undefined} />
       </div>
     </section></I18nProvider>
   );
+}
+
+/**
+ * The refresh button of Agent management. Progress shows in the button itself (a ring that fills,
+ * the count, a bar along its edge); the outcome stays beside it in the same row, and a clean
+ * success fades out on its own while a problem stays until the next refresh.
+ */
+function AgentRefreshControl({ progress, onRefresh, lang }: { progress: AgentRefreshProgress | null; onRefresh: () => void; lang: ResolvedLanguage }) {
+  const running = progress?.running ?? false;
+  const total = progress?.total ?? 0;
+  const completed = Math.min(progress?.completed ?? 0, total);
+  const ratio = running && total ? completed / total : 0;
+  const outcome = !progress || running ? null
+    : progress.failed ? { tone: "error", short: t("agentManagement.refreshFailedShort", undefined, lang), full: t("agentManagement.refreshFailed", undefined, lang) }
+    : !total ? { tone: "muted", short: t("agentManagement.noRefreshableShort", undefined, lang), full: t("agentManagement.noRefreshable", undefined, lang) }
+    : progress.unavailable ? { tone: "warning", short: t("agentManagement.refreshPartialShort", { count: progress.unavailable }, lang), full: t("agentUi.refreshPartial", { count: progress.unavailable }, lang) }
+    : { tone: "success", short: t("agentManagement.refreshDone", { count: total }, lang), full: t("agentManagement.refreshSuccess", { count: total }, lang) };
+  const [faded, setFaded] = useState(false);
+  useEffect(() => {
+    setFaded(false);
+    if (outcome?.tone !== "success") return;
+    const timer = window.setTimeout(() => setFaded(true), 4000);
+    return () => window.clearTimeout(timer);
+  }, [progress, outcome?.tone]);
+  const spoken = running ? (total ? t("agentManagement.progress", { completed, total }, lang) : t("agentManagement.fetchingList", undefined, lang)) : outcome?.full ?? "";
+  const circumference = 2 * Math.PI * 6;
+  return <div className="agent-refresh">
+    <p className="quota-refresh-status" role="status" data-tone={outcome?.tone} data-faded={faded || undefined} data-tooltip={outcome && outcome.short !== outcome.full ? outcome.full : undefined}>
+      {outcome && <>
+        <svg className="agent-refresh-outcome-icon" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          {outcome.tone === "success" ? <path d="m3.5 8.5 3 3 6-7" /> : outcome.tone === "muted" ? <><circle cx="8" cy="8" r="6" /><path d="M8 7.5v3.5M8 5h.01" /></> : <><circle cx="8" cy="8" r="6" /><path d="M8 4.8v3.8M8 11h.01" /></>}
+        </svg>
+        <span aria-hidden="true">{outcome.short}</span>
+      </>}
+      <span className="agent-refresh-spoken">{spoken}</span>
+    </p>
+    <button className="quota-refresh-button" type="button" disabled={running} onClick={onRefresh} aria-busy={running}
+      style={running ? { "--refresh-progress": `${ratio * 100}%` } as React.CSSProperties : undefined} data-running={running || undefined}>
+      {running
+        ? <svg className="agent-refresh-ring" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" data-indeterminate={!total || undefined}>
+            <circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" strokeOpacity=".2" strokeWidth="2" />
+            <circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" transform="rotate(-90 8 8)"
+              strokeDasharray={circumference} strokeDashoffset={total ? circumference * (1 - ratio) : circumference * .7} />
+          </svg>
+        : <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5M6 7a7 7 0 0 1 12-1l2 6M4 12l2 6a7 7 0 0 0 12-1" /></svg>}
+      {running ? t("agentManagement.refreshing", undefined, lang) : t("agentManagement.refreshStatus", undefined, lang)}
+      {running && total > 0 && <span className="agent-refresh-count" aria-hidden="true">{completed}/{total}</span>}
+    </button>
+  </div>;
 }
 
 export function ComposerFooter({

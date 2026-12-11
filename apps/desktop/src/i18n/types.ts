@@ -203,6 +203,10 @@ export interface TranslationDict extends UiMessages {
     installedCount: string;
     quotaCalculation: string;
     refreshSuccess: string;
+    refreshDone: string;
+    refreshPartialShort: string;
+    refreshFailedShort: string;
+    noRefreshableShort: string;
     refreshFailed: string;
     fetchingList: string;
     noRefreshable: string;

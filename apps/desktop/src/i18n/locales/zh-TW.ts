@@ -243,7 +243,6 @@ export const zhTW: TranslationDict = {
     "collapseAll": "全部收合",
     "showDetails": "展開 {name} 詳情",
     "hideDetails": "收合 {name} 詳情",
-    "moreQuota": "另有 {count} 項額度",
     "detailsExecutable": "可執行檔",
     "detailsQuota": "額度",
   },
@@ -443,6 +442,10 @@ export const zhTW: TranslationDict = {
     fetchingList: "正在取得 Agent 清單…",
     noRefreshable: "暫無可重新整理的 Agent，請先完成本機 Agent 偵測。",
     progress: "正在重新整理 {completed}/{total} 個 Agent…",
+    refreshDone: "已重新整理 {count} 個 Agent",
+    refreshPartialShort: "已重新整理 · {count} 個未完整更新",
+    refreshFailedShort: "重新整理失敗",
+    noRefreshableShort: "暫無可重新整理的 Agent",
   },
   agentWelcome: {
     title: "連線 Agent",

@@ -107,8 +107,9 @@ function windowLabel(window: QuotaSnapshot["windows"][number], lang: ResolvedLan
 function QuotaSummary({ quota, diagnostic, lang }: { quota: QuotaSnapshot | null; diagnostic?: string | null; lang: ResolvedLanguage }) {
   if (!quota || (!quota.windows.length && !quota.balances?.length)) return <span className="agent-row-placeholder" data-tooltip={quotaDiagnostic(diagnostic, lang)}>{t("agentUi.quotaUnavailable", undefined, lang)}</span>;
   const outdated = quota.windows.length > 0 && quotaShowsLastReading(diagnostic);
-  const shown = quota.windows.slice(0, 2);
-  const more = quota.windows.slice(2);
+  // A row shows only the first model group (such as Gemini's 5-hour and weekly windows); other groups are in the details.
+  const scope = quota.windows[0]?.scope ?? null;
+  const shown = quota.windows.filter(window => (window.scope ?? null) === scope).slice(0, 2);
   return <div className="agent-quota-summary" data-outdated={outdated || undefined}>
     {!quota.windows.length && quota.balances!.slice(0, 2).map(balance => <div className="agent-mini-quota" data-balance="" key={`${balance.label}:${balance.currency}`}>
       <span>{balance.label}</span><b>{formatProviderBalance(balance.amount, balance.currency, lang)}</b>
@@ -128,7 +129,6 @@ function QuotaSummary({ quota, diagnostic, lang }: { quota: QuotaSnapshot | null
         <b style={remaining === 0 ? { color: quotaColor(0) } : undefined}>{value}</b>
       </div>;
     })}
-    {more.length > 0 && <span className="agent-quota-more" data-tooltip={more.map(window => windowLabel(window, lang)).join("\n")} aria-label={t("agentUi.moreQuota", { count: more.length }, lang)}>+{more.length}</span>}
   </div>;
 }
 

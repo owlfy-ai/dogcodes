@@ -243,7 +243,6 @@ export const ptBR: TranslationDict = {
     "collapseAll": "Recolher tudo",
     "showDetails": "Mostrar detalhes de {name}",
     "hideDetails": "Ocultar detalhes de {name}",
-    "moreQuota": "Mais {count} janelas de cota",
     "detailsExecutable": "Executável",
     "detailsQuota": "Cota",
   },
@@ -443,6 +442,10 @@ export const ptBR: TranslationDict = {
     fetchingList: "Obtendo lista de Agents…",
     noRefreshable: "Nenhum Agent disponível para atualização. Conclua primeiro a detecção local.",
     progress: "Atualizando {completed}/{total} Agents…",
+    refreshDone: "{count} Agents atualizados",
+    refreshPartialShort: "Atualizado · {count} incompletos",
+    refreshFailedShort: "Falha ao atualizar",
+    noRefreshableShort: "Nada para atualizar",
   },
   agentWelcome: {
     title: "Conectar Agent",

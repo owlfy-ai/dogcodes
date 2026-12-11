@@ -243,7 +243,6 @@ export const ru: TranslationDict = {
     "collapseAll": "Свернуть все",
     "showDetails": "Показать сведения о {name}",
     "hideDetails": "Скрыть сведения о {name}",
-    "moreQuota": "Ещё окон квоты: {count}",
     "detailsExecutable": "Исполняемый файл",
     "detailsQuota": "Квота",
   },
@@ -443,6 +442,10 @@ export const ru: TranslationDict = {
     fetchingList: "Получение списка Agents…",
     noRefreshable: "Нет Agents для обновления. Сначала выполните локальное обнаружение.",
     progress: "Обновление {completed}/{total} Agents…",
+    refreshDone: "Обновлено Agents: {count}",
+    refreshPartialShort: "Обновлено · неполных: {count}",
+    refreshFailedShort: "Не удалось обновить",
+    noRefreshableShort: "Нечего обновлять",
   },
   agentWelcome: {
     title: "Подключить Agent",

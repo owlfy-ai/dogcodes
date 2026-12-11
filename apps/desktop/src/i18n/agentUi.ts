@@ -238,7 +238,6 @@ export const agentUiEn = {
   "collapseAll": "Collapse all",
   "showDetails": "Show details for {name}",
   "hideDetails": "Hide details for {name}",
-  "moreQuota": "{count} more quota windows",
   "detailsExecutable": "Executable",
   "detailsQuota": "Quota",
 } as const;
@@ -485,7 +484,6 @@ export const agentUiZh: AgentUiMessages = {
   "collapseAll": "全部收起",
   "showDetails": "展开 {name} 详情",
   "hideDetails": "收起 {name} 详情",
-  "moreQuota": "另有 {count} 项额度",
   "detailsExecutable": "可执行文件",
   "detailsQuota": "额度",
 };
