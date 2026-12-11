@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
+import { ContextMenuHost } from "./ContextMenu";
 import { I18nProvider } from "./i18n";
 import { PhonePanel } from "./PhonePanel";
 import { noDevice, type DeviceRef } from "./phoneUse";
@@ -72,6 +73,54 @@ it("previews the selected simulator and stops capturing when the panel closes", 
     host.remove();
     visibility.mockRestore();
     vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("changes the text size and location from the device tools", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  HTMLDialogElement.prototype.showModal = function (this: HTMLDialogElement) { this.open = true; };
+  HTMLDialogElement.prototype.close = function (this: HTMLDialogElement) { this.open = false; };
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const selected: DeviceRef = { platform: "android", id: "emulator-5554" };
+  const mock = vi.mocked(invoke);
+  mock.mockReset();
+  mock.mockImplementation(async (_, payload) => {
+    const call = (payload as { call: { type: string } }).call;
+    if (call.type === "list") return { devices: [{ ...selected, name: "Pixel", ready: true }], available: true, session: { ...noDevice, selected } };
+    if (call.type === "frame") return { image: "YQ==", device: selected, version: "v", width: 200, height: 400, mimeType: "image/png" };
+    return { ...noDevice, selected };
+  });
+  const press = (label: string) => act(async () => [...document.querySelectorAll("button")].find(
+    button => (button.getAttribute("aria-label") ?? button.textContent) === label,
+  )!.click());
+  const acted = (action: object) => expect(mock).toHaveBeenCalledWith("core_phone_use", { taskId: "task", call: { type: "act", action, device: selected } });
+  try {
+    await act(async () => root.render(<I18nProvider language="en"><PhonePanel taskId="task" onClose={() => {}} /><ContextMenuHost /></I18nProvider>));
+    await press("Device tools");
+    await press("Text size");
+    await press("Large");
+    acted({ type: "textSize", size: "large" });
+
+    await press("Device tools");
+    await press("Set location…");
+    const input = document.querySelector<HTMLInputElement>('input[aria-label="Set location"]')!;
+    const type = (value: string) => act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await type("north pole");
+    await press("Set location");
+    expect(document.body.textContent).toContain("Enter a latitude and longitude");
+    await type("25.033, 121.5654");
+    await press("Set location");
+    acted({ type: "location", latitude: 25.033, longitude: 121.5654 });
+    expect(document.querySelector('input[aria-label="Set location"]')).toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
     vi.unstubAllGlobals();
   }
 });

@@ -40,6 +40,11 @@ impl Hid {
             .ok_or_else(|| "The device host has no home directory.".into())
     }
 
+    #[cfg(test)]
+    pub(super) fn entry_path(driver: &Driver) -> Result<PathBuf, String> {
+        Self::entry(driver)
+    }
+
     fn entry(driver: &Driver) -> Result<PathBuf, String> {
         if let Some(entry) = driver.target.inherited("DOGCODES_PHONE_IOS_TOOL_PATH") {
             return Ok(PathBuf::from(entry));
@@ -287,7 +292,32 @@ impl Hid {
         self.start(driver, id).await.map(|(_, port)| port)
     }
 
-    pub(super) async fn inspect(&self, driver: &Driver, id: &str) -> Result<String, String> {
+    /// A one-shot helper command, such as `ui` or `permissions`, that needs no stream.
+    pub(super) async fn tool(
+        &self,
+        driver: &Driver,
+        id: &str,
+        args: &[&str],
+    ) -> Result<(), String> {
+        let mut command = driver.command("node");
+        command
+            .arg(Self::entry(driver)?)
+            .args(args)
+            .args(["-d", id]);
+        driver
+            .run_with_deadline(&mut command, Duration::from_secs(15))
+            .await
+            .map_err(|error| {
+                if error.contains("Cannot find module") {
+                    "Set up iOS input on this device host first.".into()
+                } else {
+                    error
+                }
+            })?;
+        Ok(())
+    }
+
+    pub(super) async fn inspect(&self, driver: &Driver, id: &str) -> Result<Value, String> {
         let (_, port) = self.start(driver, id).await?;
         let bytes = driver
             .run(
@@ -302,7 +332,6 @@ impl Hid {
                 ],
             )
             .await?;
-        let value: Value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
-        Ok(value.to_string())
+        serde_json::from_slice(&bytes).map_err(|e| e.to_string())
     }
 }

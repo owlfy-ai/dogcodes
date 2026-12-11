@@ -273,6 +273,10 @@ async fn dispatch(
             {"type":"image","mimeType":"image/png","data":result["image"]},
             {"type":"text","text":format!("{} × {}. Gesture coordinates use fractions of the image.",result["width"],result["height"])}
         ]}),
+        Ok(result) if name == "device_snapshot" => json!({"content":[{"type":"text","text":format!(
+            "Elements on screen. Tap one with device_action {{\"type\":\"tap\",\"element\":\"e1\"}}; refs refresh on every snapshot. Positions are fractions of the screen.\n{}",
+            result["summary"].as_str().unwrap_or_default()
+        )}]}),
         Ok(result) => json!({"content":[{"type":"text","text":result.to_string()}]}),
         Err(error) => tool_error(&error),
     }
@@ -294,7 +298,9 @@ fn operation(name: &str, args: &Value) -> Result<Call, String> {
                 Call::Select { device }
             }
         }
-        "device_close" => Call::Close,
+        "device_close" => Call::Close {
+            shutdown: args["shutdown"] == true,
+        },
         "device_screenshot" => Call::Frame {
             previous: None,
             preview: false,
@@ -335,7 +341,23 @@ fn catalog() -> Vec<Value> {
         variant("launch","app",json!({"type":"string"})),
         variant("terminate","app",json!({"type":"string"})),
         variant("openUrl","url",json!({"type":"string"})),
-        variant("install","path",json!({"type":"string","description":"Project-relative .app or .apk built for the simulator"}))
+        variant("install","path",json!({"type":"string","description":"Project-relative .app or .apk built for the simulator"})),
+        variant("tap","element",json!({"type":"string","pattern":"^e[0-9]+$","description":"A ref from the latest device_snapshot"})),
+        variant("textSize","size",json!({"enum":["small","default","large","extraLarge"]})),
+        {"type":"object","required":["type","latitude","longitude"],"properties":{"type":{"const":"location"},
+            "latitude":{"type":"number","minimum":-90,"maximum":90},"longitude":{"type":"number","minimum":-180,"maximum":180}}},
+        {"type":"object","required":["type"],"properties":{"type":{"const":"clearLocation"}},"description":"iOS only"},
+        {"type":"object","required":["type","app","permission","decision"],"properties":{"type":{"const":"permission"},
+            "app":{"type":"string","description":"Bundle identifier or Android package"},
+            "permission":{"enum":["camera","microphone","photos","contacts","calendar","reminders","location","notifications","motion","media-library","faceid"]},
+            "decision":{"enum":["grant","revoke","reset"]}}},
+        {"type":"object","required":["type","app","payload"],"description":"iOS only: deliver a push notification",
+            "properties":{"type":{"const":"push"},"app":{"type":"string"},
+            "payload":{"description":"Alert text, or a full APNs payload object","oneOf":[{"type":"string"},{"type":"object"}]}}},
+        {"type":"object","required":["type","setting","enabled"],"properties":{"type":{"const":"setting"},
+            "setting":{"enum":["reduceMotion","increaseContrast","reduceTransparency","showBorders","voiceOver","network"],
+                "description":"network is Android only; reduceTransparency, showBorders and voiceOver are iOS only"},
+            "enabled":{"type":"boolean"}}}
     ]});
     vec![
         tool(
@@ -352,8 +374,8 @@ fn catalog() -> Vec<Value> {
         ),
         tool(
             "device_close",
-            "Detach the current simulator and leave it powered on.",
-            json!({}),
+            "Detach the current simulator. It stays powered on unless shutdown is true.",
+            json!({"shutdown":{"type":"boolean"}}),
             &[],
         ),
         tool(
@@ -364,7 +386,7 @@ fn catalog() -> Vec<Value> {
         ),
         tool(
             "device_snapshot",
-            "Inspect the current simulator screen's accessibility hierarchy.",
+            "List the elements on screen with refs (e1, e2…), labels, values and positions. Prefer tapping a ref over guessing coordinates.",
             json!({}),
             &[],
         ),
@@ -376,7 +398,7 @@ fn catalog() -> Vec<Value> {
         ),
         tool(
             "device_action",
-            "Operate the attached simulator. Touch coordinates are normalized (0–1); use the same start and end for a tap.",
+            "Operate the attached simulator: tap an element ref from device_snapshot, or send a gesture in normalized (0–1) coordinates with the same start and end for a tap. Also types, presses keys, manages apps, and changes test settings such as text size, location and permissions.",
             json!({"action":actions}),
             &["action"],
         ),

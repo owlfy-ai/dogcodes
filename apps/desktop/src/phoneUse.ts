@@ -15,10 +15,19 @@ export type DeviceAction =
   | { type: "appearance"; appearance: "light" | "dark" }
   | { type: "launch" | "terminate"; app: string }
   | { type: "openUrl"; url: string }
-  | { type: "install"; path: string };
+  | { type: "install"; path: string }
+  | { type: "tap"; element: string }
+  | { type: "textSize"; size: TextSize }
+  | { type: "location"; latitude: number; longitude: number }
+  | { type: "clearLocation" }
+  | { type: "permission"; app: string; permission: string; decision: "grant" | "revoke" | "reset" }
+  | { type: "push"; app: string; payload: string | Record<string, unknown> }
+  | { type: "setting"; setting: "reduceMotion" | "increaseContrast" | "reduceTransparency" | "showBorders" | "voiceOver" | "network"; enabled: boolean };
+export type TextSize = "small" | "default" | "large" | "extraLarge";
 
 type DeviceRequest =
-  | { type: "status" | "list" | "apps" | "inspect" | "stop" | "close" | "setupIos" }
+  | { type: "status" | "list" | "apps" | "inspect" | "stop" | "setupIos" }
+  | { type: "close"; shutdown?: boolean }
   | { type: "select" | "boot"; device: DeviceRef }
   | { type: "frame"; preview?: boolean; previous?: string }
   | { type: "allowAgent" | "manual"; enabled: boolean }

@@ -1,5 +1,6 @@
 //! Conversation-scoped device state shared by the sidebar, paired clients and Agents.
 mod driver;
+mod elements;
 mod ios;
 mod mcp;
 mod stream;
@@ -117,18 +118,106 @@ pub enum Appearance {
     Dark,
 }
 
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum TextSize {
+    Small,
+    Default,
+    Large,
+    ExtraLarge,
+}
+
+#[derive(Clone, Copy, Deserialize, PartialEq)]
+#[serde(rename_all = "kebab-case")]
+pub enum Permission {
+    Camera,
+    Microphone,
+    Photos,
+    Contacts,
+    Calendar,
+    Reminders,
+    Location,
+    Notifications,
+    Motion,
+    MediaLibrary,
+    Faceid,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Decision {
+    Grant,
+    Revoke,
+    Reset,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Setting {
+    ReduceMotion,
+    IncreaseContrast,
+    ReduceTransparency,
+    ShowBorders,
+    VoiceOver,
+    Network,
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", tag = "type", deny_unknown_fields)]
 pub enum Action {
-    Gesture { start: Point, end: Point },
-    Text { text: String },
-    Key { key: Key },
-    Rotate { orientation: Orientation },
-    Appearance { appearance: Appearance },
-    Launch { app: String },
-    Terminate { app: String },
-    OpenUrl { url: String },
-    Install { path: String },
+    Gesture {
+        start: Point,
+        end: Point,
+    },
+    /// An element from the session's latest screen inspection.
+    Tap {
+        element: String,
+    },
+    Text {
+        text: String,
+    },
+    Key {
+        key: Key,
+    },
+    Rotate {
+        orientation: Orientation,
+    },
+    Appearance {
+        appearance: Appearance,
+    },
+    Launch {
+        app: String,
+    },
+    Terminate {
+        app: String,
+    },
+    OpenUrl {
+        url: String,
+    },
+    Install {
+        path: String,
+    },
+    TextSize {
+        size: TextSize,
+    },
+    Location {
+        latitude: f64,
+        longitude: f64,
+    },
+    ClearLocation,
+    Permission {
+        app: String,
+        permission: Permission,
+        decision: Decision,
+    },
+    Push {
+        app: String,
+        payload: Value,
+    },
+    Setting {
+        setting: Setting,
+        enabled: bool,
+    },
 }
 
 #[derive(Deserialize)]
@@ -143,7 +232,10 @@ pub enum Call {
         device: DeviceRef,
     },
     Stop,
-    Close,
+    Close {
+        #[serde(default)]
+        shutdown: bool,
+    },
     Frame {
         #[serde(default)]
         previous: Option<String>,
@@ -188,6 +280,7 @@ struct State {
     agent_enabled: bool,
     manual: bool,
     size: Option<(u32, u32)>,
+    snapshot: Option<elements::Snapshot>,
     revision: u64,
     agent_open: u64,
 }
@@ -197,6 +290,7 @@ impl State {
         if self.device != device {
             self.device = device;
             self.size = None;
+            self.snapshot = None;
             self.revision = self.revision.wrapping_add(1);
         }
     }
@@ -367,7 +461,10 @@ impl Session {
         if !agent
             && state.agent_enabled
             && !state.manual
-            && matches!(call, Call::Act { .. } | Call::Stop | Call::Boot { .. })
+            && matches!(
+                call,
+                Call::Act { .. } | Call::Stop | Call::Boot { .. } | Call::Close { shutdown: true }
+            )
         {
             return Err("Take control in the Device panel before sending input.".into());
         }
@@ -390,13 +487,14 @@ impl Session {
                 }
                 return Ok(state.status());
             }
-            Call::Close => {
-                if let Some(device) = state
-                    .device
-                    .as_ref()
-                    .filter(|device| device.platform == Platform::Ios)
-                {
-                    driver.ios.close(driver, &device.id).await;
+            Call::Close { shutdown } => {
+                if let Some(device) = state.device.clone() {
+                    if shutdown {
+                        driver.streams.reset(&device).await;
+                        driver.stop(&device).await?;
+                    } else if device.platform == Platform::Ios {
+                        driver.ios.close(driver, &device.id).await;
+                    }
                 }
                 state.selection(None);
                 return Ok(state.status());
@@ -433,8 +531,11 @@ impl Session {
                 );
             }
             Call::Inspect => {
-                let text = match device.platform {
-                    Platform::Ios => driver.ios.inspect(driver, device.ios_id()?).await?,
+                let (snapshot, text) = match device.platform {
+                    Platform::Ios => {
+                        let tree = driver.ios.inspect(driver, device.ios_id()?).await?;
+                        (elements::ios(&tree), tree.to_string())
+                    }
                     Platform::Android => {
                         let file = format!("/data/local/tmp/dogcodes-{}.xml", uuid::Uuid::new_v4());
                         driver
@@ -442,10 +543,24 @@ impl Session {
                             .await?;
                         let xml = driver.shell(&device, &["cat", &file]).await;
                         let _ = driver.shell(&device, &["rm", "-f", &file]).await;
-                        String::from_utf8_lossy(&xml?).into_owned()
+                        let xml = String::from_utf8_lossy(&xml?).into_owned();
+                        (elements::android(&xml), xml)
                     }
                 };
-                return Ok(json!({"tree":text.chars().take(96_000).collect::<String>()}));
+                let mut summary = snapshot.summary();
+                // The iOS helper reads a full tree on the home screen, but many apps
+                // report almost nothing through it.
+                if device.platform == Platform::Ios && snapshot.elements.len() < 3 {
+                    summary.push_str("This iOS app reports few accessibility elements. Use device_screenshot and gesture coordinates for anything not listed.\n");
+                }
+                let result = json!({
+                    "summary": summary,
+                    "elements": snapshot.elements,
+                    "omitted": snapshot.omitted,
+                    "tree": text.chars().take(96_000).collect::<String>(),
+                });
+                state.snapshot = Some(snapshot);
+                return Ok(result);
             }
             Call::Apps => {
                 let bytes = match device.platform {
@@ -468,9 +583,24 @@ impl Session {
                     return Err("The active simulator changed.".into());
                 }
                 let rotates = matches!(action, Action::Rotate { .. });
-                apply(driver, root, &device, state.size, action).await?;
+                if let Action::Tap { element } = &action {
+                    let snapshot = state
+                        .snapshot
+                        .as_ref()
+                        .ok_or("Inspect the screen before tapping an element.")?;
+                    let target = snapshot.find(element).ok_or_else(|| {
+                        format!("No element {element} in the latest screen inspection.")
+                    })?;
+                    let point = target.center();
+                    driver
+                        .gesture(&device, point, point, snapshot.screen)
+                        .await?;
+                } else {
+                    apply(driver, root, &device, state.size, action).await?;
+                }
                 if rotates {
                     state.size = None;
+                    state.snapshot = None;
                     driver.streams.reset(&device).await;
                 }
             }
@@ -546,15 +676,7 @@ async fn apply(
         Action::Rotate { orientation } => driver.rotate(device, orientation).await?,
         Action::Appearance { appearance } => driver.appearance(device, appearance).await?,
         Action::Launch { ref app } | Action::Terminate { ref app } => {
-            if app.is_empty()
-                || app.len() > 255
-                || !app
-                    .bytes()
-                    .all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
-                || app.starts_with('-')
-            {
-                return Err("Invalid application identifier.".into());
-            }
+            application(app)?;
             match (device.platform, &action) {
                 (Platform::Ios, Action::Launch { .. }) => {
                     driver.simctl(&["launch", device.ios_id()?, app]).await?;
@@ -626,6 +748,56 @@ async fn apply(
             }
             driver.install(device, &root.join(relative)).await?;
         }
+        Action::Tap { .. } => return Err("Inspect the screen before tapping an element.".into()),
+        Action::TextSize { size } => driver.text_size(device, size).await?,
+        Action::Location {
+            latitude,
+            longitude,
+        } => {
+            if !(-90.0..=90.0).contains(&latitude) || !(-180.0..=180.0).contains(&longitude) {
+                return Err("Use a latitude in -90–90 and a longitude in -180–180.".into());
+            }
+            driver.location(device, Some((latitude, longitude))).await?;
+        }
+        Action::ClearLocation => driver.location(device, None).await?,
+        Action::Permission {
+            app,
+            permission,
+            decision,
+        } => {
+            application(&app)?;
+            driver
+                .permission(device, &app, permission, decision)
+                .await?;
+        }
+        Action::Push { app, payload } => {
+            application(&app)?;
+            let payload = match payload {
+                Value::String(text) if !text.trim().is_empty() => json!({"aps":{"alert":text}}),
+                payload @ Value::Object(_) => payload,
+                _ => return Err("Send a message or an APNs payload object.".into()),
+            };
+            let payload = payload.to_string();
+            // The APNs limit for a regular notification.
+            if payload.len() > 4096 {
+                return Err("Notification payloads are limited to 4 KB.".into());
+            }
+            driver.push(device, &app, &payload).await?;
+        }
+        Action::Setting { setting, enabled } => driver.setting(device, setting, enabled).await?,
+    }
+    Ok(())
+}
+
+fn application(app: &str) -> Result<(), String> {
+    if app.is_empty()
+        || app.len() > 255
+        || !app
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
+        || app.starts_with('-')
+    {
+        return Err("Invalid application identifier.".into());
     }
     Ok(())
 }
@@ -642,28 +814,6 @@ mod live_checks {
     #[tokio::test]
     #[ignore = "boots and drives dedicated iOS and Android test simulators"]
     async fn live_simulators() {
-        let ios = std::env::var("DOGCODES_TEST_IOS_UDID").unwrap();
-        let android = std::env::var("DOGCODES_TEST_ANDROID_AVD").unwrap();
-        let driver = Arc::new(Driver::new(local_target()));
-        let ios = DeviceRef {
-            platform: Platform::Ios,
-            id: ios,
-        };
-        let avd = DeviceRef {
-            platform: Platform::Android,
-            id: format!("avd:{android}"),
-        };
-        let root = Path::new(".");
-        let i = Session::default();
-        let a = Session::default();
-
-        let (setup, start) = tokio::join!(
-            i.execute(&driver, root, Call::SetupIos, false),
-            a.execute(&driver, root, Call::Boot { device: avd }, false),
-        );
-        setup.unwrap();
-        start.unwrap();
-
         async fn inspect(session: &Session, driver: &Arc<Driver>, root: &Path) {
             let screen = session
                 .execute(
@@ -693,6 +843,28 @@ mod live_checks {
                 .unwrap();
             assert_eq!(last["device"], screen["device"]);
         }
+
+        let ios = std::env::var("DOGCODES_TEST_IOS_UDID").unwrap();
+        let android = std::env::var("DOGCODES_TEST_ANDROID_AVD").unwrap();
+        let driver = Arc::new(Driver::new(local_target()));
+        let ios = DeviceRef {
+            platform: Platform::Ios,
+            id: ios,
+        };
+        let avd = DeviceRef {
+            platform: Platform::Android,
+            id: format!("avd:{android}"),
+        };
+        let root = Path::new(".");
+        let i = Session::default();
+        let a = Session::default();
+
+        let (setup, start) = tokio::join!(
+            i.execute(&driver, root, Call::SetupIos, false),
+            a.execute(&driver, root, Call::Boot { device: avd }, false),
+        );
+        setup.unwrap();
+        start.unwrap();
 
         i.execute(
             &driver,
@@ -829,6 +1001,437 @@ mod live_checks {
             assert!(stream["height"].as_u64().unwrap() > 0);
         }
         a.execute(&driver, root, Call::Stop, false).await.unwrap();
-        i.execute(&driver, root, Call::Close, false).await.unwrap();
+        i.execute(&driver, root, Call::Close { shutdown: false }, false)
+            .await
+            .unwrap();
+    }
+
+    async fn act(session: &Session, driver: &Arc<Driver>, action: Action) -> Result<Value, String> {
+        session
+            .execute(
+                driver,
+                Path::new("."),
+                Call::Act {
+                    action,
+                    device: None,
+                },
+                false,
+            )
+            .await
+    }
+
+    async fn output(driver: &Driver, program: &str, args: &[&str]) -> String {
+        String::from_utf8_lossy(&driver.run(program, args).await.unwrap())
+            .trim()
+            .to_owned()
+    }
+
+    /// Inspects until an element with this label appears, and returns its ref.
+    async fn element(session: &Session, driver: &Arc<Driver>, label: &str) -> String {
+        tokio::time::timeout(Duration::from_secs(20), async {
+            loop {
+                let screen = session
+                    .execute(driver, Path::new("."), Call::Inspect, false)
+                    .await
+                    .unwrap();
+                if let Some(found) = screen["elements"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|element| element["label"] == label)
+                {
+                    break found["ref"].as_str().unwrap().to_owned();
+                }
+                tokio::time::sleep(Duration::from_millis(700)).await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("{label} on screen"))
+    }
+
+    /// Element taps and test settings on simulators that are already running.
+    #[tokio::test]
+    #[ignore = "drives a booted iOS simulator and a running Android emulator"]
+    async fn live_elements_and_settings() {
+        let driver = Arc::new(Driver::new(local_target()));
+        let root = Path::new(".");
+
+        let udid = std::env::var("DOGCODES_TEST_IOS_UDID").unwrap();
+        let ios = Session::default();
+        let device = DeviceRef {
+            platform: Platform::Ios,
+            id: udid.clone(),
+        };
+        ios.execute(&driver, root, Call::Select { device }, false)
+            .await
+            .unwrap();
+        let app = || "com.apple.Preferences".to_owned();
+        act(&ios, &driver, Action::Key { key: Key::Home })
+            .await
+            .unwrap();
+        let maps = element(&ios, &driver, "Maps").await;
+        act(&ios, &driver, Action::Tap { element: maps })
+            .await
+            .unwrap();
+        // Maps is in front once the home screen's widgets are gone.
+        tokio::time::timeout(Duration::from_secs(20), async {
+            loop {
+                let screen = ios
+                    .execute(&driver, root, Call::Inspect, false)
+                    .await
+                    .unwrap();
+                if !screen["elements"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|element| element["label"] == "Calendar")
+                {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(700)).await;
+            }
+        })
+        .await
+        .expect("tapping the Maps element opens Maps");
+        assert!(
+            act(
+                &ios,
+                &driver,
+                Action::Tap {
+                    element: "e9999".into()
+                }
+            )
+            .await
+            .unwrap_err()
+            .contains("No element e9999")
+        );
+
+        act(
+            &ios,
+            &driver,
+            Action::TextSize {
+                size: TextSize::ExtraLarge,
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            output(&driver, "xcrun", &["simctl", "ui", &udid, "content_size"]).await,
+            "accessibility-large"
+        );
+        act(
+            &ios,
+            &driver,
+            Action::TextSize {
+                size: TextSize::Default,
+            },
+        )
+        .await
+        .unwrap();
+        for (setting, read) in [
+            (Setting::IncreaseContrast, None),
+            (Setting::ReduceMotion, Some("reduce-motion")),
+            (Setting::VoiceOver, Some("voiceover")),
+        ] {
+            act(
+                &ios,
+                &driver,
+                Action::Setting {
+                    setting,
+                    enabled: true,
+                },
+            )
+            .await
+            .unwrap();
+            if let Some(option) = read {
+                let entry = ios::Hid::entry_path(&driver).unwrap();
+                let entry = entry.to_str().unwrap();
+                assert_eq!(
+                    output(&driver, "node", &[entry, "ui", option, "-d", &udid]).await,
+                    "on"
+                );
+            } else {
+                assert_eq!(
+                    output(
+                        &driver,
+                        "xcrun",
+                        &["simctl", "ui", &udid, "increase_contrast"]
+                    )
+                    .await,
+                    "enabled"
+                );
+            }
+            act(
+                &ios,
+                &driver,
+                Action::Setting {
+                    setting,
+                    enabled: false,
+                },
+            )
+            .await
+            .unwrap();
+        }
+        assert!(
+            act(
+                &ios,
+                &driver,
+                Action::Setting {
+                    setting: Setting::Network,
+                    enabled: false
+                }
+            )
+            .await
+            .is_err()
+        );
+        act(
+            &ios,
+            &driver,
+            Action::Location {
+                latitude: 37.3349,
+                longitude: -122.009,
+            },
+        )
+        .await
+        .unwrap();
+        act(&ios, &driver, Action::ClearLocation).await.unwrap();
+        assert!(
+            act(
+                &ios,
+                &driver,
+                Action::Location {
+                    latitude: 91.0,
+                    longitude: 0.0
+                }
+            )
+            .await
+            .is_err()
+        );
+        for permission in [
+            Permission::Location,
+            Permission::Photos,
+            Permission::Notifications,
+        ] {
+            act(
+                &ios,
+                &driver,
+                Action::Permission {
+                    app: "com.apple.Maps".into(),
+                    permission,
+                    decision: Decision::Grant,
+                },
+            )
+            .await
+            .unwrap();
+            act(
+                &ios,
+                &driver,
+                Action::Permission {
+                    app: "com.apple.Maps".into(),
+                    permission,
+                    decision: Decision::Reset,
+                },
+            )
+            .await
+            .unwrap();
+        }
+        act(
+            &ios,
+            &driver,
+            Action::Push {
+                app: app(),
+                payload: json!("DogCodes test notification"),
+            },
+        )
+        .await
+        .unwrap();
+        act(
+            &ios,
+            &driver,
+            Action::Push {
+                app: app(),
+                payload: json!({"aps":{"alert":{"title":"T","body":"B"}}}),
+            },
+        )
+        .await
+        .unwrap();
+        assert!(
+            act(
+                &ios,
+                &driver,
+                Action::Push {
+                    app: app(),
+                    payload: json!(3)
+                }
+            )
+            .await
+            .is_err()
+        );
+        act(&ios, &driver, Action::Key { key: Key::Home })
+            .await
+            .unwrap();
+        ios.execute(&driver, root, Call::Close { shutdown: false }, false)
+            .await
+            .unwrap();
+
+        let serial = std::env::var("DOGCODES_TEST_ANDROID_SERIAL").unwrap();
+        let android = Session::default();
+        let device = DeviceRef {
+            platform: Platform::Android,
+            id: serial.clone(),
+        };
+        android
+            .execute(
+                &driver,
+                root,
+                Call::Select {
+                    device: device.clone(),
+                },
+                false,
+            )
+            .await
+            .unwrap();
+        let settings = || "com.android.settings".to_owned();
+        act(&android, &driver, Action::Terminate { app: settings() })
+            .await
+            .unwrap();
+        act(&android, &driver, Action::Launch { app: settings() })
+            .await
+            .unwrap();
+        let network = element(&android, &driver, "Network & internet").await;
+        act(&android, &driver, Action::Tap { element: network })
+            .await
+            .unwrap();
+        element(&android, &driver, "Internet").await;
+        let get = |namespace: &'static str, key: &'static str| {
+            let (driver, device) = (driver.clone(), device.clone());
+            async move {
+                String::from_utf8_lossy(
+                    &driver
+                        .shell(&device, &["settings", "get", namespace, key])
+                        .await
+                        .unwrap(),
+                )
+                .trim()
+                .to_owned()
+            }
+        };
+        act(
+            &android,
+            &driver,
+            Action::TextSize {
+                size: TextSize::Large,
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(get("system", "font_scale").await, "1.15");
+        act(
+            &android,
+            &driver,
+            Action::TextSize {
+                size: TextSize::Default,
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(get("system", "font_scale").await, "1.0");
+        act(
+            &android,
+            &driver,
+            Action::Setting {
+                setting: Setting::ReduceMotion,
+                enabled: true,
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(get("global", "animator_duration_scale").await, "0");
+        act(
+            &android,
+            &driver,
+            Action::Setting {
+                setting: Setting::ReduceMotion,
+                enabled: false,
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(get("global", "animator_duration_scale").await, "1");
+        act(
+            &android,
+            &driver,
+            Action::Setting {
+                setting: Setting::Network,
+                enabled: false,
+            },
+        )
+        .await
+        .unwrap();
+        act(
+            &android,
+            &driver,
+            Action::Setting {
+                setting: Setting::Network,
+                enabled: true,
+            },
+        )
+        .await
+        .unwrap();
+        assert!(
+            act(
+                &android,
+                &driver,
+                Action::Setting {
+                    setting: Setting::VoiceOver,
+                    enabled: true
+                }
+            )
+            .await
+            .is_err()
+        );
+        act(
+            &android,
+            &driver,
+            Action::Location {
+                latitude: 25.033,
+                longitude: 121.5654,
+            },
+        )
+        .await
+        .unwrap();
+        assert!(act(&android, &driver, Action::ClearLocation).await.is_err());
+        for decision in [Decision::Grant, Decision::Revoke] {
+            act(
+                &android,
+                &driver,
+                Action::Permission {
+                    app: "com.android.chrome".into(),
+                    permission: Permission::Camera,
+                    decision,
+                },
+            )
+            .await
+            .unwrap();
+        }
+        assert!(
+            act(
+                &android,
+                &driver,
+                Action::Push {
+                    app: settings(),
+                    payload: json!("x")
+                }
+            )
+            .await
+            .is_err()
+        );
+        act(&android, &driver, Action::Key { key: Key::Home })
+            .await
+            .unwrap();
+        android
+            .execute(&driver, root, Call::Close { shutdown: false }, false)
+            .await
+            .unwrap();
     }
 }

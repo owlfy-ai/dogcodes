@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, type FormEvent, type PointerEvent } from "
 import { AppDialog, ConfirmDialog, DialogButton } from "./AppDialog";
 import { InlineError } from "./InlineError";
 import { LoadingStatus } from "./LoadingStatus";
-import { showContextMenu } from "./ContextMenu";
+import { replaceContextMenu, showContextMenu } from "./ContextMenu";
 import { WorkspaceTabs, type WorkspaceTab } from "./WorkspaceTabs";
 import { copyText } from "./clipboard";
 import { startPreviewRecording } from "./previewRecording";
@@ -39,7 +39,7 @@ function point(event: PointerEvent<HTMLImageElement>): Point {
 
 const unsavedClips = new Map<string, Blob>();
 
-type Tool = "inspect" | "apps" | "install" | "launch" | "openUrl" | "text";
+type Tool = "inspect" | "apps" | "install" | "launch" | "openUrl" | "text" | "location";
 const sameDevice = (state: DeviceState, device: Device) => state.selected && deviceKey(state.selected) === deviceKey(device);
 
 export function PhonePanel({ taskId, onClose, onAttach, onBrowser, onWorkspaceTab, compactTabs }: {
@@ -194,8 +194,8 @@ export function PhonePanel({ taskId, onClose, onAttach, onBrowser, onWorkspaceTa
     setToolError("");
     if (next === "inspect" || next === "apps") {
       setToolLoading(true);
-      void phoneCall<{ tree?: string; apps?: string }>(taskId, { type: next })
-        .then(result => setToolOutput(result.tree ?? result.apps ?? ""))
+      void phoneCall<{ summary?: string; tree?: string; apps?: string }>(taskId, { type: next })
+        .then(result => setToolOutput(result.summary ?? result.tree ?? result.apps ?? ""))
         .catch(reason => setToolError(userFacingError(reason, failed)))
         .finally(() => setToolLoading(false));
     }
@@ -210,6 +210,15 @@ export function PhonePanel({ taskId, onClose, onAttach, onBrowser, onWorkspaceTa
       case "launch": action = { type: tool, app: value }; break;
       case "openUrl": action = { type: tool, url: value }; break;
       case "text": action = { type: tool, text: toolValue }; break;
+      case "location": {
+        const [latitude, longitude] = value.split(/[,\s]+/).map(Number);
+        if (!(Math.abs(latitude) <= 90 && Math.abs(longitude) <= 180)) {
+          setToolError(t("phoneUse.locationInvalid"));
+          return;
+        }
+        action = { type: tool, latitude, longitude };
+        break;
+      }
       default: return;
     }
     setToolLoading(true);
@@ -326,6 +335,10 @@ export function PhonePanel({ taskId, onClose, onAttach, onBrowser, onWorkspaceTa
           "separator",
           { label: t("phoneUse.light"), disabled: !canInput, onSelect: () => act({ type: "appearance", appearance: "light" }) },
           { label: t("phoneUse.dark"), disabled: !canInput, onSelect: () => act({ type: "appearance", appearance: "dark" }) },
+          { label: t("phoneUse.textSize"), disabled: !canInput, onSelect: async () => replaceContextMenu(
+            ([["small", "sizeSmall"], ["default", "sizeDefault"], ["large", "sizeLarge"], ["extraLarge", "sizeExtraLarge"]] as const)
+              .map(([size, label]) => ({ label: t(`phoneUse.${label}`), onSelect: () => act({ type: "textSize", size }) }))) },
+          { label: `${t("phoneUse.location")}…`, disabled: !canInput, onSelect: () => openTool("location") },
         ], event.currentTarget)}><Glyph icon="tools" /></button>
     </div>}
     {recording && <button type="button" className="phone-panel-recording" onClick={toggleRecording}>
@@ -401,7 +414,7 @@ export function PhonePanel({ taskId, onClose, onAttach, onBrowser, onWorkspaceTa
       {tool === "inspect" || tool === "apps"
         ? toolOutput && <pre className="phone-tool-output" tabIndex={0}>{toolOutput}</pre>
         : <input data-dialog-default aria-label={title} value={toolValue} onChange={event => setToolValue(event.currentTarget.value)}
-          placeholder={tool === "install" ? "build/MyApp.app" : tool === "launch" ? "com.example.app" : tool === "openUrl" ? "https://example.com" : undefined} />}
+          placeholder={tool === "install" ? "build/MyApp.app" : tool === "launch" ? "com.example.app" : tool === "openUrl" ? "https://example.com" : tool === "location" ? "37.3349, -122.0090" : undefined} />}
     </AppDialog>}
   </aside>;
 }

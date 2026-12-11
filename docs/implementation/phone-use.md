@@ -7,9 +7,10 @@ selection or **Power off simulator** to stop the simulator.
 
 Click or drag on the display and type into the focused simulator. The toolbar
 also exposes navigation, rotation, screenshots, recording, and device tools.
-A screenshot can be attached to the conversation. The tools menu can inspect
-the current accessibility tree, list and launch apps, install a project-relative
-`.app` or `.apk` build, open an HTTP(S) URL, and change appearance.
+A screenshot can be attached to the conversation. The tools menu can list the
+elements on screen, list and launch apps, install a project-relative `.app` or
+`.apk` build, open an HTTP(S) URL, and change appearance, text size and the
+simulated location.
 
 ## Host setup
 
@@ -30,7 +31,22 @@ the current accessibility tree, list and launch apps, install a project-relative
 Enable **Allow Agent control** in the device menu before starting a turn.
 Compatible agents receive the same `device_*` MCP tools on local and SSH
 projects. Use **Take control** to interrupt agent input and **Return to Agent**
-to allow it again. Finishing or stopping a turn revokes its tool lease. Device
+to allow it again.
+
+`device_snapshot` lists the elements on screen as refs (`e1`, `e2`…) with their
+labels, values and positions, and `device_action` can tap a ref from the latest
+snapshot instead of coordinates. Android reads the full uiautomator tree. The
+iOS helper reads a full tree on the home screen, but many apps report almost
+nothing through it; the snapshot then tells the Agent to use a screenshot and
+coordinates. T3 gets complete iOS trees from an XCUITest runner, which DogCodes
+does not install.
+
+Agents can also change test settings: text size, location, app permissions,
+reduce motion, increase contrast, reduce transparency, borders and VoiceOver on
+iOS, the network on Android, and send an iOS push notification.
+`device_close` with `shutdown` also powers the simulator off. The iOS
+accessibility switches and notification permission use the iOS helper; the
+Android Emulator cannot clear a location, only set another. Finishing or stopping a turn revokes its tool lease. Device
 selections and agent permissions belong to the current conversation for the
 life of the service.
 
@@ -40,7 +56,11 @@ sidebar, requests are scoped to a task and use the project's execution host.
 ## Verification
 
 Run `cargo test --locked -p agent-core phone_use:: --lib` for device-discovery,
-frame parsing, and agent-permission tests. The ignored `live_simulators` test
+frame and element parsing, and agent-permission tests. The ignored
+`live_elements_and_settings` test needs an already booted iOS simulator
+(`DOGCODES_TEST_IOS_UDID`) and a running Android emulator
+(`DOGCODES_TEST_ANDROID_SERIAL`). It taps elements on both and sets each test
+setting, then turns it back. The ignored `live_simulators` test
 uses a booted test iOS simulator (set `DOGCODES_TEST_IOS_UDID`) and a disposable
 Android AVD (set `DOGCODES_TEST_ANDROID_AVD`). It synchronizes with real SDKs,
 sends gestures and shuts down its test AVD. To use a separately provisioned

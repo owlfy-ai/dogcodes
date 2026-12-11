@@ -1,6 +1,10 @@
-use super::{Appearance, Device, DeviceRef, Orientation, Platform, Point};
+use super::{
+    Appearance, Decision, Device, DeviceRef, Orientation, Permission, Platform, Point, Setting,
+    TextSize,
+};
 use agent_runtime::{
     Pipe, SharedTarget, TargetCommand, create_target_directory, remove_target_directory,
+    write_target_file,
 };
 use serde_json::{Value, json};
 use std::{
@@ -451,6 +455,228 @@ impl Driver {
                 )
                 .await?;
             }
+        }
+        Ok(())
+    }
+
+    pub(super) async fn text_size(&self, device: &DeviceRef, size: TextSize) -> Result<(), String> {
+        match device.platform {
+            Platform::Ios => {
+                let category = match size {
+                    TextSize::Small => "small",
+                    TextSize::Default => "large",
+                    TextSize::Large => "extra-extra-large",
+                    TextSize::ExtraLarge => "accessibility-large",
+                };
+                self.simctl(&["ui", device.ios_id()?, "content_size", category])
+                    .await?;
+            }
+            Platform::Android => {
+                let scale = match size {
+                    TextSize::Small => "0.85",
+                    TextSize::Default => "1.0",
+                    TextSize::Large => "1.15",
+                    TextSize::ExtraLarge => "1.3",
+                };
+                self.shell(device, &["settings", "put", "system", "font_scale", scale])
+                    .await?;
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) async fn location(
+        &self,
+        device: &DeviceRef,
+        position: Option<(f64, f64)>,
+    ) -> Result<(), String> {
+        match (device.platform, position) {
+            (Platform::Ios, Some((latitude, longitude))) => {
+                let place = format!("{latitude},{longitude}");
+                self.simctl(&["location", device.ios_id()?, "set", &place])
+                    .await?;
+            }
+            (Platform::Ios, None) => {
+                self.simctl(&["location", device.ios_id()?, "clear"])
+                    .await?;
+            }
+            // The emulator console takes longitude first.
+            (Platform::Android, Some((latitude, longitude))) => {
+                self.adb(&[
+                    "-s",
+                    device.android_id()?,
+                    "emu",
+                    "geo",
+                    "fix",
+                    &longitude.to_string(),
+                    &latitude.to_string(),
+                ])
+                .await?;
+            }
+            (Platform::Android, None) => {
+                return Err(
+                    "The Android Emulator keeps its last location. Set another one instead.".into(),
+                );
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) async fn permission(
+        &self,
+        device: &DeviceRef,
+        app: &str,
+        permission: Permission,
+        decision: Decision,
+    ) -> Result<(), String> {
+        if device.platform == Platform::Ios {
+            let id = device.ios_id()?;
+            let verb = match decision {
+                Decision::Grant => "grant",
+                Decision::Revoke => "revoke",
+                Decision::Reset => "reset",
+            };
+            // simctl cannot change notification permission; the iOS helper edits it.
+            if permission == Permission::Notifications {
+                return self
+                    .ios
+                    .tool(self, id, &["permissions", verb, "notifications", app])
+                    .await;
+            }
+            let service = match permission {
+                Permission::Camera => "camera",
+                Permission::Microphone => "microphone",
+                Permission::Photos => "photos",
+                Permission::Contacts => "contacts",
+                Permission::Calendar => "calendar",
+                Permission::Reminders => "reminders",
+                Permission::Location => "location",
+                Permission::Motion => "motion",
+                Permission::MediaLibrary => "media-library",
+                Permission::Faceid => "faceid",
+                Permission::Notifications => unreachable!("handled above"),
+            };
+            self.simctl(&["privacy", id, verb, service, app]).await?;
+            return Ok(());
+        }
+        let names: &[&str] = match permission {
+            Permission::Camera => &["android.permission.CAMERA"],
+            Permission::Microphone => &["android.permission.RECORD_AUDIO"],
+            Permission::Photos => &[
+                "android.permission.READ_MEDIA_IMAGES",
+                "android.permission.READ_EXTERNAL_STORAGE",
+            ],
+            Permission::Contacts => &[
+                "android.permission.READ_CONTACTS",
+                "android.permission.WRITE_CONTACTS",
+            ],
+            Permission::Calendar => &[
+                "android.permission.READ_CALENDAR",
+                "android.permission.WRITE_CALENDAR",
+            ],
+            Permission::Location => &[
+                "android.permission.ACCESS_FINE_LOCATION",
+                "android.permission.ACCESS_COARSE_LOCATION",
+            ],
+            Permission::Notifications => &["android.permission.POST_NOTIFICATIONS"],
+            Permission::Motion => &["android.permission.ACTIVITY_RECOGNITION"],
+            Permission::Reminders | Permission::MediaLibrary | Permission::Faceid => {
+                return Err("Android has no such permission.".into());
+            }
+        };
+        // Android resets a runtime permission by revoking it.
+        let verb = match decision {
+            Decision::Grant => "grant",
+            Decision::Revoke | Decision::Reset => "revoke",
+        };
+        // `pm` rejects a permission the app does not declare, and Photos names both the
+        // current and the older storage permission, so fail only if none applied.
+        let mut failure = None;
+        let mut applied = false;
+        for name in names {
+            match self.shell(device, &["pm", verb, app, name]).await {
+                Ok(_) => applied = true,
+                Err(error) => failure = Some(error),
+            }
+        }
+        match failure {
+            Some(error) if !applied => Err(error),
+            _ => Ok(()),
+        }
+    }
+
+    pub(super) async fn push(
+        &self,
+        device: &DeviceRef,
+        app: &str,
+        payload: &str,
+    ) -> Result<(), String> {
+        if device.platform != Platform::Ios {
+            return Err(
+                "Send test notifications from the app's server to an Android emulator.".into(),
+            );
+        }
+        let id = device.ios_id()?;
+        let directory = create_target_directory(&self.target)
+            .await
+            .map_err(|e| e.to_string())?;
+        let result = async {
+            let path = directory.join("payload.apns");
+            let path = path.to_str().ok_or("Invalid notification path.")?;
+            write_target_file(&self.target, path, payload.as_bytes())
+                .await
+                .map_err(|e| e.to_string())?;
+            self.simctl(&["push", id, app, path]).await
+        }
+        .await;
+        let _ = remove_target_directory(&self.target, &directory).await;
+        result.map(drop)
+    }
+
+    pub(super) async fn setting(
+        &self,
+        device: &DeviceRef,
+        setting: Setting,
+        enabled: bool,
+    ) -> Result<(), String> {
+        if device.platform == Platform::Ios {
+            let id = device.ios_id()?;
+            if let Setting::IncreaseContrast = setting {
+                let value = if enabled { "enabled" } else { "disabled" };
+                self.simctl(&["ui", id, "increase_contrast", value]).await?;
+                return Ok(());
+            }
+            let option = match setting {
+                Setting::ReduceMotion => "reduce-motion",
+                Setting::ReduceTransparency => "reduce-transparency",
+                Setting::ShowBorders => "show-borders",
+                Setting::VoiceOver => "voiceover",
+                Setting::IncreaseContrast => unreachable!("handled above"),
+                Setting::Network => {
+                    return Err("The iOS Simulator shares this computer's network.".into());
+                }
+            };
+            let value = if enabled { "on" } else { "off" };
+            return self.ios.tool(self, id, &["ui", option, value]).await;
+        }
+        match setting {
+            Setting::ReduceMotion => {
+                let scale = if enabled { "0" } else { "1" };
+                for key in [
+                    "animator_duration_scale",
+                    "transition_animation_scale",
+                    "window_animation_scale",
+                ] {
+                    self.shell(device, &["settings", "put", "global", key, scale])
+                        .await?;
+                }
+            }
+            Setting::Network => {
+                let state = if enabled { "enable" } else { "disable" };
+                self.shell(device, &["svc", "wifi", state]).await?;
+                self.shell(device, &["svc", "data", state]).await?;
+            }
+            _ => return Err("This setting is available on iOS Simulators.".into()),
         }
         Ok(())
     }
