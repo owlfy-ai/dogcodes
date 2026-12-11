@@ -207,6 +207,37 @@ for (const family of ['bigmodel', 'zai']) test(`${family}: quota supports native
   assert.equal(grant.authorized[f.id], undefined);
 });
 
+test('zai_cn: quota uses the linked BigModel account of a z.ai China login', async t => {
+  const f = fixture(t, 'bigmodel');
+  delete f.store[f.keySlot];
+  delete f.store['oauth:bigmodel:user_info'];
+  // ZCode 4.2 stores the z.ai China profile, and links it to a BigModel account.
+  f.store['oauth:active_provider'] = 'zai_cn';
+  f.store['oauth:zai_cn:user_info'] = JSON.stringify({ user_id: 'fixture-user', name: 'fixture' });
+  f.store['oauth:zai_cn:access_token'] = 'fixture-zai-cn-token';
+  f.store['oauth:linked_bigmodel'] = JSON.stringify({ userId: 'fixture-user', customerId: 'fixture-user', accessToken: 'fixture-linked-token' });
+  f.write('credentials.json', f.store);
+  const result = await readQuota(f.input, f.env, async (url, options) => {
+    assert.equal(url, 'https://bigmodel.cn/api/monitor/usage/quota/limit');
+    assert.equal(options.headers.Authorization, 'Bearer fixture-linked-token');
+    return Response.json({ code: 200, data: { limits: [
+      { type: 'TIME_LIMIT', unit: 5, number: 1, percentage: 3 },
+      { type: 'TOKENS_LIMIT', unit: 3, number: 5, percentage: 20 },
+      { type: 'TOKENS_LIMIT', unit: 6, number: 1, percentage: 40 },
+    ] } });
+  });
+  assert.deepEqual(result.snapshot.windows.map(w => [w.windowMinutes, w.usedPercent]), [[300, 20], [10080, 40]]);
+  assert.equal(result.snapshot.planType, 'BigModel');
+  assert.ok(!JSON.stringify(result).includes('fixture-linked-token'));
+  // A refused token is reported in the body with HTTP 200; that is a sign-in problem.
+  const refused = await readQuota(f.input, f.env, async () => Response.json({ code: 401, success: false, msg: 'token expired' }));
+  assert.equal(refused.unavailable, 'quota_login_required');
+  // Without the linked account there is no BigModel token to read quota with.
+  delete f.store['oauth:linked_bigmodel'];
+  f.write('credentials.json', f.store);
+  assert.equal(quotaIdentity(f.input, f.env).unavailable, 'quota_login_required');
+});
+
 function projectFixture(t, family = 'bigmodel', cached = true) {
   const f = fixture(t, family);
   delete f.store[f.keySlot];

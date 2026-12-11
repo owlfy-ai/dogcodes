@@ -51,9 +51,23 @@ function credentials(env) {
   return key => typeof values[key] === 'string' && values[key].trim() ? native.credential(values[key], { file, env }).trim() : '';
 }
 
+// ZCode 4.2 adds the z.ai China login, `zai_cn`. Like the desktop itself, treat it as
+// the BigModel account it links to: the profile stays under `oauth:zai_cn:*`, while
+// BigModel calls take the linked account's token from `oauth:linked_bigmodel`.
+function signIn(get) {
+  const provider = get('oauth:active_provider');
+  if (provider !== 'zai_cn') return { family: provider, profileKey: `oauth:${provider}:user_info`, loginToken: () => get(`oauth:${provider}:access_token`) };
+  return { family: 'bigmodel', profileKey: 'oauth:zai_cn:user_info', loginToken: () => {
+    const raw = get('oauth:linked_bigmodel');
+    const linked = raw ? JSON.parse(raw) : {};
+    return typeof linked.accessToken === 'string' ? linked.accessToken.trim() : '';
+  } };
+}
+
 function context(env, providerId, mode) {
   const get = credentials(env);
-  const family = get('oauth:active_provider');
+  const login = signIn(get);
+  const family = login.family;
   if (!['zai', 'bigmodel'].includes(family)) return undefined;
   if (mode === 'start-plan') {
     const apiKey = get('zcodejwttoken');
@@ -62,14 +76,14 @@ function context(env, providerId, mode) {
     return { family, apiKey, deviceMid, current: true, fingerprint: fingerprint([family, apiKey, deviceMid]) };
   }
   if (mode !== 'individual-coding-plan') return undefined;
-  const raw = get(`oauth:${family}:user_info`);
+  const raw = get(login.profileKey);
   if (!raw) return undefined;
   const profile = JSON.parse(raw);
   const identity = typeof profile.id === 'string' ? profile.id.trim()
-    : family === 'zai' && typeof profile.user_id === 'string' ? profile.user_id.trim() : '';
+    : (family === 'zai' || login.profileKey === 'oauth:zai_cn:user_info') && typeof profile.user_id === 'string' ? profile.user_id.trim() : '';
   if (!identity || identity === 'unknown') return undefined;
   const apiKey = get(`account-provider:coding-plan:${providerId}:account:${encodeURIComponent(identity)}:api-key`);
-  const loginToken = get(`oauth:${family}:access_token`);
+  const loginToken = login.loginToken();
   const projectAuth = !apiKey && !!loginToken;
   const baseUrl = businessOrigin(family, env);
   const locationKey = `project-key-location:v1:${encodeURIComponent(JSON.stringify([baseUrl, family, identity, null, 1, 'non-team']))}`;
@@ -118,6 +132,8 @@ async function query(url, headers, fetcher, options = {}) {
       }
     } finally { await reader.cancel().catch(() => {}); }
     const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    // The monitor answers a refused token with HTTP 200 and `code: 401`.
+    if ([401, 403].includes(Number(body.code))) return { status: 'credential-failed' };
     if (body.success === false || (body.code != null && ![0, 200, '0', '200'].includes(body.code))) {
       return { status: 'unknown', ...(Number(body.code) === 404 ? { httpStatus: 404 } : {}) };
     }
@@ -260,7 +276,7 @@ async function runtime(input, env = process.env, verifier = captcha.verify, fetc
 function quotaContext(env, providerId) {
   const current = context(env, providerId, 'individual-coding-plan');
   if (!current?.current) return undefined;
-  const loginToken = credentials(env)(`oauth:${current.family}:access_token`);
+  const loginToken = current.loginToken;
   const authorization = current.apiKey || (loginToken ? `Bearer ${loginToken.replace(/^Bearer\s+/i, '')}` : '');
   const quotaOrigin = current.apiKey
     ? (current.family === 'zai' ? 'https://api.z.ai' : 'https://open.bigmodel.cn')
