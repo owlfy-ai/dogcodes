@@ -1,0 +1,35 @@
+[
+  {
+    "type": "first_output"
+  },
+  {
+    "type": "text_delta",
+    "data": {
+      "item_id": "message",
+      "text": "pong"
+    }
+  },
+  {
+    "type": "usage_recorded",
+    "data": {
+      "request": {
+        "credits": null,
+        "requestId": "msg_011Chv2BFQasjxdNXptDutAf",
+        "model": "claude-opus-5-5",
+        "source": "claude.stream",
+        "inputTokens": 17067,
+        "outputTokens": 4,
+        "cacheReadTokens": 0,
+        "cacheWriteTokens": 17065,
+        "reasoningTokens": 0,
+        "costUsd": null
+      }
+    }
+  },
+  {
+    "type": "turn_completed",
+    "data": {
+      "summary": "Claude Code turn completed"
+    }
+  }
+]

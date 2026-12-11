@@ -1193,3 +1193,89 @@ async fn preview_redirects_keep_the_selected_target_and_preserve_other_destinati
         .await
         .unwrap();
 }
+
+#[tokio::test]
+#[ignore = "requires Chrome or Chromium on the test host"]
+async fn paired_browser_subscription_shares_frames_without_exposing_desktop_controls() {
+    let fixture = Fixture::new().await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+        while let Ok((mut socket, _)) = listener.accept().await {
+            tokio::spawn(async move {
+                let mut input = BufReader::new(&mut socket);
+                loop {
+                    let mut line = String::new();
+                    if input.read_line(&mut line).await.unwrap_or(0) == 0 || line == "\r\n" {
+                        break;
+                    }
+                }
+                let page = "<!doctype html><title>Remote browser fixture</title><p>Shared page</p>";
+                let _ = socket.write_all(format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{page}",
+                    page.len()
+                ).as_bytes()).await;
+            });
+        }
+    });
+    let caps = fixture
+        .call("remote_capabilities", Value::Null)
+        .await
+        .unwrap();
+    assert_eq!(caps["browserStreams"][0], "browser_watch");
+    assert!(
+        fixture
+            .call("browser_use", json!([fixture.task, {"type":"profiles"}]))
+            .await
+            .is_err()
+    );
+    fixture
+        .core
+        .browser_use(
+            &fixture.task,
+            json!({"type":"navigate","url":format!("http://{address}")}),
+        )
+        .await
+        .unwrap();
+    fixture
+        .core
+        .browser_use(
+            &fixture.task,
+            json!({"type":"resize","width":460,"height":650}),
+        )
+        .await
+        .unwrap();
+
+    let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+    let core = fixture.core.clone();
+    let task = fixture.task.clone();
+    let subscription = tokio::spawn(async move {
+        super::super::browser::subscribe(&core, json!(task), &tx, "browser-fixture").await
+    });
+    let (ack, frame) = tokio::time::timeout(Duration::from_secs(5), async {
+        (rx.recv().await.unwrap(), rx.recv().await.unwrap())
+    })
+    .await
+    .unwrap();
+
+    assert_eq!(ack["result"]["subscriptionId"], "browser-fixture");
+    assert_eq!(frame["method"], "browser_watch");
+    assert_eq!(frame["taskId"], json!(fixture.task));
+    assert_eq!(frame["event"]["title"], "Remote browser fixture");
+    assert_eq!(frame["event"]["width"], 460);
+    assert!(
+        frame["event"]["image"]
+            .as_str()
+            .unwrap()
+            .starts_with("/9j/")
+    );
+
+    subscription.abort();
+    fixture
+        .core
+        .browser_use(&fixture.task, json!({"type":"close"}))
+        .await
+        .unwrap();
+    server.abort();
+}

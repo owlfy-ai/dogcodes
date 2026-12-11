@@ -1,0 +1,293 @@
+[
+  {
+    "type": "presentation",
+    "data": {
+      "item_id": "toolu_016FhzZ2E7sj5YnrWQX9jpLg",
+      "data": {
+        "type": "tool",
+        "parentId": "",
+        "name": "Bash",
+        "status": "running",
+        "input": {
+          "command": "curl -sI https://example.com",
+          "description": "Fetch HTTP headers from example.com"
+        },
+        "sourceEventId": "204ca832-d51e-409c-a0a4-de2c4bc99995:0"
+      }
+    }
+  },
+  {
+    "type": "tool_started",
+    "data": {
+      "item_id": "toolu_016FhzZ2E7sj5YnrWQX9jpLg",
+      "tool_name": "Bash",
+      "summary": "backendText.m5741826f\u001e[\"Bash\"]"
+    }
+  },
+  {
+    "type": "usage_recorded",
+    "data": {
+      "request": {
+        "credits": null,
+        "requestId": "msg_011Chv2CFkwrom774wacDe26",
+        "model": "claude-opus-5-5",
+        "source": "claude.stream",
+        "inputTokens": 18633,
+        "outputTokens": 90,
+        "cacheReadTokens": 11107,
+        "cacheWriteTokens": 7524,
+        "reasoningTokens": 0,
+        "costUsd": null
+      }
+    }
+  },
+  {
+    "type": "approval_requested",
+    "data": {
+      "native_request_id": "645f617a-e4bb-48e0-bc15-9b55acf561b8",
+      "tool_name": "Bash",
+      "command_summary": "{\"command\":\"curl -sI https://example.com\",\"description\":\"Fetch HTTP headers from example.com\"}",
+      "options": [
+        {
+          "optionId": "allow",
+          "label": "Allow once",
+          "semanticRole": "approve_once"
+        },
+        {
+          "optionId": "deny",
+          "label": "Deny",
+          "semanticRole": "reject"
+        }
+      ]
+    }
+  },
+  {
+    "type": "presentation",
+    "data": {
+      "item_id": "toolu_016FhzZ2E7sj5YnrWQX9jpLg",
+      "data": {
+        "type": "tool",
+        "parentId": "",
+        "status": "failed",
+        "output": "denied by the operator in dog.codes",
+        "sourceEventId": "3a6fb351-a312-41a2-8c27-b813729290c4:0"
+      }
+    }
+  },
+  {
+    "type": "tool_completed",
+    "data": {
+      "item_id": "toolu_016FhzZ2E7sj5YnrWQX9jpLg",
+      "tool_name": "toolu_016FhzZ2E7sj5YnrWQX9jpLg",
+      "summary": "backendText.md98de4d1",
+      "success": false
+    }
+  },
+  {
+    "type": "presentation",
+    "data": {
+      "item_id": "thought:",
+      "data": {
+        "type": "thought",
+        "parentId": "",
+        "delta": "",
+        "status": "running",
+        "sourceEventId": "7dd84984-18d1-4c5b-887c-0584cfac004a:0"
+      }
+    }
+  },
+  {
+    "type": "first_output"
+  },
+  {
+    "type": "text_delta",
+    "data": {
+      "item_id": "message",
+      "text": "I cou"
+    }
+  },
+  {
+    "type": "text_delta",
+    "data": {
+      "item_id": "message",
+      "text": "ldn't run it"
+    }
+  },
+  {
+    "type": "text_delta",
+    "data": {
+      "item_id": "message",
+      "text": ","
+    }
+  },
+  {
+    "type": "text_delta",
+    "data": {
+      "item_id": "message",
+      "text": " so I don't have the HT"
+    }
+  },
+  {
+    "type": "text_delta",
+    "data": {
+      "item_id": "message",
+      "text": "TP status line. The command `"
+    }
+  },
+  {
+    "type": "text_delta",
+    "data": {
+      "item_id": "message",
+      "text": "curl -sI https://example"
+    }
+  },
+  {
+    "type": "text_delta",
+    "data": {
+      "item_id": "message",
+      "text": ".com` was blocked by"
+    }
+  },
+  {
+    "type": "text_delta",
+    "data": {
+      "item_id": "message",
+      "text": " the operator's permission sett"
+    }
+  },
+  {
+    "type": "text_delta",
+    "data": {
+      "item_id": "message",
+      "text": "ings in"
+    }
+  },
+  {
+    "type": "text_delta",
+    "data": {
+      "item_id": "message",
+      "text": " this"
+    }
+  },
+  {
+    "type": "text_delta",
+    "data": {
+      "item_id": "message",
+      "text": " environment "
+    }
+  },
+  {
+    "type": "text_delta",
+    "data": {
+      "item_id": "message",
+      "text": "(\"denied by the operator in"
+    }
+  },
+  {
+    "type": "text_delta",
+    "data": {
+      "item_id": "message",
+      "text": " dog.codes\").\n\nIf"
+    }
+  },
+  {
+    "type": "text_delta",
+    "data": {
+      "item_id": "message",
+      "text": " you run"
+    }
+  },
+  {
+    "type": "text_delta",
+    "data": {
+      "item_id": "message",
+      "text": " it yourself, the status line"
+    }
+  },
+  {
+    "type": "text_delta",
+    "data": {
+      "item_id": "message",
+      "text": " is the first line of the output"
+    }
+  },
+  {
+    "type": "text_delta",
+    "data": {
+      "item_id": "message",
+      "text": ", for example `HTTP"
+    }
+  },
+  {
+    "type": "text_delta",
+    "data": {
+      "item_id": "message",
+      "text": "/2 200`. Or"
+    }
+  },
+  {
+    "type": "text_delta",
+    "data": {
+      "item_id": "message",
+      "text": ","
+    }
+  },
+  {
+    "type": "text_delta",
+    "data": {
+      "item_id": "message",
+      "text": " if you change"
+    }
+  },
+  {
+    "type": "text_delta",
+    "data": {
+      "item_id": "message",
+      "text": " the permission"
+    }
+  },
+  {
+    "type": "text_delta",
+    "data": {
+      "item_id": "message",
+      "text": " settings to allow it"
+    }
+  },
+  {
+    "type": "text_delta",
+    "data": {
+      "item_id": "message",
+      "text": ", I can try"
+    }
+  },
+  {
+    "type": "text_delta",
+    "data": {
+      "item_id": "message",
+      "text": " again."
+    }
+  },
+  {
+    "type": "usage_recorded",
+    "data": {
+      "request": {
+        "credits": null,
+        "requestId": "msg_011Chv2CQqeL7cdR6ysAEYPE",
+        "model": "claude-opus-5-5",
+        "source": "claude.stream",
+        "inputTokens": 23221,
+        "outputTokens": 169,
+        "cacheReadTokens": 18631,
+        "cacheWriteTokens": 4588,
+        "reasoningTokens": 46,
+        "costUsd": null
+      }
+    }
+  },
+  {
+    "type": "turn_completed",
+    "data": {
+      "summary": "Claude Code turn completed"
+    }
+  }
+]

@@ -17,6 +17,8 @@ it("previews the selected simulator and stops capturing when the panel closes", 
   document.body.append(host);
   const root = createRoot(host);
   const onClose = vi.fn();
+  const onBrowser = vi.fn();
+  const onWorkspaceTab = vi.fn();
   const devices = [
     { platform: "ios", id: "ipad", name: "iPad", ready: false },
     { platform: "android", id: "emulator-5554", name: "Pixel", ready: true },
@@ -38,7 +40,10 @@ it("previews the selected simulator and stops capturing when the panel closes", 
   )?.click();
   let unmounted = false;
   try {
-    await act(async () => root.render(<I18nProvider language="en"><PhonePanel taskId="task" onClose={onClose} /></I18nProvider>));
+    await act(async () => root.render(<I18nProvider language="en"><PhonePanel taskId="task" onClose={onClose} onBrowser={onBrowser} onWorkspaceTab={onWorkspaceTab} /></I18nProvider>));
+    expect(host.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe("Device");
+    await act(async () => click("Browser"));
+    expect(onBrowser).toHaveBeenCalledOnce();
     expect(host.querySelector("img")).toBeNull();
     const choose = (value: string) => act(async () => {
       const picker = host.querySelector("select")!;

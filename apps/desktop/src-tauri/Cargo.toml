@@ -19,6 +19,7 @@ review-acceptance = ["agent-workspace/review-acceptance"]
 tauri-build = { version = "2.6.3", features = [] }
 
 [dependencies]
+rusqlite.workspace = true
 async-trait.workspace = true
 dogcodes-endpoint = { path = "../../../crates/remote-endpoint", default-features = false }
 dogcodes-remote-desktop = { path = "../../../crates/remote-desktop" }
@@ -86,7 +87,6 @@ agent-management = { path = "../../../crates/agent-management", features = ["nat
 image = { version = "0.25.9", default-features = false }
 openh264 = "0.9.9"
 async-trait.workspace = true
-rusqlite.workspace = true
 
 [target.'cfg(windows)'.dev-dependencies]
 desktop-test-manifest = { path = "../test-manifest" }
@@ -103,6 +103,11 @@ notify-rust = "4"
 [target.'cfg(target_os = "macos")'.dependencies]
 tauri = { version = "2.11.5", features = ["macos-private-api"] }
 mac-notification-sys = "0.6"
+aes = "0.8"
+cbc = "0.1"
+pbkdf2 = "0.12"
+sha1 = "0.10"
+zeroize = "1"
 notification-center = { path = "../../../crates/notification-center" }
 objc2 = "0.6.4"
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSScreen"] }

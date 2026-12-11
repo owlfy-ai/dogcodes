@@ -1308,6 +1308,11 @@ fn supports_native_resume(initial: &serde_json::Value) -> bool {
             .pointer("/agentCapabilities/sessionCapabilities/resume")
             .is_some_and(serde_json::Value::is_object)
 }
+fn advertises_session_close(initial: &serde_json::Value) -> bool {
+    initial
+        .pointer("/agentCapabilities/sessionCapabilities/close")
+        .is_some_and(|value| value.is_object() || value == true)
+}
 fn resume_method(initial: &serde_json::Value) -> &'static str {
     if initial
         .pointer("/agentInfo/name")
@@ -1857,6 +1862,18 @@ async fn handle_command(
                 if state["sessionId"].as_str().is_none_or(str::is_empty) {
                     return Err(DriverError::Protocol("ACP session id missing".into()));
                 }
+                // The readiness connection stays alive for the first task, so an
+                // unclosed probe session would keep its agent-side resources for
+                // the whole app lifetime. Closing is best effort: readiness is proven.
+                if advertises_session_close(&initial_models) {
+                    let _ = models::session_request(
+                        &connection,
+                        "session/close",
+                        serde_json::json!({"sessionId":state["sessionId"]}),
+                        None,
+                    )
+                    .await;
+                }
                 Ok(ProbeReport {
                     catalogs: {
                         let scoped = models::catalog(&state);
@@ -2091,9 +2108,7 @@ async fn handle_command(
                 let state = if let Some(state) = resident {
                     state
                 } else {
-                    if initial_models
-                        .pointer("/agentCapabilities/sessionCapabilities/close")
-                        .is_some_and(|value| value.is_object() || value == true)
+                    if advertises_session_close(&initial_models)
                         && session_states
                             .lock()
                             .expect("session states")
@@ -4513,6 +4528,8 @@ mod tests {
                 let observed_sessions = created_sessions.clone();
                 let new_session = session_id.clone();
                 let prompt_session = session_id.clone();
+                let closed = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+                let observed_closes = closed.clone();
                 let agent = Agent
                     .builder()
                     .on_receive_request(
@@ -4520,9 +4537,21 @@ mod tests {
                             responder.respond(
                                 InitializeResponse::new(request.protocol_version)
                                     .agent_capabilities(
-                                        AgentCapabilities::new().load_session(true),
+                                        AgentCapabilities::new().load_session(true).session_capabilities(
+                                            agent_client_protocol::schema::v1::SessionCapabilities::new()
+                                                .close(agent_client_protocol::schema::v1::SessionCloseCapabilities::new()),
+                                        ),
                                     ),
                             )
+                        },
+                        on_receive_request!(),
+                    )
+                    .on_receive_request(
+                        async move |request: CloseSessionRequest,
+                                    responder: Responder<CloseSessionResponse>,
+                                    _connection| {
+                            observed_closes.lock().unwrap().push(request.session_id.to_string());
+                            responder.respond(CloseSessionResponse::new())
                         },
                         on_receive_request!(),
                     )
@@ -4624,6 +4653,8 @@ mod tests {
                 let report = response.await.unwrap().unwrap();
                 assert_eq!(report.resume_capability, SessionResumeCapability::Supported);
                 assert_eq!(created_sessions.load(Ordering::SeqCst), 2);
+                // The readiness connection is kept, so its probe session must not stay open.
+                assert_eq!(*closed.lock().unwrap(), ["metadata-only-probe"]);
                 // Timed-out callers must not leave metadata creation queued.
                 let (reply, response) = oneshot::channel();
                 drop(response);

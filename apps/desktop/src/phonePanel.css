@@ -131,3 +131,9 @@
   border-radius: 50%;
   background: currentColor;
 }
+
+.phone-panel-header .workspace-tabs { flex: 1; }
+.phone-panel[data-compact] .phone-panel-header {
+  --titlebar-button-size: min(30px, calc(30px * var(--ui-scale, 1)));
+  --titlebar-icon-size: min(21px, calc(19px * var(--ui-scale, 1)));
+}

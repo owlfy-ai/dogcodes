@@ -1,0 +1,472 @@
+[
+  {
+    "type": "turn_started",
+    "data": {
+      "native_turn_id": "01a26578-e65e-7b50-837a-3fab1dc07a57"
+    }
+  },
+  {
+    "type": "text_delta",
+    "data": {
+      "item_id": "msg_0553f16d1f757655016b1c0669879c87d0b98915f6964a9081",
+      "text": "I"
+    }
+  },
+  {
+    "type": "text_delta",
+    "data": {
+      "item_id": "msg_0553f16d1f757655016b1c0669879c87d0b98915f6964a9081",
+      "text": "’ll"
+    }
+  },
+  {
+    "type": "text_delta",
+    "data": {
+      "item_id": "msg_0553f16d1f757655016b1c0669879c87d0b98915f6964a9081",
+      "text": " run"
+    }
+  },
+  {
+    "type": "text_delta",
+    "data": {
+      "item_id": "msg_0553f16d1f757655016b1c0669879c87d0b98915f6964a9081",
+      "text": " the"
+    }
+  },
+  {
+    "type": "text_delta",
+    "data": {
+      "item_id": "msg_0553f16d1f757655016b1c0669879c87d0b98915f6964a9081",
+      "text": " command"
+    }
+  },
+  {
+    "type": "text_delta",
+    "data": {
+      "item_id": "msg_0553f16d1f757655016b1c0669879c87d0b98915f6964a9081",
+      "text": " and"
+    }
+  },
+  {
+    "type": "text_delta",
+    "data": {
+      "item_id": "msg_0553f16d1f757655016b1c0669879c87d0b98915f6964a9081",
+      "text": " check"
+    }
+  },
+  {
+    "type": "text_delta",
+    "data": {
+      "item_id": "msg_0553f16d1f757655016b1c0669879c87d0b98915f6964a9081",
+      "text": " the"
+    }
+  },
+  {
+    "type": "text_delta",
+    "data": {
+      "item_id": "msg_0553f16d1f757655016b1c0669879c87d0b98915f6964a9081",
+      "text": " HTTP"
+    }
+  },
+  {
+    "type": "text_delta",
+    "data": {
+      "item_id": "msg_0553f16d1f757655016b1c0669879c87d0b98915f6964a9081",
+      "text": " status"
+    }
+  },
+  {
+    "type": "text_delta",
+    "data": {
+      "item_id": "msg_0553f16d1f757655016b1c0669879c87d0b98915f6964a9081",
+      "text": " line"
+    }
+  },
+  {
+    "type": "text_delta",
+    "data": {
+      "item_id": "msg_0553f16d1f757655016b1c0669879c87d0b98915f6964a9081",
+      "text": "."
+    }
+  },
+  {
+    "type": "usage_recorded",
+    "data": {
+      "request": {
+        "credits": null,
+        "requestId": "response:resp_0553f16d1f757655016b1c0666a15c87d087ef8201431c3c2e",
+        "model": "gpt-6.2-sol",
+        "source": "codex.response",
+        "inputTokens": 13555,
+        "outputTokens": 47,
+        "cacheReadTokens": 11392,
+        "cacheWriteTokens": 0,
+        "reasoningTokens": 0,
+        "costUsd": null
+      }
+    }
+  },
+  {
+    "type": "presentation",
+    "data": {
+      "item_id": "exec-be3e2c13-20de-4ef1-8616-a6c4933aae22",
+      "data": {
+        "type": "tool",
+        "parentId": "",
+        "name": "terminal",
+        "status": "running",
+        "input": "/bin/zsh -lc 'curl -sI https://example.com'"
+      }
+    }
+  },
+  {
+    "type": "tool_started",
+    "data": {
+      "item_id": "exec-be3e2c13-20de-4ef1-8616-a6c4933aae22",
+      "tool_name": "command_execution",
+      "summary": "backendText.me53f35dc"
+    }
+  },
+  {
+    "type": "presentation",
+    "data": {
+      "item_id": "exec-be3e2c13-20de-4ef1-8616-a6c4933aae22",
+      "data": {
+        "type": "tool",
+        "parentId": "",
+        "name": "terminal",
+        "status": "failed",
+        "input": "/bin/zsh -lc 'curl -sI https://example.com'"
+      }
+    }
+  },
+  {
+    "type": "tool_completed",
+    "data": {
+      "item_id": "exec-be3e2c13-20de-4ef1-8616-a6c4933aae22",
+      "tool_name": "command_execution",
+      "summary": "backendText.me53f35dc",
+      "success": false
+    }
+  },
+  {
+    "type": "usage_recorded",
+    "data": {
+      "request": {
+        "requestId": "response:resp_0553f16d1f757655016b1c066b95b087d0a7de715d43aff588",
+        "model": "gpt-6.2-sol",
+        "source": "codex.response",
+        "inputTokens": 13657,
+        "outputTokens": 56,
+        "cacheReadTokens": 13440,
+        "cacheWriteTokens": 0,
+        "reasoningTokens": 0,
+        "costUsd": null,
+        "credits": null
+      }
+    }
+  },
+  {
+    "type": "presentation",
+    "data": {
+      "item_id": "exec-95d996ab-9de7-4ba8-af0b-c23fb25fc18d",
+      "data": {
+        "type": "tool",
+        "parentId": "",
+        "name": "terminal",
+        "status": "running",
+        "input": "/bin/zsh -lc 'curl -sI https://example.com'"
+      }
+    }
+  },
+  {
+    "type": "tool_started",
+    "data": {
+      "item_id": "exec-95d996ab-9de7-4ba8-af0b-c23fb25fc18d",
+      "tool_name": "command_execution",
+      "summary": "backendText.me53f35dc"
+    }
+  },
+  {
+    "type": "approval_requested",
+    "data": {
+      "native_request_id": "codex-approval-1",
+      "tool_name": "commandExecution",
+      "command_summary": "\"/bin/zsh -lc 'curl -sI https://example.com'\"",
+      "options": [
+        {
+          "optionId": "allow",
+          "label": "Allow once",
+          "semanticRole": "approve_once"
+        },
+        {
+          "optionId": "decline",
+          "label": "Decline",
+          "semanticRole": "reject"
+        }
+      ]
+    }
+  },
+  {
+    "type": "presentation",
+    "data": {
+      "item_id": "exec-95d996ab-9de7-4ba8-af0b-c23fb25fc18d",
+      "data": {
+        "type": "tool",
+        "parentId": "",
+        "name": "terminal",
+        "status": "failed",
+        "input": "/bin/zsh -lc 'curl -sI https://example.com'"
+      }
+    }
+  },
+  {
+    "type": "tool_completed",
+    "data": {
+      "item_id": "exec-95d996ab-9de7-4ba8-af0b-c23fb25fc18d",
+      "tool_name": "command_execution",
+      "summary": "backendText.me53f35dc",
+      "success": false
+    }
+  },
+  {
+    "type": "text_delta",
+    "data": {
+      "item_id": "msg_0553f16d1f757655016b1c0673c02487d08f85851a446c8506",
+      "text": "I"
+    }
+  },
+  {
+    "type": "text_delta",
+    "data": {
+      "item_id": "msg_0553f16d1f757655016b1c0673c02487d08f85851a446c8506",
+      "text": " couldn"
+    }
+  },
+  {
+    "type": "text_delta",
+    "data": {
+      "item_id": "msg_0553f16d1f757655016b1c0673c02487d08f85851a446c8506",
+      "text": "’t"
+    }
+  },
+  {
+    "type": "text_delta",
+    "data": {
+      "item_id": "msg_0553f16d1f757655016b1c0673c02487d08f85851a446c8506",
+      "text": " get"
+    }
+  },
+  {
+    "type": "text_delta",
+    "data": {
+      "item_id": "msg_0553f16d1f757655016b1c0673c02487d08f85851a446c8506",
+      "text": " an"
+    }
+  },
+  {
+    "type": "text_delta",
+    "data": {
+      "item_id": "msg_0553f16d1f757655016b1c0673c02487d08f85851a446c8506",
+      "text": " HTTP"
+    }
+  },
+  {
+    "type": "text_delta",
+    "data": {
+      "item_id": "msg_0553f16d1f757655016b1c0673c02487d08f85851a446c8506",
+      "text": " status"
+    }
+  },
+  {
+    "type": "text_delta",
+    "data": {
+      "item_id": "msg_0553f16d1f757655016b1c0673c02487d08f85851a446c8506",
+      "text": " line"
+    }
+  },
+  {
+    "type": "text_delta",
+    "data": {
+      "item_id": "msg_0553f16d1f757655016b1c0673c02487d08f85851a446c8506",
+      "text": "."
+    }
+  },
+  {
+    "type": "text_delta",
+    "data": {
+      "item_id": "msg_0553f16d1f757655016b1c0673c02487d08f85851a446c8506",
+      "text": " `"
+    }
+  },
+  {
+    "type": "text_delta",
+    "data": {
+      "item_id": "msg_0553f16d1f757655016b1c0673c02487d08f85851a446c8506",
+      "text": "curl"
+    }
+  },
+  {
+    "type": "text_delta",
+    "data": {
+      "item_id": "msg_0553f16d1f757655016b1c0673c02487d08f85851a446c8506",
+      "text": "`"
+    }
+  },
+  {
+    "type": "text_delta",
+    "data": {
+      "item_id": "msg_0553f16d1f757655016b1c0673c02487d08f85851a446c8506",
+      "text": " exited"
+    }
+  },
+  {
+    "type": "text_delta",
+    "data": {
+      "item_id": "msg_0553f16d1f757655016b1c0673c02487d08f85851a446c8506",
+      "text": " with"
+    }
+  },
+  {
+    "type": "text_delta",
+    "data": {
+      "item_id": "msg_0553f16d1f757655016b1c0673c02487d08f85851a446c8506",
+      "text": " code"
+    }
+  },
+  {
+    "type": "text_delta",
+    "data": {
+      "item_id": "msg_0553f16d1f757655016b1c0673c02487d08f85851a446c8506",
+      "text": " "
+    }
+  },
+  {
+    "type": "text_delta",
+    "data": {
+      "item_id": "msg_0553f16d1f757655016b1c0673c02487d08f85851a446c8506",
+      "text": "7"
+    }
+  },
+  {
+    "type": "text_delta",
+    "data": {
+      "item_id": "msg_0553f16d1f757655016b1c0673c02487d08f85851a446c8506",
+      "text": " ("
+    }
+  },
+  {
+    "type": "text_delta",
+    "data": {
+      "item_id": "msg_0553f16d1f757655016b1c0673c02487d08f85851a446c8506",
+      "text": "connection"
+    }
+  },
+  {
+    "type": "text_delta",
+    "data": {
+      "item_id": "msg_0553f16d1f757655016b1c0673c02487d08f85851a446c8506",
+      "text": " failed"
+    }
+  },
+  {
+    "type": "text_delta",
+    "data": {
+      "item_id": "msg_0553f16d1f757655016b1c0673c02487d08f85851a446c8506",
+      "text": "),"
+    }
+  },
+  {
+    "type": "text_delta",
+    "data": {
+      "item_id": "msg_0553f16d1f757655016b1c0673c02487d08f85851a446c8506",
+      "text": " and"
+    }
+  },
+  {
+    "type": "text_delta",
+    "data": {
+      "item_id": "msg_0553f16d1f757655016b1c0673c02487d08f85851a446c8506",
+      "text": " permission"
+    }
+  },
+  {
+    "type": "text_delta",
+    "data": {
+      "item_id": "msg_0553f16d1f757655016b1c0673c02487d08f85851a446c8506",
+      "text": " to"
+    }
+  },
+  {
+    "type": "text_delta",
+    "data": {
+      "item_id": "msg_0553f16d1f757655016b1c0673c02487d08f85851a446c8506",
+      "text": " retry"
+    }
+  },
+  {
+    "type": "text_delta",
+    "data": {
+      "item_id": "msg_0553f16d1f757655016b1c0673c02487d08f85851a446c8506",
+      "text": " outside"
+    }
+  },
+  {
+    "type": "text_delta",
+    "data": {
+      "item_id": "msg_0553f16d1f757655016b1c0673c02487d08f85851a446c8506",
+      "text": " the"
+    }
+  },
+  {
+    "type": "text_delta",
+    "data": {
+      "item_id": "msg_0553f16d1f757655016b1c0673c02487d08f85851a446c8506",
+      "text": " sandbox"
+    }
+  },
+  {
+    "type": "text_delta",
+    "data": {
+      "item_id": "msg_0553f16d1f757655016b1c0673c02487d08f85851a446c8506",
+      "text": " was"
+    }
+  },
+  {
+    "type": "text_delta",
+    "data": {
+      "item_id": "msg_0553f16d1f757655016b1c0673c02487d08f85851a446c8506",
+      "text": " denied"
+    }
+  },
+  {
+    "type": "text_delta",
+    "data": {
+      "item_id": "msg_0553f16d1f757655016b1c0673c02487d08f85851a446c8506",
+      "text": "."
+    }
+  },
+  {
+    "type": "usage_recorded",
+    "data": {
+      "request": {
+        "credits": null,
+        "requestId": "response:resp_0553f16d1f757655016b1c067160b487d0b2916c8f862557bf",
+        "model": "gpt-6.2-sol",
+        "source": "codex.response",
+        "inputTokens": 13758,
+        "outputTokens": 35,
+        "cacheReadTokens": 11392,
+        "cacheWriteTokens": 0,
+        "reasoningTokens": 0,
+        "costUsd": null
+      }
+    }
+  },
+  {
+    "type": "turn_completed",
+    "data": {
+      "summary": "Codex turn completed"
+    }
+  }
+]

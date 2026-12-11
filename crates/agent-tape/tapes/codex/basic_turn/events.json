@@ -1,0 +1,38 @@
+[
+  {
+    "type": "turn_started",
+    "data": {
+      "native_turn_id": "01a26578-bb17-7bf3-91cf-c2ab7fc61f36"
+    }
+  },
+  {
+    "type": "text_delta",
+    "data": {
+      "item_id": "msg_025d1a7489994ce9016b1c0659b4f087d08949cf2aeae18bbb",
+      "text": "pong"
+    }
+  },
+  {
+    "type": "usage_recorded",
+    "data": {
+      "request": {
+        "credits": null,
+        "requestId": "response:resp_025d1a7489994ce9016b1c0658eb7487d091b4adb313453175",
+        "model": "gpt-6.2-sol",
+        "source": "codex.response",
+        "inputTokens": 13540,
+        "outputTokens": 5,
+        "cacheReadTokens": 11392,
+        "cacheWriteTokens": 0,
+        "reasoningTokens": 0,
+        "costUsd": null
+      }
+    }
+  },
+  {
+    "type": "turn_completed",
+    "data": {
+      "summary": "Codex turn completed"
+    }
+  }
+]

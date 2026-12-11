@@ -25,6 +25,7 @@ mod exclusive_turns;
 mod execution_admission;
 mod followups;
 pub use execution_admission::{AcceptedExecution, ExecutionAdmission};
+mod browser_use;
 pub mod computer_use;
 mod phone_use;
 pub mod history;
@@ -705,6 +706,7 @@ pub struct Core {
     /// The scratch folder whose conversations each get their own folder.
     draft_root: Option<std::path::PathBuf>,
     history_endpoints: tokio::sync::Mutex<BTreeMap<String, Arc<history_bridge::HistoryEndpoint>>>,
+    browser_use: browser_use::Host,
     computer_use: computer_use::Host,
     phone_use: phone_use::Host,
     workspace_access: Arc<RwLock<()>>,
@@ -945,6 +947,7 @@ impl Core {
             history_query_program: None,
             draft_root: None,
             history_endpoints: tokio::sync::Mutex::new(BTreeMap::new()),
+            browser_use: browser_use::Host::default(),
             computer_use: computer_use::Host::default(),
             phone_use: phone_use::Host::default(),
             drivers: RwLock::new(BTreeMap::new()),
@@ -2967,6 +2970,7 @@ impl Core {
         control.request_stop();
         self.revoke_history(&command.task_id).await;
         self.revoke_computer_use(&command.task_id).await;
+        self.browser_use.revoke(&command.task_id).await;
         self.revoke_phone_use(&command.task_id).await;
         match control.stop_target().await {
             run_control::StopTarget::Deferred | run_control::StopTarget::Finished => {
@@ -3770,6 +3774,14 @@ impl Core {
         } else {
             None
         };
+        let mut browser_lease = if driver.supports_app_mcp() {
+            self.browser_lease(task_id, &active.executor, project.target_id.as_ref())
+                .await
+                .ok()
+                .flatten()
+        } else {
+            None
+        };
         let mut phone_lease = if driver.supports_app_mcp() {
             self.phone_lease(task_id, &active.executor, &project).await
         } else {
@@ -3781,6 +3793,7 @@ impl Core {
             .into_iter()
             .collect();
         app_mcps.extend(computer_lease.as_ref().map(|lease| lease.descriptor()));
+        app_mcps.extend(browser_lease.as_ref().map(|lease| lease.descriptor.clone()));
         app_mcps.extend(phone_lease.as_ref().map(|lease| lease.descriptor.clone()));
         // A tool the agent cannot reach is left out: the prompt still carries the context.
         let app_mcps: Vec<_> = app_mcps
@@ -3796,9 +3809,18 @@ impl Core {
         } else {
             prompt
         };
+        let prompt = if app_mcps.iter().any(|mcp| mcp.name == browser_use::MCP_NAME) {
+            format!(
+                "[dog.codes browser]\nWhen asked to use the browser, use the dogcodes_browser MCP tools to open, inspect and interact with the shared conversation page. Wait if the user has taken control.\n[/dog.codes browser]\n\n{prompt}"
+            )
+        } else {
+            prompt
+        };
         let prompt = if app_mcps.iter().any(|mcp| mcp.name == phone_use::MCP_NAME) {
             format!("Device tools are available for this conversation. Use device_list to discover the project's simulators, device_open to attach one, and device_screenshot or device_snapshot before acting. If the user takes control, wait until they return it.\n\n{prompt}")
-        } else { prompt };
+        } else {
+            prompt
+        };
         let existing_session = snapshot
             .session_maps
             .into_iter()
@@ -4422,6 +4444,7 @@ impl Core {
             if terminal {
                 drop(history_lease.take());
                 drop(computer_lease.take());
+                drop(browser_lease.take());
                 drop(phone_lease.take());
                 control.settling();
             }
@@ -4569,6 +4592,8 @@ impl Core {
             }
         }
         drop(history_lease.take());
+        drop(browser_lease.take());
+        drop(phone_lease.take());
         control.settling();
         // Freeze telemetry before potentially slow workspace capture and before
         // releasing the session for another user prompt.

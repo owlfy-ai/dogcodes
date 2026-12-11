@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
 import { userFacingError } from "./userFacingError";
+import { exportAttachment } from "./attachmentExport";
 import { translate as t } from "./i18n";
 
 export interface Attachment { id: string; name: string; preview?: string; file?: File; path?: string; stored?: PromptAttachment; upload?: AttachmentUploadRequest }
@@ -140,9 +141,9 @@ function ImagePreviewDialog({ images, selectedId, onSelect, onClose }: {
     setDownloading(true); setDownloadError(undefined);
     try {
       if ("__TAURI_INTERNALS__" in window) {
-        const bytes = image.file ? Array.from(new Uint8Array(await image.file.arrayBuffer()))
-          : await invoke<number[]>("core_read_attachment", { path: image.path });
-        await invoke("core_export_attachment", { name: image.name, bytes });
+        const bytes = image.file ? new Uint8Array(await image.file.arrayBuffer())
+          : Uint8Array.from(await invoke<number[]>("core_read_attachment", { path: image.path }));
+        await exportAttachment(image.name, bytes);
       } else {
         const link = document.createElement("a");
         link.href = source.src; link.download = image.name;

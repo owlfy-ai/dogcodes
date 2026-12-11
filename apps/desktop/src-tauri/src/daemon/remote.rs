@@ -664,12 +664,12 @@ impl RemoteHost {
                                 } else if method=="unsubscribe" {
                                     let result=match args.as_str() {Some(id)=>Ok(json!({"unsubscribed":subscriptions.remove(id).await})),None=>Err("invalid subscription id".into())};
                                     out.try_send(response(&request_id,result)).map_err(|_|"response queue full")?;
-                                } else if method=="subscribe_project" || workspace::STREAMS.contains(&method.as_str()) {
-                                    let scope=if method=="subscribe_project" {format!("project:{}",args.get(1).map(Value::to_string).unwrap_or_default())} else {format!("watch:{request_id}")};
+                                } else if method=="subscribe_project" || method=="browser_watch" || workspace::STREAMS.contains(&method.as_str()) {
+                                    let scope=if method=="subscribe_project" {format!("project:{}",args.get(1).map(Value::to_string).unwrap_or_default())} else if method=="browser_watch" { format!("browser:{args}") } else {format!("watch:{request_id}")};
                                     if let Err(error)=subscriptions.prepare(&request_id,&scope).await {out.try_send(response(&request_id,Err(error))).map_err(|_|"response queue full")?;continue;}
                                     let tx=out.clone();let id=request_id.clone();
                                     subscriptions.insert(request_id,scope,tokio::spawn(async move {
-                                        let result=if method=="subscribe_project" {subscribe(&core,args,&tx,&id).await.map(|_|())} else {workspace::subscribe(&core,&control,&method,args,&tx,&id).await};
+                                        let result=if method=="subscribe_project" {subscribe(&core,args,&tx,&id).await.map(|_|())} else if method=="browser_watch" {browser::subscribe(&core,args,&tx,&id).await} else {workspace::subscribe(&core,&control,&method,args,&tx,&id).await};
                                         if let Err(error)=result {let _=tx.send(response(&id,Err(error))).await;}
                                         // An error after the subscribe reply, or a closed event bus, would
                                         // otherwise end the stream silently; the phone resubscribes on this.
@@ -706,6 +706,7 @@ impl RemoteHost {
 }
 const MAX_SUBSCRIPTIONS: usize = 32;
 const MAX_FRAME_BYTES: usize = 8 * 1024 * 1024;
+mod browser;
 mod business;
 mod clipboard;
 mod direct;

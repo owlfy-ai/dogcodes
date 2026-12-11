@@ -7,6 +7,7 @@ mod artifact_export;
 mod attachment_service;
 mod attachments;
 mod attention;
+mod browser_cookies;
 mod clipboard;
 mod computer_notice;
 mod computer_notice_layout;
@@ -626,6 +627,59 @@ async fn core_computer_use(
     call: serde_json::Value,
 ) -> Result<serde_json::Value, String> {
     state.core.computer_use(call).await
+}
+
+#[tauri::command]
+async fn core_browser_use(
+    state: tauri::State<'_, DesktopState>,
+    task_id: agent_domain::TaskId,
+    call: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    state.core.browser_use(&task_id, call).await
+}
+
+#[tauri::command]
+async fn core_browser_import(
+    window: tauri::WebviewWindow,
+    state: tauri::State<'_, DesktopState>,
+    task_id: agent_domain::TaskId,
+    site: String,
+) -> Result<serde_json::Value, String> {
+    require_main_artifact_window(window.label())?;
+    let site = site.trim();
+    let url = reqwest::Url::parse(&format!("https://{site}/"))
+        .map_err(|_| "Enter the site hostname whose cookies you want to import.")?;
+    let host = url.host_str().ok_or("Enter a site hostname.")?.to_owned();
+    if site.is_empty() || !site.eq_ignore_ascii_case(&host) {
+        return Err("Enter only the site hostname, such as example.com.".into());
+    }
+    let (sender, receiver) = oneshot::channel();
+    window
+        .dialog()
+        .file()
+        .set_parent(&window)
+        .pick_file(move |file| {
+            let _ = sender.send(file);
+        });
+    let Some(path) = receiver
+        .await
+        .map_err(|_| "Import dialog closed unexpectedly.")?
+    else {
+        return Ok(serde_json::Value::Null);
+    };
+    let path = path
+        .into_path()
+        .map_err(|_| "Choose a local cookie file.")?;
+    let cookies = tauri::async_runtime::spawn_blocking(move || browser_cookies::read(&path, &host))
+        .await
+        .map_err(|_| "Cookie import stopped.")??;
+    state
+        .core
+        .browser_use(
+            &task_id,
+            serde_json::json!({"type":"import_cookies","cookies":cookies}),
+        )
+        .await
 }
 
 #[tauri::command]
@@ -1298,6 +1352,8 @@ pub fn run() {
                         ),
                     )
                     .with_history_query_program(std::env::current_exe()?)
+                    .with_browser_program(std::env::current_exe()?)
+                    .with_browser_profiles(app_data.join("browser-profiles"))
                     .with_conversation_drafts(scratch_path.clone()),
                 );
                 if tauri::async_runtime::block_on(async {
@@ -1474,6 +1530,8 @@ pub fn run() {
             core_refresh_agent_accounts,
             core_history_preferences,
             core_computer_use,
+            core_browser_use,
+            core_browser_import,
             core_phone_use,
             computer_notice::core_computer_notice,
             computer_notice::computer_use_permissions,

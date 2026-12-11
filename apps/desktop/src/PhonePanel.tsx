@@ -4,8 +4,9 @@ import { AppDialog, ConfirmDialog, DialogButton } from "./AppDialog";
 import { InlineError } from "./InlineError";
 import { LoadingStatus } from "./LoadingStatus";
 import { showContextMenu } from "./ContextMenu";
+import { WorkspaceTabs, type WorkspaceTab } from "./WorkspaceTabs";
 import { copyText } from "./clipboard";
-import { recordPhoneScreen } from "./phoneRecording";
+import { startPreviewRecording } from "./previewRecording";
 import { useI18n } from "./i18n";
 import { userFacingError } from "./userFacingError";
 import { deviceKey, noDevice, phoneCall, phoneScreenshot, type Device, type DeviceAction, type DeviceFrame, type DeviceInventory, type DeviceState, type Point } from "./phoneUse";
@@ -41,8 +42,9 @@ const unsavedClips = new Map<string, Blob>();
 type Tool = "inspect" | "apps" | "install" | "launch" | "openUrl" | "text";
 const sameDevice = (state: DeviceState, device: Device) => state.selected && deviceKey(state.selected) === deviceKey(device);
 
-export function PhonePanel({ taskId, onClose, onAttach }: {
+export function PhonePanel({ taskId, onClose, onAttach, onBrowser, onWorkspaceTab, compactTabs }: {
   taskId: string; onClose: () => void; onAttach?: (files: File[]) => void;
+  onBrowser?: () => void; onWorkspaceTab?: (tab: WorkspaceTab) => void; compactTabs?: boolean;
 }) {
   const { t } = useI18n();
   const [inventory, setInventory] = useState<DeviceInventory>();
@@ -234,7 +236,7 @@ export function PhonePanel({ taskId, onClose, onAttach }: {
   function toggleRecording() {
     if (stopRecording.current) { stopRecording.current(); return; }
     try {
-      stopRecording.current = recordPhoneScreen(() => imageNode.current, result => {
+      stopRecording.current = startPreviewRecording(() => imageNode.current, result => {
         stopRecording.current = null;
         if (result) {
           unsavedClips.delete(taskId);
@@ -246,7 +248,7 @@ export function PhonePanel({ taskId, onClose, onAttach }: {
           if (result) setClip(result);
           else setError(failed);
         }
-      });
+      }, 1280);
       setRecording(true);
     } catch { setError(failed); }
   }
@@ -276,8 +278,10 @@ export function PhonePanel({ taskId, onClose, onAttach }: {
     { icon: "rotate", label: t("phoneUse.rotate"), action: { type: "rotate", orientation: currentFrame && currentFrame.width > currentFrame.height ? "portrait" : "landscape" } },
   ] as const;
 
-  return <aside className="phone-panel" aria-label={t("phoneUse.title")}>
-    <header className="phone-panel-header"><PhoneIcon /><strong>{t("phoneUse.title")}</strong>
+  return <aside className="phone-panel" data-compact={compactTabs || undefined} aria-label={t("phoneUse.title")}>
+    <header className="phone-panel-header">
+      {onWorkspaceTab ? <WorkspaceTabs value="phone" onChange={onWorkspaceTab} onBrowser={onBrowser} onPhone={() => {}} compact={compactTabs} />
+        : <><PhoneIcon /><strong>{t("phoneUse.title")}</strong></>}
       <button className="panel-toggle" type="button" aria-label={close} data-tooltip={close} onClick={onClose}><Glyph icon="close" /></button>
     </header>
     <div className="phone-panel-toolbar">

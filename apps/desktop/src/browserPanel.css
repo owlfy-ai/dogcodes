@@ -1,0 +1,446 @@
+.app-shell.browser-expanded {
+  --conversation-inline-padding: 24px;
+  grid-template-columns: var(--sidebar-width, 286px) minmax(0, 1fr) var(--review-width, 380px);
+}
+
+.app-shell.sidebar-collapsed.browser-expanded {
+  grid-template-columns: 0 minmax(0, 1fr) var(--review-width, 380px);
+}
+
+.browser-panel {
+  --browser-stroke: color-mix(in srgb, currentColor 10%, transparent);
+  --browser-button-size: calc(28px * var(--ui-scale, 1));
+  --browser-icon-size: calc(16px * var(--ui-scale, 1));
+  grid-area: 1 / 3;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  container: browser-panel / inline-size;
+  background: var(--conversation-surface, var(--panel));
+  border-inline-start: 1px solid var(--line);
+  font-size: calc(13px * var(--ui-scale, 1));
+}
+
+.platform-windows .browser-panel {
+  margin-top: var(--window-titlebar-height);
+}
+
+.browser-panel-header,
+.browser-address,
+.browser-tools,
+.browser-buttons,
+.browser-omnibox {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.browser-panel-header {
+  flex: none;
+  height: var(--window-titlebar-height, 52px);
+  gap: 8px;
+  padding-inline: 12px;
+  border-bottom: 1px solid var(--browser-stroke);
+}
+
+.browser-panel-header > .tab-bar,
+.browser-panel-header > strong {
+  flex: 1;
+  min-width: 0;
+}
+
+.browser-panel-header > strong {
+  font-weight: 500;
+}
+
+.browser-buttons {
+  flex: none;
+  gap: 2px;
+}
+
+.browser-button {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-width: var(--browser-button-size);
+  height: var(--browser-button-size);
+  padding: 0 calc((var(--browser-button-size) - var(--browser-icon-size)) / 2);
+  color: var(--muted);
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  font: inherit;
+  font-size: calc(12px * var(--ui-scale, 1));
+  line-height: 1;
+  cursor: pointer;
+}
+
+.browser-button svg,
+.browser-omnibox > svg,
+.browser-selection-hint svg,
+.browser-annotation-icon svg {
+  display: block;
+  flex: none;
+  width: var(--browser-icon-size);
+  height: var(--browser-icon-size);
+}
+
+.browser-button:hover:not(:disabled),
+.browser-button[aria-pressed="true"] {
+  color: inherit;
+  background: color-mix(in srgb, currentColor 9%, transparent);
+}
+
+.browser-button:active:not(:disabled) {
+  background: color-mix(in srgb, currentColor 15%, transparent);
+}
+
+.browser-button:focus-visible {
+  outline: 2px solid var(--muted);
+  outline-offset: -2px;
+}
+
+.browser-button:disabled {
+  cursor: default;
+  opacity: .42;
+}
+
+.browser-control {
+  padding-inline: 8px;
+  color: inherit;
+  background: color-mix(in srgb, currentColor 6%, transparent);
+}
+
+.browser-control[aria-pressed="true"] {
+  color: light-dark(#46700f, var(--green));
+  background: color-mix(in srgb, var(--green) 11%, transparent);
+}
+
+.browser-control > span {
+  max-width: 108px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.browser-toolbar {
+  flex: none;
+  padding: 8px 12px 6px;
+  border-bottom: 1px solid var(--browser-stroke);
+}
+
+.browser-address {
+  gap: 7px;
+}
+
+.browser-omnibox {
+  flex: 1;
+  gap: 7px;
+  min-height: calc(34px * var(--ui-scale, 1));
+  padding: 1px 2px 1px 9px;
+  border: 1px solid var(--browser-stroke);
+  border-radius: 8px;
+  color: inherit;
+  background: color-mix(in srgb, currentColor 5%, transparent);
+}
+
+.browser-omnibox > svg {
+  color: var(--muted);
+}
+
+.browser-omnibox:focus-within {
+  border-color: var(--muted);
+  background: var(--panel);
+}
+
+.browser-omnibox > input {
+  flex: 1;
+  min-width: 0;
+  height: calc(28px * var(--ui-scale, 1));
+  padding: 0;
+  color: inherit;
+  border: 0;
+  outline: none;
+  background: transparent;
+  font: inherit;
+  font-size: calc(12px * var(--ui-scale, 1));
+  text-overflow: ellipsis;
+}
+
+.browser-omnibox > input::placeholder,
+.browser-annotation > input::placeholder {
+  color: var(--muted);
+}
+
+.browser-tools {
+  justify-content: space-between;
+  gap: 4px;
+  margin-top: 6px;
+}
+
+.browser-profile {
+  flex: 0 1 auto;
+  min-width: 0;
+  padding-inline: 5px;
+}
+
+.browser-profile span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.browser-profile > svg:last-child {
+  width: calc(12px * var(--ui-scale, 1));
+  height: calc(12px * var(--ui-scale, 1));
+}
+
+.browser-page-tools {
+  margin-inline-start: auto;
+}
+
+.browser-record[aria-pressed="true"] {
+  color: light-dark(#b94436, #f0a197);
+  background: color-mix(in srgb, currentColor 12%, transparent);
+}
+
+.browser-record[aria-pressed="true"] svg {
+  fill: currentColor;
+}
+
+.browser-dialog-field {
+  display: grid;
+  gap: 6px;
+  font-size: calc(12px * var(--ui-scale, 1));
+}
+
+.browser-feedback {
+  margin: 8px 12px 0;
+  overflow-wrap: anywhere;
+  font-size: calc(12px * var(--ui-scale, 1));
+}
+
+.browser-feedback[role="status"] {
+  color: var(--muted);
+}
+
+.browser-stage {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.browser-viewport {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.browser-viewport .review-empty-state {
+  min-height: min-content;
+  padding: 20px 18px 42px;
+}
+
+.browser-viewport .review-empty-state h3 {
+  color: inherit;
+  font-weight: 500;
+}
+
+.browser-canvas {
+  position: relative;
+  flex-shrink: 0;
+}
+
+.browser-canvas img {
+  display: block;
+  width: 100%;
+  user-select: none;
+}
+
+.browser-stage:has(.manual:focus-within)::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border: 1px solid var(--green);
+  pointer-events: none;
+}
+
+.browser-canvas.selecting img {
+  cursor: crosshair;
+  touch-action: none;
+}
+
+.browser-selection {
+  position: absolute;
+  outline: 2px solid var(--green);
+  background: color-mix(in srgb, var(--green) 19%, transparent);
+  pointer-events: none;
+}
+
+.browser-selection-hint {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  inset: auto auto 12px 50%;
+  width: max-content;
+  max-width: calc(100% - 24px);
+  padding: 7px 11px;
+  transform: translateX(-50%);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  box-shadow: 0 3px 14px #0002;
+  font-size: calc(12px * var(--ui-scale, 1));
+  pointer-events: none;
+}
+
+.browser-keyboard {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.browser-annotation {
+  display: grid;
+  gap: 8px;
+  flex: none;
+  padding: 10px 12px;
+  background: var(--conversation-surface, var(--panel));
+  border-top: 1px solid var(--browser-stroke);
+}
+
+.browser-annotation > header,
+.browser-annotation > footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.browser-annotation > footer {
+  justify-content: flex-end;
+}
+
+.browser-annotation img,
+.browser-annotation-icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 44px;
+  height: 36px;
+  border: 1px solid var(--browser-stroke);
+  border-radius: 6px;
+  background: var(--panel-raised);
+  color: var(--muted);
+  object-fit: contain;
+}
+
+.browser-annotation-target {
+  flex: 1;
+  min-width: 0;
+  font-size: calc(12px * var(--ui-scale, 1));
+}
+
+.browser-annotation-target > * {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.browser-annotation-target strong {
+  font-weight: 500;
+}
+
+.browser-annotation-target code {
+  margin-top: 3px;
+  color: var(--muted);
+  font-size: .92em;
+}
+
+.browser-annotation > input {
+  width: 100%;
+  min-width: 0;
+  padding: 7px 9px;
+  border: 1px solid var(--browser-stroke);
+  border-radius: 6px;
+  color: inherit;
+  background: var(--panel);
+  font: inherit;
+  font-size: calc(12px * var(--ui-scale, 1));
+  outline: none;
+}
+
+.browser-annotation > input:focus {
+  border-color: var(--muted);
+}
+
+.browser-attach {
+  min-width: 0;
+  padding-inline: 9px;
+  color: inherit;
+  background: color-mix(in srgb, currentColor 9%, transparent);
+}
+
+.browser-attach:hover:not(:disabled) {
+  background: color-mix(in srgb, currentColor 14%, transparent);
+}
+
+.browser-attach > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.browser-panel[data-compact] > :is(.browser-panel-header, .browser-toolbar) {
+  --browser-button-size: clamp(28px, 10cqw, calc(28px * var(--ui-scale, 1)));
+  --titlebar-button-size: var(--browser-button-size);
+  --titlebar-icon-size: min(21px, calc(19px * var(--ui-scale, 1)));
+}
+
+.browser-panel[data-compact] .browser-control {
+  padding-inline: calc((var(--browser-button-size) - var(--browser-icon-size)) / 2);
+}
+
+.browser-panel[data-compact] .browser-control > span {
+  display: none;
+}
+
+@container browser-panel (max-width: 348px) {
+  .browser-panel-header {
+    padding-inline: 8px;
+    gap: 4px;
+  }
+
+  .browser-control {
+    padding-inline: calc((var(--browser-button-size) - var(--browser-icon-size)) / 2);
+  }
+
+  .browser-control > span {
+    display: none;
+  }
+
+  .browser-toolbar {
+    padding-inline: 8px;
+  }
+}
+
+@container browser-panel (max-width: 300px) {
+  .browser-omnibox > svg {
+    display: none;
+  }
+}
