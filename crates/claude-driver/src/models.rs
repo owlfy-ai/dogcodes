@@ -179,7 +179,8 @@ fn resolved_model_label(model: &str) -> Option<String> {
     }
     let mut label = format!("{family} {}", version.replace('-', "."));
     if let Some(context) = context {
-        label.push_str(&format!(" ({} context)", context.to_ascii_uppercase()));
+        use std::fmt::Write as _;
+        let _ = write!(label, " ({} context)", context.to_ascii_uppercase());
     }
     Some(label)
 }

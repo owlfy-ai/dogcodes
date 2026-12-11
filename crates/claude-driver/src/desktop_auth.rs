@@ -263,7 +263,11 @@ impl Lease {
         if profiles.len() >= 16 {
             profiles.remove(0);
         }
-        profiles.push((self.account.clone(), self.organization.clone(), profile.clone()));
+        profiles.push((
+            self.account.clone(),
+            self.organization.clone(),
+            profile.clone(),
+        ));
         Some(profile)
     }
 }
@@ -274,7 +278,9 @@ fn parse_profile(value: &Value, account: &str) -> Option<driver_api::QuotaAccoun
         value
             .as_str()
             .map(str::trim)
-            .filter(|text| !text.is_empty() && text.len() <= 320 && !text.chars().any(char::is_control))
+            .filter(|text| {
+                !text.is_empty() && text.len() <= 320 && !text.chars().any(char::is_control)
+            })
             .map(str::to_owned)
     };
     if value["account"]["uuid"].as_str() != Some(account) {
