@@ -517,6 +517,26 @@ describe("welcome installation and upgrades", () => {
     expect(card().textContent).toContain("已登录");
     expect(card().querySelector(".agent-login")).toBeNull();
   });
+  it("checks only that agent again when the user returns from its login", async () => {
+    vi.mocked(isTauri).mockReturnValue(true);
+    vi.mocked(invoke).mockResolvedValue(undefined);
+    let authenticated = false;
+    const scanAgent = vi.fn(async (id: string) => ({ installations: id === "codex" ? [{ ...installation, status: authenticated ? "ready" : "not_configured", diagnostic: authenticated ? null : "authentication_failed" }] : [] }));
+    const quotaSnapshots = vi.fn(async () => [view()]);
+    await mount({ scanAgent, quotaSnapshots } as unknown as CoreClient);
+    const card = () => container.querySelector('[aria-label="Codex"]')!;
+    await act(async () => card().querySelector<HTMLButtonElement>('[aria-label="Codex：去登录"]')!.click());
+    expect(card().textContent).toContain("未登录");
+    scanAgent.mockClear(); quotaSnapshots.mockClear();
+    authenticated = true;
+    await act(async () => { window.dispatchEvent(new Event("focus")); });
+    expect(scanAgent).toHaveBeenCalledExactlyOnceWith("codex");
+    expect(quotaSnapshots).toHaveBeenCalledExactlyOnceWith(null, "ins_one", true);
+    expect(card().textContent).toContain("已登录");
+    expect(card().querySelector(".agent-login")).toBeNull();
+    // The other cards were not scanned again or cleared.
+    expect(container.querySelector(".welcome-rescan")?.hasAttribute("disabled")).toBe(false);
+  });
   it("offers login for explicit auth failures but not custom providers, network failures, or demo data", async () => {
     await mount({
       scanAgent: async (id: string) => ({ installations: ["codex", "claude-code", "grok", "cursor", "kiro", "pi"].includes(id)

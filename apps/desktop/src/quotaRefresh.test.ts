@@ -228,3 +228,24 @@ it("keeps waiting for Antigravity quota without delaying other providers", async
     reader.dispose();
   } finally { vi.useRealTimers(); }
 });
+
+it("rechecks one agent by detecting it again and reading its quota past the cache", async () => {
+  const scanAgent = vi.fn(async () => ({ installations: [{ installationId: "kiro-new", providerId: "kiro", status: "ready" }, { installationId: "codex", providerId: "codex", status: "ready" }] }));
+  const quotaSnapshots = vi.fn(async (_task: unknown, id: string) => [{ installationId: id, providerId: "kiro", quota: null }]);
+  const update = vi.fn();
+  const reader = createQuotaRefresh({ scanAgent, quotaSnapshots } as unknown as CoreClient, null, update);
+  await reader.recheckInstallation("kiro-old", "kiro");
+  expect(scanAgent).toHaveBeenCalledExactlyOnceWith("kiro");
+  // A sign-in can register the agent under a new installation; the only detected one is read.
+  expect(quotaSnapshots).toHaveBeenCalledExactlyOnceWith(null, "kiro-new", true);
+  expect(update.mock.calls.map(([v]) => v.installationId)).toEqual(["kiro-new"]);
+  reader.dispose();
+});
+
+it("still reads the quota when the agent cannot be detected again", async () => {
+  const quotaSnapshots = vi.fn(async (_task: unknown, id: string) => [{ installationId: id, providerId: "kiro", quota: null }]);
+  const reader = createQuotaRefresh({ scanAgent: async () => { throw new Error("busy"); }, quotaSnapshots } as unknown as CoreClient, null, vi.fn());
+  await reader.recheckInstallation("kiro", "kiro");
+  expect(quotaSnapshots).toHaveBeenCalledExactlyOnceWith(null, "kiro", true);
+  reader.dispose();
+});

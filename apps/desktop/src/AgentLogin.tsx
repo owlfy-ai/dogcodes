@@ -1,6 +1,6 @@
 import { t, useI18n, type ResolvedLanguage } from "./i18n";
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { InstallationSummary, QuotaSnapshotView } from "@dogcodes/protocol";
 import { LoadingStatus } from "./LoadingStatus";
 import { localizedAgentError } from "./agentI18n";
@@ -32,10 +32,52 @@ export function needsAgentLogin(installation: AccountInstallation | undefined, v
   return agentAccountIssue(installation, view)?.loginRequired ?? false;
 }
 
-export function AgentLogin({ installationId, name }: {
+/** How often, and for how long after a login was opened, the sign-in is checked again unprompted. */
+export const loginRecheckIntervalMs = 20_000;
+export const loginRecheckWindowMs = 5 * 60_000;
+
+/**
+ * Once a login has been opened elsewhere (a terminal, a browser), check the agent again whenever
+ * this window comes back into view, and every so often for a while in case it never left view.
+ * The login control unmounts once the agent reads as signed in, which ends the checks.
+ */
+function useLoginRecheck(recheck: (() => Promise<void> | void) | undefined) {
+  const [openedAt, setOpenedAt] = useState<number | null>(null);
+  const latest = useRef(recheck);
+  latest.current = recheck;
+  useEffect(() => {
+    if (openedAt == null) return;
+    let running = false;
+    let last = 0;
+    const check = () => {
+      // Focus and visibility often arrive together; one check answers both.
+      if (running || Date.now() - last < 3_000 || !latest.current) return;
+      running = true; last = Date.now();
+      void Promise.resolve().then(() => latest.current?.()).catch(() => {}).finally(() => { running = false; });
+    };
+    const shown = () => { if (document.visibilityState === "visible") check(); };
+    window.addEventListener("focus", check);
+    document.addEventListener("visibilitychange", shown);
+    const timer = setInterval(() => {
+      if (Date.now() - openedAt >= loginRecheckWindowMs) clearInterval(timer);
+      else check();
+    }, loginRecheckIntervalMs);
+    return () => {
+      window.removeEventListener("focus", check);
+      document.removeEventListener("visibilitychange", shown);
+      clearInterval(timer);
+    };
+  }, [openedAt]);
+  return () => setOpenedAt(Date.now());
+}
+
+export function AgentLogin({ installationId, name, onRecheck }: {
   installationId: string; name: string;
+  /** Reads the agent's sign-in again; called after the login has been opened. */
+  onRecheck?: () => Promise<void> | void;
 }) {
   const { resolvedLanguage: lang } = useI18n();
+  const watch = useLoginRecheck(onRecheck);
   const busy = useRef(false);
   const [opening, setOpening] = useState(false);
   const [error, setError] = useState<unknown>(null);
@@ -46,6 +88,7 @@ export function AgentLogin({ installationId, name }: {
     setOpening(true); setError(null);
     try {
       await invoke("open_agent_login", { installationId });
+      watch();
     } catch (cause) {
       setError(cause);
     } finally {

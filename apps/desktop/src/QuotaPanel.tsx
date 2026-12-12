@@ -160,6 +160,7 @@ export function QuotaPanel({
   agentUpdates,
   management = false,
   onDetect,
+  onRecheck,
   host,
   accounts,
   summary,
@@ -171,6 +172,8 @@ export function QuotaPanel({
   host?: HostAgentActions;
   /** Scans for the given agents again, so ones installed after first launch can be enabled. */
   onDetect?: (providerIds: string[]) => Promise<void>;
+  /** Checks one agent's sign-in again once its login has been opened. */
+  onRecheck?: (installationId: string, providerId: string) => Promise<void>;
   /** Shown at the end of the list's toolbar, such as when quotas were read. */
   summary?: ReactNode;
   views: QuotaSnapshotView[];
@@ -301,7 +304,8 @@ export function QuotaPanel({
               <h3><span className="agent-runtime-name">{name}</span><AgentRuntimeBadge installation={installation} /></h3>
               {loginRequired ? <span className="agent-card-login-status">{accountIssue!.label}{host
                 ? <button type="button" className="agent-login-button" aria-label={t("agentUi.loginAction", { name: loginAgent.name }, lang)} onClick={() => host.login(view.installationId, view.providerId)}>{t("agentUi.login", undefined, lang)}</button>
-                : <AgentLogin installationId={view.installationId} name={loginAgent.name} />}</span>
+                : <AgentLogin installationId={view.installationId} name={loginAgent.name}
+                    onRecheck={onRecheck && (() => onRecheck(view.installationId, view.providerId))} />}</span>
                 : <span>{accountIssue?.label ?? (quota ? quotaPlanLabel(quota, lang) || (quota.balances?.length ? t("agentUi.providerBalance", undefined, lang) : t("agentUi.subscriptionQuota", undefined, lang)) : t("agentUi.quotaUnavailable", undefined, lang))}</span>}
             </div>
           </div>

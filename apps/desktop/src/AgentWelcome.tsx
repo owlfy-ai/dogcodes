@@ -221,6 +221,38 @@ export function AgentWelcome({ client, onContinue, renderIcon, onDetected }: {
       if (current()) { busy.current = false; activeRun.current = null; setRefreshing(false); }
     }
   };
+  // After a login was opened: detect that one agent again and read its quota past the cache,
+  // leaving the other cards as they are. A full scan that is running or starts meanwhile covers it.
+  const recheck = async (providerId: string) => {
+    if (busy.current || !mounted.current) return;
+    const runId = generation.current;
+    const current = () => mounted.current && generation.current === runId && !busy.current;
+    const signal = new AbortController().signal;
+    try {
+      const snapshot = await awaitDetection(client.scanAgent(providerId), signal, 100_000);
+      if (!current()) return;
+      detectedRef.current?.(providerId, snapshot);
+      const installations = snapshot.installations.filter(i => i.providerId === providerId);
+      const views = new Map(await Promise.all(installations.filter(canReadQuota).map(async installation => {
+        const id = installation.installationId;
+        try {
+          const found = (await awaitDetection(client.quotaSnapshots(null, id, true), signal, quotaRequestTimeoutMs(providerId)))
+            .find(v => v.installationId === id && v.providerId === providerId);
+          return [id, found && withLastReading(found)] as const;
+        } catch { return [id, undefined] as const; }
+      })));
+      if (!current()) return;
+      const observedAt = Date.now();
+      setReadings(previous => [...previous.filter(r => r.installation.providerId !== providerId),
+        ...installations.map(installation => {
+          const id = installation.installationId;
+          const before = previous.find(r => r.installation.installationId === id);
+          // A quota that could not be read again keeps the card's last reading.
+          const view = views.get(id);
+          return view ? { ...before, installation, view, failed: false, observedAt, pending: false } : { ...before, installation, pending: false };
+        })]);
+    } catch { /* The card stays as it was; the next check or a rescan tries again. */ }
+  };
   useEffect(() => {
     mounted.current = true;
     // Join the service's already-running startup probes. Only an explicit rescan
@@ -285,7 +317,8 @@ export function AgentWelcome({ client, onContinue, renderIcon, onDetected }: {
         <span className={`welcome-status ${state.tone}`} data-tooltip={failed ? localizedAgentError(failureDetails[agent.id], "agentUi.scanUnavailable", lang) : state.detail} aria-busy={busy}>
           {busy ? <span className="welcome-spinner" aria-hidden="true" /> : <i aria-hidden="true" />}{state.label}
           {!scanning && !failed && reading && needsAgentLogin(reading.installation, reading.view) &&
-            <AgentLogin key={reading.installation.installationId} installationId={reading.installation.installationId} name={agent.name} />}
+            <AgentLogin key={reading.installation.installationId} installationId={reading.installation.installationId} name={agent.name}
+              onRecheck={() => recheck(agent.id)} />}
         </span>
       </header>
       <div className={`welcome-card-quotas${outdated ? " outdated" : ""}`}>

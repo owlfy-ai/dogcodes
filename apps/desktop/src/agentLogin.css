@@ -11,3 +11,11 @@
 .agent-login-button .loading-status { padding: 0; gap: 4px; color: inherit; font: inherit; animation: none; }
 .agent-login-feedback { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .agent-card-identity > .agent-card-login-status { display: flex; align-items: center; gap: 8px; color: var(--w-warning, #b0741b); }
+/* In Agent management the state is plain text and the way out is a button, so the two never read as one label. */
+.agent-card-login-status .agent-login { margin-left: 0; }
+.agent-card-login-status .agent-login-button {
+  padding: 0 7px; border: 1px solid color-mix(in srgb, var(--w-warning, #b0741b) 45%, transparent); border-radius: 5px;
+  background: color-mix(in srgb, var(--w-warning, #b0741b) 12%, transparent);
+  font-size: calc(11px * var(--ui-scale, 1)); font-weight: 600; line-height: calc(18px * var(--ui-scale, 1));
+}
+.agent-card-login-status .agent-login-button:hover:not(:disabled) { text-decoration: none; background: color-mix(in srgb, var(--w-warning, #b0741b) 22%, transparent); }
