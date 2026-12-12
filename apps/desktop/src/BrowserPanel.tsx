@@ -4,7 +4,7 @@ import { LoadingStatus } from "./LoadingStatus";
 import { useI18n } from "./i18n";
 import { useLoadingVisibility } from "./useLoadingVisibility";
 import { annotationFiles, annotationText, type BrowserAnnotation, type BrowserPoint } from "./browserAnnotation";
-import { startBrowserRecording } from "./browserRecording";
+import { startPreviewRecording } from "./previewRecording";
 import { WorkspaceTabs, type WorkspaceTab } from "./WorkspaceTabs";
 import { copyText } from "./clipboard";
 import { exportAttachment } from "./attachmentExport";
@@ -42,13 +42,14 @@ function coordinates(event: MouseEvent<HTMLImageElement> | WheelEvent<HTMLImageE
   };
 }
 
-export function BrowserPanel({ taskId, open, running, onAgentOpen, onHide, onWorkspaceTab, onAttach, remote = false, compactTabs = false }: {
+export function BrowserPanel({ taskId, open, running, onAgentOpen, onHide, onWorkspaceTab, onPhone, onAttach, remote = false, compactTabs = false }: {
   taskId: string;
   open: boolean;
   running: boolean;
   onAgentOpen: (taskId: string) => void;
   onHide: () => void;
   onWorkspaceTab?: (tab: WorkspaceTab) => void;
+  onPhone?: () => void;
   onAttach?: (files: File[]) => void;
   remote?: boolean;
   compactTabs?: boolean;
@@ -204,7 +205,7 @@ export function BrowserPanel({ taskId, open, running, onAgentOpen, onHide, onWor
     }
     setError("");
     try {
-      stopRecording.current = startBrowserRecording(() => image.current, result => {
+      stopRecording.current = startPreviewRecording(() => image.current, result => {
         stopRecording.current = null;
         if (result) {
           unsavedRecordings.delete(taskId);
@@ -290,7 +291,7 @@ export function BrowserPanel({ taskId, open, running, onAgentOpen, onHide, onWor
     }
   }}>
     <header className="browser-panel-header">
-      {onWorkspaceTab ? <WorkspaceTabs value="browser" onChange={onWorkspaceTab} onBrowser={() => {}} compact={compactTabs} /> : <strong>{t("browserUse.title")}</strong>}
+      {onWorkspaceTab ? <WorkspaceTabs value="browser" onChange={onWorkspaceTab} onBrowser={() => {}} onPhone={onPhone} compact={compactTabs} /> : <strong>{t("browserUse.title")}</strong>}
       <div className="browser-buttons">
         {page.open && <BrowserButton icon={page.manual ? "release" : "control"} label={controlLabel}
           className="browser-control" aria-pressed={page.manual} disabled={pending}

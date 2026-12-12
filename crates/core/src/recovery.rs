@@ -219,6 +219,7 @@ impl Core {
             self.session_lanes.forget(&task);
             self.forget_deleted_computer_use(&task).await;
             self.browser_use.remove(&task).await;
+            self.remove_phone_use(&task).await;
             // The task's project may be gone, so every connected machine is told. One
             // that is not connected is told when it next connects.
             let remote: Vec<_> = self

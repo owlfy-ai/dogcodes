@@ -1,5 +1,6 @@
 //! Pi's documented, long-lived RPC protocol (0.87+). No SDK subprocess wrapper.
 mod events;
+mod mcp;
 mod metadata;
 #[cfg(all(test, unix))]
 mod metadata_tests;
@@ -196,9 +197,13 @@ impl PiDriver {
         thinking: Option<&str>,
     ) -> Result<SessionHandle, DriverError> {
         permissions().validate(request.permission_mode.as_deref())?;
-        if !request.app_mcps.is_empty() {
+        if request
+            .app_mcps
+            .iter()
+            .any(|server| server.name != "dogcodes_phone")
+        {
             return Err(DriverError::CapabilityUnavailable(
-                "Pi does not expose native MCP configuration".into(),
+                "Unsupported app MCP server for Pi".into(),
             ));
         }
         let gate = resume.map(|id| {
@@ -222,7 +227,14 @@ impl PiDriver {
         if let Some(session) = existing {
             let connection = &session.connection;
             let _admission = connection.admission.lock().await;
-            if connection.state.lock().expect("Pi state").disconnected {
+            let mcp_changed = session.workspace.app_mcps != request.app_mcps;
+            if mcp_changed && {
+                let state = connection.state.lock().expect("Pi state");
+                state.turn.is_some() || state.cancelling
+            } {
+                return Err(DriverError::Protocol("Pi session is busy".into()));
+            }
+            if connection.state.lock().expect("Pi state").disconnected || mcp_changed {
                 let original = connection.handle().ok_or_else(stale_scope)?;
                 connection.request_close();
                 connection.confirmed().await;
@@ -269,11 +281,13 @@ impl PiDriver {
                 "Pi session file is missing".into(),
             ));
         }
-        let connection = Arc::new(Connection::spawn(
+        let extension = mcp::Extension::prepare(&self.executable.target, &request.app_mcps).await?;
+        let connection = Arc::new(Connection::spawn_with_extension(
             &self.executable,
             &request.working_directory,
             resume,
             false,
+            extension,
         )?);
         connection.observe_owner(self.stopping.subscribe());
         let result = Self::configure(&connection, model, thinking).await;
@@ -357,6 +371,15 @@ impl AgentDriver for PiDriver {
     }
     fn supports_app_mcp(&self) -> bool {
         false
+    }
+    fn supports_phone_mcp(&self) -> bool {
+        self.version
+            .as_deref()
+            .and_then(|s| semver::Version::parse(s.trim_start_matches('v')).ok())
+            .is_some_and(|version| version >= semver::Version::new(0, 99, 0))
+    }
+    fn prepare_app_mcp(&self, mcp: driver_api::AppMcp) -> Result<driver_api::AppMcp, DriverError> {
+        mcp.for_target(&self.executable.target)
     }
     fn runs_on_this_machine(&self) -> bool {
         self.executable.target.is_local()

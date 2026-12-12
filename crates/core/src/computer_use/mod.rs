@@ -760,7 +760,7 @@ pub fn run_proxy_if_requested() -> bool {
     let args: Vec<_> = std::env::args().collect();
     if !matches!(
         args.get(1).map(String::as_str),
-        Some("--computer-mcp" | "--browser-mcp")
+        Some("--computer-mcp" | "--browser-mcp" | "--phone-mcp")
     ) {
         return false;
     }

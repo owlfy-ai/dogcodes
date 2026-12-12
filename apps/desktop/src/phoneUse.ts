@@ -1,0 +1,53 @@
+import { invoke } from "@tauri-apps/api/core";
+
+type Platform = "ios" | "android";
+export type DeviceRef = { platform: Platform; id: string };
+export type Device = DeviceRef & { name: string; ready: boolean; starting?: boolean; avd?: string; version?: string };
+export type DeviceState = { selected: DeviceRef | null; agentEnabled: boolean; manual: boolean; controlBlocked?: boolean; agentOpen: number };
+export type DeviceInventory = { devices: Device[]; available: boolean; session: DeviceState; iosAvailable?: boolean };
+export type DeviceFrame = { image: string | null; version: string; width: number; height: number; device: DeviceRef; mimeType: "image/png" | "image/jpeg" };
+export type Point = { x: number; y: number };
+export type DeviceAction =
+  | { type: "gesture"; start: Point; end: Point }
+  | { type: "text"; text: string }
+  | { type: "key"; key: "home" | "back" | "recents" | "lock" | "enter" }
+  | { type: "rotate"; orientation: "portrait" | "landscape" }
+  | { type: "appearance"; appearance: "light" | "dark" }
+  | { type: "launch" | "terminate" | "prepareInspector"; app: string }
+  | { type: "openUrl"; url: string }
+  | { type: "install"; path: string }
+  | { type: "tap"; element: string }
+  | { type: "textSize"; size: TextSize }
+  | { type: "location"; latitude: number; longitude: number }
+  | { type: "clearLocation" }
+  | { type: "permission"; app: string; permission: typeof devicePermissions[number]; decision: "grant" | "revoke" | "reset" }
+  | { type: "push"; app: string; payload: string | Record<string, unknown> }
+  | { type: "setting"; setting: DeviceSetting; enabled: boolean };
+export type TextSize = "small" | "default" | "large" | "extraLarge";
+export type DeviceSetting = "reduceMotion" | "increaseContrast" | "reduceTransparency" | "showBorders" | "voiceOver" | "network";
+/** What the host could read; a setting it can't read or change is absent. */
+export type DeviceSettings = Partial<Record<DeviceSetting, boolean | null>> & { appearance?: string | null; textSize?: TextSize | null };
+export const devicePermissions = ["camera", "microphone", "photos", "contacts", "calendar", "reminders", "location", "notifications", "motion", "media-library", "faceid"] as const;
+/** Not available on Android. */
+export const iosOnlyPermissions = new Set(["reminders", "media-library", "faceid"]);
+
+type DeviceRequest =
+  | { type: "status" | "list" | "apps" | "settings" | "stop" | "setupIos" }
+  | { type: "inspect"; app?: string }
+  | { type: "close"; shutdown?: boolean }
+  | { type: "select" | "boot"; device: DeviceRef }
+  | { type: "frame"; preview?: boolean; previous?: string }
+  | { type: "allowAgent"; enabled: boolean }
+  | { type: "manual"; enabled: boolean; owner?: string }
+  | { type: "act"; action: DeviceAction; device?: DeviceRef };
+
+export const deviceKey = ({ platform, id }: DeviceRef) => `${platform}:${id}`;
+export const phoneCall = <T>(taskId: string, call: DeviceRequest) => invoke<T>("core_phone_use", { taskId, call });
+export const noDevice: DeviceState = { selected: null, agentEnabled: false, manual: false, agentOpen: 0 };
+
+export function phoneScreenshot(frame: DeviceFrame): File | undefined {
+  if (!frame.image) return undefined;
+  const mime = frame.mimeType ?? "image/png";
+  const extension = mime === "image/jpeg" ? "jpg" : "png";
+  return new File([Uint8Array.from(atob(frame.image), value => value.charCodeAt(0))], `${frame.device.platform}-screen.${extension}`, { type: mime });
+}

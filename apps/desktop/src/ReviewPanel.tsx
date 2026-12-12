@@ -84,6 +84,7 @@ export interface ReviewPanelProps {
   onEditProject?: () => void;
   taskId: string; running: boolean; onClose: () => void; api?: typeof reviewClient; analysisClient?: CoreClient; visible?: boolean; animateEntrance?: boolean; onDetach?: (view: ReviewView) => void; standalone?: boolean; initialView?: ReviewView; requestedPath?: string; fileRequestId?: number;
   onOpenBrowser?: (taskId: string) => void;
+  onOpenPhone?: (taskId: string) => void;
   requestedTab?: { taskId: string; tab: WorkspaceTab; id: number } | null;
   workspaceNavigation?: boolean; workspaceApi?: ReviewWorkspaceApi; onOpenConversation?: (taskId: string) => void;
 }
@@ -97,7 +98,7 @@ export function ReviewPanel(props: ReviewPanelProps) {
       requestedPath={target.current ? props.requestedPath : undefined} fileRequestId={target.current ? props.fileRequestId : undefined}/>}
   </ReviewWorkspaceBrowser>;
 }
-function ReviewReader({ taskId, remote = false, running, onClose, onEditProject, api = reviewClient, analysisClient, visible = true, animateEntrance = false, onDetach, standalone = false, initialView, requestedPath, fileRequestId, onOpenBrowser, requestedTab, workspaceHeader, onOperationBusyChange, onWorkspaceChanged }: ReviewPanelProps & {
+function ReviewReader({ taskId, remote = false, running, onClose, onEditProject, api = reviewClient, analysisClient, visible = true, animateEntrance = false, onDetach, standalone = false, initialView, requestedPath, fileRequestId, onOpenBrowser, onOpenPhone, requestedTab, workspaceHeader, onOperationBusyChange, onWorkspaceChanged }: ReviewPanelProps & {
   workspaceHeader?: ReactNode; onOperationBusyChange?: (busy: boolean) => void; onWorkspaceChanged?: () => void;
 }) {
   const diffBody = useRef<HTMLDivElement>(null);
@@ -373,7 +374,7 @@ function ReviewReader({ taskId, remote = false, running, onClose, onEditProject,
   const panelLoader = useLoadingVisibility(!error && (analysisReadyTask !== taskId || ((!snapshot || snapshot.taskId !== taskId) && !waitingForReference)));
   const panelLoading = panelLoader.pending;
   return <aside className={`review-panel${standalone ? " review-standalone" : ""}${animateEntrance ? " review-panel-entering" : ""}`} aria-label={t("reviewPanel.title")} hidden={!visible} style={visible ? undefined : { display: "none" }}>
-    <header className="review-titlebar" data-tauri-drag-region="deep"><WorkspaceTabs value={tab} onBrowser={onOpenBrowser && !standalone ? () => onOpenBrowser(taskId) : undefined} onChange={value => { setTab(value); if (value === "files") setFilesOpened(true); if (value === "run") setRunOpened(true); }} /><div className="review-window-controls">{onDetach && <button type="button" className="review-detach" onClick={() => {
+    <header className="review-titlebar" data-tauri-drag-region="deep"><WorkspaceTabs value={tab} onBrowser={onOpenBrowser && !standalone ? () => onOpenBrowser(taskId) : undefined} onPhone={onOpenPhone && !standalone ? () => onOpenPhone(taskId) : undefined} onChange={value => { setTab(value); if (value === "files") setFilesOpened(true); if (value === "run") setRunOpened(true); }} /><div className="review-window-controls">{onDetach && <button type="button" className="review-detach" onClick={() => {
       onDetach({ tab, directoryId, rootId, mode, reference, parent, split, filter, fileView, selection, roots });
     }} aria-label={t("reviewPanel.detach")} data-tooltip={t("reviewPanel.detachTooltip")}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M7 7H5a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-2" /><rect x="9" y="3" width="12" height="12" rx="2" /><path d="M9 7h12" /></svg></button>}<button type="button" onClick={onClose} aria-label={t("reviewPanel.close")} data-tooltip={t(standalone ? "reviewPanel.closeWindow" : "reviewPanel.closeSidebar")}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true"><path d="m7 7 10 10M17 7 7 17" /></svg></button></div></header>
     {workspaceHeader}

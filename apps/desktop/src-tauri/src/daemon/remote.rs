@@ -674,7 +674,7 @@ impl RemoteHost {
                                         // An error after the subscribe reply, or a closed event bus, would
                                         // otherwise end the stream silently; the phone resubscribes on this.
                                         // An explicit unsubscribe aborts the task first, so it never arrives.
-                                        if method=="subscribe_project" {let _=tx.send(json!({"type":"subscription_ended","subscriptionId":id})).await;}
+                                        if method=="subscribe_project" || method=="phone_watch" {let _=tx.send(json!({"type":"subscription_ended","subscriptionId":id})).await;}
                                     }));
                                 } else {
                                     let Ok(permit)=permits.clone().try_acquire_owned() else {out.try_send(response(&request_id,Err("too many in-flight requests".into()))).map_err(|_|"response queue full")?;continue;};

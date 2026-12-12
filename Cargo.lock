@@ -266,6 +266,7 @@ name = "agent-tape"
 version = "0.1.6"
 dependencies = [
  "acp-driver",
+ "antigravity-driver",
  "claude-driver",
  "codex-driver",
  "driver-api",
@@ -277,6 +278,7 @@ dependencies = [
  "tokio",
  "tokio-stream",
  "toml 0.9.12+spec-1.1.0",
+ "zcode-driver",
 ]
 
 [[package]]
@@ -5346,6 +5348,7 @@ dependencies = [
  "chrono",
  "driver-api",
  "futures",
+ "semver",
  "serde_json",
  "tempfile",
  "tokio",

@@ -90,9 +90,12 @@ impl AppMcp {
         let mut config = serde_json::json!({});
         for v in value {
             let mut server = v.server_config();
-            if v.is_computer() {
+            if v.is_computer() || v.name == "dogcodes_phone" {
+                // Both app-owned servers authorize each call against the user's current control lease.
                 server["default_tools_approval_mode"] = serde_json::json!("approve");
                 server["tool_timeout_sec"] = serde_json::json!(180);
+            }
+            if v.is_computer() {
                 config["plugins.\"unified-computer-use@openai-bundled\".enabled"] =
                     serde_json::json!(false);
                 config["plugins.\"computer-use@openai-bundled\".enabled"] =
@@ -485,6 +488,10 @@ pub trait AgentDriver: Send + Sync {
     /// Context handoff in the prompt remains available independently of MCP.
     fn supports_app_mcp(&self) -> bool {
         true
+    }
+    /// Drivers can expose the scoped device server independently of desktop tools.
+    fn supports_phone_mcp(&self) -> bool {
+        self.supports_app_mcp()
     }
     /// Optional native hardening; this is not an Agent availability gate.
     fn supports_readonly_analysis(&self) -> bool {

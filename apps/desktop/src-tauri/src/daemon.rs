@@ -98,6 +98,10 @@ impl CoreClient {
         self.call("target_control", call).await
     }
 
+    pub async fn phone_use(&self, task: &TaskId, call: Value) -> Result<Value, String> {
+        self.call("phone_use", json!((task, call))).await
+    }
+
     pub async fn computer_use(&self, call: Value) -> Result<Value, String> {
         self.call("computer_use", call).await
     }
@@ -1444,6 +1448,11 @@ async fn dispatch(core: &Arc<Core>, method: &str, args: Value) -> Result<Value, 
             let (task_id, call): (TaskId, Value) =
                 serde_json::from_value(args).map_err(|error| error.to_string())?;
             core.browser_use(&task_id, call).await
+        }
+        "phone_use" => {
+            let (task, call): (TaskId, Value) =
+                serde_json::from_value(args).map_err(|error| error.to_string())?;
+            core.phone_use(&task, call).await
         }
         "computer_use" => core
             .computer_use_control(args)

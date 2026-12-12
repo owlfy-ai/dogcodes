@@ -133,6 +133,36 @@ async fn connect(agent: &str, executable: &Path) -> Result<Arc<dyn AgentDriver>,
                 .await
                 .map_err(error)?,
         ),
+        "antigravity" => Arc::new(
+            antigravity_driver::AntigravityDriver::connect_ready(
+                agent,
+                INSTALLATION,
+                executable.into(),
+                std::env::var("DOGCODES_TEST_AGENT_VERSION").ok(),
+            )
+            .await
+            .map_err(error)?,
+        ),
+        "zcode" => {
+            let launch = zcode_driver::ZcodeLaunch {
+                app_binary: executable.to_owned(),
+                cli_script: executable
+                    .parent()
+                    .unwrap()
+                    .join("../Resources/glm/zcode.cjs"),
+            };
+            Arc::new(
+                zcode_driver::ZcodeDriver::connect_ready(
+                    agent,
+                    INSTALLATION,
+                    launch,
+                    None,
+                    SessionResumeCapability::Unknown,
+                )
+                .await
+                .map_err(error)?,
+            )
+        }
         acp if ACP_AGENTS.contains(&acp) => {
             let mut args = manifest_launch_args(acp);
             if acp == "cursor" {
@@ -543,4 +573,82 @@ async fn recorded_agent_scenarios_replay() {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}
+
+/// Exercise the native driver's session launch and actual MCP discovery without a model turn.
+#[tokio::test]
+#[ignore = "requires a configured agent CLI and python3"]
+async fn native_phone_tool_discovery() {
+    use std::time::Duration;
+    let name = std::env::var("DOGCODES_TEST_AGENT").unwrap();
+    let executable = PathBuf::from(std::env::var_os("DOGCODES_TEST_AGENT_CLI").unwrap());
+    let dir = tempfile::tempdir().unwrap();
+    let marker = dir.path().join("discovered");
+    let workspace = dir.path().join("workspace");
+    std::fs::create_dir(&workspace).unwrap();
+    let ready = tokio::time::timeout(Duration::from_secs(45), connect(&name, &executable))
+        .await
+        .unwrap()
+        .unwrap();
+    let server = ready
+        .prepare_app_mcp(driver_api::AppMcp {
+            name: "dogcodes_phone".into(),
+            command: std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+                .map(|dir| {
+                    dir.join(if cfg!(windows) {
+                        "python.exe"
+                    } else {
+                        "python3"
+                    })
+                })
+                .find(|p| p.is_file())
+                .expect("python3")
+                .to_string_lossy()
+                .into_owned(),
+            args: vec![
+                concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/phone_mcp.py").into(),
+                marker.to_string_lossy().into_owned(),
+            ],
+            directory: dir.path().to_string_lossy().into_owned(),
+        })
+        .unwrap();
+    let session = tokio::time::timeout(
+        Duration::from_secs(45),
+        ready.create_session(SessionRequest {
+            working_directory: workspace.to_string_lossy().into_owned(),
+            additional_directories: vec![],
+            permission_mode: None,
+            app_mcps: vec![server],
+        }),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let invoke = std::env::var_os("DOGCODES_TEST_AGENT_TURN").is_some();
+    let result = tokio::time::timeout(Duration::from_secs(if invoke { 90 } else { 25 }), async {
+        if invoke {
+            let mut stream = ready.prompt(&session, PromptRequest {
+                working_directory:workspace.to_string_lossy().into_owned(), prompt:"Use the dogcodes_phone device_snapshot MCP tool once, with no arguments, to read the test device. Use only that tool. If unavailable, report it. Reply briefly.".into(),
+                additional_directories:vec![], permission_mode:None, attachments:vec![], context:vec![],
+            }).await.unwrap();
+            let mut reply = String::new();
+            while let Some(event) = stream.next().await {
+                match event.unwrap() {
+                    DriverEvent::ApprovalRequested {native_request_id,tool_name,options,..} => {
+                        let role = if tool_name.contains("device_snapshot") { ApprovalSemanticRole::ApproveOnce } else {ApprovalSemanticRole::Reject};
+                        let choice = options.iter().find(|o|o.semantic_role == role).expect("a scoped approval option");
+                        ready.respond_to_interaction(&session,&native_request_id,&choice.option_id).await.unwrap();
+                    }
+                    DriverEvent::TextDelta { text, .. } => reply.push_str(&text),
+                    DriverEvent::TurnFailed { reason } => panic!("native turn failed: {reason}"),
+                    _ => {}
+                }
+            }
+            assert!(marker.with_extension("called").exists(), "native agent did not call the test device: {reply}");
+        } else {
+            while !marker.exists() { tokio::time::sleep(Duration::from_millis(100)).await; }
+        }
+    }).await;
+    ready.shutdown(session).await.unwrap();
+    result.expect("native agent Phone Use check timed out");
 }

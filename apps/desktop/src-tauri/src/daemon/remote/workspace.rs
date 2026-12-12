@@ -5,6 +5,7 @@ use tokio::sync::mpsc;
 
 pub(super) const METHODS: &[&str] = &[
     "workspace_roots",
+    "phone_use",
     "workspace_directory",
     "workspace_preview",
     "workspace_find_files",
@@ -23,7 +24,12 @@ pub(super) const METHODS: &[&str] = &[
     "project_run_operation",
     "project_run_start",
 ];
-pub(super) const STREAMS: &[&str] = &["workspace_watch", "review_watch", "project_runs_watch"];
+pub(super) const STREAMS: &[&str] = &[
+    "phone_watch",
+    "workspace_watch",
+    "review_watch",
+    "project_runs_watch",
+];
 
 pub(super) fn capabilities() -> Value {
     json!({
@@ -138,6 +144,27 @@ pub(super) async fn subscribe(
     out: &mpsc::Sender<Value>,
     id: &str,
 ) -> Result<(), String> {
+    if method == "phone_watch" {
+        let (task, device): (agent_domain::TaskId, Value) =
+            serde_json::from_value(args).map_err(failure)?;
+        let status = core.phone_use(&task, json!({"type":"status"})).await?;
+        if device.is_null() || device != status["selected"] {
+            return Err("The active simulator changed.".into());
+        }
+        out.send(super::response(
+            id,
+            Ok(json!({"subscribed":true,"subscriptionId":id})),
+        ))
+        .await
+        .map_err(|_| "Connection closed.")?;
+        return crate::phone_preview::pump(device, |call|core.phone_use(&task,call), |frame| {
+            if out.capacity() <= out.max_capacity().saturating_sub(3) {return Ok(false);}
+            match out.try_send(json!({"type":"notification","subscriptionId":id,"method":"phone_watch","event":frame})) {
+                Ok(()) => Ok(true), Err(mpsc::error::TrySendError::Full(_)) => Ok(false),
+                Err(mpsc::error::TrySendError::Closed(_)) => Err("Connection closed.".into())
+            }
+        }).await;
+    }
     let mut subscription = match method {
         "workspace_watch" => {
             let request = serde_json::from_value(args).map_err(failure)?;
