@@ -3,6 +3,16 @@ import { executionTargetMessages } from "./executionTargets";
 
 export const uiDe: UiMessages = {
   browserUse: {
+    select: "Auswahl",
+    area: "Bereich",
+    draw: "Zeichnen",
+    erase: "Löschen",
+    add: "Anhängen",
+    cefDownloading: "Browser-Engine wird heruntergeladen",
+    cefInstalling: "Browser-Engine wird geprüft und installiert…",
+    cefFailed: "Installation fehlgeschlagen. Verbindung und freien Speicher prüfen.",
+    agentPage: "Der Agent verwendet den bisherigen Browser. Für Chromium einen neuen Tab öffnen.",
+    agentFallback: "Diese Einstellungen gelten für den Ersatzbrowser des Agenten. Die Seitenleiste verwendet Chromium.",
     engine: "Browser-Engine",
     systemEngine: "Systembrowser",
     fallback: "Ersatz-Engine",

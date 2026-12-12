@@ -3,6 +3,16 @@ import { executionTargetMessages } from "./executionTargets";
 
 export const uiZhTW: UiMessages = {
   browserUse: {
+    select: "選取",
+    area: "框選",
+    draw: "畫筆",
+    erase: "擦除",
+    add: "附加",
+    cefDownloading: "正在下載瀏覽器核心",
+    cefInstalling: "正在驗證並安裝瀏覽器核心…",
+    cefFailed: "瀏覽器核心安裝失敗，請檢查網路和磁碟空間。",
+    agentPage: "Agent 正在使用原有瀏覽器。請新增分頁使用內建 Chromium。",
+    agentFallback: "以下設定用於 Agent 的備用瀏覽器。側欄使用內建 Chromium。",
     engine: "瀏覽器核心",
     systemEngine: "系統瀏覽器",
     fallback: "備用核心",

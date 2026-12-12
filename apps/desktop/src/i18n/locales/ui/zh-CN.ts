@@ -3,6 +3,16 @@ import { executionTargetMessages } from "./executionTargets";
 
 export const uiZhCN: UiMessages = {
   browserUse: {
+    select: "选择",
+    area: "框选",
+    draw: "画笔",
+    erase: "擦除",
+    add: "附加",
+    cefDownloading: "正在下载浏览器内核",
+    cefInstalling: "正在校验并安装浏览器内核…",
+    cefFailed: "浏览器内核安装失败，请检查网络和可用磁盘空间。",
+    agentPage: "Agent 正在使用原有浏览器。请新建标签页使用内置 Chromium。",
+    agentFallback: "以下设置用于 Agent 的备用浏览器。侧栏使用内置 Chromium。",
     engine: "浏览器内核",
     systemEngine: "系统浏览器",
     fallback: "备用内核",

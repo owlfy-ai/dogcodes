@@ -9,6 +9,7 @@ mod attachments;
 mod attention;
 mod browser_component;
 mod browser_cookies;
+mod cef_install;
 mod clipboard;
 mod computer_notice;
 mod computer_notice_layout;
@@ -1386,6 +1387,7 @@ pub fn run() {
                 agent_accounts::install(&app_data);
                 app.manage(service_diagnostics::DiagnosticDirectory(app_data.clone()));
                 app.manage(StartupExportGate(tokio::sync::Mutex::new(())));
+                cef_install::start(app, &app_data);
                 let service = Arc::new(daemon::lifecycle::BackgroundService::new(app_data.clone()));
                 app.manage(service.clone());
                 if let Ok(core) = tauri::async_runtime::block_on(service.start()) {
@@ -1413,6 +1415,9 @@ pub fn run() {
                 let app_data = app.path().app_data_dir()?;
                 #[cfg(feature = "review-acceptance")]
                 let app_data = review_acceptance::new_data_directory()?;
+                if std::env::var_os("DOGCODES_TEST_CEF").is_some() {
+                    cef_install::start(app, &app_data);
+                }
                 #[cfg(feature = "review-acceptance")]
                 app.manage(review_acceptance::AcceptanceDirectory(app_data.clone()));
                 agent_accounts::install(&app_data);
@@ -1631,6 +1636,8 @@ pub fn run() {
             core_browser_use,
             core_browser_frame,
             browser_component::core_browser_component,
+            cef_install::core_cef_status,
+            cef_install::core_cef_layout,
             core_browser_import,
             core_phone_use,
             core_phone_watch,

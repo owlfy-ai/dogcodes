@@ -3,6 +3,16 @@ import { executionTargetMessages } from "./executionTargets";
 
 export const uiJa: UiMessages = {
   browserUse: {
+    select: "選択",
+    area: "範囲",
+    draw: "ペン",
+    erase: "消去",
+    add: "添付",
+    cefDownloading: "ブラウザーエンジンをダウンロード中",
+    cefInstalling: "ブラウザーエンジンを検証してインストール中…",
+    cefFailed: "インストールできません。通信と空き容量を確認してください。",
+    agentPage: "エージェントは従来のブラウザーを使用中です。新しいタブで内蔵 Chromium を開いてください。",
+    agentFallback: "エージェントの予備ブラウザーの設定です。サイドバーでは内蔵 Chromium を使用します。",
     engine: "ブラウザーエンジン",
     systemEngine: "システムブラウザー",
     fallback: "予備エンジン",

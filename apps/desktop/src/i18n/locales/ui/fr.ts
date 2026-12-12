@@ -3,6 +3,16 @@ import { executionTargetMessages } from "./executionTargets";
 
 export const uiFr: UiMessages = {
   browserUse: {
+    select: "Sélection",
+    area: "Zone",
+    draw: "Dessin",
+    erase: "Effacer",
+    add: "Joindre",
+    cefDownloading: "Téléchargement du moteur du navigateur",
+    cefInstalling: "Vérification et installation du moteur…",
+    cefFailed: "Échec de l’installation. Vérifiez la connexion et l’espace disque.",
+    agentPage: "L’Agent utilise le navigateur précédent. Ouvrez un nouvel onglet pour utiliser Chromium.",
+    agentFallback: "Ces réglages concernent le navigateur de secours de l’Agent. La barre latérale utilise Chromium.",
     engine: "Moteur du navigateur",
     systemEngine: "Navigateur système",
     fallback: "Moteur de secours",

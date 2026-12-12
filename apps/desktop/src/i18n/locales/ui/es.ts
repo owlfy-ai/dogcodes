@@ -3,6 +3,16 @@ import { executionTargetMessages } from "./executionTargets";
 
 export const uiEs: UiMessages = {
   browserUse: {
+    select: "Elegir",
+    area: "Área",
+    draw: "Dibujar",
+    erase: "Borrar",
+    add: "Adjuntar",
+    cefDownloading: "Descargando motor del navegador",
+    cefInstalling: "Verificando e instalando el motor…",
+    cefFailed: "Error de instalación. Comprueba la conexión y el espacio en disco.",
+    agentPage: "El agente usa el navegador anterior. Abre otra pestaña para usar Chromium.",
+    agentFallback: "Estos ajustes son para el navegador alternativo del agente. La barra lateral usa Chromium.",
     engine: "Motor del navegador",
     systemEngine: "Navegador del sistema",
     fallback: "Motor alternativo",

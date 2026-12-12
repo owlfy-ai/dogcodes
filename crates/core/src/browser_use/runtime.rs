@@ -89,6 +89,22 @@ impl BrowserRuntime {
         self.primary()
             .or_else(|| self.managed().map(|path| (path, "managed")))
     }
+    pub(super) fn native(&self) -> Option<(PathBuf, u64)> {
+        let descriptor: Value =
+            serde_json::from_slice(&fs::read(self.root.join("native.json")).ok()?).ok()?;
+        let path = PathBuf::from(descriptor["path"].as_str()?);
+        let relative = path.strip_prefix(&self.root).ok()?;
+        if !relative
+            .components()
+            .all(|x| matches!(x, std::path::Component::Normal(_)))
+            || !relative.to_str()?.starts_with("cef-")
+            || !runnable(&path)
+        {
+            return None;
+        }
+        Some((path, descriptor["parent"].as_u64()?))
+    }
+
     pub fn lock(&self) -> std::io::Result<File> {
         File::options()
             .create(true)

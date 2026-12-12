@@ -3,6 +3,16 @@ import { executionTargetMessages } from "./executionTargets";
 
 export const uiIt: UiMessages = {
   browserUse: {
+    select: "Seleziona",
+    area: "Area",
+    draw: "Disegna",
+    erase: "Cancella",
+    add: "Allega",
+    cefDownloading: "Download del motore del browser",
+    cefInstalling: "Verifica e installazione del motore…",
+    cefFailed: "Installazione non riuscita. Controlla la rete e lo spazio libero.",
+    agentPage: "L’agente usa il browser precedente. Apri una nuova scheda per usare Chromium.",
+    agentFallback: "Queste impostazioni riguardano il browser di riserva dell’agente. La barra laterale usa Chromium.",
     engine: "Motore del browser",
     systemEngine: "Browser di sistema",
     fallback: "Motore di riserva",

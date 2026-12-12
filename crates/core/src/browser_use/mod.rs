@@ -1,7 +1,9 @@
 //! A conversation-owned Chromium page shared by its local Agent and the desktop.
+mod activity;
 mod annotations;
 mod chromium;
 mod diagnostics;
+mod live_picker;
 mod profiles;
 pub mod runtime;
 mod snapshot;
@@ -74,6 +76,8 @@ struct TaskBrowser {
 
 #[derive(Default)]
 struct Page {
+    generation: u64,
+    picker: Option<live_picker::Picker>,
     id: String,
     title: String,
     tabs: BTreeMap<String, Box<Page>>,
@@ -101,6 +105,10 @@ enum Action {
     CloseTab {
         id: String,
     },
+    NativeLayout {
+        rect: [i32; 4],
+        owner: u32,
+    },
     Frame {
         since: Option<u64>,
     },
@@ -116,6 +124,23 @@ enum Action {
     Profile {
         name: Option<String>,
     },
+    SidebarEditing {
+        active: bool,
+    },
+    PickerStart {
+        id: String,
+        labels: live_picker::Labels,
+    },
+    PickerRead {
+        id: String,
+    },
+    PickerStop {
+        id: String,
+    },
+    InspectFrame,
+    InspectPoint {
+        start: annotations::Point,
+    },
     Annotate {
         start: annotations::Point,
         end: Option<annotations::Point>,
@@ -126,6 +151,8 @@ enum Action {
     },
     Navigate {
         url: String,
+        #[serde(default)]
+        embedded: bool,
     },
     History {
         direction: HistoryDirection,
@@ -329,7 +356,10 @@ impl Core {
             Some(id) => self.browser_use.remote_chromium(id).await,
             None => self.browser_use.profiles.as_deref().map_or_else(
                 || chromium::executable().is_some(),
-                |root| runtime::BrowserRuntime::new(root).selected().is_some(),
+                |root| {
+                    let runtime = runtime::BrowserRuntime::new(root);
+                    runtime.native().is_some() || runtime.selected().is_some()
+                },
             ),
         };
         if !available {
@@ -362,6 +392,8 @@ impl Core {
             .map(serde_json::from_value::<String>)
             .transpose()
             .map_err(|e| e.to_string())?;
+        let paired =
+            call.as_object_mut().and_then(|o| o.remove("paired")) == Some(Value::Bool(true));
         let action: Action = serde_json::from_value(call).map_err(|error| error.to_string())?;
         if matches!(action, Action::Dependencies) {
             let state = self
@@ -392,7 +424,12 @@ impl Core {
                 .profiles
                 .as_deref()
                 .ok_or("Browser profiles unavailable.")?;
-            return Ok(runtime::BrowserRuntime::new(root).status());
+            let runtime = runtime::BrowserRuntime::new(root);
+            let mut status = runtime.status();
+            if runtime.native().is_some() {
+                status["available"] = json!(true);
+            }
+            return Ok(status);
         }
         if matches!(action, Action::Profiles) {
             let root = self
@@ -500,8 +537,14 @@ impl Core {
             };
             return page.state(false).await;
         }
-        task.execute_on(action, None, &self.browser_use.slots, expected.as_deref())
-            .await
+        task.execute_from(
+            action,
+            None,
+            &self.browser_use.slots,
+            expected.as_deref(),
+            paired,
+        )
+        .await
     }
 }
 
@@ -621,7 +664,26 @@ impl Page {
         self.close().await;
     }
 
-    fn activate(&mut self, mut next: Box<Self>) {
+    async fn stop_picker(&mut self) {
+        if let (Some(picker), Some(browser)) = (self.picker.take(), self.browser.as_mut()) {
+            picker.stop(browser).await;
+        }
+    }
+
+    async fn hide_native(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
+        self.stop_picker().await;
+        if let Some(browser) = &mut self.browser
+            && browser.embedded()
+        {
+            let _ = browser
+                .call("DogCodes.layout", json!({"rect":[0,0,0,0],"owner":0}))
+                .await;
+        }
+    }
+
+    async fn activate(&mut self, mut next: Box<Self>) {
+        self.hide_native().await;
         self.reset_recording();
         self.references.clear();
         next.tabs = std::mem::take(&mut self.tabs);
@@ -634,6 +696,8 @@ impl Page {
     }
 
     async fn close(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
+        self.picker = None;
         if let Some(browser) = self.browser.take() {
             browser.close().await;
         }
@@ -670,7 +734,7 @@ impl Page {
         };
         if let Some(dialog) = browser.events().dialog.as_ref() {
             return Ok(
-                json!({"open":true,"tab":self.id,"tabs":tabs,"manual":self.manual,"title":self.title,"dialog":{"message":dialog["message"],"type":dialog["type"]}}),
+                json!({"open":true,"embedded":browser.embedded(),"tab":self.id,"tabs":tabs,"manual":self.manual,"title":self.title,"dialog":{"message":dialog["message"],"type":dialog["type"]}}),
             );
         }
         if image {
@@ -693,11 +757,11 @@ impl Page {
         let (width, height) = browser.size();
         let mut result = json!({
             "tab":self.id,"tabs":tabs,"open":true,"manual":self.manual,"url":metadata["url"],"title":metadata["title"],
-            "width":width,"height":height,"profile":profile,
+            "width":width,"height":height,"profile":profile,"embedded":browser.embedded(),
         });
+        result["recordRequest"] = json!(self.record_request);
         if image {
             browser.preview(&mut result, since).await?;
-            result["recordRequest"] = json!(self.record_request);
         }
         Ok(result)
     }
@@ -707,6 +771,7 @@ impl Page {
         slots: &Arc<Semaphore>,
         target: Option<SharedTarget>,
         runtime: Option<&runtime::BrowserRuntime>,
+        require_embedded: bool,
     ) -> Result<(), String> {
         if self
             .browser
@@ -718,6 +783,41 @@ impl Page {
                 .clone()
                 .try_acquire_owned()
                 .map_err(|_| "Close another conversation browser before opening a new one.")?;
+            if target.is_none() {
+                if let Some((path, parent)) = runtime.and_then(runtime::BrowserRuntime::native) {
+                    let token = Arc::new(permit);
+                    match Browser::start_embedded(
+                        token.clone(),
+                        self.profile.as_ref().map(|(_, path)| path.clone()),
+                        path,
+                        parent,
+                    )
+                    .await
+                    {
+                        Ok(browser) => {
+                            self.browser = Some(browser);
+                            return Ok(());
+                        }
+                        Err(reason) if require_embedded => {
+                            return Err(format!("Chromium startup failed. {reason}"));
+                        }
+                        Err(_) => {}
+                    }
+                    let slot = Arc::try_unwrap(token).map_err(|_| "Browser slot busy")?;
+                    self.browser = Some(
+                        Browser::start_local(
+                            slot,
+                            self.profile.as_ref().map(|(_, path)| path.clone()),
+                            runtime,
+                        )
+                        .await?,
+                    );
+                    return Ok(());
+                }
+                if require_embedded {
+                    return Err("Chromium is not installed yet.".into());
+                }
+            }
             self.browser = Some(match target {
                 Some(target) => Browser::start_remote(target, permit).await?,
                 None => {
@@ -739,12 +839,17 @@ impl Page {
         slots: &Arc<Semaphore>,
         target: Option<SharedTarget>,
         runtime: Option<&runtime::BrowserRuntime>,
+        require_embedded: bool,
     ) -> Result<bool, String> {
         let url = url::Url::parse(url.trim()).map_err(|_| "Enter a complete http or https URL.")?;
         if !matches!(url.scheme(), "http" | "https") || url.host().is_none() {
             return Err("Only http and https pages can be opened.".into());
         }
-        self.ensure_browser(slots, target, runtime).await?;
+        self.ensure_browser(slots, target, runtime, require_embedded)
+            .await?;
+        if require_embedded && !self.browser.as_ref().is_some_and(Browser::embedded) {
+            return Err("Open a new Chromium tab.".into());
+        }
         self.preview_active = false;
         self.references.clear();
         let browser = self.browser.as_mut().ok_or("Open a page first.")?;
@@ -777,8 +882,8 @@ impl TaskBrowser {
             && profile.is_none_or(|(name, _)| rules.get(&format!("profile:{name}")) == Some(&true))
     }
 
-    /// Agent leases and manual input share the page lock. Takeover acknowledges only
-    /// after earlier actions finish, and later Agent mutations observe the new owner.
+    /// Remote viewers use explicit takeover. Native tabs arbitrate each Agent
+    /// mutation, releasing the lock while the user is interacting.
     async fn execute(
         &self,
         action: Action,
@@ -802,18 +907,100 @@ impl TaskBrowser {
         slots: &Arc<Semaphore>,
         expected: Option<&str>,
     ) -> Result<Value, String> {
+        self.execute_from(action, agent, slots, expected, false)
+            .await
+    }
+
+    async fn execute_from(
+        &self,
+        action: Action,
+        agent: Option<&AtomicBool>,
+        slots: &Arc<Semaphore>,
+        expected: Option<&str>,
+        paired: bool,
+    ) -> Result<Value, String> {
         let mut page = self.page.lock().await;
-        if expected.is_some_and(|id| page.id != id) {
-            return Err("Active browser tab changed.".into());
+        let original = page.id.clone();
+        let generation = page.generation;
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        let writing = !matches!(
+            &action,
+            Action::Status
+                | Action::Snapshot { .. }
+                | Action::Screenshot
+                | Action::Probe { .. }
+                | Action::Console
+                | Action::Network
+                | Action::Evaluate { .. }
+                | Action::Dialog { accept: None, .. }
+                | Action::Record { enabled: None }
+        );
+        loop {
+            if page.generation != generation
+                || page.id != original
+                || expected.is_some_and(|id| page.id != id)
+            {
+                return Err("Active browser tab changed.".into());
+            }
+            if self.retired.load(Ordering::Acquire) {
+                return Err("This conversation was closed.".into());
+            }
+            if agent.is_some() && !self.allowed(page.profile.as_ref()).await {
+                return Err("Browser access is disabled.".into());
+            }
+            if agent.is_some_and(|active| !active.load(Ordering::Acquire)) {
+                return Err(
+                    "Browser tools are available only during this Agent's active turn.".into(),
+                );
+            }
+            if agent.is_none()
+                || !writing
+                || page.manual
+                || !page.browser.as_ref().is_some_and(Browser::embedded)
+            {
+                break;
+            }
+            if page.picker.is_none()
+                && !page.browser.as_mut().expect("checked above").user_busy()?
+            {
+                break;
+            }
+            if tokio::time::Instant::now() >= deadline {
+                return Err(
+                    "User is interacting with this tab. Refresh the snapshot before retrying."
+                        .into(),
+                );
+            }
+            drop(page);
+            tokio::time::sleep(Duration::from_millis(60)).await;
+            page = self.page.lock().await;
         }
-        if self.retired.load(Ordering::Acquire) {
-            return Err("This conversation was closed.".into());
-        }
-        if agent.is_some() && !self.allowed(page.profile.as_ref()).await {
-            return Err("Browser access is disabled.".into());
-        }
-        if agent.is_some_and(|active| !active.load(Ordering::Acquire)) {
-            return Err("Browser tools are available only during this Agent's active turn.".into());
+        let shared = !paired && page.browser.as_ref().is_some_and(Browser::embedded);
+        let can_input = page.manual || shared;
+        if agent.is_none()
+            && shared
+            && let Some(browser) = page.browser.as_mut()
+        {
+            let kind = match &action {
+                Action::Pointer {
+                    phase: PointerPhase::Down,
+                    ..
+                } => "down",
+                Action::Pointer {
+                    phase: PointerPhase::Up,
+                    ..
+                } => "up",
+                Action::Scroll { .. } => "wheel",
+                Action::Key { .. } => "key",
+                Action::Type { .. } => "edit",
+                Action::Click { .. }
+                | Action::History { .. }
+                | Action::Navigate { .. }
+                | Action::Find { .. }
+                | Action::Dialog { .. } => "click",
+                _ => "",
+            };
+            browser.activity().signal(kind);
         }
         match action {
             Action::Status => return page.state(false).await,
@@ -849,7 +1036,7 @@ impl TaskBrowser {
                         if page.id.is_empty() {
                             page.id = uuid::Uuid::new_v4().to_string();
                         }
-                        page.activate(Box::default());
+                        page.activate(Box::default()).await;
                         page.id = uuid::Uuid::new_v4().to_string();
                     }
                     "switch" | "close" => {
@@ -888,7 +1075,7 @@ impl TaskBrowser {
                             if op == "close" {
                                 target.close().await;
                             } else {
-                                page.activate(target);
+                                page.activate(target).await;
                             }
                         }
                     }
@@ -913,7 +1100,7 @@ impl TaskBrowser {
                 return Ok(json!({"active":page.id,"items":items}));
             }
             Action::Dialog { accept, text }
-                if (agent.is_none() && page.manual) || (agent.is_some() && !page.manual) =>
+                if (agent.is_none() && can_input) || (agent.is_some() && !page.manual) =>
             {
                 let browser = page.browser.as_mut().ok_or("Open a page first.")?;
                 if let Some(accept) = accept {
@@ -931,13 +1118,13 @@ impl TaskBrowser {
                 if page.id.is_empty() {
                     page.id = uuid::Uuid::new_v4().to_string();
                 }
-                page.activate(Box::default());
+                page.activate(Box::default()).await;
                 return page.state(false).await;
             }
             Action::SwitchTab { id } if agent.is_none() => {
                 if id != page.id {
                     let next = page.tabs.remove(&id).ok_or("Tab closed.")?;
-                    page.activate(next);
+                    page.activate(next).await;
                 }
                 return page.state(false).await;
             }
@@ -972,6 +1159,27 @@ impl TaskBrowser {
                 }
                 return Ok(json!({"ok":true}));
             }
+            Action::NativeLayout { rect, owner } if agent.is_none() => {
+                if !can_input && rect[2] > 0 && rect[3] > 0 {
+                    return Err("The Agent has browser control.".into());
+                }
+                if let Some(browser) = &mut page.browser
+                    && browser.embedded()
+                {
+                    let [x, y, w, h] = rect;
+                    if !(-65536..=65536).contains(&x)
+                        || !(-65536..=65536).contains(&y)
+                        || !(0..=16384).contains(&w)
+                        || !(0..=16384).contains(&h)
+                    {
+                        return Err("Invalid layout".into());
+                    }
+                    browser
+                        .call("DogCodes.layout", json!({"rect":rect,"owner":owner}))
+                        .await?;
+                }
+                return Ok(json!({}));
+            }
             Action::Frame { since } if agent.is_none() => {
                 return page.preview_state(true, since).await;
             }
@@ -985,10 +1193,71 @@ impl TaskBrowser {
                     }
                     browser.clear_logs();
                 }
+                if matches!(action, Action::Release) {
+                    page.stop_picker().await;
+                }
                 page.manual = matches!(action, Action::Takeover);
                 page.record_request = None;
                 page.references.clear();
                 return page.state(false).await;
+            }
+            Action::SidebarEditing { active } if agent.is_none() && shared => {
+                if let Some(browser) = page.browser.as_mut() {
+                    browser
+                        .activity()
+                        .signal(if active { "editor" } else { "done" });
+                }
+                return Ok(json!({}));
+            }
+            Action::PickerStart { id, labels } if agent.is_none() && can_input => {
+                page.stop_picker().await;
+                let browser = page
+                    .browser
+                    .as_mut()
+                    .filter(|b| b.embedded())
+                    .ok_or("Native browser unavailable.")?;
+                page.picker = Some(live_picker::Picker::start(browser, id, labels).await?);
+                return Ok(json!({}));
+            }
+            Action::PickerRead { id } if agent.is_none() && can_input => {
+                let Page {
+                    picker, browser, ..
+                } = &mut *page;
+                let Some(active) = picker.as_ref().filter(|p| p.id == id) else {
+                    return Ok(json!({"closed":true}));
+                };
+                let result = active
+                    .read(browser.as_mut().ok_or("Open a page first.")?)
+                    .await;
+                if !matches!(&result, Ok(value) if value.is_null()) {
+                    page.stop_picker().await;
+                }
+                return result;
+            }
+            Action::PickerStop { id } if agent.is_none() => {
+                if page.picker.as_ref().is_some_and(|p| p.id == id) {
+                    page.stop_picker().await;
+                }
+                return Ok(json!({}));
+            }
+            Action::InspectFrame if agent.is_none() => {
+                let browser = page.browser.as_mut().ok_or("Open a page first.")?;
+                let result = browser
+                    .call(
+                        "Page.captureScreenshot",
+                        json!({"format":"png","captureBeyondViewport":false}),
+                    )
+                    .await?;
+                return Ok(result["data"].clone());
+            }
+            Action::InspectPoint { start } if agent.is_none() => {
+                return annotations::inspect(
+                    page.browser.as_mut().ok_or("Open a page first.")?,
+                    start,
+                    None,
+                    true,
+                )
+                .await;
             }
             Action::Annotate { start, end } if agent.is_none() => {
                 return annotations::capture(
@@ -1002,12 +1271,12 @@ impl TaskBrowser {
                 if page.profile.as_ref().is_none_or(|p| p.0 != profile) {
                     return Err("Choose a named profile before importing browser cookies.".into());
                 }
-                if page.browser.is_some() && !page.manual {
+                if page.browser.is_some() && !can_input {
                     return Err("Take control before importing browser cookies.".into());
                 }
-                page.ensure_browser(slots, None, self.runtime.as_ref())
+                page.ensure_browser(slots, None, self.runtime.as_ref(), false)
                     .await?;
-                page.manual = true;
+                page.manual = !page.browser.as_ref().is_some_and(Browser::embedded);
                 let browser = page.browser.as_mut().ok_or("Browser unavailable.")?;
                 let count = cookies.len();
                 browser
@@ -1018,6 +1287,7 @@ impl TaskBrowser {
                 return Ok(state);
             }
             Action::Frame { .. }
+            | Action::NativeLayout { .. }
             | Action::NewTab
             | Action::SwitchTab { .. }
             | Action::CloseTab { .. }
@@ -1027,6 +1297,12 @@ impl TaskBrowser {
             | Action::Release
             | Action::Profiles
             | Action::Profile { .. }
+            | Action::InspectPoint { .. }
+            | Action::SidebarEditing { .. }
+            | Action::PickerStart { .. }
+            | Action::PickerRead { .. }
+            | Action::PickerStop { .. }
+            | Action::InspectFrame
             | Action::Annotate { .. }
             | Action::ImportCookies { .. } => {
                 return Err("Action is reserved for the desktop.".into());
@@ -1037,7 +1313,7 @@ impl TaskBrowser {
             }
             Action::Navigate { .. }
                 if agent.is_none()
-                    && !page.manual
+                    && !can_input
                     && page.browser.as_ref().is_some_and(Browser::connected) =>
             {
                 return Err("Take control of the browser first.".into());
@@ -1049,32 +1325,41 @@ impl TaskBrowser {
             | Action::Selection
             | Action::Key { .. }
             | Action::Scroll { .. }
-                if agent.is_none() && !page.manual =>
+                if agent.is_none() && !can_input =>
             {
                 return Err("Take control of the browser first.".into());
             }
             _ => {}
         }
         match action {
-            Action::Navigate { url } => {
+            Action::Navigate { url, embedded } => {
+                page.generation = page.generation.wrapping_add(1);
+                page.stop_picker().await;
                 let target = self.remote.as_ref().map(|(id, targets)| {
                     targets.read().expect("browser targets").get(id).cloned()
                         .ok_or("Connect to the conversation's remote host before opening a browser.")
                 }).transpose()?;
                 let ready = page
-                    .navigate(url, slots, target, self.runtime.as_ref())
+                    .navigate(url, slots, target, self.runtime.as_ref(), embedded)
                     .await?;
                 if agent.is_none() {
-                    page.manual = true;
+                    page.manual = paired
+                        || page.manual
+                        || !page.browser.as_ref().is_some_and(Browser::embedded);
+                    if let Some(browser) = page.browser.as_mut().filter(|b| b.embedded()) {
+                        browser.activity().signal("click");
+                    }
                 }
                 let mut result = page.state(false).await?;
                 result["loading"] = json!(!ready);
                 Ok(result)
             }
             Action::History { direction } => {
-                if !page.manual || agent.is_some() {
+                if !can_input || agent.is_some() {
                     return Err("Take control of the browser first.".into());
                 }
+                page.generation = page.generation.wrapping_add(1);
+                page.stop_picker().await;
                 page.references.clear();
                 page.preview_active = false;
                 let browser = page.browser.as_mut().ok_or("Open a page first.")?;
@@ -1431,6 +1716,136 @@ mod tests {
         });
 
         (url, server)
+    }
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    #[ignore = "requires DOGCODES_TEST_CEF_PROFILES from an isolated CEF acceptance run"]
+    async fn embedded_agent_yields_and_resumes() {
+        let root = PathBuf::from(std::env::var_os("DOGCODES_TEST_CEF_PROFILES").unwrap());
+        let task = TaskBrowser {
+            runtime: Some(runtime::BrowserRuntime::new(&root)),
+            ..Default::default()
+        };
+        let slots = Arc::new(Semaphore::new(1));
+        let agent = AtomicBool::new(true);
+        let (url, server) = serve_page(r#"<title>0</title><input autofocus><script>document.onclick=()=>document.title=String(+document.title+1)</script>"#).await;
+        let status = task
+            .execute(
+                Action::Navigate {
+                    url,
+                    embedded: true,
+                },
+                Some(&agent),
+                &slots,
+            )
+            .await
+            .unwrap();
+        assert_eq!(status["embedded"], true);
+        assert_eq!(status["manual"], false);
+        let click = || Action::Click {
+            reference: None,
+            button: None,
+            count: None,
+            x: Some(0.5),
+            y: Some(0.5),
+        };
+        let start = std::time::Instant::now();
+        task.execute(
+            Action::Click {
+                reference: None,
+                button: None,
+                count: None,
+                x: Some(0.05),
+                y: Some(0.025),
+            },
+            Some(&agent),
+            &slots,
+        )
+        .await
+        .unwrap();
+        task.execute(
+            Action::Type {
+                text: "test".into(),
+            },
+            Some(&agent),
+            &slots,
+        )
+        .await
+        .unwrap();
+        task.execute(
+            Action::Key {
+                key: "Backspace".into(),
+                modifiers: 0,
+            },
+            Some(&agent),
+            &slots,
+        )
+        .await
+        .unwrap();
+        task.execute(
+            Action::Scroll {
+                reference: None,
+                x: None,
+                y: None,
+                delta: 120.,
+                delta_x: 0.,
+            },
+            Some(&agent),
+            &slots,
+        )
+        .await
+        .unwrap();
+        let value = task
+            .execute(
+                Action::Evaluate {
+                    expression: "document.querySelector('input').value".into(),
+                },
+                Some(&agent),
+                &slots,
+            )
+            .await
+            .unwrap();
+        assert_eq!(value["value"], "tes");
+        for _ in 0..3 {
+            task.execute(click(), Some(&agent), &slots).await.unwrap();
+        }
+        assert!(
+            start.elapsed() < Duration::from_millis(700),
+            "Agent input triggered an idle delay"
+        );
+        assert!(
+            task.execute_from(click(), None, &slots, None, true)
+                .await
+                .is_err()
+        );
+        {
+            let mut page = task.page.lock().await;
+            let browser = page.browser.as_mut().unwrap();
+            assert!(!browser.user_busy().unwrap());
+            browser.test_external_click().await;
+            assert!(
+                browser.user_busy().unwrap(),
+                "Native input binding missed a trusted click"
+            );
+        }
+        let start = std::time::Instant::now();
+        task.execute(click(), Some(&agent), &slots).await.unwrap();
+        assert!(start.elapsed() >= Duration::from_millis(650));
+        assert_eq!(
+            task.execute(Action::Status, None, &slots).await.unwrap()["title"],
+            "6"
+        );
+        task.execute(Action::SidebarEditing { active: true }, None, &slots)
+            .await
+            .unwrap();
+        let (result, ()) = tokio::join!(task.execute(click(), Some(&agent), &slots), async {
+            tokio::time::sleep(Duration::from_millis(120)).await;
+            task.execute(Action::NewTab, None, &slots).await.unwrap();
+        });
+        assert!(result.unwrap_err().contains("tab changed"));
+        task.page.lock().await.close_all().await;
+        server.abort();
     }
 
     #[tokio::test]

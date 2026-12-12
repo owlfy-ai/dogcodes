@@ -4,6 +4,7 @@
 <script type="module">
 import React from "react";
 import { createRoot } from "react-dom/client";
+import { ContextMenuHost } from "/src/ContextMenu.tsx";
 import { BrowserPanel } from "/src/BrowserPanel.tsx";
 import { I18nProvider } from "/src/i18n/index.tsx";
 import { Channel, invoke } from "@tauri-apps/api/core";
@@ -35,7 +36,7 @@ try {
   const mount = performance.now();
   const h = React.createElement;
   createRoot(document.querySelector("#root")).render(h(I18nProvider, { language: "en" },
-    h(BrowserPanel, { taskId, open: true, running: false, onAgentOpen() {}, onHide() {} })));
+    h(ContextMenuHost), h(BrowserPanel, { taskId, open: true, running: false, onAgentOpen() {}, onHide() {} })));
   let img;
   do {
     await wait(25);
@@ -45,8 +46,13 @@ try {
   await send(JSON.stringify({ firstFrameAfterMountMs: Math.round(performance.now() - mount) }));
   await wait(500);
   await send(JSON.stringify({ width: img.naturalWidth, height: img.naturalHeight, engine: navigator.userAgent }));
+  document.querySelector('[aria-label="Page actions"]').click();
+  await wait(100);
+  const startRecording = Array.from(document.querySelectorAll('[role="menuitem"]')).find(el=>el.textContent==="Record");
+  assert(startRecording, "Recording action unavailable");
+  startRecording.click();
+  await wait(100);
   const record = document.querySelector(".browser-record");
-  record.click();
   const start = performance.now();
   let previous;
   let distinct = 0;

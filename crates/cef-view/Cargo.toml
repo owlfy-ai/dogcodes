@@ -1,0 +1,25 @@
+[package]
+name = "cef-view"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+# The generated C types are used without build-time downloading or linking.
+[dependencies]
+cef-dll-sys = { version = "=156.7.0", features = ["dox"] }
+libloading = "0.8"
+anyhow = "1"
+serde_json = "1"
+raw-window-handle = "0.6"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging","Win32_System_LibraryLoader"] }
+[target.'cfg(target_os = "linux")'.dependencies]
+x11-dl = "2"
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[build-dependencies]
+cc = "1"

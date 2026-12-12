@@ -29,6 +29,7 @@ members = [
   "crates/redaction",
   "crates/workspace",
   "crates/native-acl",
+  "crates/cef-view",
   "crates/open-with",
   "crates/notification-center",
   "experiments/codex-app-server",

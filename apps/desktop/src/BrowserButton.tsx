@@ -1,6 +1,7 @@
 import type { ComponentProps } from "react";
 
 const paths = {
+  display: "M11 17H3V5h18v6M15 14h7v6h-7z",
   back: "m12 6-6 6 6 6M6 12h13",
   forward: "m12 6 6 6-6 6M5 12h13",
   reload: "M20 5v5h-5M20 10a8 8 0 1 0-.8 7",

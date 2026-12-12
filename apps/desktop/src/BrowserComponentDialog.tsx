@@ -79,7 +79,7 @@ export function BrowserComponentDialog({ remoteTask, onClose }: { remoteTask?: s
         {status.path && <span className="app-dialog-path">{status.path}</span>}
         {status.failed && <span role="alert">{t("browserUse.failed")}</span>}
         {remoteTask ? !status.available && <span>{t("browserUse.remoteMissing")}</span> : <>
-          <span>{t("browserUse.installHint")}</span>
+          <span>{t("browserUse.agentFallback")}</span>
           {status.custom && status.custom !== status.path && <span role="alert" className="app-dialog-path">{status.custom}</span>}
           <div>
             <DialogButton disabled={busy} onClick={() => void run("choose")}>{t("browserUse.chooseEngine")}</DialogButton>

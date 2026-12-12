@@ -3,6 +3,16 @@ import { executionTargetMessages } from "./executionTargets";
 
 export const uiPtBR: UiMessages = {
   browserUse: {
+    select: "Selecionar",
+    area: "Área",
+    draw: "Desenhar",
+    erase: "Apagar",
+    add: "Anexar",
+    cefDownloading: "Baixando o motor do navegador",
+    cefInstalling: "Verificando e instalando o motor…",
+    cefFailed: "Falha na instalação. Verifique sua conexão e o espaço em disco.",
+    agentPage: "O agente usa o navegador anterior. Abra outra aba para usar o Chromium.",
+    agentFallback: "Estas configurações controlam o navegador alternativo do agente. A barra lateral usa o Chromium.",
     engine: "Motor do navegador",
     systemEngine: "Navegador do sistema",
     fallback: "Motor alternativo",

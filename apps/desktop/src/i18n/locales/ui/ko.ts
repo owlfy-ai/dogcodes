@@ -3,6 +3,16 @@ import { executionTargetMessages } from "./executionTargets";
 
 export const uiKo: UiMessages = {
   browserUse: {
+    select: "선택",
+    area: "영역",
+    draw: "펜",
+    erase: "지우기",
+    add: "첨부",
+    cefDownloading: "브라우저 엔진 다운로드 중",
+    cefInstalling: "브라우저 엔진 확인 및 설치 중…",
+    cefFailed: "설치에 실패했습니다. 네트워크와 디스크 공간을 확인하세요.",
+    agentPage: "에이전트가 기존 브라우저를 사용 중입니다. 새 탭에서 Chromium을 사용하세요.",
+    agentFallback: "에이전트의 예비 브라우저 설정입니다. 사이드바에서는 내장 Chromium을 사용합니다.",
     engine: "브라우저 엔진",
     systemEngine: "시스템 브라우저",
     fallback: "예비 엔진",

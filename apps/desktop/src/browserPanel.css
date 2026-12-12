@@ -81,10 +81,7 @@
   cursor: pointer;
 }
 
-.browser-button svg,
-.browser-omnibox > svg,
-.browser-selection-hint svg,
-.browser-annotation-icon svg {
+.browser-button svg {
   display: block;
   flex: none;
   width: var(--browser-icon-size);
@@ -131,12 +128,16 @@
 
 .browser-toolbar {
   flex: none;
-  padding: 8px 12px 6px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
   border-bottom: 1px solid var(--browser-stroke);
 }
 
 .browser-address {
-  gap: 7px;
+  flex: 1;
+  gap: 5px;
 }
 
 .browser-omnibox {
@@ -147,11 +148,12 @@
   border: 1px solid var(--browser-stroke);
   border-radius: 8px;
   color: inherit;
-  background: color-mix(in srgb, currentColor 5%, transparent);
+  background: transparent;
+  border-color: transparent;
 }
 
-.browser-omnibox > svg {
-  color: var(--muted);
+.browser-omnibox:hover {
+  background: color-mix(in srgb, currentColor 5%, transparent);
 }
 
 .browser-omnibox:focus-within {
@@ -169,7 +171,7 @@
   outline: none;
   background: transparent;
   font: inherit;
-  font-size: calc(12px * var(--ui-scale, 1));
+  font-size: calc(14px * var(--ui-scale, 1));
   text-overflow: ellipsis;
 }
 
@@ -181,7 +183,7 @@
 .browser-tools {
   justify-content: space-between;
   gap: 4px;
-  margin-top: 6px;
+  flex: none;
 }
 
 .browser-profile {
@@ -270,7 +272,7 @@
   user-select: none;
 }
 
-.browser-stage:has(.manual:focus-within)::after {
+.browser-stage:has(.manual .browser-keyboard:focus)::after {
   content: "";
   position: absolute;
   inset: 0;
@@ -283,31 +285,6 @@
   touch-action: none;
 }
 
-.browser-selection {
-  position: absolute;
-  outline: 2px solid var(--green);
-  background: color-mix(in srgb, var(--green) 19%, transparent);
-  pointer-events: none;
-}
-
-.browser-selection-hint {
-  position: absolute;
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  inset: auto auto 12px 50%;
-  width: max-content;
-  max-width: calc(100% - 24px);
-  padding: 7px 11px;
-  transform: translateX(-50%);
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--panel);
-  box-shadow: 0 3px 14px #0002;
-  font-size: calc(12px * var(--ui-scale, 1));
-  pointer-events: none;
-}
-
 .browser-keyboard {
   position: absolute;
   top: 0;
@@ -316,97 +293,6 @@
   height: 1px;
   opacity: 0;
   pointer-events: none;
-}
-
-.browser-annotation {
-  display: grid;
-  gap: 8px;
-  flex: none;
-  padding: 10px 12px;
-  background: var(--conversation-surface, var(--panel));
-  border-top: 1px solid var(--browser-stroke);
-}
-
-.browser-annotation > header,
-.browser-annotation > footer {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.browser-annotation > footer {
-  justify-content: flex-end;
-}
-
-.browser-annotation img,
-.browser-annotation-icon {
-  display: grid;
-  flex: none;
-  place-items: center;
-  width: 44px;
-  height: 36px;
-  border: 1px solid var(--browser-stroke);
-  border-radius: 6px;
-  background: var(--panel-raised);
-  color: var(--muted);
-  object-fit: contain;
-}
-
-.browser-annotation-target {
-  flex: 1;
-  min-width: 0;
-  font-size: calc(12px * var(--ui-scale, 1));
-}
-
-.browser-annotation-target > * {
-  display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.browser-annotation-target strong {
-  font-weight: 500;
-}
-
-.browser-annotation-target code {
-  margin-top: 3px;
-  color: var(--muted);
-  font-size: .92em;
-}
-
-.browser-annotation > input {
-  width: 100%;
-  min-width: 0;
-  padding: 7px 9px;
-  border: 1px solid var(--browser-stroke);
-  border-radius: 6px;
-  color: inherit;
-  background: var(--panel);
-  font: inherit;
-  font-size: calc(12px * var(--ui-scale, 1));
-  outline: none;
-}
-
-.browser-annotation > input:focus {
-  border-color: var(--muted);
-}
-
-.browser-attach {
-  min-width: 0;
-  padding-inline: 9px;
-  color: inherit;
-  background: color-mix(in srgb, currentColor 9%, transparent);
-}
-
-.browser-attach:hover:not(:disabled) {
-  background: color-mix(in srgb, currentColor 14%, transparent);
-}
-
-.browser-attach > span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .browser-panel[data-compact] > .browser-toolbar {
@@ -486,3 +372,159 @@
   padding: 0;
 }
 .preview-options .browser-button:disabled { opacity: .42; }
+
+.browser-engine-wait {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  gap: 12px;
+  text-align: center;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.browser-engine-wait strong { font-weight: 550; color: var(--text); }
+.browser-engine-wait progress { width: min(100%, 228px); height: 6px; accent-color: var(--accent); }
+
+.browser-panel-header:has(.preview-tabs) {
+  gap: 6px;
+  padding-inline: 9px;
+}
+.browser-panel-header:has(.preview-tabs) > :is(.workspace-tabs, strong) { flex: none; }
+.browser-panel-header .preview-tabs {
+  flex: 1;
+  border: 0;
+  padding: 0;
+}
+.browser-panel-header .preview-tabs > .tab-bar { flex: 0 1 auto; }
+.browser-panel-header .preview-tabs .tab-bar-tab { max-width: min(100%, 180px); }
+.browser-panel-header .preview-tabs .tab-bar-tab[data-selected="true"] { border-color: transparent; }
+.browser-panel-header:has(.preview-tabs) .browser-control > span,
+.browser-toolbar .browser-profile > span,
+.browser-toolbar .browser-profile > svg:last-child,
+.browser-toolbar .browser-profile:disabled,
+.browser-canvas[hidden] { display: none; }
+.browser-panel-header:has(.preview-tabs) .browser-control { padding: 0; }
+.browser-toolbar .browser-button[aria-pressed="true"]:not(.browser-record) {
+  color: light-dark(#204ee6, #97b6ff);
+  background: color-mix(in srgb, currentColor 9%, transparent);
+}
+@container browser-panel (max-width: 510px) {
+  .browser-panel-header:has(.preview-tabs) {
+    flex-wrap: wrap;
+    height: auto;
+    padding-block: 5px;
+  }
+  .browser-panel-header:has(.preview-tabs) > :is(.workspace-tabs, strong) { flex: 1; }
+  .browser-panel-header .preview-tabs { flex-basis: 100%; order: 3; }
+  .browser-toolbar { --browser-button-size: 25px; gap: 2px; padding-inline: 5px; }
+  .browser-toolbar .browser-buttons { gap: 0; }
+  .browser-omnibox { padding-left: 4px; gap: 0; }
+}
+@container browser-panel (max-width: 355px) {
+  .browser-toolbar:has(.browser-page-tools:not(:empty)) { flex-wrap: wrap; }
+  .browser-toolbar:has(.browser-page-tools:not(:empty)) .browser-address { flex-basis: 100%; }
+  .browser-tools { margin-left: auto; }
+}
+.browser-picker {
+  --ink: #2051eb;
+  position: relative;
+  flex: none;
+  outline: none;
+  isolation: isolate;
+}
+.browser-picker-tools, .browser-annotation {
+  display: flex;
+  position: absolute;
+  align-items: center;
+  gap: 3px;
+  padding: 5px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  box-shadow: 0 2px 4px #0000000a, 0 9px 22px #0002;
+  background: var(--panel);
+  color: var(--text);
+  font-size: calc(12px * var(--ui-scale, 1));
+  transform: translateX(-50%);
+}
+.browser-picker-tools {
+  top: 10px;
+  left: 50%;
+  width: max-content;
+  max-width: calc(100% - 16px);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.browser-picker-tools[data-bottom] { top: auto; bottom: 10px; }
+.browser-picker-tools button, .browser-attach {
+  flex: none;
+  border: 0;
+  padding: 0 11px;
+  height: 32px;
+  border-radius: 7px;
+  color: inherit;
+  background: transparent;
+  cursor: pointer;
+  font: inherit;
+  font-weight: 550;
+}
+.browser-picker-tools button:hover { background: color-mix(in srgb, currentColor 6%, transparent); }
+.browser-picker-tools button[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--ink) 12%, transparent);
+  color: light-dark(#1848de, #a5c0ff);
+}
+.browser-selection, .browser-target, .browser-ink { position: absolute; pointer-events: none; }
+.browser-selection {
+  outline: 2px solid var(--ink);
+  outline-offset: -1px;
+  border-radius: 3px;
+  background: #2051eb18;
+}
+.browser-target {
+  max-width: 63%;
+  padding: 3px 5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 600 12px/16px system-ui;
+  background: var(--ink);
+  border-radius: 5px;
+  color: white;
+}
+.browser-ink {
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 2.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.browser-annotation {
+  --width: min(370px, 100% - 16px);
+  box-sizing: border-box;
+  width: var(--width);
+  left: clamp(50% - (100% - var(--width)) / 2 + 8px, var(--x), 50% + (100% - var(--width)) / 2 - 8px);
+  top: clamp(60px, var(--y), 100% - 54px);
+  padding: 7px;
+  gap: 6px;
+}
+.browser-annotation > input {
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  color: inherit;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  background: transparent;
+  font: inherit;
+  font-size: 13px;
+  outline: none;
+}
+.browser-annotation > input:focus { border-bottom-color: var(--ink); }
+.browser-attach { background: var(--ink); color: white; }
+.browser-attach:hover { background: #153ec5; }

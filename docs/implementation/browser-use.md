@@ -7,11 +7,26 @@ Selecting an origin opens it on the conversation host.
 
 ## Browser engine
 
-Open **Preferences → Browser engine** to check the executable and version
-or choose a Chromium-based browser. The desktop uses your selection first,
-then DOGCODES_CHROMIUM_PATH or a detected system browser. If the selected
-executable fails to start, DogCodes can use the installed fallback.
-Changes apply to new browser processes. Existing tabs keep their engine.
+On first desktop launch DogCodes downloads the matching CEF minimal
+archive from [the CEF distribution server](https://cef-builds.spotifycdn.com/).
+The desktop embeds a small launcher. It checks the download length and
+pinned SHA-256 before extracting the runtime into browser-profiles/runtime.
+A partial file can resume. Download and installation do not start Chromium.
+Open the Browser tab to see progress or retry after failure.
+
+The local sidebar waits for installation. A new manual navigation requires
+CEF and cannot fall back to a simulated mouse or keyboard on a system
+browser. Agents can still use an existing browser during installation.
+If a conversation already has a fallback page, open a new Chromium tab
+to leave that page intact. An existing session cannot migrate engines.
+
+**Preferences → Browser engine** manages the Agent fallback. For that
+path, the desktop uses your selection first, then DOGCODES_CHROMIUM_PATH
+or a detected system browser. Changes apply to new processes.
+
+Temporary CEF contexts use in-memory storage and a mock keychain. Named
+profiles use a separate cef directory and the DogCodes Browser Safe Storage
+service on macOS. System Chromium credentials are not needed for setup.
 
 **Install / update** downloads Chrome Headless Shell from Google on demand.
 DogCodes pins the version, archive size and SHA-256 for each platform in
@@ -37,6 +52,34 @@ sign-in, select a named profile, choose **Import sign-in**, select the file
 format and enter a hostname. Review the destination and select the file.
 Chrome, Safari and cookie JSON are supported. Only cookies matching the
 specified host are imported. Remote conversations use isolated profiles.
+
+## Marking a page in the sidebar
+
+Choose the pointer in the address bar. Use Select (V) to inspect the
+element under the cursor, Region (R) to drag a rectangle, Draw (D) to mark
+a screenshot with one or more strokes, or Erase (E) to remove a target or
+stroke. With manual control you can scroll before making a selection.
+Enter a note next to the selection and press Enter to attach it. Escape
+clears the selection and a second Escape returns to browsing.
+
+In local Fit mode at 100% the picker runs in the main frame of
+the visible CEF page. The native surface stays mounted. An isolated CDP
+world owns a closed shadow root and a controller retained by Rust. The
+input activity signal cannot invoke desktop commands.
+The renderer hit-tests and redraws the selected DOM node locally, including
+during scrolling and animation. Regions and ink use document coordinates.
+A selection does not follow a replacement node or enter child frames.
+
+While the picker is open the desktop checks the controller every 120 ms.
+Only a confirmed attachment triggers a crop. The overlay hides its controls
+before capture, leaving any ink in the image. Navigation, tab changes and
+control release dispose of the controller. Session IDs guard against late
+cleanup. An isolated world shares the document with the site. Do not enter
+secrets in a note on an untrusted page.
+
+Device emulation, custom zoom and remote
+sessions use the desktop overlay on preview images. The device icon opens
+the viewport controls. Start recording from More.
 
 ## Locating and acting on elements
 
@@ -92,15 +135,25 @@ arbitrary application secrets cannot reliably be identified.
 Tabs use independent Chromium sessions. The service permits four live
 pages across conversations. A named profile can only be open once.
 The Agent works on the active tab. Switches invalidate element references.
-Take control to type or click, then return control to allow Agent actions.
+Local CEF tabs share control automatically. Agent activity keeps the native
+surface visible. The renderer reports only input categories from trusted
+events in an isolated world. Matching signals during CDP input dispatch
+are ignored. New Agent mutations wait for 750 ms of quiet after a click or
+scroll and 2 seconds after text entry. Drags, IME composition, editing the
+address bar and picking elements extend the hold. Reads remain available.
+The wait releases the page lock and rechecks the tab, access and turn.
+After 5 seconds of continued activity the call returns a retryable error.
+Commands already dispatched are not interrupted.
+
+SSH previews and paired phone users still use explicit takeover and release.
 Preset dimensions, rotation, zoom and the preferred color scheme change the
 emulated viewport. The floating panel stays inside the desktop window.
 
-During manual control the panel forwards pointer presses, movement,
+In streamed previews the panel forwards pointer presses, movement,
 releases, button identity and click counts. Adjacent unsent moves
 coalesce and wheel deltas accumulate on both axes. Use the system
 copy shortcut to copy selected text and paste to insert plain text.
-Escape returns control to the Agent. Use Cmd/Ctrl+F to search, Enter for
+Escape cancels the picker or goes to the page. Use Cmd/Ctrl+F to search, Enter for
 the next occurrence and Shift+Enter for the previous one. Page actions
 also offer screenshot export and attachment to the composer.
 
@@ -119,12 +172,15 @@ screenshots, initial images and fallback captures use Page.captureScreenshot.
 On SSH the transport drains partial packets across samples and pipelines
 title and history requests separately from frame delivery.
 
-The sidebar retains a single Chromium target for both people and Agents.
-A separate native WKWebView would create a second document with its own
-navigation and login state. Embedding Chromium directly would require
-platform-specific window hosting and a separate remote display path.
-The shared preview keeps browser tools, overlays and the paired client
-on the same page. The panel still samples frames over IPC.
+The Chromium host runs separately from the desktop UI and talks to the
+daemon through inherited pipes. It forwards DevTools commands to the
+embedded page. In the normal fit mode, manual input goes directly to a
+native window. macOS uses a borderless panel aligned with the sidebar.
+Windows and X11 use the desktop window as the native parent. Native
+Wayland surfaces need a separate implementation. The host hides the
+window when placement updates stop. Custom viewport emulation, remote
+viewing and recording use CDP images from the
+same target. SSH sessions continue to run Chromium on the SSH host.
 
 On a paired phone, open **Browser** from the conversation menu.
 The host streams changed frames with browser_watch. Compatible hosts
@@ -152,6 +208,13 @@ cargo test --locked -p agent-core --lib browser_use:: -- --include-ignored --noc
 cargo test --locked -p desktop --lib paired_browser_subscription -- --ignored
 (cd apps/desktop && node_modules/.bin/vitest run src/BrowserPanel.test.tsx)
 ```
+
+Run `node scripts/browser-use-acceptance.mjs --cef` for a clean installation
+and an isolated temporary Chromium tab. It downloads the real platform
+archive. The scenario checks the install gate, navigation, screenshot,
+page search, a CDP click and the native picker. It verifies a moving
+element, note input, region capture, stroke erasure and pixels in the
+exported attachment. It does not measure physical input latency.
 
 The core animation test counts distinct JPEGs. For a native macOS check,
 run `node scripts/browser-use-acceptance.mjs` from the repository root

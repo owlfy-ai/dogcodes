@@ -3,6 +3,16 @@ import { executionTargetMessages } from "./executionTargets";
 // every other locale in ./ui implements UiMessages.
 export const uiEn = {
   browserUse: {
+    select: "Select",
+    area: "Region",
+    draw: "Draw",
+    erase: "Erase",
+    add: "Attach",
+    cefDownloading: "Downloading browser engine",
+    cefInstalling: "Verifying and installing browser engine…",
+    cefFailed: "Couldn’t install the browser engine. Check your connection and free disk space.",
+    agentPage: "The Agent is using the previous browser. Open a new tab to use built-in Chromium.",
+    agentFallback: "These settings control the Agent’s fallback browser. The sidebar uses built-in Chromium.",
     engine: "Browser engine",
     systemEngine: "System browser",
     fallback: "Fallback engine",

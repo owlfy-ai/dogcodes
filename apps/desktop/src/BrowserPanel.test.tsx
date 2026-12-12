@@ -76,6 +76,9 @@ it("keeps the browser in the workspace tabs and attaches picked elements to the 
   vi.mocked(invoke).mockImplementation(async (_name, args) => {
     const call = _name === "core_browser_frame" ? { type: "frame" } : (args as { call: { type: string } }).call;
     if (call.type === "profiles") return { profiles: [] };
+    if (call.type === "inspect_point") {
+      return {label:"button#submit",bounds:{x:0.1,y:0.2,width:0.5,height:0.25}};
+    }
     if (call.type === "annotate") {
       return { url: "https://example.invalid", title: "Fixture", selector: "#submit", html: "<button>Submit</button>", image: "YQ==" };
     }
@@ -100,6 +103,10 @@ it("keeps the browser in the workspace tabs and attaches picked elements to the 
     await click("Pick element");
     const image = browser!.querySelector(".browser-canvas img")!;
     vi.spyOn(image, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 200, 120));
+    await act(async () => { image.dispatchEvent(new MouseEvent("pointermove", { bubbles: true, clientX: 100, clientY: 60 })); });
+    expect(browser!.querySelector(".browser-target")?.textContent).toBe("button#submit");
+    expect(browser!.querySelector<HTMLElement>(".browser-selection")!.style.width).toBe("50%");
+    expect(vi.mocked(invoke).mock.calls.some(([, args]) => (args as {call?:{type:string}}).call?.type==="annotate")).toBe(false);
     await act(async () => { image.dispatchEvent(new MouseEvent("click", { bubbles: true, clientX: 100, clientY: 60 })); });
     expect(invoke).toHaveBeenCalledWith("core_browser_use", { taskId: "task", call: { type: "annotate", start: { x: 0.5, y: 0.5 }, end: undefined } });
     await click("Attach to composer");
@@ -131,9 +138,12 @@ it("does not click the page when a region selection ends under user control", as
       <BrowserPanel taskId="task" open running={false} onAgentOpen={() => {}} onHide={() => {}} />
     </I18nProvider>));
     await act(async () => {
-      Array.from(host.querySelectorAll("button")).find(item => item.getAttribute("aria-label") === "Mark area")?.click();
+      Array.from(host.querySelectorAll("button")).find(item => item.getAttribute("aria-label") === "Pick element")?.click();
     });
-    const image = host.querySelector(".browser-canvas img") as HTMLImageElement;
+    await act(async () => {
+      Array.from(host.querySelectorAll("button")).find(item => item.textContent === "Region")!.click();
+    });
+    let image = host.querySelector(".browser-canvas img") as HTMLImageElement;
     vi.spyOn(image, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 200, 100));
     image.setPointerCapture = vi.fn();
     const pointer = (type: string, x: number, y: number) => act(async () => {
@@ -148,6 +158,13 @@ it("does not click the page when a region selection ends under user control", as
     expect(calls).toContainEqual({ type: "annotate", start: { x: 0.1, y: 0.1 }, end: { x: 0.6, y: 0.6 } });
     expect(calls.some(call => call?.type === "click" || call?.type === "pointer")).toBe(false);
 
+    // Selection stays active until explicitly closed.
+    expect(host.querySelector(".browser-annotation")).toBeTruthy();
+    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Pick element"]')!.click());
+    const normal = host.querySelector(".browser-canvas img") as HTMLImageElement;
+    normal.setPointerCapture = vi.fn();
+    vi.spyOn(normal, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 200, 100));
+    image = normal;
     // A later plain click under user control still reaches the page.
     await pointer("pointerdown", 40, 20);
     await pointer("pointermove", 60, 40);
@@ -309,6 +326,7 @@ it("gives page dialogs their own buttons, leaves Escape to the page and searches
     expect(calls).toContainEqual(expect.objectContaining({ type: "key", key: "Escape" }));
     expect(calls.map(call => call!.type)).not.toContain("release");
 
+    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Browser page"]')!.click());
     // Fitted viewports cannot rotate.
     expect(host.querySelector<HTMLButtonElement>("button[aria-label='Rotate']")?.disabled).toBe(true);
 
@@ -338,7 +356,7 @@ it("explains the tab limit, keeps screenshots in the toolbar and lets a failure 
   const tabs = [{ id: "a", title: "A" }, { id: "b", title: "B" }, { id: "c", title: "C" }];
   vi.mocked(invoke).mockReset();
   vi.mocked(invoke).mockImplementation(async (name, args) => {
-    if (name === "core_browser_frame") return { open: true, manual: true, tab: "a", tabs, url: "http://localhost:3000", image: "data:image/jpeg;base64,YQ==" };
+    if (name === "core_browser_frame") return { open: true, manual: true, tab: "active", tabs, url: "http://localhost:3000", image: "data:image/jpeg;base64,YQ==" };
     const { call } = args as { call: { type: string } };
     if (call.type === "screenshot") throw new Error("The page is not ready.");
     return { profiles: [] };
@@ -352,7 +370,9 @@ it("explains the tab limit, keeps screenshots in the toolbar and lets a failure 
     expect(newTab.disabled).toBe(true);
     expect(newTab.dataset.tooltip).toBe("Up to 3 tabs. Close one to open another.");
     expect(host.querySelector('[aria-label="Browser access for Agent"]')).not.toBeNull();
-    expect(host.querySelector<HTMLSelectElement>('select[aria-label="Zoom"]')).not.toBeNull();
+    expect(host.querySelector('select[aria-label="Zoom"]')).toBeNull();
+    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Browser page"]')!.click());
+    expect(host.querySelector('select[aria-label="Zoom"]')).not.toBeNull();
 
     await act(async () => {
       host.querySelector<HTMLButtonElement>('[aria-label="Save screenshot"]')!.click();
@@ -366,6 +386,50 @@ it("explains the tab limit, keeps screenshots in the toolbar and lets a failure 
     await act(async () => root.unmount());
     host.remove();
     visibility.mockRestore();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("gates local manual controls through download and installation, leaving agent pages untouched", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("__TAURI_INTERNALS__", {});
+  vi.useFakeTimers();
+  const visibility = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  let phase = "downloading";
+  let agent = true;
+  const actions: string[] = [];
+  vi.mocked(invoke).mockClear().mockImplementation(async (name, args) => {
+    if (name === "core_cef_status") return { phase, received: 10, total: 40 };
+    const type = name === "core_browser_frame" ? "frame" : (args as { call: { type: string } }).call.type;
+    actions.push(type);
+    if (type === "new_tab") agent = false;
+    if (type === "profiles") return { profiles: [] };
+    return { open: agent, manual: false, tab: agent ? "original" : "next", available: true };
+  });
+  try {
+    await act(async () => root.render(<I18nProvider language="en">
+      <BrowserPanel taskId="task" open running onAgentOpen={() => {}} onHide={() => {}} />
+    </I18nProvider>));
+    expect(host.querySelector("progress")?.position).toBe(0.25);
+    expect(host.querySelector(".browser-address")).toBeNull();
+    expect(actions).not.toContain("frame");
+    phase = "installing";
+    await act(async () => { await vi.advanceTimersByTimeAsync(400); });
+    expect(host.querySelector(".browser-address")).toBeNull();
+    phase = "ready";
+    await act(async () => { await vi.advanceTimersByTimeAsync(400); });
+    expect(host.textContent).toContain("previous browser");
+    expect(host.querySelector(".browser-control")).toBeNull();
+    await act(async () => host.querySelector<HTMLButtonElement>(".browser-engine-wait button")!.click());
+    expect(host.querySelector(".browser-address")).toBeTruthy();
+    expect(actions).not.toContain("close");
+    expect(actions).not.toContain("takeover");
+  } finally {
+    await act(async () => root.unmount());
+    visibility.mockRestore();
+    vi.useRealTimers();
     vi.unstubAllGlobals();
   }
 });

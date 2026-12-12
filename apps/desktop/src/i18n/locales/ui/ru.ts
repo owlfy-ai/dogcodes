@@ -3,6 +3,16 @@ import { executionTargetMessages } from "./executionTargets";
 
 export const uiRu: UiMessages = {
   browserUse: {
+    select: "Выбор",
+    area: "Область",
+    draw: "Кисть",
+    erase: "Ластик",
+    add: "Прикрепить",
+    cefDownloading: "Загрузка движка браузера",
+    cefInstalling: "Проверка и установка движка…",
+    cefFailed: "Ошибка установки. Проверьте подключение и свободное место.",
+    agentPage: "Агент использует прежний браузер. Откройте новую вкладку для встроенного Chromium.",
+    agentFallback: "Эти настройки относятся к резервному браузеру агента. В боковой панели используется Chromium.",
     engine: "Движок браузера",
     systemEngine: "Системный браузер",
     fallback: "Резервный движок",

@@ -14,6 +14,12 @@ use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, tungstenite::Message};
 
 pub(super) const WIDTH: u32 = 1100;
 pub(super) const HEIGHT: u32 = 740;
+// A hidden CEF view can stop producing compositor frames. A 1px readback
+// commits pending hit-test data without streaming a full screenshot.
+fn compositor_probe() -> Value {
+    json!({"clip":{"x":0,"y":0,"width":1,"height":1,"scale":1}})
+}
+
 const METADATA: &str =
     "({url: location.href, title: document.title, readyState: document.readyState})";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
@@ -128,6 +134,81 @@ impl Browser {
         Ok(browser)
     }
 
+    pub(super) fn embedded(&self) -> bool {
+        self.session == "dogcodes-cef"
+    }
+
+    pub(super) async fn start_embedded(
+        permit: Arc<OwnedSemaphorePermit>,
+        profile: Option<PathBuf>,
+        path: PathBuf,
+        parent: u64,
+    ) -> Result<Self, String> {
+        let (temp, persistent) = if let Some(path) = profile {
+            (None, Some(Profile::claim(path).await?))
+        } else {
+            (Some(tempfile::tempdir().map_err(|e| e.to_string())?), None)
+        };
+        let directory = match (&temp, &persistent) {
+            (Some(dir), _) => dir.path().to_owned(),
+            (_, Some(profile)) => profile.path.join("cef"),
+            _ => return Err("Missing profile".into()),
+        };
+        std::fs::create_dir_all(&directory).map_err(|e| e.to_string())?;
+        let mut command = Command::new(path);
+        command
+            .arg(directory)
+            .arg(parent.to_string())
+            .arg(if persistent.is_some() {
+                "persistent"
+            } else {
+                "temporary"
+            })
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        let mut child = OwnedChild::spawn_without_terminal(command).map_err(|e| e.to_string())?;
+        let transport = pipe_transport(&mut child)?;
+        let cdp = Cdp {
+            transport,
+            next_id: 0,
+            connected: true,
+            activity: super::activity::Activity::default(),
+            cast: Cast::default(),
+            events: super::diagnostics::Events::default(),
+        };
+        let mut browser = Self {
+            cdp,
+            session: "dogcodes-cef".into(),
+            child,
+            mobile: false,
+            remote: false,
+            pointer: None,
+            appearance: String::new(),
+            size: (0, 0),
+            _temporary_profile: temp,
+            _persistent_profile: persistent,
+            _permit: permit,
+            runtime_lock: None,
+        };
+        browser.enable_session("dogcodes-cef").await?;
+        browser
+            .call(
+                "Runtime.addBinding",
+                json!({
+                    "name":"dogActivity", "executionContextName":"DogCodes.Input"
+                }),
+            )
+            .await?;
+        browser.call("Page.addScriptToEvaluateOnNewDocument", json!({
+            "worldName":"DogCodes.Input", "source":include_str!("activity.js"), "runImmediately":true
+        })).await?;
+        browser
+            .resize(WIDTH.into(), HEIGHT.into(), false, "")
+            .await?;
+        Ok(browser)
+    }
+
     pub(super) async fn start_binary(
         permit: Arc<OwnedSemaphorePermit>,
         profile: Option<PathBuf>,
@@ -173,7 +254,7 @@ impl Browser {
         let mut child = OwnedChild::spawn_without_terminal(command)
             .map_err(|error| format!("Could not start Chromium: {error}"))?;
         #[cfg(unix)]
-        let transport = local_transport(&mut child)?;
+        let transport = pipe_transport(&mut child)?;
         #[cfg(not(unix))]
         let transport = local_transport(&mut child, profile_path).await?;
         Self::attach(transport, child, temporary, persistent, permit).await
@@ -264,6 +345,7 @@ impl Browser {
             transport,
             next_id: 0,
             connected: true,
+            activity: super::activity::Activity::default(),
             cast: Cast::default(),
             events: super::diagnostics::Events::default(),
         };
@@ -373,10 +455,13 @@ impl Browser {
         if self.size == size && self.mobile == mobile && self.appearance == appearance {
             return Ok(false);
         }
+        // Zero preserves the native display density in CEF. Headless targets
+        // keep their existing 1x stream and screenshot sizes.
+        let scale = u8::from(!self.embedded());
         self.call(
             "Emulation.setDeviceMetricsOverride",
             json!({
-                "width":size.0,"height":size.1,"deviceScaleFactor":1,"mobile":mobile,
+                "width":size.0,"height":size.1,"deviceScaleFactor":scale,"mobile":mobile,
             }),
         )
         .await?;
@@ -389,6 +474,32 @@ impl Browser {
         appearance.clone_into(&mut self.appearance);
         self.size = size;
         Ok(true)
+    }
+
+    #[cfg(all(test, target_os = "macos"))]
+    pub(super) async fn test_external_click(&mut self) {
+        // Simulate trusted events arriving outside an Agent dispatch.
+        for event in ["mousePressed", "mouseReleased"] {
+            self.cdp
+                .write(
+                    json!({"id":-11,"method":"Input.dispatchMouseEvent",
+                "params":{"type":event,"x":50,"y":80,"button":"left","clickCount":1}}),
+                    "Input.dispatchMouseEvent",
+                )
+                .await
+                .unwrap();
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        self.metadata().await.unwrap();
+    }
+
+    pub(super) fn activity(&mut self) -> &mut super::activity::Activity {
+        &mut self.cdp.activity
+    }
+
+    pub(super) fn user_busy(&mut self) -> Result<bool, String> {
+        self.cdp.drain_ready()?;
+        Ok(self.cdp.activity.busy())
     }
 
     pub(super) fn connected(&self) -> bool {
@@ -411,7 +522,14 @@ impl Browser {
     }
 
     pub(super) async fn close(mut self) {
-        let _ = self.cdp.send(None, "Browser.close", json!({})).await;
+        if self.embedded() {
+            let _ = self
+                .cdp
+                .write(json!({"id":0,"method":"Browser.close"}), "Browser.close")
+                .await;
+        } else {
+            let _ = self.cdp.send(None, "Browser.close", json!({})).await;
+        }
         if tokio::time::timeout(Duration::from_secs(4), self.child.wait())
             .await
             .is_err()
@@ -445,6 +563,10 @@ impl Browser {
                         .and_then(Value::as_str)
                         .is_some_and(|state| state == "interactive" || state == "complete")
                 {
+                    if self.embedded() {
+                        self.call("Page.captureScreenshot", compositor_probe())
+                            .await?;
+                    }
                     return Ok::<(), String>(());
                 }
                 tokio::time::sleep(Duration::from_millis(50)).await;
@@ -615,8 +737,7 @@ fn local_command(binary: &std::path::Path) -> Command {
     command
 }
 
-#[cfg(unix)]
-fn local_transport(child: &mut OwnedChild) -> Result<Transport, String> {
+fn pipe_transport(child: &mut OwnedChild) -> Result<Transport, String> {
     let input = child.stdin.take().ok_or("Chromium has no input channel.")?;
     let output = child
         .stdout
@@ -764,12 +885,21 @@ struct Cdp {
     transport: Transport,
     next_id: u64,
     connected: bool,
+    activity: super::activity::Activity,
     cast: Cast,
     events: super::diagnostics::Events,
 }
 
 impl Cdp {
     fn observe(&mut self, reply: &mut Value) {
+        if reply["method"] == "Runtime.bindingCalled" && reply["params"]["name"] == "dogActivity" {
+            let kind = reply["params"]["payload"].as_str().unwrap_or_default();
+            self.activity.observe(kind);
+            return;
+        }
+        if reply["method"] == "Runtime.executionContextsCleared" {
+            self.activity.signal("blur");
+        }
         match reply["id"].as_i64() {
             Some(-1) if reply["result"]["result"]["value"].is_object() => {
                 self.cast.metadata = Some(reply["result"]["result"]["value"].take());
@@ -804,7 +934,14 @@ impl Cdp {
         Ok(())
     }
 
-    async fn write(&mut self, request: Value, method: &str) -> Result<(), String> {
+    async fn write(&mut self, mut request: Value, method: &str) -> Result<(), String> {
+        // CEF's observer is already scoped to its top-level page. Child
+        // frame sessions still carry real flattened session identifiers.
+        if request["sessionId"] == "dogcodes-cef"
+            && let Some(map) = request.as_object_mut()
+        {
+            map.remove("sessionId");
+        }
         // A write cut short would corrupt the stream, so only a failed or stuck
         // send ends the connection.
         let sent = tokio::time::timeout(REQUEST_TIMEOUT, self.transport.send(request)).await;
@@ -827,11 +964,33 @@ impl Cdp {
         }
         self.next_id += 1;
         let id = self.next_id;
+        let injected = match (method, params["type"].as_str().unwrap_or_default()) {
+            ("Input.dispatchMouseEvent", "mousePressed") => "down",
+            ("Input.dispatchMouseEvent", "mouseReleased") => "up",
+            ("Input.dispatchMouseEvent", "mouseWheel") => "wheel",
+            ("Input.dispatchKeyEvent", "keyDown" | "rawKeyDown") => "key",
+            ("Input.insertText", _) => "edit",
+            _ => "",
+        };
+        let embedded = session == Some("dogcodes-cef");
+        if embedded && !injected.is_empty() {
+            self.activity.expect_echo(injected);
+            if injected == "key" {
+                self.activity.expect_echo("edit");
+            }
+        }
         let mut request = json!({"id":id,"method":method,"params":params});
         if let Some(session) = session {
             request["sessionId"] = json!(session);
         }
         self.write(request, method).await?;
+        if embedded && injected == "wheel" {
+            self.write(
+                json!({"id":-3,"method":"Page.captureScreenshot","params":compositor_probe()}),
+                "Page.captureScreenshot",
+            )
+            .await?;
+        }
         // Replies are matched by id, so a late one is skipped by the next request.
         let reply = tokio::time::timeout(reply_timeout(method), async {
             while let Some(mut reply) = self.transport.read().await {
