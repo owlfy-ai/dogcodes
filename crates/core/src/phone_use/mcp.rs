@@ -314,16 +314,18 @@ async fn dispatch(
     }
     let params = &request["params"];
     let name = params["name"].as_str().unwrap_or_default();
-    let result = match operation(name, &params["arguments"]) {
-        Ok(call) => {
-            tokio::select! {
-                biased;
-                _ = turns.changed() => Err("This Agent turn ended.".into()),
-                () = cancelled(&mut permission) => Err("Device control changed.".into()),
-                result = session.execute(&active.driver, &active.root, call, true) => result,
+    let args = &params["arguments"];
+    let result = tokio::select! {
+        biased;
+        _ = turns.changed() => Err("This Agent turn ended.".into()),
+        () = cancelled(&mut permission) => Err("Device control changed.".into()),
+        result = async {
+            if name == "device_find" || name == "device_wait" {
+                query(session, &active, args, name == "device_wait").await
+            } else {
+                session.execute(&active.driver, &active.root, operation(name,args)?, true).await
             }
-        }
-        Err(error) => Err(error),
+        } => result,
     };
     match result {
         Ok(result) if name == "device_screenshot" => json!({"content":[
@@ -341,6 +343,87 @@ async fn dispatch(
 
 fn tool_error(error: &str) -> Value {
     json!({"isError":true,"content":[{"type":"text","text":error}]})
+}
+
+async fn query(
+    session: &Session,
+    active: &Active,
+    args: &Value,
+    wait: bool,
+) -> Result<Value, String> {
+    let selector = args["selector"].as_object().ok_or("Provide a selector.")?;
+    if selector.is_empty()
+        || selector.iter().any(|(key, v)| {
+            !matches!(key.as_str(), "text" | "id" | "role") || v.as_str().is_none_or(str::is_empty)
+        })
+    {
+        return Err("Use nonempty text, id or role selector fields.".into());
+    }
+    let selected = session.selected().ok_or("Open a simulator first.")?;
+    // A user who takes control ends the Agent's wait, as revoking access does.
+    let (mut control, controlled) = session.control().ok_or("Open a simulator first.")?;
+    if controlled {
+        return Err("The user is controlling this device.".into());
+    }
+    let absent = args["absent"] == true;
+    let timeout = args
+        .get("timeoutMs")
+        .map_or(Some(10000), Value::as_u64)
+        .filter(|ms| (1..=60000).contains(ms))
+        .ok_or("Timeout must be 1–60000 ms.")?;
+    let read = async {
+        loop {
+            let result = session
+                .execute(
+                    &active.driver,
+                    &active.root,
+                    Call::Inspect {
+                        app: args["app"].as_str().map(str::to_owned),
+                    },
+                    true,
+                )
+                .await?;
+            if result["device"] != json!(selected) {
+                return Err("The active simulator changed.".into());
+            }
+            let matches: Vec<_> = result["elements"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|e| {
+                    selector.iter().all(|(key, value)| {
+                        if key == "text" {
+                            e["label"] == *value || e["value"] == *value
+                        } else {
+                            e[key] == *value
+                        }
+                    })
+                })
+                .collect();
+            let complete = result["limited"] != true && result["omitted"] == 0;
+            if !wait
+                || (!absent && !matches.is_empty())
+                || (absent && matches.is_empty() && complete)
+            {
+                return Ok(json!({"matches":matches,"complete":complete}));
+            }
+            tokio::time::sleep(Duration::from_millis(300)).await;
+        }
+    };
+    let read = async {
+        tokio::select! {
+            biased;
+            () = cancelled(&mut control) => Err("Device control changed.".into()),
+            result = read => result,
+        }
+    };
+    if wait {
+        tokio::time::timeout(Duration::from_millis(timeout), read)
+            .await
+            .map_err(|_| "Timed out waiting for the device selector.")?
+    } else {
+        read.await
+    }
 }
 
 fn operation(name: &str, args: &Value) -> Result<Call, String> {
@@ -402,6 +485,9 @@ fn catalog() -> Vec<Value> {
         variant("openUrl","url",json!({"type":"string"})),
         variant("install","path",json!({"type":"string","description":"Project-relative .app or .apk built for the simulator"})),
         variant("tap","element",json!({"type":"string","pattern":"^e[0-9]+@[0-9]+$","description":"The full versioned ref from the latest device_snapshot"})),
+        {"type":"object","required":["type","element","text"],"properties":{"type":{"const":"fill"},"element":{"type":"string"},"text":{"type":"string","maxLength":4096}}},
+        {"type":"object","required":["type","element"],"properties":{"type":{"const":"longPress"},"element":{"type":"string"},"durationMs":{"type":"integer","minimum":200,"maximum":5000}}},
+        variant("pinch","scale",json!({"type":"number","minimum":0.1,"maximum":10})),
         variant("prepareInspector","app",json!({"type":"string","description":"iOS only. Bring this bundle to the foreground and prepare its element reader."})),
         variant("textSize","size",json!({"enum":["small","default","large","extraLarge"]})),
         {"type":"object","required":["type","latitude","longitude"],"properties":{"type":{"const":"location"},
@@ -419,7 +505,20 @@ fn catalog() -> Vec<Value> {
                 "description":"network is Android only; reduceTransparency, showBorders and voiceOver are iOS only"},
             "enabled":{"type":"boolean"}}}
     ]});
+    let selector = json!({"type":"object","minProperties":1,"additionalProperties":false,"properties":{"text":{"type":"string"},"id":{"type":"string"},"role":{"type":"string"}}});
     vec![
+        tool(
+            "device_find",
+            "Find elements by exact label/value, identifier or role. Fields combine. Returns versioned refs.",
+            json!({"selector":selector,"app":{"type":"string"}}),
+            &["selector"],
+        ),
+        tool(
+            "device_wait",
+            "Wait for a matching element to appear, or disappear with absent=true.",
+            json!({"selector":selector,"app":{"type":"string"},"absent":{"type":"boolean"},"timeoutMs":{"type":"integer","minimum":1,"maximum":60000}}),
+            &["selector"],
+        ),
         tool(
             "device_list",
             "List simulators on this conversation's execution host.",
@@ -468,6 +567,230 @@ fn catalog() -> Vec<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    async fn attach(
+        device: DeviceRef,
+    ) -> (
+        Session,
+        watch::Sender<Option<Active>>,
+        watch::Receiver<Option<Active>>,
+    ) {
+        let session = Session::default();
+        let active = Active {
+            id: uuid::Uuid::new_v4(),
+            driver: Arc::new(Driver::new(agent_runtime::local_target())),
+            root: ".".into(),
+        };
+        let root = active.root.as_path();
+        session
+            .execute(&active.driver, root, Call::Select { device }, false)
+            .await
+            .unwrap();
+        session.permission.allow(true);
+        let (sender, turns) = watch::channel(Some(active));
+        (session, sender, turns)
+    }
+
+    async fn run(
+        session: &Session,
+        turns: &mut watch::Receiver<Option<Active>>,
+        name: &str,
+        args: Value,
+    ) -> Value {
+        let reply = dispatch(
+            session,
+            turns,
+            &json!({"method":"tools/call","params":{"name":name,"arguments":args}}),
+        )
+        .await;
+        assert_ne!(reply["isError"], true, "{name}: {reply}");
+        let text = reply["content"][0]["text"].as_str().unwrap();
+        serde_json::from_str(text).unwrap()
+    }
+
+    #[tokio::test]
+    #[ignore = "requires a disposable iOS simulator with the app inspector installed"]
+    async fn ios_automation_roundtrip() {
+        let (session, _sender, mut turns) = attach(DeviceRef {
+            platform: super::super::Platform::Ios,
+            id: std::env::var("DOGCODES_TEST_IOS_UDID").unwrap(),
+        })
+        .await;
+        run(
+            &session,
+            &mut turns,
+            "device_action",
+            json!({"action":{"type":"prepareInspector","app":"com.apple.Preferences"}}),
+        )
+        .await;
+        let screen = run(
+            &session,
+            &mut turns,
+            "device_find",
+            json!({"selector":{"text":"General"}}),
+        )
+        .await;
+        let general = screen["matches"][0]["ref"]
+            .as_str()
+            .expect("General on an English-language Settings screen");
+        run(
+            &session,
+            &mut turns,
+            "device_action",
+            json!({"action":{"type":"longPress","element":general,"durationMs":350}}),
+        )
+        .await;
+        run(
+            &session,
+            &mut turns,
+            "device_action",
+            json!({"action":{"type":"pinch","scale":1.3}}),
+        )
+        .await;
+
+        // The long press opened General; restart Settings at its root, which has a search field.
+        for action in [
+            json!({"type":"terminate","app":"com.apple.Preferences"}),
+            json!({"type":"prepareInspector","app":"com.apple.Preferences"}),
+        ] {
+            run(
+                &session,
+                &mut turns,
+                "device_action",
+                json!({ "action": action }),
+            )
+            .await;
+        }
+        // Fill the search field by ref, then wait until it reads back exactly.
+        let search = run(
+            &session,
+            &mut turns,
+            "device_wait",
+            json!({"selector":{"role":"SearchField"},"timeoutMs":30000}),
+        )
+        .await;
+        run(&session,&mut turns,"device_action",json!({"action":{"type":"fill","element":search["matches"][0]["ref"],"text":"Wallpaper"}})).await;
+        let filled = run(
+            &session,
+            &mut turns,
+            "device_wait",
+            json!({"selector":{"role":"SearchField","text":"Wallpaper"},"timeoutMs":30000}),
+        )
+        .await;
+        assert_eq!(filled["matches"][0]["value"], "Wallpaper", "{filled}");
+
+        // Taking control, or revoking the Agent's access, ends a wait at once.
+        let driver = turns.borrow().as_ref().unwrap().driver.clone();
+        let never = json!({"method":"tools/call","params":{"name":"device_wait",
+            "arguments":{"selector":{"text":"No such element"},"timeoutMs":30000}}});
+        let started = std::time::Instant::now();
+        let (reply, ()) = tokio::join!(dispatch(&session, &mut turns, &never), async {
+            tokio::time::sleep(Duration::from_millis(1500)).await;
+            session.manual(&driver, true, None).await.unwrap();
+        });
+        assert_eq!(
+            reply["content"][0]["text"], "Device control changed.",
+            "{reply}"
+        );
+        assert!(started.elapsed() < Duration::from_secs(10));
+        let refused = dispatch(&session, &mut turns, &never).await;
+        assert_eq!(
+            refused["content"][0]["text"],
+            "The user is controlling this device."
+        );
+        session.manual(&driver, false, None).await.unwrap();
+        let started = std::time::Instant::now();
+        let (reply, ()) = tokio::join!(dispatch(&session, &mut turns, &never), async {
+            tokio::time::sleep(Duration::from_millis(1500)).await;
+            session.permission.allow(false);
+        });
+        assert_eq!(
+            reply["content"][0]["text"], "Device control changed.",
+            "{reply}"
+        );
+        assert!(started.elapsed() < Duration::from_secs(10));
+        session.permission.allow(true);
+        run(&session, &mut turns, "device_close", json!({})).await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires a disposable English-language Android emulator open to Settings"]
+    async fn android_automation_roundtrip() {
+        let serial = std::env::var("DOGCODES_TEST_ANDROID_SERIAL").unwrap();
+        let (session, sender, mut turns) = attach(DeviceRef {
+            platform: super::super::Platform::Android,
+            id: serial,
+        })
+        .await;
+        let search = run(
+            &session,
+            &mut turns,
+            "device_find",
+            json!({"selector":{"text":"Search Settings"}}),
+        )
+        .await;
+        let element = search["matches"][0]["ref"].as_str().unwrap();
+        run(
+            &session,
+            &mut turns,
+            "device_action",
+            json!({"action":{"type":"tap","element":element}}),
+        )
+        .await;
+        let field = run(
+            &session,
+            &mut turns,
+            "device_wait",
+            json!({"selector":{"role":"EditText"},"timeoutMs":30000}),
+        )
+        .await;
+        run(&session,&mut turns,"device_action",json!({"action":{"type":"fill","element":field["matches"][0]["ref"],"text":"设备测试"}})).await;
+        run(
+            &session,
+            &mut turns,
+            "device_wait",
+            json!({"selector":{"text":"设备测试"},"timeoutMs":30000}),
+        )
+        .await;
+        run(
+            &session,
+            &mut turns,
+            "device_action",
+            json!({"action":{"type":"text","text":"完成"}}),
+        )
+        .await;
+        run(
+            &session,
+            &mut turns,
+            "device_wait",
+            json!({"selector":{"text":"设备测试"},"absent":true}),
+        )
+        .await;
+        let final_text = run(
+            &session,
+            &mut turns,
+            "device_find",
+            json!({"selector":{"text":"设备测试完成"}}),
+        )
+        .await;
+        assert!(!final_text["matches"].as_array().unwrap().is_empty());
+        run(
+            &session,
+            &mut turns,
+            "device_action",
+            json!({"action":{"type":"longPress","element":final_text["matches"][0]["ref"]}}),
+        )
+        .await;
+        run(
+            &session,
+            &mut turns,
+            "device_action",
+            json!({"action":{"type":"pinch","scale":1.5}}),
+        )
+        .await;
+        run(&session, &mut turns, "device_close", json!({})).await;
+        drop(sender);
+    }
 
     async fn call(address: &str, token: &str) -> Value {
         let mut socket = TcpStream::connect(address).await.unwrap();

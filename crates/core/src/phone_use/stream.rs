@@ -106,11 +106,48 @@ async fn run(
             // Screenrecord supplies the encoder; ffmpeg makes its frames portable
             // across WKWebView and WebView2. Both children follow the viewer's lifetime.
             driver.run("ffmpeg", &["-version"]).await?;
-            let mut command = driver.command(driver.adb_program().await?);
+            let ffmpeg_args = [
+                "-loglevel",
+                "error",
+                "-flags",
+                "low_delay",
+                "-probesize",
+                "32768",
+                "-analyzeduration",
+                "1000",
+                "-f",
+                "h264",
+                "-i",
+                "pipe:0",
+                "-vf",
+                "fps=12,format=yuvj420p",
+                "-q:v",
+                "5",
+                "-f",
+                "image2pipe",
+                "-c:v",
+                "mjpeg",
+                "pipe:1",
+            ];
+            let program = driver.adb_program().await?;
+            let serial = device.android_id()?;
+            if !driver.target.is_local() {
+                // Keep the H.264 stream on the execution host. Only decoded preview frames cross SSH.
+                let mut pipeline = driver.command("/bin/sh");
+                pipeline.args(["-c", r#"adb=$1; serial=$2; shift 2; "$adb" -s "$serial" exec-out screenrecord --output-format=h264 - | ffmpeg "$@""#, "preview"])
+                    .arg(program).arg(serial).args(ffmpeg_args).stdio(Pipe::Null, Pipe::Piped, Pipe::Null);
+                let mut child = pipeline.spawn().map_err(|e| e.to_string())?;
+                let frames = child
+                    .stdout
+                    .take()
+                    .ok_or("No remote Android frame output.")?;
+                return read_jpeg(frames, seen, latest).await;
+            }
+            let mut command = driver.command(program);
             command
                 .args([
                     "-s",
-                    device.android_id()?,
+                    serial,
                     "exec-out",
                     "screenrecord",
                     "--output-format=h264",
@@ -120,29 +157,7 @@ async fn run(
             let mut adb = command.spawn().map_err(|e| e.to_string())?;
             let mut decoder = driver.command("ffmpeg");
             decoder
-                .args([
-                    "-loglevel",
-                    "error",
-                    "-flags",
-                    "low_delay",
-                    "-probesize",
-                    "32768",
-                    "-analyzeduration",
-                    "1000",
-                    "-f",
-                    "h264",
-                    "-i",
-                    "pipe:0",
-                    "-vf",
-                    "fps=12,format=yuvj420p",
-                    "-q:v",
-                    "5",
-                    "-f",
-                    "image2pipe",
-                    "-c:v",
-                    "mjpeg",
-                    "pipe:1",
-                ])
+                .args(ffmpeg_args)
                 .stdio(Pipe::Piped, Pipe::Piped, Pipe::Null);
             let mut decoder = decoder.spawn().map_err(|e| e.to_string())?;
             let mut input = decoder.stdin.take().ok_or("No frame decoder input.")?;

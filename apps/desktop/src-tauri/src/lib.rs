@@ -15,6 +15,7 @@ mod computer_use;
 pub mod daemon;
 mod execution_targets;
 mod external_links;
+mod phone_preview;
 mod project_icon;
 mod project_registry;
 mod project_runs;
@@ -610,6 +611,38 @@ fn core_startup_trace(window: tauri::WebviewWindow, stage: String, elapsed_ms: u
     if let Ok(directory) = window.app_handle().path().app_data_dir() {
         daemon::record_frontend_startup(&directory, &stage, elapsed_ms);
     }
+}
+
+#[tauri::command]
+async fn core_phone_watch(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, DesktopState>,
+    task_id: TaskId,
+    device: serde_json::Value,
+    subscription_id: String,
+    on_frame: Channel<serde_json::Value>,
+) -> Result<(), String> {
+    let core = state.core.clone();
+    let (cancel, stopped) = oneshot::channel();
+    {
+        let mut subscriptions = state.subscriptions.lock().map_err(|e| e.to_string())?;
+        if subscriptions.contains_key(&subscription_id) {
+            return Err("Duplicate preview subscription".into());
+        }
+        subscriptions.insert(subscription_id.clone(), cancel);
+    }
+    tauri::async_runtime::spawn(async move {
+        tokio::select! {
+            _ = stopped => {}
+            _ = phone_preview::pump(device, |call|core.phone_use(&task_id,call), |frame|on_frame.send(frame).map(|()|true).map_err(|e|e.to_string())) => {}
+        }
+        if let Some(state) = app.try_state::<DesktopState>()
+            && let Ok(mut subscriptions) = state.subscriptions.lock()
+        {
+            subscriptions.remove(&subscription_id);
+        }
+    });
+    Ok(())
 }
 
 #[tauri::command]
@@ -1533,6 +1566,7 @@ pub fn run() {
             core_browser_use,
             core_browser_import,
             core_phone_use,
+            core_phone_watch,
             computer_notice::core_computer_notice,
             computer_notice::computer_use_permissions,
             turn_review::core_review_executors,

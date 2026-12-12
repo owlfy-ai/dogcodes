@@ -333,6 +333,7 @@ impl Driver {
                 self.simctl(&["shutdown", device.ios_id()?]).await?;
             }
             Platform::Android => {
+                self.ios.close(self, device.android_id()?).await;
                 self.adb(&["-s", device.android_id()?, "emu", "kill"])
                     .await?;
             }

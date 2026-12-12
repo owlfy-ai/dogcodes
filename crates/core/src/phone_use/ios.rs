@@ -4,7 +4,7 @@
 //! Its accessibility tree is complete on the home screen but nearly empty inside
 //! many apps, so element snapshots of an app come from Callstack's `agent-device`,
 //! which reads them through an `XCUITest` runner, as T3 does.
-use super::{Key, Orientation, Point, driver::Driver};
+use super::{DeviceRef, Key, Orientation, Platform, Point, driver::Driver};
 use agent_runtime::{Pipe, create_target_directory, remove_target_directory};
 use serde_json::{Value, json};
 use std::{
@@ -66,6 +66,7 @@ impl Hid {
             driver
                 .target
                 .inherited("HOME")
+                .or_else(|| driver.target.inherited("USERPROFILE"))
                 .map(|home| driver.join(Path::new(&home), READER_DIRECTORY))
                 .ok_or_else(|| "The device host has no home directory.".to_owned())
         };
@@ -78,6 +79,11 @@ impl Hid {
             None => driver.join(&home()?, "state"),
         };
         Ok((entry, state))
+    }
+
+    fn reader_session(driver: &Driver, id: &str) -> Result<(PathBuf, PathBuf), String> {
+        let (entry, base) = Self::reader(driver)?;
+        Ok((entry, driver.join(&base, id)))
     }
 
     async fn install(driver: &Driver, prefix: &Path, package: &str) -> Result<(), String> {
@@ -240,8 +246,7 @@ impl Hid {
         }
         let mut readers = self.readers.lock().await;
         if readers.remove(id).is_some()
-            && readers.is_empty()
-            && let Ok((entry, state)) = Self::reader(driver)
+            && let Ok((entry, state)) = Self::reader_session(driver, id)
         {
             // `close` would quit the user's app; stopping the daemon only ends its sessions
             // and the XCUITest runner.
@@ -257,15 +262,28 @@ impl Hid {
     }
 
     async fn read(driver: &Driver, id: &str, args: &[&str]) -> Result<Value, String> {
-        let (entry, state) = Self::reader(driver)?;
+        Self::invoke_reader(driver, Platform::Ios, id, args).await
+    }
+
+    async fn invoke_reader(
+        driver: &Driver,
+        platform: Platform,
+        id: &str,
+        args: &[&str],
+    ) -> Result<Value, String> {
+        let (entry, state) = Self::reader_session(driver, id)?;
+        let (platform, selector) = match platform {
+            Platform::Ios => ("ios", "--udid"),
+            Platform::Android => ("android", "--serial"),
+        };
         let mut command = driver.command("node");
         command
             .arg(entry)
-            .args(args)
-            .args(["--json", "--platform", "ios", "--udid", id, "--session"])
+            .args(["--json", "--platform", platform, selector, id, "--session"])
             .arg(format!("dogcodes-{id}"))
             .arg("--state-dir")
-            .arg(state);
+            .arg(state)
+            .args(args);
         // Failures are reported as JSON on stdout with a non-zero status.
         let child = driver
             .target
@@ -293,6 +311,63 @@ impl Hid {
                 .take(600)
                 .collect())
         }
+    }
+
+    pub(super) async fn interact(
+        &self,
+        driver: &Driver,
+        device: &DeviceRef,
+        args: &[&str],
+    ) -> Result<(), String> {
+        let mut readers = self.readers.lock().await;
+        let id = match device.platform {
+            Platform::Ios => device.ios_id()?,
+            Platform::Android => device.android_id()?,
+        };
+        if readers.get(id).and_then(Option::as_ref).is_none() {
+            if device.platform == Platform::Ios {
+                return Err("Prepare the inspector for the foreground app first.".into());
+            }
+            let (entry, _) = Self::reader(driver)?;
+            if driver
+                .run(
+                    "node",
+                    &[entry.to_str().ok_or("Invalid reader path.")?, "--version"],
+                )
+                .await
+                .is_err()
+            {
+                if driver
+                    .target
+                    .inherited("DOGCODES_PHONE_IOS_READER_PATH")
+                    .is_some()
+                {
+                    return Err("Configured device automation helper is unavailable.".into());
+                }
+                let home = driver
+                    .target
+                    .inherited("HOME")
+                    .or_else(|| driver.target.inherited("USERPROFILE"))
+                    .ok_or("No home directory for device automation.")?;
+                Self::install(
+                    driver,
+                    &driver.join(Path::new(&home), READER_DIRECTORY),
+                    READER,
+                )
+                .await?;
+            }
+            readers.insert(id.to_owned(), None);
+            Self::invoke_reader(driver, device.platform, id, &["open", "--test-ime"]).await?;
+            readers.insert(id.to_owned(), Some(String::new()));
+        }
+        drop(readers);
+        tokio::time::timeout(
+            Duration::from_secs(45),
+            Self::invoke_reader(driver, device.platform, id, args),
+        )
+        .await
+        .map_err(|_| "Device action timed out.")??;
+        Ok(())
     }
 
     /// Open the reader only through an explicit, device-authorized write.
@@ -332,7 +407,7 @@ impl Hid {
         }
         tokio::time::timeout(
             Duration::from_mins(1),
-            Self::read(driver, id, &["snapshot", "-i", "--observe-only"]),
+            Self::read(driver, id, &["snapshot", "--observe-only"]),
         )
         .await
         .map_err(|_| "Reading the app's elements timed out.".to_owned())?

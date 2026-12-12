@@ -1,6 +1,6 @@
 //! Control and helper lifetime belong to an execution host's device, even when
 //! several conversations have it open.
-use super::{DeviceRef, Platform, driver::Driver};
+use super::{DeviceRef, driver::Driver};
 use std::{
     collections::BTreeSet,
     sync::{Arc, Mutex, MutexGuard, PoisonError, Weak},
@@ -31,6 +31,14 @@ struct Owner {
 impl DeviceAccess {
     fn state(&self) -> MutexGuard<'_, Control> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub(super) async fn cleanup_if_unused(&self, driver: &Driver, device: &DeviceRef) {
+        let _operations = self.operations.lock().await;
+        if self.state().viewers.is_empty() {
+            driver.streams.reset(device).await;
+            driver.ios.close(driver, &device.id).await;
+        }
     }
 
     pub(super) fn owner(&self) -> Option<Uuid> {
@@ -98,6 +106,11 @@ impl DeviceAccess {
         }
     }
 
+    /// Notified whenever the user takes or returns control.
+    pub(super) fn subscribe(&self) -> watch::Receiver<u64> {
+        self.changed.subscribe()
+    }
+
     pub(super) fn revision(&self) -> u64 {
         self.state().revision
     }
@@ -160,14 +173,7 @@ impl Drop for Attachment {
         };
         let (device, access) = (self.device.clone(), self.access.clone());
         runtime.spawn(async move {
-            let _operations = access.operations.lock().await;
-            if !access.state().viewers.is_empty() {
-                return;
-            }
-            driver.streams.reset(&device).await;
-            if device.platform == Platform::Ios {
-                driver.ios.close(&driver, &device.id).await;
-            }
+            access.cleanup_if_unused(&driver, &device).await;
         });
     }
 }

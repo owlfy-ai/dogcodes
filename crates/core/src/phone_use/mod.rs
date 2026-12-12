@@ -190,6 +190,18 @@ pub enum Action {
     Tap {
         element: String,
     },
+    Fill {
+        element: String,
+        text: String,
+    },
+    LongPress {
+        element: String,
+        #[serde(default, rename = "durationMs")]
+        duration_ms: Option<u32>,
+    },
+    Pinch {
+        scale: f64,
+    },
     PrepareInspector {
         app: String,
     },
@@ -475,6 +487,14 @@ impl Session {
             .unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// Changes of who controls the attached device, and whether the user controls it now.
+    fn control(&self) -> Option<(watch::Receiver<u64>, bool)> {
+        self.attachment().as_ref().map(|attached| {
+            let changes = attached.access.subscribe();
+            (changes, attached.access.owner().is_some())
+        })
+    }
+
     fn selected(&self) -> Option<DeviceRef> {
         self.attachment()
             .as_ref()
@@ -663,7 +683,11 @@ impl Session {
                 return Ok(self.status(&state));
             }
             Call::Close { shutdown: false } => {
+                let bound = self.bound_access(driver);
                 self.unbind(&mut state, agent)?;
+                if let Some((device, access)) = bound {
+                    access.cleanup_if_unused(driver, &device).await;
+                }
                 return Ok(self.status(&state));
             }
             _ => {}
@@ -752,12 +776,14 @@ impl Session {
                 let mut summary = snapshot.summary();
                 // The input helper reads a full tree on the home screen, but many apps
                 // report almost nothing through it.
+                let limited =
+                    note.is_some() || snapshot.truncated_fields || snapshot.screen == (0, 0);
                 if let Some(note) = note.filter(|_| snapshot.elements.len() < 3) {
                     summary.push_str(&note);
                     summary.push_str(" Otherwise use device_screenshot and gesture coordinates.\n");
                 }
                 let result = json!({
-                    "summary": summary,
+                    "device": device, "limited": limited, "summary": summary,
                     "elements": snapshot.elements,
                     "omitted": snapshot.omitted,
                     "tree": text.chars().take(96_000).collect::<String>(),
@@ -807,7 +833,7 @@ impl Session {
                     () = cancelled(&mut control) => return Err("Device control changed.".into()),
                     result = async {
                         let _operations = access.operations.lock().await;
-                        if let Action::Tap { element } = &action {
+                        if let Action::Tap { element } | Action::LongPress { element, .. } | Action::Fill { element, .. } = &action {
                             let (revision, screen) = state.snapshot.as_ref()
                                 .ok_or("Inspect the screen before tapping an element.")?;
                             if *revision != access.revision() {
@@ -818,7 +844,19 @@ impl Session {
                             let (point, size) = (target.center(), screen.screen);
                             state.snapshot = None;
                             access.invalidate_snapshot();
-                            driver.gesture(&device, point, point, size).await
+                            let (x,y) = point.pixels(size);
+                            match action {
+                                Action::LongPress { duration_ms, .. } => {
+                                    let duration = duration_ms.unwrap_or(800);
+                                    if !(200..=5000).contains(&duration) { return Err("Hold duration must be 200–5000 ms.".into()); }
+                                    driver.ios.interact(driver, &device, &["longpress", &x.to_string(), &y.to_string(), &duration.to_string()]).await
+                                }
+                                Action::Fill { text, .. } => {
+                                    if text.len() > 4096 || text.contains('\0') { return Err("Enter up to 4096 bytes of text.".into()); }
+                                    driver.ios.interact(driver, &device, &["fill", &x.to_string(), &y.to_string(), "--", &text]).await
+                                }
+                                _ => driver.gesture(&device, point, point, size).await,
+                            }
                         } else {
                             // A native command can still change the screen if it fails later.
                             state.snapshot = None;
@@ -907,7 +945,10 @@ async fn apply(
                 Platform::Ios => driver.ios.text(driver, device.ios_id()?, &text).await?,
                 Platform::Android => {
                     if !text.is_ascii() {
-                        return Err("Android SDK keyboard input supports ASCII. Use the emulator's keyboard for other text.".into());
+                        return driver
+                            .ios
+                            .interact(driver, device, &["type", "--", &text])
+                            .await;
                     }
                     driver
                         .shell(device, &["input", "text", &text.replace(' ', "%s")])
@@ -990,7 +1031,18 @@ async fn apply(
             }
             driver.install(device, &driver.join(root, &path)).await?;
         }
-        Action::Tap { .. } => return Err("Inspect the screen before tapping an element.".into()),
+        Action::Pinch { scale } => {
+            if !(0.1..=10.0).contains(&scale) {
+                return Err("Pinch scale must be 0.1–10.".into());
+            }
+            driver
+                .ios
+                .interact(driver, device, &["gesture", "pinch", &scale.to_string()])
+                .await?;
+        }
+        Action::Tap { .. } | Action::Fill { .. } | Action::LongPress { .. } => {
+            return Err("Inspect the screen before tapping an element.".into());
+        }
         Action::TextSize { size } => driver.text_size(device, size).await?,
         Action::Location {
             latitude,
@@ -1184,6 +1236,183 @@ mod tests {
 mod live_checks {
     use super::*;
     use std::time::Duration;
+
+    /// Prints first-frame time, action-to-frame latency and sustained preview fps
+    /// for `DOGCODES_TEST_PERF_DEVICE` (`ios:<udid>` or `android:<serial>`), booted.
+    #[tokio::test]
+    #[ignore = "drives a booted test simulator and prints preview timings"]
+    async fn preview_timings() {
+        use std::time::Instant;
+        let spec = std::env::var("DOGCODES_TEST_PERF_DEVICE").unwrap();
+        let (platform, id) = spec.split_once(':').unwrap();
+        let platform = if platform == "ios" {
+            Platform::Ios
+        } else {
+            Platform::Android
+        };
+        let driver = Arc::new(Driver::new(local_target()));
+        let session = Session::default();
+        let root = Path::new(".");
+        let device = DeviceRef {
+            platform,
+            id: id.into(),
+        };
+        let started = Instant::now();
+        session
+            .execute(&driver, root, Call::Select { device }, false)
+            .await
+            .unwrap();
+        let selected = started.elapsed();
+        let frame = |previous: Option<String>| {
+            let (session, driver) = (&session, &driver);
+            async move {
+                session
+                    .execute(
+                        driver,
+                        root,
+                        Call::Frame {
+                            previous,
+                            preview: true,
+                        },
+                        false,
+                    )
+                    .await
+                    .unwrap()
+            }
+        };
+        let first = frame(None).await;
+        let first_any = started.elapsed();
+        let mut version = first["version"].as_str().unwrap().to_owned();
+        let mut first_stream = None;
+        while first_stream.is_none() && started.elapsed() < Duration::from_secs(20) {
+            let next = frame(Some(version.clone())).await;
+            version = next["version"].as_str().unwrap().to_owned();
+            if next["mimeType"] == "image/jpeg" {
+                first_stream = Some(started.elapsed());
+            } else {
+                tokio::time::sleep(Duration::from_millis(83)).await;
+            }
+        }
+        // Each action changes the screen; poll at 20 ms until the preview shows a new frame.
+        let mut latencies = vec![];
+        for round in 0..6 {
+            let action = if round % 2 == 0 {
+                Action::Appearance {
+                    appearance: if round % 4 == 0 {
+                        Appearance::Dark
+                    } else {
+                        Appearance::Light
+                    },
+                }
+            } else {
+                Action::Key { key: Key::Home }
+            };
+            if round % 2 == 1 {
+                // Home on the home screen does nothing visible: open Settings first.
+                let app = if platform == Platform::Ios {
+                    "com.apple.Preferences"
+                } else {
+                    "com.android.settings"
+                };
+                act(&session, &driver, Action::Launch { app: app.into() })
+                    .await
+                    .unwrap();
+                tokio::time::sleep(Duration::from_secs(2)).await;
+                version = frame(None).await["version"].as_str().unwrap().to_owned();
+            }
+            let sent = Instant::now();
+            act(&session, &driver, action).await.unwrap();
+            loop {
+                let next = frame(Some(version.clone())).await;
+                if !next["image"].is_null() {
+                    latencies.push(sent.elapsed());
+                    break;
+                }
+                assert!(sent.elapsed() < Duration::from_secs(10), "no new frame");
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            version = frame(None).await["version"].as_str().unwrap().to_owned();
+        }
+        // Sustained: scroll Settings for 5 s while reading at the preview's 83 ms cadence.
+        let app = if platform == Platform::Ios {
+            "com.apple.Preferences"
+        } else {
+            "com.android.settings"
+        };
+        act(&session, &driver, Action::Launch { app: app.into() })
+            .await
+            .unwrap();
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        // Scroll from a second viewer: one session's input holds its state while it runs.
+        let other = Session::default();
+        other
+            .execute(
+                &driver,
+                root,
+                Call::Select {
+                    device: DeviceRef {
+                        platform,
+                        id: id.into(),
+                    },
+                },
+                false,
+            )
+            .await
+            .unwrap();
+        let (stop, mut stopped) = tokio::sync::watch::channel(false);
+        let scroller = {
+            let (session, driver) = (&other, &driver);
+            async move {
+                let mut up = true;
+                while !*stopped.borrow_and_update() {
+                    let (a, b) = (Point { x: 0.5, y: 0.75 }, Point { x: 0.5, y: 0.3 });
+                    let (start, end) = if up { (a, b) } else { (b, a) };
+                    let _ = act(session, driver, Action::Gesture { start, end }).await;
+                    up = !up;
+                }
+            }
+        };
+        let reader = async {
+            let (window, began) = (Duration::from_secs(5), Instant::now());
+            let (mut fresh, mut reads) = (0u32, 0u32);
+            while began.elapsed() < window {
+                let tick = tokio::time::Instant::now();
+                let next = frame(Some(version.clone())).await;
+                reads += 1;
+                if !next["image"].is_null() {
+                    fresh += 1;
+                    version = next["version"].as_str().unwrap().to_owned();
+                }
+                tokio::time::sleep_until(tick + Duration::from_millis(83)).await;
+            }
+            let _ = stop.send(true);
+            (f64::from(fresh) / window.as_secs_f64(), reads)
+        };
+        let ((fps, reads), ()) = tokio::join!(reader, scroller);
+        let _ = act(
+            &session,
+            &driver,
+            Action::Appearance {
+                appearance: Appearance::Light,
+            },
+        )
+        .await;
+        let _ = act(&session, &driver, Action::Key { key: Key::Home }).await;
+        latencies.sort();
+        eprintln!(
+            "PERF {spec}: select {selected:?}, first frame {first_any:?} ({}), first stream frame {first_stream:?}, \
+             action->frame min {:?} median {:?} max {:?}, sustained {fps:.1} new frames/s over {reads} reads",
+            first["mimeType"],
+            latencies[0],
+            latencies[latencies.len() / 2],
+            latencies[latencies.len() - 1],
+        );
+        session
+            .execute(&driver, root, Call::Close { shutdown: false }, false)
+            .await
+            .unwrap();
+    }
 
     #[tokio::test]
     #[ignore = "boots and drives dedicated iOS and Android test simulators"]

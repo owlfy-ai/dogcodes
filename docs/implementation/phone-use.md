@@ -50,6 +50,13 @@ their labels, values and positions. To tap an element, pass its full reference
 from the latest snapshot to `device_action`. Inspect again after input from any
 conversation on the same device.
 
+`device_find` matches elements by exact text, identifier or role, and
+`device_wait` repeats it until a match appears, or with `absent` until none
+remains in a complete tree. A tree with truncated fields or omitted elements
+never counts as the element being gone. A wait ends at once when you take
+control or turn off **Allow Agent control**, and does not start while you are
+in control.
+
 Android reads the full uiautomator tree. On iOS, the `serve-sim` preview helper
 reads the home screen tree and provides limited results within apps. To read
 an app's full tree, choose **Prepare app inspection** in the Device panel or
@@ -88,3 +95,28 @@ Android AVD (set `DOGCODES_TEST_ANDROID_AVD`). It synchronizes with real SDKs,
 sends gestures and shuts down its test AVD. To use a separately provisioned
 compatible Expo helper, set `DOGCODES_PHONE_IOS_TOOL_PATH` to its Node entry
 point on the execution host.
+
+The ignored `mcp::tests::ios_automation_roundtrip` and
+`android_automation_roundtrip` tests drive the `device_*` tools end to end. On
+iOS it prepares Settings, long-presses and pinches, fills the search field by
+element reference, waits until the field reads back the exact text, and checks
+that taking control and revoking agent access each end a pending wait.
+
+The ignored `live_checks::preview_timings` test prints preview timings for
+`DOGCODES_TEST_PERF_DEVICE` (`ios:<udid>` or `android:<serial>`). Measured on
+an M-series Mac with local simulators, December 2026:
+
+| | iOS Simulator | Android Emulator (API 37) |
+| --- | --- | --- |
+| First frame (screenshot) | 2.0–3.0 s | 3.7 s |
+| First stream frame | 5.7–9.1 s | Only after the screen changes |
+| Action to changed frame, median (min–max) | 0.61 s (0.46–0.64 s) | 1.2 s (0.40–4.7 s) |
+| New frames per second while scrolling | 4.2 | 4.8 |
+
+The preview reads at most 12 JPEG frames per second. New frames per second
+count only frames that differ, so they depend on how often the gestures
+change the screen. Android's H.264 stream holds each frame until the next one
+starts, so a still screen produces no stream frame and the preview falls back
+to a screenshot. After an animation, the stream can show the frame before the
+last one for up to 2 seconds. Input from one conversation delays that
+conversation's preview reads until it finishes.

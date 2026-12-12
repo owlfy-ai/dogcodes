@@ -36,6 +36,7 @@ pub(super) struct Snapshot {
     pub screen: (u32, u32),
     /// Elements left out past [`LIMIT`].
     pub omitted: usize,
+    pub truncated_fields: bool,
 }
 
 impl Element {
@@ -74,7 +75,8 @@ impl Snapshot {
             if !element.value.is_empty() {
                 let _ = write!(text, " value={:?}", element.value);
             }
-            if !element.id.is_empty() {
+            // An id that repeats the label stays in the data but adds nothing here.
+            if !element.id.is_empty() && element.id != element.label {
                 let _ = write!(text, " id={:?}", element.id);
             }
             let center = element.center();
@@ -134,6 +136,9 @@ impl Builder {
             return;
         }
         let round = |value: f64| (value * 10_000.0).round() / 10_000.0;
+        self.snapshot.truncated_fields |= [role, label, value, id]
+            .iter()
+            .any(|s| s.chars().take(TEXT_LIMIT + 1).count() > TEXT_LIMIT);
         let label = clean(label);
         let value = clean(value);
         let id = clean(id);
@@ -141,7 +146,7 @@ impl Builder {
         self.snapshot.elements.push(Element {
             reference,
             role: clean(role),
-            id: if id == label { String::new() } else { id },
+            id,
             value: if value == label { String::new() } else { value },
             label,
             frame: [
@@ -248,7 +253,7 @@ pub(super) fn ios(tree: &Value) -> Snapshot {
     builder.finish()
 }
 
-/// An `agent-device snapshot -i --json`: a flat list of nodes with `rect` in points
+/// An `agent-device snapshot --json`: a flat list of nodes with `rect` in points
 /// and the screen as `viewport`.
 pub(super) fn ios_reader(data: &Value) -> Snapshot {
     let size = |key: &str| data["viewport"][key].as_f64().unwrap_or_default();
@@ -457,7 +462,8 @@ mod tests {
             ),
             ("e1", "Maps", "Widget")
         );
-        assert!(maps.id.is_empty(), "an id equal to the label adds nothing");
+        // Kept even when it repeats the label, so device_find can match by identifier.
+        assert_eq!(maps.id, "Maps");
         assert!(close(maps.frame, [0.05, 0.05, 0.25, 0.1]));
         let center = maps.center();
         assert!((center.x - 0.175).abs() < 1e-9 && (center.y - 0.1).abs() < 1e-9);

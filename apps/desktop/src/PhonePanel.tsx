@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type PointerEvent } from "react";
+import { Channel, invoke } from "@tauri-apps/api/core";
 import { ulid } from "ulid";
 import { AppDialog, ConfirmDialog, DialogButton } from "./AppDialog";
 import { InlineError } from "./InlineError";
@@ -166,8 +167,29 @@ export function PhonePanel({ taskId, onClose, onAttach, onBrowser, onWorkspaceTa
       }
       if (!disposed) timer = setTimeout(renderFrame, 115);
     }
-    void renderFrame();
-    return () => { disposed = true; clearTimeout(timer); };
+    let stop = () => {};
+    function start() {
+      if (document.hidden || disposed) return;
+      if (!("__TAURI_INTERNALS__" in window)) { void renderFrame(); return; }
+      const subscriptionId = ulid();
+      const channel = new Channel<DeviceFrame | { error: string }>();
+      let retired = false;
+      channel.onmessage = next => {
+        if (disposed || retired) return;
+        if ("error" in next) { setFrameError(userFacingError(next.error, failed)); return; }
+        if (deviceKey(next.device) === selectedKey && next.image) { setFrame(next); setFrameError(""); }
+      };
+      const started = invoke("core_phone_watch", { taskId, device: session.selected, subscriptionId, onFrame: channel });
+      void started.catch(() => { if (!retired && !disposed) void renderFrame(); });
+      stop = () => {
+        retired = true;
+        void started.then(() => invoke("core_unsubscribe", { subscriptionId })).catch(() => {});
+      };
+    }
+    const visibility = () => { stop(); clearTimeout(timer); if (!document.hidden) start(); };
+    start();
+    document.addEventListener("visibilitychange", visibility);
+    return () => { disposed = true; clearTimeout(timer); stop(); document.removeEventListener("visibilitychange", visibility); };
   }, [taskId, ready, selectedKey, failed]);
 
   // The appearance button shows the one it switches to, so read the current one.

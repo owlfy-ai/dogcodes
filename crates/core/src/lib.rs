@@ -3782,7 +3782,7 @@ impl Core {
         } else {
             None
         };
-        let mut phone_lease = if driver.supports_app_mcp() {
+        let mut phone_lease = if driver.supports_phone_mcp() {
             self.phone_lease(task_id, &active.executor, &project).await
         } else {
             None

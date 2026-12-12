@@ -1000,6 +1000,43 @@ mod workspace_operations {
     }
 
     #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "requires local sshd, ffmpeg and an Android test emulator"]
+    async fn phone_preview_from_an_ssh_execution_host() {
+        let serial = std::env::var("DOGCODES_TEST_ANDROID_SERIAL").unwrap();
+        assert!(serial.starts_with("emulator-"));
+        let server = Sshd::start("", "");
+        let (link, _directory) = connected(&server).await;
+        let (core, task) = project(&server.root.path().join("project")).await;
+        let id = core.bootstrap().await.unwrap().projects[0]
+            .target_id
+            .clone()
+            .unwrap();
+        core.register_phone_target(id, link.target());
+        let device = json!({"platform":"android","id":serial});
+        core.phone_use(&task, json!({"type":"select","device":device}))
+            .await
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(45), async {
+            loop {
+                let frame = core
+                    .phone_use(&task, json!({"type":"frame","preview":true}))
+                    .await
+                    .unwrap();
+                assert_eq!(frame["device"], device);
+                if frame["mimeType"] == "image/jpeg" && frame["width"].as_u64().unwrap_or(0) > 0 {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(150)).await;
+            }
+        })
+        .await
+        .expect("received an encoded live preview through the target link");
+        core.phone_use(&task, json!({"type":"close","shutdown":false}))
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
     #[ignore = "needs an OpenSSH server binary"]
     async fn a_commit_runs_on_the_target_and_reports_what_git_said() {
         let server = Sshd::start("", "");
@@ -1125,6 +1162,7 @@ mod workspace_operations {
             &self,
             _: agent_domain::ExecutorRef,
             _: String,
+            _: Option<String>,
             _: Option<String>,
         ) -> Result<String, String> {
             Err("unused".into())

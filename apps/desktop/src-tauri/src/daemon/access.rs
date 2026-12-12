@@ -91,6 +91,7 @@ pub(crate) fn method_access(method: &str) -> Option<MethodAccess> {
         | "remote_control"
         | "target_control"
         | "browser_use"
+        | "phone_use"
         | "computer_use"
         | "computer_use_activity"
         | "computer_use_activity_watch"

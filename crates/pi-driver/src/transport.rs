@@ -87,7 +87,20 @@ impl Connection {
         session: Option<&str>,
         ephemeral: bool,
     ) -> Result<Self, DriverError> {
+        Self::spawn_with_extension(executable, cwd, session, ephemeral, None)
+    }
+
+    pub(super) fn spawn_with_extension(
+        executable: &TargetExecutable,
+        cwd: &str,
+        session: Option<&str>,
+        ephemeral: bool,
+        extension: Option<super::mcp::Extension>,
+    ) -> Result<Self, DriverError> {
         let mut command = executable.command();
+        if let Some(extension) = &extension {
+            command.arg("--extension").arg(&extension.path);
+        }
         command
             .args(["--mode", "rpc"])
             .current_dir(agent_runtime::external_path(cwd))
@@ -213,15 +226,22 @@ impl Connection {
         let input = Arc::new(tokio::sync::Mutex::new(Some(input)));
         let (closing, close_rx) = watch::channel(false);
         let (completed, cleanup) = watch::channel(None);
-        tokio::spawn(supervise(
-            child,
-            reader,
-            input.clone(),
-            state.clone(),
-            settled.clone(),
-            close_rx,
-            completed,
-        ));
+        let supervisor_input = input.clone();
+        let supervisor_state = state.clone();
+        let supervisor_settled = settled.clone();
+        tokio::spawn(async move {
+            let _extension = extension;
+            supervise(
+                child,
+                reader,
+                supervisor_input,
+                supervisor_state,
+                supervisor_settled,
+                close_rx,
+                completed,
+            )
+            .await;
+        });
         Ok(Self {
             admission: tokio::sync::Mutex::new(()),
             input,
