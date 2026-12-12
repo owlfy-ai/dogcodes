@@ -14,6 +14,7 @@ mod auxiliary;
 #[cfg(all(test, unix))]
 mod cleanup_tests;
 mod codebuddy_question;
+mod grok_quota;
 mod grok_usage;
 mod lifecycle;
 mod metadata;
@@ -3643,6 +3644,13 @@ impl QuotaProvider for AcpDriver {
                 let usage = qoder_quota::read(&self.shared.launch).await?;
                 return qoder_quota::parse(&usage);
             }
+            if self.executor.provider_id.as_str() == "grok" {
+                match grok_quota::read_cli(&self.shared.launch).await {
+                    grok_quota::CliUsageOutcome::Snapshot(snapshot) => return Ok(*snapshot),
+                    grok_quota::CliUsageOutcome::Error(error) => return Err(error),
+                    grok_quota::CliUsageOutcome::Unsupported => {}
+                }
+            }
             let (windows, plan_type, parser_version) =
                 if self.executor.provider_id.as_str() == "kimi" {
                     (
@@ -5232,7 +5240,7 @@ mod real_quota_probe {
         let home = std::env::var("HOME").expect("HOME");
         let launch = AcpLaunch {
             executable: (PathBuf::from(format!("{home}/.local/bin/grok"))).into(),
-            args: ["--permission-mode", "default", "agent", "stdio"]
+            args: ["agent", "stdio"]
                 .iter()
                 .map(|arg| (*arg).to_owned())
                 .collect(),
