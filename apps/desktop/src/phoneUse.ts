@@ -4,7 +4,7 @@ type Platform = "ios" | "android";
 export type DeviceRef = { platform: Platform; id: string };
 /** `physical` marks a connected phone, which is always running and is not started or stopped here. */
 export type Device = DeviceRef & { name: string; ready: boolean; starting?: boolean; avd?: string; version?: string; physical?: boolean };
-export type DeviceState = { previewReady?: boolean; testIme?: boolean; selected: DeviceRef | null; agentEnabled: boolean; manual: boolean; controlBlocked?: boolean; agentOpen: number };
+export type DeviceState = { previewReady?: boolean; testIme?: boolean; selected: DeviceRef | null; agentEnabled: boolean; manual: boolean; controlBlocked?: boolean; agentOpen: number; revision?: number };
 export type DeviceInventory = { devices: Device[]; available: boolean; session: DeviceState; iosAvailable?: boolean };
 export type DeviceFrame = { image: string | null; version: string; width: number; height: number; device: DeviceRef; mimeType: "image/png" | "image/jpeg" };
 export type Point = { x: number; y: number };

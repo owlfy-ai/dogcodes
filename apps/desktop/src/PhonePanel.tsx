@@ -64,6 +64,9 @@ const permissionLabels: Record<Permission, string> = {
 };
 const settingOrder: DeviceSetting[] = ["reduceMotion", "increaseContrast", "reduceTransparency", "showBorders", "voiceOver", "network"];
 const sameDevice = (state: DeviceState, device: Device) => state.selected && deviceKey(state.selected) === deviceKey(device);
+/** What the cheap status read can show changed since the last full inventory. */
+const sessionKey = (state: DeviceState) => JSON.stringify([state.revision, state.selected && deviceKey(state.selected),
+  state.previewReady, state.agentEnabled, state.manual, state.controlBlocked, state.testIme, state.agentOpen]);
 
 /**
  * Each conversation's Device panel stays mounted after its first opening and is hidden when
@@ -130,6 +133,7 @@ export function PhonePanel({ taskId, visible = true, onClose, onAttach, onBrowse
   const stopButton = useRef<HTMLButtonElement>(null);
   const mounted = useRef(false);
   const revision = useRef(0);
+  const refreshDevices = useRef(() => {});
   const queue = useRef(Promise.resolve());
   const pending = useRef(0);
   const inputEpoch = useRef(0);
@@ -207,12 +211,28 @@ export function PhonePanel({ taskId, visible = true, onClose, onAttach, onBrowse
         }
       }).catch(() => { /* The full inventory below reports failures. */ });
     }
+    // A full inventory runs simctl and adb, so it is read when something may have changed:
+    // on showing the panel, after an operation, when the session changes, and on a slow
+    // timer for devices started elsewhere. The session itself is cheap to read often.
+    let listing = false;
+    let again = false;
+    let settling = false;
+    let seen = "";
+    let chosen = false;
+    let statusTimer: ReturnType<typeof setTimeout>;
     async function list() {
+      if (listing) { again = true; return; }
+      listing = true;
+      clearTimeout(timer);
       const tick = revision.current;
       try {
         const next = await phoneCall<DeviceInventory>(taskId, { type: "list" });
         if (!disposed && tick === revision.current) {
           listed = true;
+          seen = sessionKey(next.session);
+          chosen = Boolean(next.session.selected);
+          const current = next.devices.find(device => sameDevice(next.session, device));
+          settling = next.devices.some(device => device.starting) || Boolean(next.session.selected && !current?.ready);
           setInventory(next);
           setSession(next.session);
           setListError("");
@@ -220,10 +240,34 @@ export function PhonePanel({ taskId, visible = true, onClose, onAttach, onBrowse
       } catch (reason) {
         if (!disposed) setListError(userFacingError(reason, failed));
       }
-      if (!disposed) timer = setTimeout(list, 1800);
+      listing = false;
+      if (disposed) return;
+      if (again) { again = false; void list(); return; }
+      timer = setTimeout(resume, settling ? 2000 : chosen ? 30000 : 6000);
     }
+    async function watch() {
+      if (!document.hidden && listed && !listing) {
+        try {
+          const state = await phoneCall<DeviceState>(taskId, { type: "status" });
+          if (!disposed && !listing && sessionKey(state) !== seen) void list();
+        } catch { /* The inventory reports failures. */ }
+      }
+      if (!disposed) statusTimer = setTimeout(watch, 2000);
+    }
+    const resume = () => { if (!document.hidden) void list(); };
+    refreshDevices.current = () => { if (!disposed) void list(); };
     void list();
-    return () => { disposed = true; clearTimeout(timer); };
+    statusTimer = setTimeout(watch, 2000);
+    document.addEventListener("visibilitychange", resume);
+    window.addEventListener("focus", resume);
+    return () => {
+      disposed = true;
+      clearTimeout(timer);
+      clearTimeout(statusTimer);
+      refreshDevices.current = () => {};
+      document.removeEventListener("visibilitychange", resume);
+      window.removeEventListener("focus", resume);
+    };
   }, [taskId, failed, visible]);
 
   useEffect(() => {
@@ -332,6 +376,7 @@ export function PhonePanel({ taskId, visible = true, onClose, onAttach, onBrowse
       --pending.current;
       ++revision.current;
       if (mounted.current) setBusy(false);
+      refreshDevices.current();
     }
   }
 

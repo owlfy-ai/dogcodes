@@ -366,7 +366,8 @@ it("streams a drag as live touches and coalesces queued moves", async () => {
     // A connected iPhone takes the drag as one gesture when it is released.
     physical = true;
     mock.mockClear();
-    await act(async () => { await new Promise(resolve => setTimeout(resolve, 1900)); });
+    // Coming back to the window reads the devices again.
+    await act(async () => { window.dispatchEvent(new Event("focus")); await new Promise(resolve => setTimeout(resolve, 0)); });
     await act(async () => {
       pointer("pointerdown", 50, 150);
       pointer("pointermove", 50, 100);
@@ -552,5 +553,63 @@ it("explains powering off, uses its own device labels and lets a failure be clos
     host.remove();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
+  }
+});
+
+it("reads the device inventory only when something may have changed", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.useFakeTimers();
+  let hidden = false;
+  const visibility = vi.spyOn(document, "hidden", "get").mockImplementation(() => hidden);
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  let session = { ...noDevice };
+  const mock = vi.mocked(invoke);
+  mock.mockReset();
+  mock.mockImplementation(async (command, payload) => {
+    if (command !== "core_phone_use") return undefined;
+    const { call } = payload as { call: { type: string; enabled?: boolean } };
+    if (call.type === "status") return session;
+    if (call.type === "list") return { devices: [{ platform: "android", id: "emulator-5554", name: "Pixel", ready: true }], available: true, session };
+    if (call.type === "allowAgent") { session = { ...session, agentEnabled: call.enabled === true }; return session; }
+    return {};
+  });
+  const calls = (type: string) => mock.mock.calls.filter(([, payload]) => (payload as { call?: { type: string } })?.call?.type === type).length;
+  try {
+    await act(async () => root.render(<I18nProvider language="en"><PhonePanel taskId="inventory" onClose={() => {}} /></I18nProvider>));
+    expect(calls("list")).toBe(1);
+    // The cheap session read runs often; an unchanged session does not scan devices.
+    await act(async () => vi.advanceTimersByTimeAsync(4100));
+    expect(calls("status")).toBeGreaterThanOrEqual(2);
+    expect(calls("list")).toBe(1);
+    // Devices started outside the app still show up on a slow timer.
+    await act(async () => vi.advanceTimersByTimeAsync(2000));
+    expect(calls("list")).toBe(2);
+
+    // A session changed elsewhere, for example by the Agent, reads the inventory at once.
+    session = { ...session, agentOpen: 1 };
+    await act(async () => vi.advanceTimersByTimeAsync(2000));
+    expect(calls("list")).toBe(3);
+
+    // So does finishing an operation from the panel.
+    await act(async () => (host.querySelector('[role="switch"]') as HTMLButtonElement).click());
+    expect(calls("allowAgent")).toBe(1);
+    expect(calls("list")).toBe(4);
+
+    // Nothing is read while the window is hidden.
+    hidden = true;
+    const before = mock.mock.calls.length;
+    await act(async () => vi.advanceTimersByTimeAsync(60000));
+    expect(mock.mock.calls.length).toBe(before);
+    hidden = false;
+    await act(async () => { document.dispatchEvent(new Event("visibilitychange")); await vi.advanceTimersByTimeAsync(0); });
+    expect(calls("list")).toBe(5);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    visibility.mockRestore();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
   }
 });
