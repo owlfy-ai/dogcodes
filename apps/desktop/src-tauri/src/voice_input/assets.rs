@@ -120,7 +120,11 @@ impl Assets {
 
     /// Bytes `install` still has to fetch, skipping whatever is already in place.
     pub fn missing_bytes(&self) -> u64 {
-        let runtime = if self.server().is_file() { 0 } else { self.runtime.bytes };
+        let runtime = if self.server().is_file() {
+            0
+        } else {
+            self.runtime.bytes
+        };
         runtime
             + MODEL_FILES
                 .iter()

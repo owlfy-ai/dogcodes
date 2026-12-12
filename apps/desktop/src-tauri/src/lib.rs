@@ -7,8 +7,8 @@ mod artifact_export;
 mod attachment_service;
 mod attachments;
 mod attention;
-mod browser_cookies;
 mod browser_component;
+mod browser_cookies;
 mod clipboard;
 mod computer_notice;
 mod computer_notice_layout;
@@ -734,7 +734,9 @@ async fn core_browser_frame(
         .core
         .browser_use(&task_id, serde_json::json!({"type":"frame","since":since}))
         .await?;
-    let image = page.as_object_mut().and_then(|object| object.remove("image"));
+    let image = page
+        .as_object_mut()
+        .and_then(|object| object.remove("image"));
     let mut bytes = serde_json::to_vec(&page).map_err(|error| error.to_string())?;
     bytes.push(b'\n');
     if let Some(serde_json::Value::String(data)) = image {
@@ -1462,9 +1464,11 @@ pub fn run() {
                     return Ok(());
                 }
                 app.manage(StartupFailure(None));
-                tauri::async_runtime::block_on(
-                    core.register_driver(Arc::new(FakeDriver::new("fake")?)),
-                );
+                let fake_driver = Arc::new(FakeDriver::new("fake")?);
+                tauri::async_runtime::block_on(async {
+                    core.register_driver(fake_driver).await;
+                    initialize_builtin_installations(&core).await;
+                });
                 app.manage(DesktopState {
                     core: daemon::CoreClient::local_at(Arc::clone(&core), &app_data),
                     subscriptions: Mutex::new(HashMap::new()),
@@ -1821,6 +1825,37 @@ async fn scan_builtin_agent(
         coordinator.run_fresh(key, probe).await
     } else {
         coordinator.run(key, probe).await
+    }
+}
+
+pub(crate) async fn initialize_builtin_installations(core: &Arc<Core>) {
+    let mut builtin_providers = std::collections::HashSet::new();
+    for source in BUILTIN_AGENT_MANIFESTS {
+        if let Ok(manifest) = ProviderManifest::parse_toml(source) {
+            builtin_providers.insert(manifest.id.as_str().to_owned());
+            core.select_installation(manifest.id.as_str(), None).await;
+        }
+    }
+    let Ok(snapshot) = core.bootstrap().await else {
+        return;
+    };
+    for installation in snapshot.installations {
+        if installation.provider_id == "fake"
+            || builtin_providers.contains(&installation.provider_id)
+        {
+            continue;
+        }
+        core.select_installation(&installation.provider_id, None)
+            .await;
+        let mut envelope = CommandEnvelope::local(CoreCommand::ReconcileMissingInstallation(
+            ReconcileMissingInstallation {
+                installation_id: installation.installation_id,
+                provider_id: installation.provider_id,
+                executable: installation.executable,
+            },
+        ));
+        envelope.actor = ActorRef::SystemRecovery;
+        let _ = core.execute(envelope).await;
     }
 }
 
@@ -3131,6 +3166,48 @@ esac
                 manifest.id.as_str(),
             );
         }
+    }
+
+    #[tokio::test]
+    async fn retired_provider_installations_are_reconciled_away_on_startup() {
+        let store = Arc::new(SqliteStore::open_in_memory().unwrap());
+        let core = Arc::new(Core::new(store.clone()));
+        let remote = agent_domain::TargetId::new();
+        for (provider, executable, target_id) in [
+            ("cursor", "/Users/dev/.local/bin/cursor-agent", None),
+            ("cursor", "/Users/dev/.cursor/versions/1/cursor-agent", None),
+            ("cursor", "/remote/bin/cursor-agent", Some(remote.clone())),
+            ("grok", "/Users/dev/.local/bin/grok", None),
+            ("grok", "/remote/bin/grok", Some(remote.clone())),
+        ] {
+            let mut envelope = CommandEnvelope::local(CoreCommand::RecordInstallationProbe(
+                RecordInstallationProbe {
+                    target_id,
+                    provider_id: provider.into(),
+                    executable: executable.into(),
+                    fingerprint: format!("fp-{executable}"),
+                    status: InstallationStatus::Ready,
+                    version: Some("1.0.0".into()),
+                    version_text: Some("1.0.0".into()),
+                    diagnostic: None,
+                    elapsed_millis: 1,
+                },
+            ));
+            envelope.actor = ActorRef::SystemRecovery;
+            core.execute(envelope).await.unwrap();
+        }
+        initialize_builtin_installations(&core).await;
+        let visible = core.bootstrap().await.unwrap().installations;
+        assert!(!visible.iter().any(|item| item.provider_id == "cursor"));
+        assert_eq!(visible.len(), 1);
+        assert_eq!(visible[0].provider_id, "grok");
+        assert_eq!(visible[0].target_id, Some(remote));
+
+        store.rebuild_projections().unwrap();
+        let reopened = Core::new(store);
+        let persisted = reopened.bootstrap().await.unwrap().installations;
+        assert!(!persisted.iter().any(|item| item.provider_id == "cursor"));
+        assert_eq!(persisted.len(), 2);
     }
 
     #[tokio::test]

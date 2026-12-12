@@ -8,7 +8,8 @@ mod workspace;
 use super::{
     Arc, BUILTIN_AGENT_MANIFESTS, Core, ExecutorRef, FakeDriver, GitWorkspaceContextProvider,
     ProviderManifest, RecvError, TaskId, acquire_host_lease, ensure_initial_conversation,
-    prepare_desktop_storage, scan_builtin_agent, scan_builtin_agents,
+    initialize_builtin_installations, prepare_desktop_storage, scan_builtin_agent,
+    scan_builtin_agents,
 };
 use agent_core::turn_review::{ReviewRequest, ReviewRun};
 use agent_core::{
@@ -2123,11 +2124,7 @@ async fn run_service(directory: PathBuf, owned: bool) -> Result<(), String> {
         FakeDriver::new("fake").map_err(|e| e.to_string())?,
     ))
     .await;
-    for source in BUILTIN_AGENT_MANIFESTS {
-        if let Ok(manifest) = ProviderManifest::parse_toml(source) {
-            core.select_installation(manifest.id.as_str(), None).await;
-        }
-    }
+    initialize_builtin_installations(&core).await;
     let control = Arc::new(ServiceControl::new(&directory));
     if owned {
         watch_parent(std::io::stdin(), control.clone());
