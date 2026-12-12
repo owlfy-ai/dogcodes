@@ -35,6 +35,9 @@ const glyphs = {
   record: "M12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10Z",
   sun: "M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8Zm0-5v2m0 14v2M5.6 5.6 7 7m10 10 1.4 1.4M3 12h2m14 0h2M5.6 18.4 7 17M17 7l1.4-1.4",
   moon: "M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z",
+  host: "M4 4h16v7H4zM4 13h16v7H4zM8 7.5h.01M8 16.5h.01",
+  plus: "M12 5v14M5 12h14",
+  download: "M12 3v12m-4-4 4 4 4-4M4 16v4h16v-4",
 } as const;
 
 function Glyph({ icon }: { icon: keyof typeof glyphs }) {
@@ -519,19 +522,19 @@ export function PhonePanel({ taskId, visible = true, onClose, onAttach, onBrowse
     }
   }
 
-  function screenshot() {
+  function screenshot(attach = Boolean(onAttach)) {
     const canvas = canvasNode.current;
     if (currentVideo && canvas) {
       const name = `${session.selected?.platform ?? "device"}-screen.png`;
-      canvas.toBlob(blob => { if (blob) deliverScreenshot(new File([blob], name, { type: "image/png" })); }, "image/png");
+      canvas.toBlob(blob => { if (blob) deliverScreenshot(new File([blob], name, { type: "image/png" }), attach); }, "image/png");
       return;
     }
     const file = currentFrame && phoneScreenshot(currentFrame);
-    if (file) deliverScreenshot(file);
+    if (file) deliverScreenshot(file, attach);
   }
 
-  function deliverScreenshot(file: File) {
-    if (onAttach) onAttach([file]);
+  function deliverScreenshot(file: File, attach: boolean) {
+    if (attach && onAttach) onAttach([file]);
     else void file.arrayBuffer().then(buffer => exportAttachment(file.name, new Uint8Array(buffer)))
       .catch(reason => setError(userFacingError(reason, failed)));
   }
@@ -640,6 +643,12 @@ export function PhonePanel({ taskId, visible = true, onClose, onAttach, onBrowse
     .filter(Boolean).join(" · ");
   const screenLabel = selected?.name ?? t("phoneUse.simulator");
 
+  // An operation's failure stays until it is closed; preview and listing failures clear themselves.
+  const errors = <>
+    {error && <InlineError className="phone-panel-error" onDismiss={() => setError("")}>{error}</InlineError>}
+    {[...new Set([frameError, listError])].filter(text => text && text !== error)
+      .map(text => <InlineError key={text} className="phone-panel-error">{text}</InlineError>)}
+  </>;
   const deviceView = <>
     <div className="phone-device-bar">
       <button type="button" className="panel-toggle" aria-label={t("phoneUse.allDevices")} data-tooltip={t("phoneUse.allDevices")}
@@ -653,11 +662,12 @@ export function PhonePanel({ taskId, visible = true, onClose, onAttach, onBrowse
       <button ref={stopButton} className="panel-toggle" type="button" aria-label={t("phoneUse.more")} data-tooltip={t("phoneUse.more")} aria-haspopup="menu"
         onClick={event => showContextMenu(event, [
           { label: t("phoneUse.allowAgent"), hint: session.agentEnabled ? "✓" : undefined, onSelect: () => setAgent(!session.agentEnabled) },
-          selected?.physical && session.selected && {label:t("browserUse.ime"),hint:session.testIme?"✓":undefined,disabled:busy||!canInput,onSelect:()=>{
+          selected?.physical && session.selected && {label:t("phoneUse.ime"),hint:session.testIme?"✓":undefined,disabled:busy||!canInput,onSelect:()=>{
             if(session.selected)void operation<DeviceState>({type:"testIme",device:session.selected,enabled:!session.testIme},setSession);
           }},
           inventory?.iosAvailable && { label: t("phoneUse.setupIos"), disabled: busy, onSelect: () => void operation({ type: "setupIos" }) },
-          clip && { label: t("phoneUse.saveRecording"), onSelect: () => void saveRecording() },
+          // As in the browser panel: the screenshot button attaches when there is a composer, the menu also saves.
+          !!onAttach && hasScreen && { label: t("phoneUse.screenshot"), onSelect: () => screenshot(false) },
           ready && canInput && { label: t("phoneUse.lock"), onSelect: () => act({ type: "key", key: "lock" }) },
           ready && canInput && !selected?.physical && { label: `${t("phoneUse.stop")}…`, onSelect: () => setConfirmStop(true) },
         ], event.currentTarget)}><Glyph icon="more" /></button>
@@ -668,7 +678,7 @@ export function PhonePanel({ taskId, visible = true, onClose, onAttach, onBrowse
         {t(session.manual ? "phoneUse.release" : "phoneUse.takeover")}
       </DialogButton>}
     </div>}
-    {(error || frameError || listError) && <InlineError className="phone-panel-error">{error || frameError || listError}</InlineError>}
+    {errors}
     <div className="phone-stage" data-rail={ready || undefined}>
       <div className="phone-frame" data-platform={session.selected?.platform} data-landscape={landscape || undefined}>
         {videoMode && <canvas ref={canvasNode} role="img" aria-label={screenLabel} className={canInput ? "is-interactive" : undefined}
@@ -691,10 +701,12 @@ export function PhonePanel({ taskId, visible = true, onClose, onAttach, onBrowse
           <Glyph icon={nextAppearance === "dark" ? "moon" : "sun"} />
         </button>
         <button type="button" data-tooltip={t(onAttach ? "phoneUse.attach" : "phoneUse.screenshot")}
-          aria-label={t(onAttach ? "phoneUse.attach" : "phoneUse.screenshot")} disabled={!hasScreen} onClick={screenshot}><Glyph icon="screenshot" /></button>
+          aria-label={t(onAttach ? "phoneUse.attach" : "phoneUse.screenshot")} disabled={!hasScreen} onClick={() => screenshot()}><Glyph icon="screenshot" /></button>
         <button type="button" className={recording ? "is-recording" : undefined} aria-pressed={recording}
           data-tooltip={t(recording ? "phoneUse.stopRecording" : "phoneUse.record")} aria-label={t(recording ? "phoneUse.stopRecording" : "phoneUse.record")}
           disabled={!recording && !hasScreen} onClick={toggleRecording}><Glyph icon="record" /></button>
+        {clip && <button type="button" data-tooltip={t("phoneUse.saveRecording")} aria-label={t("phoneUse.saveRecording")}
+          onClick={() => void saveRecording()}><Glyph icon="download" /></button>}
         <button ref={buttons} type="button" data-tooltip={t("phoneUse.tools")} aria-label={t("phoneUse.tools")} aria-haspopup="menu"
           onClick={event => showContextMenu(event, [
             { label: t("phoneUse.inspect"), onSelect: () => openTool("inspect") },
@@ -744,7 +756,8 @@ export function PhonePanel({ taskId, visible = true, onClose, onAttach, onBrowse
     .map(platform => ({ platform, devices: inventory?.devices.filter(device => device.platform === platform) ?? [] }))
     .filter(group => group.devices.length);
   const deviceList = <div className="phone-devices">
-    {(error || listError) && <InlineError className="phone-panel-error">{error || listError}</InlineError>}
+    {error && <InlineError className="phone-panel-error" onDismiss={() => setError("")}>{error}</InlineError>}
+    {listError && listError !== error && <InlineError className="phone-panel-error">{listError}</InlineError>}
     {!inventory && !listError && <LoadingStatus layout="panel">{t("phoneUse.finding")}</LoadingStatus>}
     {inventory && !groups.length && <div className="phone-panel-empty">
       <PhoneIcon />
@@ -791,11 +804,11 @@ export function PhonePanel({ taskId, visible = true, onClose, onAttach, onBrowse
     <header className="phone-panel-header">
       {onWorkspaceTab ? <WorkspaceTabs value="phone" onChange={onWorkspaceTab} onBrowser={onBrowser} onPhone={() => {}} />
         : <><PhoneIcon /><strong>{t("phoneUse.title")}</strong></>}
-      <button className="panel-toggle" type="button" disabled={busy} aria-label={t("browserUse.sources")} data-tooltip={t("browserUse.sources")}
+      <button className="panel-toggle" type="button" disabled={busy} aria-label={t("phoneUse.sources")} data-tooltip={t("phoneUse.sources")}
         onClick={()=>{
           void tauriTargetApi.list().then(entries => setTargetNames(Object.fromEntries(entries.map(({target})=>[target.targetId,target.displayName])))).catch(()=>{});
           void operation<NonNullable<typeof sources>>({type:"sources"},setSources);
-        }}><Glyph icon="tools"/></button>
+        }}><Glyph icon="host"/></button>
       {dock.controls}
       <button className="panel-toggle" type="button" aria-label={close} data-tooltip={close} onClick={onClose}><Glyph icon="close" /></button>
     </header>
@@ -808,26 +821,28 @@ export function PhonePanel({ taskId, visible = true, onClose, onAttach, onBrowse
         if(deviceKey(device)===selectedKey)void operation<DeviceState>({type:"close"},next=>{setSession(next);remove();});
         else remove();
       }}}))}/>
-      {session.selected && <button className="panel-toggle" aria-label={t("browserUse.newTab")} data-tooltip={t("browserUse.newTab")} type="button" disabled={busy} onClick={leave}>＋</button>}
+      {session.selected && <button className="panel-toggle" aria-label={t("phoneUse.addDevice")} data-tooltip={t("phoneUse.addDevice")} type="button" disabled={busy} onClick={leave}><Glyph icon="plus" /></button>}
     </div>}
-    {sources && <AppDialog title={t("browserUse.sources")} onCancel={()=>setSources(undefined)} actions={<>
-      <DialogButton disabled={busy} onClick={()=>{setSources(undefined);inspectTools();}}>{t("browserUse.helper")}</DialogButton>
+    {sources && <AppDialog title={t("phoneUse.sources")} onCancel={()=>setSources(undefined)} actions={<>
+      <DialogButton disabled={busy} onClick={()=>{setSources(undefined);inspectTools();}}>{t("phoneUse.helper")}</DialogButton>
       <DialogButton onClick={()=>setSources(undefined)}>{t("common.close")}</DialogButton></>}>
       <div className="preview-settings">{["follow","",...sources.targets].map(id=>
         <label key={id}><input type="radio" name="source" disabled={busy} checked={sources.follow?id==="follow":id===(sources.current??"")}
           onChange={()=>chooseSource(id==="follow"?null:id||null,id==="follow")}/>
-          {id==="follow"?t("browserUse.follow"):id?"SSH · "+(targetNames[id]??id):t("browserUse.local")}</label>)}</div>
+          {id==="follow"?t("phoneUse.follow"):id?"SSH · "+(targetNames[id]??id):t("phoneUse.local")}</label>)}</div>
     </AppDialog>}
-    {tools && <AppDialog title={t("browserUse.helper")} onCancel={()=>setTools(undefined)} actions={<>
-      <DialogButton disabled={busy} onClick={()=>{void operation({type:"setupReader"},()=>{ void phoneCall<Record<string,string|null>>(taskId,{type:"tools"}).then(setTools).catch(reason=>setError(userFacingError(reason,failed))); });}}>{t("browserUse.update")} agent-device</DialogButton>
+    {tools && <AppDialog title={t("phoneUse.helper")} onCancel={()=>setTools(undefined)} actions={<>
+      <DialogButton disabled={busy} onClick={()=>{void operation({type:"setupReader"},()=>{ void phoneCall<Record<string,string|null>>(taskId,{type:"tools"}).then(setTools).catch(reason=>setError(userFacingError(reason,failed))); });}}>{t("phoneUse.updateHelper", { name: "agent-device" })}</DialogButton>
       <DialogButton onClick={()=>setTools(undefined)}>{t("common.close")}</DialogButton></>}>
       <div className="preview-settings">{Object.entries(tools).map(([tool,version])=><div key={tool}><strong>{tool}</strong> · {version||"—"}</div>)}</div>
-      {error && <InlineError>{error}</InlineError>}
+      {error && <InlineError onDismiss={() => setError("")}>{error}</InlineError>}
     </AppDialog>}
     {session.selected ? deviceView : deviceList}
     {confirmStop && <ConfirmDialog title={t("phoneUse.stop")} tone="danger" returnFocus={stopButton} confirmLabel={t("phoneUse.stop")}
       busy={busy} onCancel={() => setConfirmStop(false)}
-      onConfirm={() => void operation<DeviceState>({ type: "stop" }, state => { setSession(state); setConfirmStop(false); })} />}
+      onConfirm={() => void operation<DeviceState>({ type: "stop" }, state => { setSession(state); setConfirmStop(false); })}>
+      <p>{t("phoneUse.stopHint")}</p>
+    </ConfirmDialog>}
     {tool && <AppDialog title={title} returnFocus={buttons} onCancel={() => { if (!toolLoading) setTool(undefined); }}
       onSubmit={tool === "inspect" || tool === "apps" ? undefined : () => void submitTool()} actions={<>
         <DialogButton disabled={toolLoading} onClick={() => setTool(undefined)}>{t("common.close")}</DialogButton>

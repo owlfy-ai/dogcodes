@@ -508,3 +508,49 @@ it("sends editing keys to the device and says when input is skipped", async () =
     vi.unstubAllGlobals();
   }
 });
+
+it("explains powering off, uses its own device labels and lets a failure be closed", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+  HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) { this.open = true; };
+  HTMLDialogElement.prototype.close ??= function (this: HTMLDialogElement) { this.open = false; };
+  const host = document.createElement("div");
+  document.body.append(host);
+  const selected: DeviceRef = { platform: "ios", id: "00000000-0000-0000-0000-000000000001" };
+  vi.mocked(invoke).mockReset();
+  vi.mocked(invoke).mockImplementation(async (_, payload) => {
+    const call = (payload as { call: { type: string } }).call;
+    if (call.type === "list") return { devices: [{ ...selected, name: "iPhone", ready: true }], available: true, session: { ...noDevice, selected } };
+    if (call.type === "frame") return { image: "YQ==", device: selected, version: "v", width: 200, height: 400, mimeType: "image/jpeg" };
+    if (call.type === "act") throw new Error("The simulator did not respond.");
+    return { ...noDevice, selected };
+  });
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<I18nProvider language="en"><ContextMenuHost /><PhonePanel taskId="stop-task" onClose={() => {}} /></I18nProvider>));
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)); });
+    expect(host.querySelector('[aria-label="Device host"]')).not.toBeNull();
+    expect(host.querySelector('[aria-label="Open another device"] svg')).not.toBeNull();
+    expect(host.textContent).not.toContain("＋");
+
+    await act(async () => (host.querySelector('[aria-label="Device actions"]') as HTMLButtonElement).click());
+    const stop = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent?.startsWith("Power off"))!;
+    await act(async () => stop.click());
+    expect(document.querySelector(".app-dialog")?.textContent).toContain("Its data and installed apps are kept");
+    await act(async () => (document.querySelector(".app-dialog footer button") as HTMLButtonElement).click());
+
+    await act(async () => {
+      (host.querySelector('[aria-label="Home"]') as HTMLButtonElement).click();
+      await new Promise(resolve => setTimeout(resolve, 0));
+    });
+    const failure = host.querySelector(".phone-panel-error")!;
+    expect(failure.textContent).toContain("couldn’t complete");
+    await act(async () => (failure.querySelector('[aria-label="Close"]') as HTMLButtonElement).click());
+    expect(host.querySelector(".phone-panel-error")).toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  }
+});

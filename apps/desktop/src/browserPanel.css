@@ -478,3 +478,11 @@
   border: 0;
   border-radius: 6px;
 }
+
+/* Icon buttons among the viewport options keep the options' outline but stay square. */
+.preview-options .browser-button {
+  width: var(--browser-button-size);
+  height: var(--browser-button-size);
+  padding: 0;
+}
+.preview-options .browser-button:disabled { opacity: .42; }

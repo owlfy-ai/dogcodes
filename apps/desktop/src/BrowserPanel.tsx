@@ -491,7 +491,8 @@ export function BrowserPanel({ projectId, timeline = [], taskId, open, running, 
   const canImport = Boolean(page.profile) && (!page.open || page.manual);
   const modal = profileName !== null ? "profile" : importSite !== null ? "import" : null;
   const dialogValue = modal === "profile" ? profileName : importSite;
-  const feedback = (modal ? "" : error) || (frameError && showError(frameError));
+  const frameFeedback = frameError && showError(frameError);
+  const tabsFull = (page.tabs?.length ?? 0) >= 3;
   const closeDialog = () => {
     if (pending) return;
     setProfileName(null);
@@ -526,7 +527,7 @@ export function BrowserPanel({ projectId, timeline = [], taskId, open, running, 
           onClick={() => void command(page.manual ? "release" : "takeover")}>
           <span>{controlLabel}</span>
         </BrowserButton>}
-        <BrowserButton ref={settings} icon="more" label={t("browserUse.access")} onClick={()=>void permissions()}/>
+        <BrowserButton ref={settings} icon="agent" label={t("browserUse.access")} onClick={()=>void permissions()}/>
         {dock.controls}
         <BrowserButton icon="close" label={t("browserUse.hide")} onClick={onHide} />
       </div>
@@ -560,7 +561,8 @@ export function BrowserPanel({ projectId, timeline = [], taskId, open, running, 
         items={[...(page.tabs??[]),{id:page.tab??"",title:page.title||page.url}].sort((a,b)=>a.id.localeCompare(b.id)).map(tab=>({
           id:tab.id,label:tab.title||t("browserUse.newTab"),close:{label:t("browserUse.closePage"),disabled:pending,onClose:()=>void command("close_tab",{id:tab.id})}
         }))}/>
-      <button className="panel-toggle" type="button" aria-label={t("browserUse.newTab")} data-tooltip={t("browserUse.newTab")} disabled={pending||(page.tabs?.length??0)>=3} onClick={()=>void command("new_tab")}>＋</button>
+      <BrowserButton icon="plus" label={t("browserUse.newTab")} tooltip={tabsFull ? t("browserUse.tabLimit") : undefined}
+        disabled={pending || tabsFull} onClick={()=>void command("new_tab")} />
     </div>}
     <div className="browser-toolbar">
       <form className="browser-address" onSubmit={navigate}>
@@ -615,11 +617,13 @@ export function BrowserPanel({ projectId, timeline = [], taskId, open, running, 
             label={t(recording ? "browserUse.stopRecording" : "browserUse.record")} aria-pressed={recording}
             disabled={pending && !recording} onClick={toggleRecording} />}
           {clip && <BrowserButton icon="download" label={t("browserUse.saveRecording")} onClick={() => void saveRecording()} />}
+          {/* As in the device panel: the button attaches when there is a composer, the menu also saves. */}
+          {page.image && <BrowserButton icon="screenshot" label={t(onAttach ? "browserUse.attachScreenshot" : "browserUse.screenshot")}
+            disabled={pending} onClick={() => void screenshot(Boolean(onAttach))} />}
           {page.open && <BrowserButton icon="more" label={t("browserUse.more")} aria-haspopup="menu" disabled={pending}
             onClick={event => showContextMenu(event, [
               { label: t("historyBrowser.search"), disabled: !page.manual, onSelect: showSearch },
-              { label: t("phoneUse.screenshot"), onSelect: () => screenshot(false) },
-              !!onAttach && { label: t("phoneUse.attach"), onSelect: () => screenshot(true) },
+              !!onAttach && { label: t("browserUse.screenshot"), onSelect: () => screenshot(false) },
               "separator",
               { label: t("browserUse.closePage"), onSelect: () => { void command("close"); } },
             ], event.currentTarget)} />}
@@ -631,10 +635,11 @@ export function BrowserPanel({ projectId, timeline = [], taskId, open, running, 
         <option value="">{t("browserUse.fit")}</option>{["390×844","412×915","768×1024","1440×900"].map(size=><option key={size}>{size}</option>)}
       </select>
       {/* A fitted viewport follows the panel, so only a device size can turn sideways. */}
-      <button type="button" aria-label={t("phoneUse.rotate")} data-tooltip={t(preset ? "phoneUse.rotate" : "browserUse.rotateNeedsSize")}
-        aria-pressed={rotated} disabled={!preset} onClick={()=>setRotated(!rotated)}>↻</button>
-      <select aria-label="Zoom" value={zoom} onChange={e=>setZoom(Number(e.target.value))}>{[75,90,100,110,125,150,200].map(z=><option key={z} value={z}>{z}%</option>)}</select>
-      <button type="button" aria-label={t(appearance==="dark"?"phoneUse.light":"phoneUse.dark")} onClick={()=>setAppearance(appearance==="dark"?"light":"dark")}>{appearance==="dark"?"☀":"☾"}</button>
+      <BrowserButton icon="rotate" label={t("browserUse.rotate")} tooltip={preset ? undefined : t("browserUse.rotateNeedsSize")}
+        aria-pressed={rotated} disabled={!preset} onClick={()=>setRotated(!rotated)} />
+      <select aria-label={t("browserUse.zoom")} data-tooltip={t("browserUse.zoom")} value={zoom} onChange={e=>setZoom(Number(e.target.value))}>{[75,90,100,110,125,150,200].map(z=><option key={z} value={z}>{z}%</option>)}</select>
+      <BrowserButton icon={appearance==="dark" ? "sun" : "moon"} label={t(appearance==="dark" ? "browserUse.lightPage" : "browserUse.darkPage")}
+        onClick={()=>setAppearance(appearance==="dark"?"light":"dark")} />
     </div> : servers.length>0 && <div className="preview-options">{servers.map(url=><button key={url} type="button" disabled={pending} onClick={()=>void command("navigate",{url})}>{url}</button>)}</div>}
     {page.manual && search !== null && <div className="browser-find">
       <input ref={searchInput} type="search" value={search} maxLength={256}
@@ -652,7 +657,8 @@ export function BrowserPanel({ projectId, timeline = [], taskId, open, running, 
       <BrowserButton icon="close" label={t("common.close")} onClick={() => setSearch(null)} />
     </div>}
     {notice && <p className="browser-feedback" role="status">{notice}</p>}
-    {feedback && <InlineError className="browser-feedback">{feedback}</InlineError>}
+    {!modal && error && <InlineError className="browser-feedback" onDismiss={() => setError("")}>{error}</InlineError>}
+    {frameFeedback && frameFeedback !== error && <InlineError className="browser-feedback">{frameFeedback}</InlineError>}
     {modal && <AppDialog title={t(modal === "profile" ? "browserUse.newProfile" : "browserUse.import")} returnFocus={profileButton}
       onCancel={closeDialog} onSubmit={modal === "profile" ? submitProfile : () => void importSession()} actions={<>
         <DialogButton disabled={pending} onClick={closeDialog}>{t("common.cancel")}</DialogButton>

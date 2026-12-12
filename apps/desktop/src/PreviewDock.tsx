@@ -21,10 +21,14 @@ export function usePreviewDock() {
   }
   return { style, controls: <>
     {position && <button type="button" className="panel-toggle preview-grip" aria-label={t("browserUse.move")} data-tooltip={t("browserUse.move")}
-      onPointerDown={e => e.currentTarget.setPointerCapture(e.pointerId)} onPointerMove={move}>⠿</button>}
+      onPointerDown={e => e.currentTarget.setPointerCapture(e.pointerId)} onPointerMove={move}>
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" aria-hidden="true">
+        <path d="M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01" />
+      </svg>
+    </button>}
     <button type="button" className="panel-toggle" aria-label={label} data-tooltip={label}
       onClick={() => setPosition(position ? undefined : { x: Math.max(0, window.innerWidth - 485), y: 54 })}>
-      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
         <rect x="3" y="4" width="18" height="16" rx="3"/><path d={position ? "M14 4v16" : "M10 10h8v7h-8z"}/>
       </svg>
     </button>

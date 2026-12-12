@@ -15,6 +15,14 @@
   font: inherit; font-size: calc(12px * var(--ui-scale, 1)); line-height: 1.6; user-select: none;
 }
 .inline-error-retry:hover, .inline-error-retry:focus-visible { background: var(--line); }
+.inline-error:has(.inline-error-dismiss) { flex-wrap: nowrap; }
+.inline-error:has(.inline-error-dismiss) .inline-error-text { flex: 1; }
+.inline-error-dismiss {
+  display: grid; flex: none; place-items: center; align-self: flex-start; width: 22px; height: 22px; padding: 0;
+  border: 0; border-radius: 5px; color: inherit; background: transparent; opacity: .75; cursor: pointer;
+}
+.inline-error-dismiss svg { width: 14px; height: 14px; }
+.inline-error-dismiss:hover, .inline-error-dismiss:focus-visible { opacity: 1; background: color-mix(in srgb, currentColor 12%, transparent); }
 
 @media (prefers-color-scheme: light) {
   :root:not([data-theme="dark"]) .inline-error { --inline-error-fg: #b53a2c; --inline-error-notice: #8a6410; --inline-error-button-fg: #292927; }

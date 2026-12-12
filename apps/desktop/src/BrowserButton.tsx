@@ -19,18 +19,27 @@ const paths = {
   more: "M5 12h.01M12 12h.01M19 12h.01",
   copy: "M8 8h12v12H8zM16 4H4v12",
   attach: "M20 11l-8 8a5 5 0 0 1-7-7l8-8a3 3 0 0 1 4 4l-8 8a1 1 0 0 1-1.5-1.5l7-7",
+  agent: "M12 3 4.5 6v5.5c0 4.5 3.2 8.3 7.5 9.5 4.3-1.2 7.5-5 7.5-9.5V6L12 3Zm-3 9 2 2 4-4",
+  plus: "M12 5v14M5 12h14",
+  rotate: "M21 8v5h-5m5 0a8 8 0 1 0-2 5",
+  sun: "M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8Zm0-5v2m0 14v2M5.6 5.6 7 7m10 10 1.4 1.4M3 12h2m14 0h2M5.6 18.4 7 17M17 7l1.4-1.4",
+  moon: "M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z",
+  screenshot: "M4 7h4l2-3h4l2 3h4v13H4zM15.5 13a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0Z",
+  grip: "M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01",
 } as const;
 
 export function BrowserIcon({ icon }: { icon: keyof typeof paths }) {
-  return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={icon === "more" ? 3 : 1.65}
+  return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={icon === "more" || icon === "grip" ? 3 : 1.65}
     strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={paths[icon]} /></svg>;
 }
 
-export function BrowserButton({ icon, label, className = "", children, ...button }: ComponentProps<"button"> & {
+export function BrowserButton({ icon, label, tooltip = label, className = "", children, ...button }: ComponentProps<"button"> & {
   icon: keyof typeof paths;
   label: string;
+  /** Hover text when it says more than the name, such as why the button is off. */
+  tooltip?: string;
 }) {
-  return <button type="button" {...button} className={`browser-button ${className}`.trim()} aria-label={label} data-tooltip={label}>
+  return <button type="button" {...button} className={`browser-button ${className}`.trim()} aria-label={label} data-tooltip={tooltip}>
     <BrowserIcon icon={icon} />{children}
   </button>;
 }

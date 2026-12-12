@@ -328,3 +328,44 @@ it("gives page dialogs their own buttons, leaves Escape to the page and searches
     vi.unstubAllGlobals();
   }
 });
+
+it("explains the tab limit, keeps screenshots in the toolbar and lets a failure be closed", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const visibility = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const tabs = [{ id: "a", title: "A" }, { id: "b", title: "B" }, { id: "c", title: "C" }];
+  vi.mocked(invoke).mockReset();
+  vi.mocked(invoke).mockImplementation(async (name, args) => {
+    if (name === "core_browser_frame") return { open: true, manual: true, tab: "a", tabs, url: "http://localhost:3000", image: "data:image/jpeg;base64,YQ==" };
+    const { call } = args as { call: { type: string } };
+    if (call.type === "screenshot") throw new Error("The page is not ready.");
+    return { profiles: [] };
+  });
+  try {
+    await act(async () => root.render(<I18nProvider language="en">
+      <BrowserPanel taskId="task" open running={false} onAgentOpen={() => {}} onHide={() => {}} />
+    </I18nProvider>));
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 30)); });
+    const newTab = host.querySelector<HTMLButtonElement>('[aria-label="New tab"]')!;
+    expect(newTab.disabled).toBe(true);
+    expect(newTab.dataset.tooltip).toBe("Up to 3 tabs. Close one to open another.");
+    expect(host.querySelector('[aria-label="Browser access for Agent"]')).not.toBeNull();
+    expect(host.querySelector<HTMLSelectElement>('select[aria-label="Zoom"]')).not.toBeNull();
+
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[aria-label="Save screenshot"]')!.click();
+      await new Promise(resolve => setTimeout(resolve, 0));
+    });
+    const failure = host.querySelector(".browser-feedback")!;
+    expect(failure.textContent).toContain("couldn’t complete");
+    await act(async () => failure.querySelector<HTMLButtonElement>('[aria-label="Close"]')!.click());
+    expect(host.querySelector(".browser-feedback")).toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    visibility.mockRestore();
+    vi.unstubAllGlobals();
+  }
+});
