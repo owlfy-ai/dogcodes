@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ExecutorRef, QuotaSnapshotView } from "@dogcodes/protocol";
 import { FloatingPopover } from "./FloatingPopover";
 import { QuotaSummary } from "./QuotaPanel";
@@ -23,6 +23,25 @@ export function quotaBarReading(option: QuotaBarOption, lang: ResolvedLanguage) 
   return { remaining: tightest.remaining, label: pickerWindowLabel(tightest.window, option.executor.providerId, lang) };
 }
 
+type BarItem = { option: QuotaBarOption; reading: NonNullable<ReturnType<typeof quotaBarReading>> };
+
+/**
+ * The row while a refresh runs: the agents shown when it began, in their order, each with
+ * its new reading once one arrives and a placeholder until then; agents that gain their
+ * first reading meanwhile join at the end.
+ */
+function holdInPlace(held: BarItem[], read: { option: QuotaBarOption; reading: BarItem["reading"] | null }[], live: BarItem[]) {
+  const now = new Map(read.map(item => [item.option.key, item]));
+  const rows = held.map(item => {
+    const current = now.get(item.option.key);
+    return current?.reading && current.option.quota !== item.option.quota
+      ? { option: current.option, reading: current.reading }
+      : { option: current?.option ?? item.option, reading: item.reading, pending: true };
+  });
+  const keys = new Set(held.map(item => item.option.key));
+  return [...rows, ...live.filter(item => !keys.has(item.option.key))];
+}
+
 /** One icon and number per agent in the picker, under the message box. */
 export function ComposerQuotaBar({ options, current, disabled, refreshing = false, lang, onSelect, onRefresh }: {
   options: QuotaBarOption[];
@@ -37,24 +56,34 @@ export function ComposerQuotaBar({ options, current, disabled, refreshing = fals
   const percent = (remaining: number) => shownFigure(remaining, mode);
   const currentKey = executorKey(current);
   const read = options.map(option => ({ option, reading: quotaBarReading(option, lang) }));
-  const shown = read.filter(item => item.reading);
+  const live = read.filter((item): item is BarItem => !!item.reading);
+  // A refresh keeps the row as it was: every agent stays in its place, and one whose
+  // new reading has not come in yet holds a placeholder the width of its last figure.
+  const lastShown = useRef<BarItem[]>([]);
+  const held = useRef<BarItem[] | null>(null);
+  if (!refreshing) held.current = null;
+  else held.current ??= lastShown.current;
+  useLayoutEffect(() => { if (!refreshing) lastShown.current = live; });
+  const shown: (BarItem & { pending?: boolean })[] = held.current ? holdInPlace(held.current, read, live) : live;
+  const keep = new Set(shown.map(item => item.option.key));
   // Balance-only agents carry no percentage; agents without any reading are named in the warning.
-  const missing = read.filter(item => !item.reading && !item.option.quota?.balances?.length)
+  const missing = read.filter(item => !item.reading && !keep.has(item.option.key) && !item.option.quota?.balances?.length)
     .map(item => [providerLabel(item.option.executor.providerId, lang), item.option.detail].filter(Boolean).join(" · "));
-  if (!options.length) return null;
+  if (!options.length && !shown.length) return null;
   const missingLabel = t("agentUi.quotaBarMissing", { agents: missing.join("、") }, lang);
   return <nav className="composer-quota-bar" aria-label={t("agentUi.quotaBarLabel", undefined, lang)}>
     {shown.length > 0 && <span className="composer-quota-caption">{t(mode === "used" ? "agentUi.used" : "agentUi.remaining", undefined, lang)}</span>}
-    {shown.map(({ option, reading }) => {
+    {shown.map(({ option, reading, pending }) => {
       const agent = [providerLabel(option.executor.providerId, lang), option.detail].filter(Boolean).join(" · ");
-      const label = t(mode === "used" ? "agentUi.quotaBarItemUsed" : "agentUi.quotaBarItem", { agent, window: reading!.label, percent: `${percent(reading!.remaining)}%` }, lang);
+      const label = pending ? t("agentUi.quotaBarItemPending", { agent }, lang)
+        : t(mode === "used" ? "agentUi.quotaBarItemUsed" : "agentUi.quotaBarItem", { agent, window: reading.label, percent: `${percent(reading.remaining)}%` }, lang);
       const selected = executorKey(option.executor) === currentKey;
       return <QuotaHover key={option.key} option={option} lang={lang}>{open =>
         <button type="button" className="composer-quota-item" data-selected={selected || undefined}
-          data-low={quotaIsLow(reading!.remaining) || undefined} aria-label={label} aria-pressed={selected} aria-expanded={open}
+          data-low={(!pending && quotaIsLow(reading.remaining)) || undefined} aria-label={label} aria-pressed={selected} aria-expanded={open} aria-busy={pending || undefined}
           disabled={disabled && !selected} onClick={() => { if (!selected) onSelect(option.executor); }}>
           <AgentIcon providerId={option.executor.providerId} size="small" />
-          <span className="composer-quota-value">{percent(reading!.remaining)}<small>%</small></span>
+          <span className="composer-quota-value" data-pending={pending || undefined} aria-hidden={pending || undefined}>{percent(reading.remaining)}<small>%</small></span>
         </button>}
       </QuotaHover>;
     })}

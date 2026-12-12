@@ -25,6 +25,16 @@
 .composer-quota-value { color: var(--text); opacity: .78; font-weight: 500; }
 .composer-quota-value small { margin-left: 1px; font-size: .78em; font-weight: 400; opacity: .7; }
 .composer-quota-item[data-low] .composer-quota-value { color: #d93025; opacity: 1; }
+/* While a refresh reads an agent again, its last figure keeps its width under a placeholder. */
+.composer-quota-value[data-pending] {
+  position: relative; color: transparent;
+}
+.composer-quota-value[data-pending]::after {
+  content: ""; position: absolute; inset: 22% 0; border-radius: 4px;
+  background: color-mix(in srgb, var(--muted) 26%, transparent);
+  animation: composer-quota-pulse 1.2s ease-in-out infinite;
+}
+@keyframes composer-quota-pulse { 50% { opacity: .45; } }
 .composer-quota-item:hover:not(:disabled),
 .composer-quota-refresh:hover:not(:disabled) { background: color-mix(in srgb, var(--muted) 14%, transparent); }
 .composer-quota-item[data-selected] { background: color-mix(in srgb, var(--muted) 12%, transparent); cursor: default; }
@@ -39,7 +49,7 @@
 .composer-quota-refresh[data-refreshing] { cursor: default; }
 .composer-quota-refresh[data-refreshing] svg { animation: composer-quota-spin 1s linear infinite; }
 @keyframes composer-quota-spin { to { transform: rotate(360deg); } }
-@media (prefers-reduced-motion: reduce) { .composer-quota-refresh[data-refreshing] svg { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .composer-quota-refresh[data-refreshing] svg, .composer-quota-value[data-pending]::after { animation: none; } }
 .composer-quota-caption { margin-right: calc(-2px * var(--ui-scale, 1)); padding-left: calc(4px * var(--ui-scale, 1)); color: var(--muted); }
 
 /* The hover card: one agent's whole reading, in the Agent page's row layout. */

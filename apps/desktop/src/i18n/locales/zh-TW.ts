@@ -62,6 +62,7 @@ export const zhTW: TranslationDict = {
     "usedPercent": "已用 {percent}%",
     "windowUsed": "{window}已用",
     "quotaBarItemUsed": "{agent} · {window}已用 {percent}",
+    "quotaBarItemPending": "{agent}：正在重新整理額度…",
     "listQuotaUsed": "已用額度",
     "resetAt": "重設時間：{time}",
     "periodEndsAt": "本期結束：{time}",
