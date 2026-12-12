@@ -18,7 +18,7 @@ opencode.png  2f2d5687a641f7fc1c3931072249a5984660375c091064fe8b374e4e43a8656c
 
 `kiro.svg` is the unmodified SVG supplied by the user for the Kiro logo.
 
-`minimax-code.png` is the MiniMax Code application icon (`icon.icns` in the installed MiniMax Code 3.1.24 desktop app), converted to a 128×128 PNG with `sips`. This product mark belongs to its owner.
+`minimax-code.png` is the MiniMax Code application icon (`icon.icns` in the installed MiniMax Code 3.1.24 desktop app), with the transparent margin of the 1024×1024 image cropped off so the mark fills the frame like the other Agent icons, then scaled to a 128×128 PNG. This product mark belongs to its owner.
 
 `deepseek-harness.png` is the unmodified DSH logo from the [GitHub avatar URL supplied by the user](https://avatars.githubusercontent.com/u/148330874?s=60&v=4). These product marks belong to their respective owners.
 
