@@ -1,31 +1,39 @@
 const MAX_BYTES = 18 * 1024 * 1024;
 const LIMIT_MS = 120_000;
 
+/** A preview image that has loaded, or a canvas a video has painted, and its size. */
+function picture(source: HTMLImageElement | HTMLCanvasElement | null) {
+  if (source instanceof HTMLImageElement) {
+    return source.complete && source.naturalWidth ? { source, width: source.naturalWidth, height: source.naturalHeight } : null;
+  }
+  return source && source.width > 1 ? { source, width: source.width, height: source.height } : null;
+}
+
 export function startPreviewRecording(
-  currentImage: () => HTMLImageElement | null,
+  currentImage: () => HTMLImageElement | HTMLCanvasElement | null,
   completed: (file: Blob | null) => void,
   maximumDimension = Infinity,
 ): () => void {
-  const image = currentImage();
-  if (!image?.naturalWidth || typeof MediaRecorder === "undefined") {
+  const image = picture(currentImage());
+  if (!image || typeof MediaRecorder === "undefined") {
     throw new Error("Browser recording is unavailable on this device.");
   }
   const canvas = document.createElement("canvas");
-  const size = Math.min(1, maximumDimension / Math.max(image.naturalWidth, image.naturalHeight));
-  canvas.width = Math.max(2, Math.round(image.naturalWidth * size));
-  canvas.height = Math.max(2, Math.round(image.naturalHeight * size));
+  const size = Math.min(1, maximumDimension / Math.max(image.width, image.height));
+  canvas.width = Math.max(2, Math.round(image.width * size));
+  canvas.height = Math.max(2, Math.round(image.height * size));
   const context = canvas.getContext("2d");
   if (!context || !canvas.captureStream) throw new Error("Browser recording is unavailable on this device.");
   const draw = () => {
-    const frame = currentImage();
-    if (!frame?.complete || !frame.naturalWidth) return;
-    const scale = Math.min(canvas.width / frame.naturalWidth, canvas.height / frame.naturalHeight);
-    const width = frame.naturalWidth * scale, height = frame.naturalHeight * scale;
+    const frame = picture(currentImage());
+    if (!frame) return;
+    const scale = Math.min(canvas.width / frame.width, canvas.height / frame.height);
+    const width = frame.width * scale, height = frame.height * scale;
     if (width < canvas.width || height < canvas.height) {
       context.fillStyle = "#000";
       context.fillRect(0, 0, canvas.width, canvas.height);
     }
-    context.drawImage(frame, (canvas.width - width) / 2, (canvas.height - height) / 2, width, height);
+    context.drawImage(frame.source, (canvas.width - width) / 2, (canvas.height - height) / 2, width, height);
   };
   draw();
   const stream = canvas.captureStream(10);

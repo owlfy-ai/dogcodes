@@ -44,7 +44,7 @@ pub(super) async fn subscribe(
             }
         }
         let delay = if last["open"].as_bool() == Some(true) {
-            220
+            90
         } else {
             900
         };

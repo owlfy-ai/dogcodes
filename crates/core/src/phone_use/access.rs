@@ -129,6 +129,22 @@ pub(super) struct Attachment {
 }
 
 impl Attachment {
+    /// Both attachment changes and manual requests hold the session attachment lock.
+    pub(super) fn rebind(
+        &mut self,
+        driver: &Arc<Driver>,
+        device: DeviceRef,
+        access: Arc<DeviceAccess>,
+    ) -> Result<(), String> {
+        let next = Self::new(driver, device, access, self.session);
+        let owner = self.access.state().owner.clone();
+        if let Some(owner) = owner.filter(|o| o.session == self.session) {
+            next.access.set_manual(self.session, true, owner.client)?;
+        }
+        *self = next;
+        Ok(())
+    }
+
     /// Bind while holding the device's operations lock, so a last-viewer
     /// cleanup either finishes first or sees the new viewer.
     pub(super) fn new(

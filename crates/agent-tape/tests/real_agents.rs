@@ -584,6 +584,8 @@ async fn native_phone_tool_discovery() {
     let executable = PathBuf::from(std::env::var_os("DOGCODES_TEST_AGENT_CLI").unwrap());
     let dir = tempfile::tempdir().unwrap();
     let marker = dir.path().join("discovered");
+    let browser_marker = dir.path().join("browser");
+    let both = std::env::var_os("DOGCODES_TEST_BROWSER_TOO").is_some();
     let workspace = dir.path().join("workspace");
     std::fs::create_dir(&workspace).unwrap();
     let ready = tokio::time::timeout(Duration::from_secs(45), connect(&name, &executable))
@@ -612,13 +614,21 @@ async fn native_phone_tool_discovery() {
             directory: dir.path().to_string_lossy().into_owned(),
         })
         .unwrap();
+    let mut servers = vec![server];
+    if both {
+        let mut browser = servers[0].clone();
+        browser.name = "dogcodes_browser".into();
+        browser.args[1] = browser_marker.to_string_lossy().into_owned();
+        browser.args.push("browser_status".into());
+        servers.push(browser);
+    }
     let session = tokio::time::timeout(
         Duration::from_secs(45),
         ready.create_session(SessionRequest {
             working_directory: workspace.to_string_lossy().into_owned(),
             additional_directories: vec![],
             permission_mode: None,
-            app_mcps: vec![server],
+            app_mcps: servers,
         }),
     )
     .await
@@ -646,7 +656,7 @@ async fn native_phone_tool_discovery() {
             }
             assert!(marker.with_extension("called").exists(), "native agent did not call the test device: {reply}");
         } else {
-            while !marker.exists() { tokio::time::sleep(Duration::from_millis(100)).await; }
+            while !marker.exists() || (both && !browser_marker.exists()) { tokio::time::sleep(Duration::from_millis(100)).await; }
         }
     }).await;
     ready.shutdown(session).await.unwrap();

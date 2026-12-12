@@ -3,6 +3,21 @@ import { executionTargetMessages } from "./executionTargets";
 
 export const uiRu: UiMessages = {
   browserUse: {
+    float: "Плавающая панель",
+    dock: "Закрепить",
+    move: "Переместить",
+    newTab: "Новая вкладка",
+    global: "Глобально",
+    project: "Проект",
+    access: "Доступ агента к браузеру",
+    sources: "Хост устройств",
+    follow: "Как в проекте",
+    local: "Этот компьютер",
+    ime: "Разрешить установку тестовой клавиатуры на этот телефон для ввода текста",
+    helper: "Инструменты устройства",
+    update: "Установить или обновить",
+    fit: "Вписать",
+    importGuide: "Выберите Cookies из Chrome, Cookies.binarycookies из Safari или JSON. Импортируется только указанный сайт.",
     emptyTitle: "Нет открытой страницы",
     inspectHint: "Нажмите на элемент страницы",
     regionHint: "Выделите область перетаскиванием",

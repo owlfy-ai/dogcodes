@@ -161,3 +161,12 @@ it("exports a non-ASCII file name through the header", async () => {
   const header = (options as { headers: Record<string, string> }).headers["x-dogcodes-file-name"]!;
   expect(new TextDecoder().decode(Uint8Array.from(atob(header), char => char.charCodeAt(0)))).toBe("录屏.webm");
 });
+
+it("only suggests loopback origins from this conversation and drops paths and tokens", async () => {
+  const { localServers } = await import("./PreviewDock");
+  expect(localServers([
+    { taskId: "other", text: "http://localhost:8080" },
+    { taskId: "task", text: "http://localhost:3000/private?token=abc http://localhost:3000/ http://localhost:3000.fake.net" },
+    { taskId: "task", text: "http://0.0.0.0:5173/ http://localhost:99999/ https://example.org" },
+  ], "task")).toEqual(["http://localhost:5173","http://localhost:3000"]);
+});

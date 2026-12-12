@@ -3,6 +3,21 @@ import { executionTargetMessages } from "./executionTargets";
 
 export const uiEs: UiMessages = {
   browserUse: {
+    float: "Panel flotante",
+    dock: "Acoplar",
+    move: "Mover panel",
+    newTab: "Nueva pestaña",
+    global: "Global",
+    project: "Proyecto",
+    access: "Acceso del agente al navegador",
+    sources: "Host de dispositivos",
+    follow: "Seguir el proyecto",
+    local: "Este equipo",
+    ime: "Permitir instalar el teclado de prueba en este teléfono para escribir texto",
+    helper: "Herramientas del dispositivo",
+    update: "Instalar o actualizar",
+    fit: "Ajustar",
+    importGuide: "Elige Cookies de Chrome, Cookies.binarycookies de Safari o un archivo JSON. Solo se importa el sitio indicado.",
     emptyTitle: "No hay ninguna página abierta",
     inspectHint: "Haz clic en un elemento de la página",
     regionHint: "Arrastra para marcar un área",

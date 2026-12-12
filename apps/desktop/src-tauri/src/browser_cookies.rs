@@ -60,7 +60,7 @@ fn matches_site(site: &str, domain: &str, host_only: bool) -> bool {
                 .is_some_and(|prefix| prefix.ends_with('.')))
 }
 
-pub(crate) fn read(path: &Path, site: &str) -> Result<Vec<Value>, String> {
+pub(crate) fn read(path: &Path, site: &str, source: &str) -> Result<Vec<Value>, String> {
     let file = std::fs::File::open(path).map_err(|_| "Could not open the selected cookie file.")?;
     let file_size = file
         .metadata()
@@ -73,6 +73,16 @@ pub(crate) fn read(path: &Path, site: &str) -> Result<Vec<Value>, String> {
     let length = (&file)
         .read(&mut header)
         .map_err(|_| "Could not read cookie file.")?;
+    let detected = if header.starts_with(b"SQLite format 3\0") {
+        "Chrome"
+    } else if header.starts_with(b"cook") {
+        "Safari"
+    } else {
+        "JSON"
+    };
+    if detected != source {
+        return Err("Choose the cookie file for the selected browser.".into());
+    }
     let cookies = if header.starts_with(b"SQLite format 3\0") {
         chromium(path, site)?
     } else {
@@ -372,7 +382,8 @@ mod tests {
         )
         .unwrap();
         drop(db);
-        let imported = read(&path, "app.example.com").unwrap();
+        assert!(read(&path, "app.example.com", "Safari").is_err());
+        let imported = read(&path, "app.example.com", "Chrome").unwrap();
         assert_eq!(
             imported
                 .iter()

@@ -1,0 +1,10 @@
+.preview-grip { cursor: move; touch-action: none; -webkit-app-region: no-drag; }
+.preview-tabs, .preview-options { display: flex; align-items: center; gap: 5px; padding: 4px 10px; min-width: 0; border-bottom: 1px solid var(--line); }
+.preview-tabs > :first-child { min-width: 0; flex: 1; }
+.preview-options { flex-wrap: wrap; padding-block: 8px; }
+.preview-options button, .preview-options select { color: inherit; font: inherit; background: transparent; border: 1px solid var(--line); padding: 4px 7px; border-radius: 6px; }
+.preview-options button:hover { background: color-mix(in srgb,currentColor 7%,transparent); }
+.preview-settings { display: grid; gap: 12px; overflow-wrap: anywhere; }
+.preview-settings label { display: flex; gap: 8px; align-items: center; }
+.app-shell:has(> aside[style*="position: fixed"]:not([hidden])) { grid-template-columns: var(--sidebar-width, 286px) minmax(0, 1fr) 0; }
+.app-shell.sidebar-collapsed:has(> aside[style*="position: fixed"]:not([hidden])) { grid-template-columns: 0 minmax(0, 1fr) 0; }

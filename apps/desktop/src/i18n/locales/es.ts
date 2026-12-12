@@ -368,7 +368,7 @@ export const es: TranslationDict = {
     tooltip: "Entrada de voz · clic derecho para editar las palabras clave",
     discard: "Descartar la entrada de voz",
     setupTitle: "Descargar reconocimiento de voz sin conexión",
-    setupDescription: "Descarga una sola vez Qwen3-ASR 0.6B y su motor (aprox. 1 GB). Después, pulsa el micrófono para grabar y vuelve a pulsarlo para transcribir en este dispositivo.",
+    setupDescription: "Descarga una sola vez Qwen3-ASR 0.6B y su motor ({size} MB). Después, pulsa el micrófono para grabar y vuelve a pulsarlo para transcribir en este dispositivo.",
     download: "Descargar",
     downloading: "Descargando el modelo…",
     downloadProgress: "{percent} % descargado",

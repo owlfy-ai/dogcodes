@@ -3,6 +3,21 @@ import { executionTargetMessages } from "./executionTargets";
 
 export const uiDe: UiMessages = {
   browserUse: {
+    float: "Schwebendes Fenster",
+    dock: "Andocken",
+    move: "Verschieben",
+    newTab: "Neuer Tab",
+    global: "Global",
+    project: "Projekt",
+    access: "Browserzugriff für Agent",
+    sources: "Gerätehost",
+    follow: "Projekthost",
+    local: "Dieser Computer",
+    ime: "Testtastatur auf diesem Telefon zur Texteingabe installieren lassen",
+    helper: "Gerätewerkzeuge",
+    update: "Installieren / aktualisieren",
+    fit: "Einpassen",
+    importGuide: "Chrome Cookies, Safari Cookies.binarycookies oder JSON auswählen. Nur die angegebene Website wird importiert.",
     emptyTitle: "Keine Seite geöffnet",
     inspectHint: "Klicke auf ein Element auf der Seite",
     regionHint: "Ziehe, um einen Bereich zu markieren",

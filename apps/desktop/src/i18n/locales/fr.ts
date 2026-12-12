@@ -368,7 +368,7 @@ export const fr: TranslationDict = {
     tooltip: "Saisie vocale · clic droit pour modifier les mots-clés",
     discard: "Ignorer cette saisie vocale",
     setupTitle: "Télécharger la reconnaissance vocale hors ligne",
-    setupDescription: "Téléchargez une seule fois Qwen3-ASR 0.6B et son moteur (environ 1 Go). Cliquez ensuite sur le micro pour enregistrer, puis cliquez à nouveau pour transcrire sur cet appareil.",
+    setupDescription: "Téléchargez une seule fois Qwen3-ASR 0.6B et son moteur ({size} Mo). Cliquez ensuite sur le micro pour enregistrer, puis cliquez à nouveau pour transcrire sur cet appareil.",
     download: "Télécharger",
     downloading: "Téléchargement du modèle…",
     downloadProgress: "{percent} % téléchargés",

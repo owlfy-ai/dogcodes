@@ -77,6 +77,8 @@ pub(super) struct Browser {
     cdp: Cdp,
     session: String,
     child: OwnedChild,
+    mobile: bool,
+    appearance: String,
     size: (u32, u32),
     _temporary_profile: Option<tempfile::TempDir>,
     _persistent_profile: Option<Profile>,
@@ -216,12 +218,16 @@ impl Browser {
             cdp,
             session,
             child,
+            mobile: false,
+            appearance: String::new(),
             size: (0, 0),
             _temporary_profile: temporary,
             _persistent_profile: persistent,
             _permit: permit,
         };
-        browser.resize(WIDTH.into(), HEIGHT.into()).await?;
+        browser
+            .resize(WIDTH.into(), HEIGHT.into(), false, "")
+            .await?;
         Ok(browser)
     }
 
@@ -229,21 +235,37 @@ impl Browser {
         self.size
     }
 
-    pub(super) async fn resize(&mut self, width: u64, height: u64) -> Result<bool, String> {
+    pub(super) async fn resize(
+        &mut self,
+        width: u64,
+        height: u64,
+        mobile: bool,
+        appearance: &str,
+    ) -> Result<bool, String> {
         let bounded = |value: u64, min: u32, max: u32| {
             u32::try_from(value).map_or(max, |value| value.clamp(min, max))
         };
         let size = (bounded(width, 260, 1600), bounded(height, 240, 1200));
-        if self.size == size {
+        if !matches!(appearance, "light" | "dark" | "") {
+            return Err("Invalid appearance.".into());
+        }
+        if self.size == size && self.mobile == mobile && self.appearance == appearance {
             return Ok(false);
         }
         self.call(
             "Emulation.setDeviceMetricsOverride",
             json!({
-                "width":size.0,"height":size.1,"deviceScaleFactor":1,"mobile":false,
+                "width":size.0,"height":size.1,"deviceScaleFactor":1,"mobile":mobile,
             }),
         )
         .await?;
+        self.call(
+            "Emulation.setEmulatedMedia",
+            json!({"features":[{"name":"prefers-color-scheme","value":appearance}]}),
+        )
+        .await?;
+        self.mobile = mobile;
+        appearance.clone_into(&mut self.appearance);
         self.size = size;
         Ok(true)
     }

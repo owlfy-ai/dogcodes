@@ -6,6 +6,7 @@ use tokio::sync::mpsc;
 pub(super) const METHODS: &[&str] = &[
     "workspace_roots",
     "phone_use",
+    "browser_control",
     "workspace_directory",
     "workspace_preview",
     "workspace_find_files",
@@ -58,6 +59,17 @@ pub(super) async fn call(
 ) -> Result<Value, String> {
     if !METHODS.contains(&method) {
         return Err("remote method unavailable".into());
+    }
+    if method == "browser_control" {
+        let (task, action): (agent_domain::TaskId, Value) =
+            serde_json::from_value(args).map_err(failure)?;
+        match action["type"].as_str() {
+            Some(
+                "navigate" | "history" | "takeover" | "release" | "type" | "key" | "scroll"
+                | "click" | "switch_tab" | "new_tab" | "close_tab",
+            ) => return core.browser_use(&task, action).await,
+            _ => return Err("Unsupported browser control.".into()),
+        }
     }
     if method == "review" {
         use crate::review::service::ReviewCall as R;

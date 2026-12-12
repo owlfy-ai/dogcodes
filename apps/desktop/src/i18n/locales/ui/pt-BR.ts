@@ -3,6 +3,21 @@ import { executionTargetMessages } from "./executionTargets";
 
 export const uiPtBR: UiMessages = {
   browserUse: {
+    float: "Painel flutuante",
+    dock: "Encaixar",
+    move: "Mover painel",
+    newTab: "Nova aba",
+    global: "Global",
+    project: "Projeto",
+    access: "Acesso do agente ao navegador",
+    sources: "Host de dispositivos",
+    follow: "Seguir projeto",
+    local: "Este computador",
+    ime: "Permitir instalar o teclado de teste neste telefone para digitação",
+    helper: "Ferramentas do dispositivo",
+    update: "Instalar ou atualizar",
+    fit: "Ajustar",
+    importGuide: "Escolha Cookies do Chrome, Cookies.binarycookies do Safari ou JSON. Apenas o site indicado será importado.",
     emptyTitle: "Nenhuma página aberta",
     inspectHint: "Clique em um elemento da página",
     regionHint: "Arraste para marcar uma área",

@@ -1,6 +1,6 @@
 use super::{
-    Appearance, Decision, Device, DeviceRef, Orientation, Permission, Platform, Point, Setting,
-    TextSize, access::DeviceAccess,
+    Appearance, Decision, Device, DeviceRef, Key, Orientation, Permission, Platform, Point,
+    Setting, TextSize, TouchPhase, access::DeviceAccess, android_input::Line,
 };
 use agent_runtime::{
     Pipe, SharedTarget, TargetCommand, create_target_directory, remove_target_directory,
@@ -15,6 +15,7 @@ use std::{
     time::Duration,
 };
 use tokio::{
+    io::AsyncReadExt,
     sync::{Mutex, OnceCell},
     task::JoinHandle,
 };
@@ -22,6 +23,10 @@ use tokio::{
 const MAX_OUTPUT: usize = 12 * 1024 * 1024;
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(15);
 const EMULATOR_PORTS: std::ops::RangeInclusive<u16> = 5554..=5682;
+/// Moves in a gesture between its first and last touch.
+pub(super) const GESTURE_STEPS: u16 = 12;
+/// How long a tap holds.
+pub(super) const TAP_HOLD: Duration = Duration::from_millis(40);
 
 pub(super) struct Driver {
     pub target: SharedTarget,
@@ -30,7 +35,11 @@ pub(super) struct Driver {
     adb: OnceCell<OsString>,
     devices: StdMutex<BTreeMap<DeviceRef, Weak<DeviceAccess>>>,
     pub ios: super::ios::Hid,
+    pub android_input: super::android_input::Inputs,
     pub streams: super::stream::Streams,
+    pub videos: super::video::Videos,
+    /// Where a touch began on a device without live input, replayed as one gesture on release.
+    touch_starts: StdMutex<BTreeMap<DeviceRef, Point>>,
 }
 
 struct Emulator {
@@ -52,7 +61,10 @@ impl Driver {
             adb: OnceCell::new(),
             devices: StdMutex::default(),
             ios: super::ios::Hid::default(),
+            android_input: super::android_input::Inputs::default(),
             streams: super::stream::Streams::default(),
+            videos: super::video::Videos::default(),
+            touch_starts: StdMutex::default(),
         }
     }
 
@@ -114,10 +126,33 @@ impl Driver {
         command: &mut TargetCommand,
         timeout: Duration,
     ) -> Result<Vec<u8>, String> {
+        let program = Path::new(&command.request().program)
+            .file_name()
+            .and_then(OsStr::to_str);
+        let quick = matches!(program, Some("adb" | "ffmpeg" | "xcrun" | "curl"));
+        self.collect(command, timeout, quick).await
+    }
+
+    pub(super) async fn run_input(&self, command: &mut TargetCommand) -> Result<Vec<u8>, String> {
+        // The persistent simulator helper is owned separately from its CLI client.
+        self.collect(command, COMMAND_TIMEOUT, true).await
+    }
+
+    async fn collect(
+        &self,
+        command: &mut TargetCommand,
+        timeout: Duration,
+        quick: bool,
+    ) -> Result<Vec<u8>, String> {
         let child = self
             .target
             .spawn(command.request().clone())
             .map_err(|e| e.to_string())?;
+        let child = if quick {
+            child.quick_retirement()
+        } else {
+            child
+        };
         let output = tokio::time::timeout(timeout, child.wait_with_output(MAX_OUTPUT))
             .await
             .map_err(|_| "Device operation timed out. Check the screen before retrying.")?
@@ -351,6 +386,10 @@ impl Driver {
                 "-no-audio",
             ])
             .stdio(Pipe::Null, Pipe::Null, Pipe::Null);
+        if cfg!(all(target_os = "macos", target_arch = "aarch64")) && self.target.is_local() {
+            // A headless AVD otherwise defaults to SwiftShader on Apple Silicon.
+            command.args(["-gpu", "host"]);
+        }
         let mut child = command.spawn().map_err(|e| e.to_string())?;
         let worker = tokio::spawn(async move {
             let _ = child.wait().await;
@@ -379,6 +418,29 @@ impl Driver {
 
     pub(super) async fn screenshot(&self, device: &DeviceRef) -> Result<Vec<u8>, String> {
         let bytes = match device.platform {
+            Platform::Ios if self.target.is_local() => {
+                // A live frame can win the race at any await. Scope the file to
+                // this future so cancellation also removes the screenshot.
+                let directory = tempfile::tempdir().map_err(|e| e.to_string())?;
+                let path = directory.path().join("screen.png");
+                self.simctl(&[
+                    "io",
+                    device.ios_id()?,
+                    "screenshot",
+                    "--type=png",
+                    path.to_str().ok_or("Invalid screenshot path.")?,
+                ])
+                .await?;
+                let file = tokio::fs::File::open(path)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                let mut bytes = Vec::new();
+                file.take(MAX_OUTPUT as u64 + 1)
+                    .read_to_end(&mut bytes)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                bytes
+            }
             Platform::Ios => {
                 let id = device.ios_id()?;
                 let directory = create_target_directory(&self.target)
@@ -425,16 +487,45 @@ impl Driver {
         start: Point,
         end: Point,
         screen: (u32, u32),
+        duration_ms: u16,
     ) -> Result<(), String> {
         if device.platform == Platform::Ios {
             return self
                 .ios
-                .gesture(self, device.ios_id()?, start, end, screen)
+                .gesture(self, device.ios_id()?, start, end, screen, duration_ms)
                 .await;
         }
         let (x, y) = start.pixels(screen);
         let (ex, ey) = end.pixels(screen);
-        if x.abs_diff(ex) <= 6 && y.abs_diff(ey) <= 6 {
+        let tap = x.abs_diff(ex) <= 6 && y.abs_diff(ey) <= 6;
+        let lines = if tap {
+            vec![
+                Line::touch('d', (x, y), Duration::ZERO),
+                Line::touch('u', (x, y), TAP_HOLD),
+            ]
+        } else {
+            // Spread the moves over the requested duration, as `input swipe` does.
+            let step = Duration::from_millis(u64::from(duration_ms) / u64::from(GESTURE_STEPS));
+            let mut lines = vec![Line::touch('d', (x, y), Duration::ZERO)];
+            for index in 1..=GESTURE_STEPS {
+                let ratio = f64::from(index) / f64::from(GESTURE_STEPS);
+                let at = Point {
+                    x: start.x + (end.x - start.x) * ratio,
+                    y: start.y + (end.y - start.y) * ratio,
+                };
+                lines.push(Line::touch('m', at.pixels(screen), step));
+            }
+            lines.push(Line::touch('u', (ex, ey), Duration::ZERO));
+            lines
+        };
+        if let Some(result) = self
+            .android_input
+            .send(self, device.android_id()?, lines, true)
+            .await
+        {
+            return result;
+        }
+        if tap {
             self.shell(device, &["input", "tap", &x.to_string(), &y.to_string()])
                 .await?;
         } else {
@@ -447,11 +538,89 @@ impl Driver {
                     &y.to_string(),
                     &ex.to_string(),
                     &ey.to_string(),
-                    "300",
+                    &duration_ms.to_string(),
                 ],
             )
             .await?;
         }
+        Ok(())
+    }
+
+    /// One phase of a touch that follows the user's pointer. A device without live
+    /// input receives the whole touch as one gesture when it ends.
+    pub(super) async fn touch(
+        &self,
+        device: &DeviceRef,
+        phase: TouchPhase,
+        point: Point,
+        screen: Option<(u32, u32)>,
+    ) -> Result<(), String> {
+        let live = match device.platform {
+            Platform::Ios => self.ios.touch(self, device.ios_id()?, phase, point).await,
+            Platform::Android => {
+                let screen = screen.ok_or("Capture the screen before sending a gesture.")?;
+                let (code, confirm) = match phase {
+                    TouchPhase::Begin => ('d', false),
+                    TouchPhase::Move => ('m', false),
+                    TouchPhase::End => ('u', true),
+                };
+                let line = Line::touch(code, point.pixels(screen), Duration::ZERO);
+                self.android_input
+                    .send(self, device.android_id()?, vec![line], confirm)
+                    .await
+            }
+        };
+        if let Some(result) = live {
+            return result;
+        }
+        let start = {
+            let mut starts = self
+                .touch_starts
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            match phase {
+                TouchPhase::Begin => {
+                    starts.insert(device.clone(), point);
+                    return Ok(());
+                }
+                TouchPhase::Move => return Ok(()),
+                TouchPhase::End => starts.remove(device).unwrap_or(point),
+            }
+        };
+        let screen = screen.ok_or("Capture the screen before sending a gesture.")?;
+        self.gesture(device, start, point, screen, 160).await
+    }
+
+    pub(super) async fn android_key(&self, device: &DeviceRef, key: Key) -> Result<(), String> {
+        let (code, name) = match key {
+            Key::Home => (3, "KEYCODE_HOME"),
+            Key::Back => (4, "KEYCODE_BACK"),
+            Key::Recents => (187, "KEYCODE_APP_SWITCH"),
+            Key::Lock => (26, "KEYCODE_POWER"),
+            Key::Enter => (66, "KEYCODE_ENTER"),
+        };
+        if let Some(result) = self
+            .android_input
+            .send(self, device.android_id()?, vec![Line::key(code)], true)
+            .await
+        {
+            return result;
+        }
+        self.shell(device, &["input", "keyevent", name]).await?;
+        Ok(())
+    }
+
+    /// ASCII text through the virtual keyboard map.
+    pub(super) async fn android_text(&self, device: &DeviceRef, text: &str) -> Result<(), String> {
+        if let Some(result) = self
+            .android_input
+            .send(self, device.android_id()?, vec![Line::text(text)], true)
+            .await
+        {
+            return result;
+        }
+        self.shell(device, &["input", "text", &text.replace(' ', "%s")])
+            .await?;
         Ok(())
     }
 

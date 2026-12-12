@@ -114,7 +114,7 @@ export const en: TranslationDict = {
     tooltip: "Voice input · Right-click for hotwords",
     discard: "Discard voice input",
     setupTitle: "Download offline speech recognition",
-    setupDescription: "Download Qwen3-ASR 0.6B and its runtime (about 1 GB) once. Afterwards, click the microphone to record and click again to transcribe on this device.",
+    setupDescription: "Download Qwen3-ASR 0.6B and its runtime ({size} MB) once. Afterwards, click the microphone to record and click again to transcribe on this device.",
     download: "Download",
     downloading: "Downloading model…",
     downloadProgress: "Downloading {percent}%",

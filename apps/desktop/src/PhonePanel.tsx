@@ -5,13 +5,17 @@ import { AppDialog, ConfirmDialog, DialogButton } from "./AppDialog";
 import { InlineError } from "./InlineError";
 import { LoadingStatus } from "./LoadingStatus";
 import { replaceContextMenu, showContextMenu } from "./ContextMenu";
+import { usePreviewDock } from "./PreviewDock";
+import { tauriTargetApi } from "./executionTargetClient";
+import { TabBar } from "./TabBar";
 import { WorkspaceTabs, type WorkspaceTab } from "./WorkspaceTabs";
 import { copyText } from "./clipboard";
 import { exportAttachment } from "./attachmentExport";
 import { startPreviewRecording } from "./previewRecording";
 import { useI18n } from "./i18n";
 import { userFacingError } from "./userFacingError";
-import { deviceKey, devicePermissions, iosOnlyPermissions, noDevice, phoneCall, phoneScreenshot, type Device, type DeviceAction, type DeviceFrame, type DeviceInventory, type DeviceSetting, type DeviceSettings, type DeviceState, type Point } from "./phoneUse";
+import { phoneVideoSupported, startPhoneVideo } from "./phoneVideo";
+import { deviceKey, devicePermissions, iosOnlyPermissions, noDevice, phoneCall, phoneScreenshot, type Device, type DeviceAction, type DeviceFrame, type DeviceInventory, type DeviceRef, type DeviceSetting, type DeviceSettings, type DeviceState, type Point } from "./phoneUse";
 import "./agentManagement.css";
 import "./phonePanel.css";
 
@@ -40,7 +44,7 @@ function Glyph({ icon }: { icon: keyof typeof glyphs }) {
 
 export function PhoneIcon() { return <Glyph icon="phone" />; }
 
-function point(event: PointerEvent<HTMLImageElement>): Point {
+function point(event: PointerEvent<HTMLElement>): Point {
   const rect = event.currentTarget.getBoundingClientRect();
   const clamp = (value: number) => Math.max(0, Math.min(1, value));
   return { x: clamp((event.clientX - rect.left) / rect.width), y: clamp((event.clientY - rect.top) / rect.height) };
@@ -81,6 +85,11 @@ export function PhonePanel({ taskId, visible = true, onClose, onAttach, onBrowse
   onBrowser?: () => void; onWorkspaceTab?: (tab: WorkspaceTab) => void;
 }) {
   const { t } = useI18n();
+  const dock = usePreviewDock();
+  const [tabs,setTabs] = useState<Device[]>([]);
+  const [tools,setTools] = useState<Record<string,string|null>>();
+  const [targetNames, setTargetNames] = useState<Record<string, string>>({});
+  const [sources,setSources] = useState<{targets:string[];current:string|null;follow:boolean}>();
   const [inventory, setInventory] = useState<DeviceInventory>();
   const [session, setSession] = useState<DeviceState>(noDevice);
   const [frame, setFrame] = useState<DeviceFrame>();
@@ -93,6 +102,12 @@ export function PhonePanel({ taskId, visible = true, onClose, onAttach, onBrowse
   const [recording, setRecording] = useState(false);
   const stopRecording = useRef<(() => void) | null>(null);
   const imageNode = useRef<HTMLImageElement>(null);
+  const canvasNode = useRef<HTMLCanvasElement>(null);
+  // The decoded H.264 preview's size; devices whose video failed use still frames instead.
+  const [video, setVideo] = useState<{ key: string; width: number; height: number }>();
+  const [videoOff, setVideoOff] = useState("");
+  // A temporary screenshot covers the cold iOS helper startup.
+  const [poster, setPoster] = useState<DeviceFrame>();
   const [tool, setTool] = useState<Tool>();
   const [toolValue, setToolValue] = useState("");
   const [toolApp, setToolApp] = useState("");
@@ -104,7 +119,9 @@ export function PhonePanel({ taskId, visible = true, onClose, onAttach, onBrowse
   const [appearance, setAppearance] = useState<string | null>(null);
   // The device being started or opened from the list; listings wait until that finishes.
   const [opening, setOpening] = useState<string>();
-  const pointer = useRef<{ id: number; start: Point } | undefined>(undefined);
+  // `live` touches follow the pointer as it moves; others are sent as one gesture on release.
+  const pointer = useRef<{ id: number; start: Point; last: Point; live: boolean; device?: DeviceRef } | undefined>(undefined);
+  const nextMove = useRef<Point | undefined>(undefined);
   const field = useRef<HTMLTextAreaElement>(null);
   const buttons = useRef<HTMLButtonElement>(null);
   const stopButton = useRef<HTMLButtonElement>(null);
@@ -112,6 +129,7 @@ export function PhonePanel({ taskId, visible = true, onClose, onAttach, onBrowse
   const revision = useRef(0);
   const queue = useRef(Promise.resolve());
   const pending = useRef(0);
+  const inputEpoch = useRef(0);
   const typed = useRef("");
   const typingTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const composition = useRef(false);
@@ -119,11 +137,36 @@ export function PhonePanel({ taskId, visible = true, onClose, onAttach, onBrowse
   const [controlOwner] = useState(ulid);
   const controlRequest = useRef<Promise<void> | null>(null);
   const selected = inventory?.devices.find(device => sameDevice(session, device));
+  useEffect(()=>{
+    if (selected) setTabs(previous => {
+      const remaining = previous.filter(device=>!selected.avd || device.id!=="avd:"+selected.avd);
+      return remaining.some(device=>deviceKey(device)===deviceKey(selected)) ? previous : [...remaining,selected];
+    });
+  },[selected]);
   const selectedKey = session.selected ? deviceKey(session.selected) : "";
   const ready = selected?.ready === true;
   const currentFrame = frame && deviceKey(frame.device) === selectedKey ? frame : undefined;
+  const videoMode = ready && visible && Boolean(selectedKey) && videoOff !== selectedKey && phoneVideoSupported();
+  const currentVideo = videoMode && video?.key === selectedKey ? video : undefined;
+  const showPoster = videoMode && !currentVideo && poster?.image && deviceKey(poster.device) === selectedKey;
+  const hasScreen = Boolean(currentVideo || (!videoMode && currentFrame?.image));
   const canInput = !session.controlBlocked && (!session.agentEnabled || session.manual);
+  // Touches follow the pointer. A host without live input replays each one as a gesture
+  // when it ends; a connected iPhone takes only whole gestures.
+  const liveTouch = Boolean(selected && !(selected.platform === "ios" && selected.physical));
   const failed = t("phoneUse.failed");
+  useEffect(() => () => {
+    ++inputEpoch.current;
+    clearTimeout(typingTimer.current);
+    typed.current = "";
+    releaseTouch();
+  }, [taskId, selectedKey, canInput, visible, ready]);
+
+  useEffect(() => {
+    setVideoOff("");
+    setVideo(undefined);
+    setPoster(undefined);
+  }, [taskId, selectedKey, visible, ready]);
 
   // Hiding the panel, like closing it, stops a recording and returns control to the Agent.
   const release = useRef(() => {});
@@ -173,15 +216,44 @@ export function PhonePanel({ taskId, visible = true, onClose, onAttach, onBrowse
     // Showing the panel again keeps this running device's last screen until a new frame replaces it.
     setFrame(previous => ready && previous && deviceKey(previous.device) === selectedKey ? previous : undefined);
     setFrameError("");
-    pointer.current = undefined;
+    releaseTouch();
     stopRecording.current?.();
     if (!ready || !visible) return;
+    if (videoMode && session.selected) {
+      // Keep the canvas while the document is hidden. Resume with a new key frame.
+      const device = session.selected;
+      let stopVideo = () => {};
+      const startVideo = () => {
+        if (document.hidden) return;
+        let painted = false;
+        const timer = device.platform === "ios" ? setTimeout(() => {
+          void phoneCall<DeviceFrame>(taskId, { type: "frame" }).then(still => {
+            if (!painted && deviceKey(still.device) === selectedKey) setPoster(still);
+          }).catch(() => { /* Video and its normal fallback remain available. */ });
+        }, 800) : undefined;
+        const clearPoster = () => { painted = true; clearTimeout(timer); };
+        const stop = startPhoneVideo({
+          taskId, device, canvas: () => canvasNode.current,
+          size: (width, height) => {
+            clearPoster();
+            setPoster(undefined);
+            setVideo({ key: selectedKey, width, height });
+          },
+          failed: () => { clearPoster(); setPoster(undefined); setVideoOff(selectedKey); },
+        });
+        stopVideo = () => { clearPoster(); stop(); };
+      };
+      const visibility = () => { stopVideo(); stopVideo = () => {}; startVideo(); };
+      startVideo();
+      document.addEventListener("visibilitychange", visibility);
+      return () => { stopVideo(); document.removeEventListener("visibilitychange", visibility); };
+    }
     let disposed = false;
     let timer: ReturnType<typeof setTimeout>;
     let previous: string | undefined;
     async function renderFrame() {
       try {
-        if (!document.hidden && pending.current === 0) {
+        if (!document.hidden) {
           const next = await phoneCall<DeviceFrame>(taskId, { type: "frame", previous, preview: true });
           if (!disposed && deviceKey(next.device) === selectedKey) {
             previous = next.version;
@@ -192,7 +264,7 @@ export function PhonePanel({ taskId, visible = true, onClose, onAttach, onBrowse
       } catch (reason) {
         if (!disposed) setFrameError(userFacingError(reason, failed));
       }
-      if (!disposed) timer = setTimeout(renderFrame, 115);
+      if (!disposed) timer = setTimeout(renderFrame, document.hidden ? 500 : 50);
     }
     let stop = () => {};
     function start() {
@@ -217,7 +289,7 @@ export function PhonePanel({ taskId, visible = true, onClose, onAttach, onBrowse
     start();
     document.addEventListener("visibilitychange", visibility);
     return () => { disposed = true; clearTimeout(timer); stop(); document.removeEventListener("visibilitychange", visibility); };
-  }, [taskId, ready, selectedKey, failed, visible]);
+  }, [taskId, ready, selectedKey, failed, visible, videoMode]);
 
   // The appearance button shows the one it switches to, so read the current one.
   useEffect(() => {
@@ -262,16 +334,51 @@ export function PhonePanel({ taskId, visible = true, onClose, onAttach, onBrowse
 
   function act(action: DeviceAction) {
     if (!canInput || !ready || busy || pending.current > 8) return;
+    const epoch = inputEpoch.current;
     ++pending.current;
     queue.current = queue.current.then(async () => {
       try {
-        if (mounted.current) await phoneCall(taskId, { type: "act", action, device: session.selected ?? undefined });
+        if (mounted.current && epoch === inputEpoch.current) await phoneCall(taskId, { type: "act", action, device: session.selected ?? undefined });
       } catch (reason) {
         if (mounted.current) setError(userFacingError(reason, failed));
       } finally {
         --pending.current;
       }
     });
+  }
+
+  // A live touch keeps its phases in order on the input queue. Pointer moves coalesce
+  // into one queued move, so a fast drag never builds a backlog behind the device.
+  function touch(phase: "begin" | "move" | "end", at: Point, device?: DeviceRef) {
+    const epoch = inputEpoch.current;
+    if (phase === "move") {
+      const queued = nextMove.current !== undefined;
+      nextMove.current = at;
+      if (queued) return;
+    }
+    ++pending.current;
+    queue.current = queue.current.then(async () => {
+      let target = at;
+      if (phase === "move") {
+        target = nextMove.current ?? at;
+        nextMove.current = undefined;
+      }
+      try {
+        // An end is always sent once its touch began, or the simulator keeps the finger down.
+        if (phase === "end" || (mounted.current && epoch === inputEpoch.current))
+          await phoneCall(taskId, { type: "act", action: { type: "touch", phase, point: target }, device });
+      } catch (reason) {
+        if (mounted.current && phase !== "move") setError(userFacingError(reason, failed));
+      } finally {
+        --pending.current;
+      }
+    });
+  }
+
+  function releaseTouch() {
+    const held = pointer.current;
+    pointer.current = undefined;
+    if (held?.live) touch("end", held.last, held.device);
   }
 
   function flushText() {
@@ -283,8 +390,59 @@ export function PhonePanel({ taskId, visible = true, onClose, onAttach, onBrowse
   function enterText(text: string) {
     typed.current += text;
     clearTimeout(typingTimer.current);
-    typingTimer.current = setTimeout(flushText, 100);
+    typingTimer.current = setTimeout(flushText, 55);
   }
+
+  // A trackpad can deliver hundreds of events per second. Keep at most one
+  // swipe in flight and one accumulated delta, never a backlog of gestures.
+  useEffect(() => {
+    const image: HTMLElement | null = videoMode ? canvasNode.current : imageNode.current;
+    if (!image || !visible || !ready || !canInput || busy || !hasScreen) return;
+    let disposed = false;
+    let scheduled = false;
+    let delta = 0;
+    let x = 0.5;
+    let y = 0.5;
+    let timer: ReturnType<typeof setTimeout>;
+    const swipe = () => {
+      scheduled = false;
+      if (disposed || document.hidden || pointer.current || Math.abs(delta) < 0.012) {
+        delta = 0;
+        return;
+      }
+      const mid = Math.max(0.08 + Math.abs(delta) / 2, Math.min(0.92 - Math.abs(delta) / 2, y));
+      act({ type: "gesture", start: { x, y: mid + delta / 2 }, end: { x, y: mid - delta / 2 } });
+      delta = 0;
+      scheduled = true;
+      void queue.current.then(() => {
+        if (disposed) return;
+        scheduled = false;
+        if (delta) swipe();
+      });
+    };
+    const wheel = (event: WheelEvent) => {
+      if (event.ctrlKey || !event.deltaY || pointer.current) return;
+      const bounds = image.getBoundingClientRect();
+      if (!bounds.width || !bounds.height) return;
+      event.preventDefault();
+      x = Math.max(0.06, Math.min(0.94, (event.clientX - bounds.left) / bounds.width));
+      y = (event.clientY - bounds.top) / bounds.height;
+      const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? bounds.height : 1;
+      const distance = event.deltaY * unit / bounds.height;
+      if (distance * delta < 0) delta = 0;
+      delta = Math.max(-0.62, Math.min(0.62, delta + distance));
+      if (!scheduled) {
+        scheduled = true;
+        timer = setTimeout(swipe, 32);
+      }
+    };
+    image.addEventListener("wheel", wheel, { passive: false });
+    return () => {
+      disposed = true;
+      clearTimeout(timer);
+      image.removeEventListener("wheel", wheel);
+    };
+  }, [taskId, selectedKey, canInput, visible, ready, busy, hasScreen, videoMode]);
 
   function openTool(next: Tool) {
     setTool(next);
@@ -340,8 +498,17 @@ export function PhonePanel({ taskId, visible = true, onClose, onAttach, onBrowse
   }
 
   function screenshot() {
+    const canvas = canvasNode.current;
+    if (currentVideo && canvas) {
+      const name = `${session.selected?.platform ?? "device"}-screen.png`;
+      canvas.toBlob(blob => { if (blob) deliverScreenshot(new File([blob], name, { type: "image/png" })); }, "image/png");
+      return;
+    }
     const file = currentFrame && phoneScreenshot(currentFrame);
-    if (!file) return;
+    if (file) deliverScreenshot(file);
+  }
+
+  function deliverScreenshot(file: File) {
     if (onAttach) onAttach([file]);
     else void file.arrayBuffer().then(buffer => exportAttachment(file.name, new Uint8Array(buffer)))
       .catch(reason => setError(userFacingError(reason, failed)));
@@ -350,7 +517,7 @@ export function PhonePanel({ taskId, visible = true, onClose, onAttach, onBrowse
   function toggleRecording() {
     if (stopRecording.current) { stopRecording.current(); return; }
     try {
-      stopRecording.current = startPreviewRecording(() => imageNode.current, result => {
+      stopRecording.current = startPreviewRecording(() => videoMode ? canvasNode.current : imageNode.current, result => {
         stopRecording.current = null;
         if (result) {
           unsavedClips.delete(taskId);
@@ -403,7 +570,41 @@ export function PhonePanel({ taskId, visible = true, onClose, onAttach, onBrowse
   };
   const leave = () => void operation<DeviceState>({ type: "close" }, setSession);
   const setAgent = (enabled: boolean) => void operation<DeviceState>({ type: "allowAgent", enabled }, setSession);
-  const landscape = Boolean(currentFrame && currentFrame.width > currentFrame.height);
+  // The video canvas and the still image take the same touches.
+  const screenEvents = {
+    onPointerDown: (event: PointerEvent<HTMLElement>) => {
+      if (!canInput || busy || event.button !== 0 || !event.isPrimary || !hasScreen) return;
+      flushText();
+      releaseTouch();
+      event.currentTarget.setPointerCapture(event.pointerId);
+      const start = point(event);
+      const device = session.selected ?? undefined;
+      pointer.current = { id: event.pointerId, start, last: start, live: liveTouch, device };
+      if (liveTouch) touch("begin", start, device);
+    },
+    onPointerMove: (event: PointerEvent<HTMLElement>) => {
+      const held = pointer.current;
+      if (!held?.live || held.id !== event.pointerId) return;
+      held.last = point(event);
+      touch("move", held.last, held.device);
+    },
+    onPointerUp: (event: PointerEvent<HTMLElement>) => {
+      const held = pointer.current;
+      if (held?.id !== event.pointerId) return;
+      held.last = point(event);
+      if (held.live) releaseTouch();
+      else {
+        pointer.current = undefined;
+        if (!canInput) return;
+        act({ type: "gesture", start: held.start, end: held.last });
+      }
+      field.current?.focus({ preventScroll: true });
+    },
+    onPointerCancel: releaseTouch,
+    onLostPointerCapture: releaseTouch,
+  };
+  const shownSize = currentVideo ?? currentFrame;
+  const landscape = Boolean(shownSize && shownSize.width > shownSize.height);
   const android = session.selected?.platform === "android";
   const nextAppearance = appearance === "dark" ? "light" : "dark";
   const controls: { icon: keyof typeof glyphs; label: string; action: DeviceAction; hidden?: boolean }[] = [
@@ -430,6 +631,9 @@ export function PhonePanel({ taskId, visible = true, onClose, onAttach, onBrowse
       <button ref={stopButton} className="panel-toggle" type="button" aria-label={t("phoneUse.more")} data-tooltip={t("phoneUse.more")} aria-haspopup="menu"
         onClick={event => showContextMenu(event, [
           { label: t("phoneUse.allowAgent"), hint: session.agentEnabled ? "✓" : undefined, onSelect: () => setAgent(!session.agentEnabled) },
+          selected?.physical && session.selected && {label:t("browserUse.ime"),hint:session.testIme?"✓":undefined,disabled:busy||!canInput,onSelect:()=>{
+            if(session.selected)void operation<DeviceState>({type:"testIme",device:session.selected,enabled:!session.testIme},setSession);
+          }},
           inventory?.iosAvailable && { label: t("phoneUse.setupIos"), disabled: busy, onSelect: () => void operation({ type: "setupIos" }) },
           clip && { label: t("phoneUse.saveRecording"), onSelect: () => void saveRecording() },
           ready && canInput && { label: t("phoneUse.lock"), onSelect: () => act({ type: "key", key: "lock" }) },
@@ -445,23 +649,12 @@ export function PhonePanel({ taskId, visible = true, onClose, onAttach, onBrowse
     {(error || frameError || listError) && <InlineError className="phone-panel-error">{error || frameError || listError}</InlineError>}
     <div className="phone-stage" data-rail={ready || undefined}>
       <div className="phone-frame" data-platform={session.selected?.platform} data-landscape={landscape || undefined}>
-        {currentFrame?.image
-          ? <img ref={imageNode} src={`data:${currentFrame.mimeType ?? "image/png"};base64,${currentFrame.image}`} alt={screenLabel} draggable={false}
-            className={canInput ? "is-interactive" : undefined}
-            onPointerDown={event => {
-              if (!canInput || busy || event.button !== 0 || !event.isPrimary || !event.currentTarget.naturalWidth) return;
-              event.currentTarget.setPointerCapture(event.pointerId);
-              pointer.current = { id: event.pointerId, start: point(event) };
-            }}
-            onPointerUp={event => {
-              const start = pointer.current;
-              pointer.current = undefined;
-              if (start?.id !== event.pointerId || !canInput) return;
-              act({ type: "gesture", start: start.start, end: point(event) });
-              field.current?.focus({ preventScroll: true });
-            }}
-            onPointerCancel={() => { pointer.current = undefined; }} />
-          : <div className="phone-frame-screen">
+        {videoMode && <canvas ref={canvasNode} role="img" aria-label={screenLabel} className={canInput ? "is-interactive" : undefined}
+          style={currentVideo ? undefined : { display: "none" }} {...screenEvents} />}
+        {!videoMode && currentFrame?.image && <img ref={imageNode} src={`data:${currentFrame.mimeType ?? "image/png"};base64,${currentFrame.image}`} alt={screenLabel} draggable={false}
+          className={canInput ? "is-interactive" : undefined} {...screenEvents} />}
+        {showPoster && <img src={`data:image/png;base64,${poster.image}`} alt={screenLabel} draggable={false} />}
+        {!hasScreen && !showPoster && <div className="phone-frame-screen">
             {selected && !ready && !busy && !selected.starting
               ? <p className="phone-panel-status">{t("phoneUse.startPreview")}</p>
               : !frameError && <LoadingStatus layout="panel">{t(selected?.starting || busy ? "phoneUse.starting" : "phoneUse.loading")}</LoadingStatus>}
@@ -476,10 +669,10 @@ export function PhonePanel({ taskId, visible = true, onClose, onAttach, onBrowse
           <Glyph icon={nextAppearance === "dark" ? "moon" : "sun"} />
         </button>
         <button type="button" data-tooltip={t(onAttach ? "phoneUse.attach" : "phoneUse.screenshot")}
-          aria-label={t(onAttach ? "phoneUse.attach" : "phoneUse.screenshot")} disabled={!currentFrame} onClick={screenshot}><Glyph icon="screenshot" /></button>
+          aria-label={t(onAttach ? "phoneUse.attach" : "phoneUse.screenshot")} disabled={!hasScreen} onClick={screenshot}><Glyph icon="screenshot" /></button>
         <button type="button" className={recording ? "is-recording" : undefined} aria-pressed={recording}
           data-tooltip={t(recording ? "phoneUse.stopRecording" : "phoneUse.record")} aria-label={t(recording ? "phoneUse.stopRecording" : "phoneUse.record")}
-          disabled={!recording && !currentFrame} onClick={toggleRecording}><Glyph icon="record" /></button>
+          disabled={!recording && !hasScreen} onClick={toggleRecording}><Glyph icon="record" /></button>
         <button ref={buttons} type="button" data-tooltip={t("phoneUse.tools")} aria-label={t("phoneUse.tools")} aria-haspopup="menu"
           onClick={event => showContextMenu(event, [
             { label: t("phoneUse.inspect"), onSelect: () => openTool("inspect") },
@@ -500,7 +693,7 @@ export function PhonePanel({ taskId, visible = true, onClose, onAttach, onBrowse
             ios && { label: `${t("phoneUse.push")}…`, disabled: !canInput, onSelect: () => openTool("push") },
           ], event.currentTarget)}><Glyph icon="tools" /></button>
       </div>}
-      {currentFrame && canInput && <textarea className="phone-keyboard" ref={field} tabIndex={-1} aria-label={t("phoneUse.text")}
+      {hasScreen && canInput && <textarea className="phone-keyboard" ref={field} tabIndex={-1} aria-label={t("phoneUse.text")}
         autoComplete="off" spellCheck={false} onCompositionStart={() => { composition.current = true; }}
         onCompositionEnd={event => {
           composition.current = false;
@@ -563,13 +756,50 @@ export function PhonePanel({ taskId, visible = true, onClose, onAttach, onBrowse
     </div>}
   </div>;
 
+  function chooseSource(target:string|null,follow=false) {
+    void operation<DeviceState>({type:"source",target,follow},next=>{
+      setTabs([]);setFrame(undefined);setSession(next);setInventory(undefined);setSources(undefined);
+    });
+  }
+  const inspectTools=()=>void operation<Record<string,string|null>>({type:"tools"},setTools);
   return <aside className="phone-panel" aria-label={t("phoneUse.title")}
-    hidden={!visible} style={visible ? undefined : { display: "none" }}>
+    hidden={!visible} style={visible ? dock.style : { display: "none" }}>
     <header className="phone-panel-header">
       {onWorkspaceTab ? <WorkspaceTabs value="phone" onChange={onWorkspaceTab} onBrowser={onBrowser} onPhone={() => {}} />
         : <><PhoneIcon /><strong>{t("phoneUse.title")}</strong></>}
+      <button className="panel-toggle" type="button" disabled={busy} aria-label={t("browserUse.sources")} data-tooltip={t("browserUse.sources")}
+        onClick={()=>{
+          void tauriTargetApi.list().then(entries => setTargetNames(Object.fromEntries(entries.map(({target})=>[target.targetId,target.displayName])))).catch(()=>{});
+          void operation<NonNullable<typeof sources>>({type:"sources"},setSources);
+        }}><Glyph icon="tools"/></button>
+      {dock.controls}
       <button className="panel-toggle" type="button" aria-label={close} data-tooltip={close} onClick={onClose}><Glyph icon="close" /></button>
     </header>
+    {tabs.length>0 && <div className="preview-tabs">
+      <TabBar label={t("phoneUse.title")} selected={selectedKey} onSelect={id=>{
+        const device=inventory?.devices.find(item=>deviceKey(item)===id);
+        if(device&&!busy&&id!==selectedKey)openDevice(device);
+      }} items={tabs.map(device=>({id:deviceKey(device),label:device.name,close:{label:t("common.close"),disabled:busy,onClose:()=>{
+        const remove=()=>setTabs(items=>items.filter(item=>deviceKey(device)!==deviceKey(item)));
+        if(deviceKey(device)===selectedKey)void operation<DeviceState>({type:"close"},next=>{setSession(next);remove();});
+        else remove();
+      }}}))}/>
+      {session.selected && <button className="panel-toggle" aria-label={t("browserUse.newTab")} data-tooltip={t("browserUse.newTab")} type="button" disabled={busy} onClick={leave}>＋</button>}
+    </div>}
+    {sources && <AppDialog title={t("browserUse.sources")} onCancel={()=>setSources(undefined)} actions={<>
+      <DialogButton disabled={busy} onClick={()=>{setSources(undefined);inspectTools();}}>{t("browserUse.helper")}</DialogButton>
+      <DialogButton onClick={()=>setSources(undefined)}>{t("common.close")}</DialogButton></>}>
+      <div className="preview-settings">{["follow","",...sources.targets].map(id=>
+        <label key={id}><input type="radio" name="source" disabled={busy} checked={sources.follow?id==="follow":id===(sources.current??"")}
+          onChange={()=>chooseSource(id==="follow"?null:id||null,id==="follow")}/>
+          {id==="follow"?t("browserUse.follow"):id?"SSH · "+(targetNames[id]??id):t("browserUse.local")}</label>)}</div>
+    </AppDialog>}
+    {tools && <AppDialog title={t("browserUse.helper")} onCancel={()=>setTools(undefined)} actions={<>
+      <DialogButton disabled={busy} onClick={()=>{void operation({type:"setupReader"},()=>{ void phoneCall<Record<string,string|null>>(taskId,{type:"tools"}).then(setTools).catch(reason=>setError(userFacingError(reason,failed))); });}}>{t("browserUse.update")} agent-device</DialogButton>
+      <DialogButton onClick={()=>setTools(undefined)}>{t("common.close")}</DialogButton></>}>
+      <div className="preview-settings">{Object.entries(tools).map(([tool,version])=><div key={tool}><strong>{tool}</strong> · {version||"—"}</div>)}</div>
+      {error && <InlineError>{error}</InlineError>}
+    </AppDialog>}
     {session.selected ? deviceView : deviceList}
     {confirmStop && <ConfirmDialog title={t("phoneUse.stop")} tone="danger" returnFocus={stopButton} confirmLabel={t("phoneUse.stop")}
       busy={busy} onCancel={() => setConfirmStop(false)}

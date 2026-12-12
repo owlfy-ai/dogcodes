@@ -1,5 +1,5 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { ulid } from "ulid";
 import { AppDialog, DialogButton } from "./AppDialog";
 import { showContextMenu } from "./ContextMenu";
@@ -7,9 +7,10 @@ import { focusComposerInput } from "./composerFocus";
 import { translate, type ResolvedLanguage } from "./i18n";
 import "./composerVoiceInput.css";
 
-type Activity = "idle" | "starting" | "recording" | "recognizing" | "downloading";
+type Activity = "idle" | "starting" | "recording" | "recognizing";
 type Dialog = "setup" | "hotwords" | "error";
 type Progress = { received: number; total: number };
+type Download = { percent: number } | { error: string } | null;
 
 const HOTWORDS_KEY = "dogcodes.voiceInput.hotwords";
 const RECORDING_LIMIT_MS = 60_000;
@@ -36,6 +37,44 @@ function cancelRecording(id: string) {
   void invoke("voice_input_cancel", { id }).catch(() => {});
 }
 
+// The download outlives the button: the composer remounts for every conversation,
+// so progress lives here and the next mounted button picks it up.
+let download: Download = null;
+const downloadListeners = new Set<() => void>();
+
+function setDownload(next: Download) {
+  download = next;
+  downloadListeners.forEach(listener => listener());
+}
+
+function subscribeDownload(listener: () => void) {
+  downloadListeners.add(listener);
+  return () => { downloadListeners.delete(listener); };
+}
+
+function clearDownloadError() {
+  if (download && "error" in download) setDownload(null);
+}
+
+async function installModel() {
+  if (download && "percent" in download) return;
+  let active = true;
+  setDownload({ percent: 0 });
+  try {
+    const channel = new Channel<Progress>(({ received, total }) => {
+      const percent = total > 0 ? Math.min(100, Math.floor(received / total * 100)) : 0;
+      // Progress messages can trail the command's result; ignore them once it settled.
+      if (active && download && "percent" in download && download.percent !== percent) setDownload({ percent });
+    });
+    await invoke("voice_input_install", { progress: channel });
+    active = false;
+    setDownload(null);
+  } catch (reason) {
+    active = false;
+    setDownload({ error: reason === "downloading" ? "downloading" : "setupFailed" });
+  }
+}
+
 export function ComposerVoiceInput({ lang, disabled, onTranscript }: {
   lang?: ResolvedLanguage;
   disabled?: boolean;
@@ -46,18 +85,16 @@ export function ComposerVoiceInput({ lang, disabled, onTranscript }: {
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [hotwords, setHotwords] = useState("");
-  const [progress, setProgress] = useState(0);
+  const install = useSyncExternalStore(subscribeDownload, () => download);
+  const [downloadBytes, setDownloadBytes] = useState<number | null>(null);
   const button = useRef<HTMLButtonElement>(null);
-  const mounted = useRef(false);
   const session = useRef<string | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const hotwordField = useId();
   const hotwordHelp = useId();
 
   useEffect(() => {
-    mounted.current = true;
     return () => {
-      mounted.current = false;
       clearTimeout(timer.current);
       if (session.current) cancelRecording(session.current);
       session.current = null;
@@ -112,9 +149,8 @@ export function ComposerVoiceInput({ lang, disabled, onTranscript }: {
     } catch (reason) {
       if (session.current !== id) return;
       if (reason === "needsDownload") {
+        clearDownloadError();
         setDialog("setup");
-        setError(null);
-        setProgress(0);
       } else report(reason);
     } finally {
       if (!recording && session.current === id) {
@@ -124,20 +160,9 @@ export function ComposerVoiceInput({ lang, disabled, onTranscript }: {
     }
   }
 
-  async function install() {
-    setError(null);
-    setActivity("downloading");
-    try {
-      const channel = new Channel<Progress>(status => {
-        if (mounted.current) setProgress(Math.round(status.received / status.total * 100));
-      });
-      await invoke("voice_input_install", { progress: channel });
-      if (mounted.current) setDialog(null);
-    } catch (reason) {
-      if (mounted.current) setError(reason === "downloading" ? "downloading" : "setupFailed");
-    } finally {
-      if (mounted.current) setActivity("idle");
-    }
+  function closeSetup() {
+    setDialog(null);
+    clearDownloadError();
   }
 
   function openHotwords() {
@@ -172,19 +197,39 @@ export function ComposerVoiceInput({ lang, disabled, onTranscript }: {
 
   const recording = activity === "recording";
   const recognizing = activity === "recognizing";
-  const downloading = activity === "downloading";
+  const percent = install && "percent" in install ? install.percent : null;
+  const downloading = percent !== null;
+  const setupError = install && "error" in install ? install.error : null;
+  const setupOpen = dialog === "setup" || (setupError !== null && !dialog);
+  useEffect(() => {
+    if (!setupOpen) return;
+    // Ask each time: what is left to fetch shrinks once part of a failed download landed.
+    let live = true;
+    invoke<number>("voice_input_download_size").then(
+      bytes => { if (live) setDownloadBytes(bytes); },
+      reason => {
+        if (!live) return;
+        clearDownloadError();
+        report(reason);
+      },
+    );
+    return () => {
+      live = false;
+      setDownloadBytes(null);
+    };
+  }, [setupOpen]);
   const idle = activity === "idle";
-  const label = t(recording ? "stop" : recognizing ? "cancelRecognition" : idle ? "start" : activity);
+  const label = recording ? t("stop") : recognizing ? t("cancelRecognition")
+    : downloading ? t("downloadProgress", { percent }) : t(idle ? "start" : activity);
   return <>
     <button type="button" ref={button} className="composer-icon composer-voice-button"
-      aria-label={label} aria-pressed={recording} aria-busy={!idle && !recording}
-      data-tooltip={idle ? t("tooltip") : label}
-      disabled={(disabled && !recording && !recognizing) || activity === "starting"}
+      aria-label={label} aria-pressed={recording} aria-busy={downloading || (!idle && !recording)}
+      data-tooltip={idle && !downloading ? t("tooltip") : label}
+      disabled={(disabled && !recording && !recognizing && !downloading) || activity === "starting"}
       onClick={() => {
         if (recording && session.current) void finish(session.current);
         else if (recognizing) cancel();
-        else if (downloading) setDialog("setup");
-        else if (idle) void start();
+        else if (idle && !downloading) void start();
       }}
       onContextMenu={event => showContextMenu(event, [
         idle && { label: t("hotwords"), onSelect: openHotwords },
@@ -202,22 +247,28 @@ export function ComposerVoiceInput({ lang, disabled, onTranscript }: {
       }}>
       {recording
         ? <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="6" y="6" width="8" height="8" rx="1" fill="currentColor" stroke="none" /></svg>
-        : recognizing || downloading
-          ? <svg viewBox="0 0 20 20" aria-hidden="true"><path className="composer-voice-spinner" d="M17 10a7 7 0 1 1-7-7" /></svg>
-          : <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="7" y="2" width="6" height="10" rx="3" /><path d="M4 9v1a6 6 0 0 0 12 0V9m-6 7v3" /></svg>}
+        : downloading
+          ? <svg className="composer-voice-ring" viewBox="0 0 28 28" aria-hidden="true">
+              <circle className="composer-voice-ring-track" cx="14" cy="14" r="12.5" />
+              <circle className="composer-voice-ring-bar" cx="14" cy="14" r="12.5" pathLength={100}
+                strokeDasharray={`${percent} 100`} transform="rotate(-90 14 14)" />
+              <text x="14" y="14">{percent}<tspan>%</tspan></text>
+            </svg>
+          : recognizing
+            ? <svg viewBox="0 0 20 20" aria-hidden="true"><path className="composer-voice-spinner" d="M17 10a7 7 0 1 1-7-7" /></svg>
+            : <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="7" y="2" width="6" height="10" rx="3" /><path d="M4 9v1a6 6 0 0 0 12 0V9m-6 7v3" /></svg>}
       <span className="composer-voice-status" role="status">{recording || recognizing ? t(activity) : ""}</span>
     </button>
-    {dialog === "setup" && <AppDialog title={t("setupTitle")} returnFocus={button}
-      onCancel={() => setDialog(null)}
+    {setupOpen && downloadBytes !== null && <AppDialog title={t("setupTitle")} returnFocus={button}
+      onCancel={closeSetup}
       actions={<>
-        <DialogButton onClick={() => setDialog(null)}>{translate(downloading ? "common.close" : "common.cancel", undefined, lang)}</DialogButton>
-        <DialogButton tone="primary" icon="download" disabled={downloading} onClick={() => void install()}>
-          {t(downloading ? "downloadProgress" : "download", { percent: progress })}
+        <DialogButton onClick={closeSetup}>{translate("common.cancel", undefined, lang)}</DialogButton>
+        <DialogButton tone="primary" icon="download" onClick={() => { setDialog(null); void installModel(); }}>
+          {t("download")}
         </DialogButton>
       </>}>
-      <p>{t("setupDescription")}</p>
-      {downloading && <progress className="composer-voice-progress" aria-label={t("downloading")} max={100} value={progress} />}
-      {error && <p role="alert">{t(error)}</p>}
+      <p>{t("setupDescription", { size: Math.max(1, Math.round(downloadBytes / 1024 / 1024)) })}</p>
+      {setupError && <p role="alert">{t(setupError)}</p>}
     </AppDialog>}
     {dialog === "hotwords" && <AppDialog title={t("hotwords")} returnFocus={button} onCancel={() => setDialog(null)}
       actions={<>

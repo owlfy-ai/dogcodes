@@ -18,10 +18,12 @@ where
         let delay = match response {
             Ok(frame) if frame["device"] != device => return Ok(()),
             Ok(frame) => {
-                let delay = if frame["mimeType"] == "image/jpeg" {
-                    83
+                let delay = if frame["live"] == false || frame["mimeType"] != "image/jpeg" {
+                    300
+                } else if frame["image"].is_null() {
+                    65
                 } else {
-                    400
+                    33
                 };
                 if !frame["image"].is_null() {
                     let version = frame["version"].clone();

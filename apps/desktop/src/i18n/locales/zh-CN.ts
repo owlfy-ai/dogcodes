@@ -114,7 +114,7 @@ export const zhCN: TranslationDict = {
     tooltip: "语音录入 · 右键编辑热词",
     discard: "丢弃本次语音录入",
     setupTitle: "下载离线语音识别",
-    setupDescription: "首次使用需下载 Qwen3-ASR 0.6B 模型和运行时（约 1 GB）。下载后，点击麦克风开始录音，再点一次即可在本机转写。",
+    setupDescription: "首次使用需下载 Qwen3-ASR 0.6B 模型和运行时（共 {size} MB）。下载后，点击麦克风开始录音，再点一次即可在本机转写。",
     download: "下载",
     downloading: "正在下载模型…",
     downloadProgress: "已下载 {percent}%",

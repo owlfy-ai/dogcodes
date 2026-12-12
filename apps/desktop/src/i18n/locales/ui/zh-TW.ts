@@ -3,6 +3,21 @@ import { executionTargetMessages } from "./executionTargets";
 
 export const uiZhTW: UiMessages = {
   browserUse: {
+    float: "浮動視窗",
+    dock: "停靠側欄",
+    move: "移動視窗",
+    newTab: "新增分頁",
+    global: "全域",
+    project: "目前專案",
+    access: "允許代理程式存取瀏覽器",
+    sources: "裝置來源",
+    follow: "跟隨專案",
+    local: "本機",
+    ime: "允許在此手機安裝測試鍵盤以輸入文字",
+    helper: "裝置相依工具",
+    update: "安裝或更新",
+    fit: "自動調整",
+    importGuide: "選取 Chrome 的 Cookies、Safari 的 Cookies.binarycookies 或匯出的 JSON。只匯入指定網站的登入狀態。",
     emptyTitle: "尚未開啟網頁",
     inspectHint: "點擊網頁中的元素",
     regionHint: "拖曳以框選區域",

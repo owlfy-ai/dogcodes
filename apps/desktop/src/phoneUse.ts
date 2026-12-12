@@ -4,12 +4,13 @@ type Platform = "ios" | "android";
 export type DeviceRef = { platform: Platform; id: string };
 /** `physical` marks a connected phone, which is always running and is not started or stopped here. */
 export type Device = DeviceRef & { name: string; ready: boolean; starting?: boolean; avd?: string; version?: string; physical?: boolean };
-export type DeviceState = { selected: DeviceRef | null; agentEnabled: boolean; manual: boolean; controlBlocked?: boolean; agentOpen: number };
+export type DeviceState = { testIme?: boolean; selected: DeviceRef | null; agentEnabled: boolean; manual: boolean; controlBlocked?: boolean; agentOpen: number };
 export type DeviceInventory = { devices: Device[]; available: boolean; session: DeviceState; iosAvailable?: boolean };
 export type DeviceFrame = { image: string | null; version: string; width: number; height: number; device: DeviceRef; mimeType: "image/png" | "image/jpeg" };
 export type Point = { x: number; y: number };
 export type DeviceAction =
   | { type: "gesture"; start: Point; end: Point }
+  | { type: "touch"; phase: "begin" | "move" | "end"; point: Point }
   | { type: "text"; text: string }
   | { type: "key"; key: "home" | "back" | "recents" | "lock" | "enter" }
   | { type: "rotate"; orientation: "portrait" | "landscape" }
@@ -33,6 +34,9 @@ export const devicePermissions = ["camera", "microphone", "photos", "contacts", 
 export const iosOnlyPermissions = new Set(["reminders", "media-library", "faceid"]);
 
 type DeviceRequest =
+  | { type: "sources" | "tools" | "setupReader" }
+  | { type: "source"; target: string | null; follow: boolean }
+  | { type: "testIme"; device: DeviceRef; enabled: boolean }
   | { type: "status" | "list" | "apps" | "settings" | "stop" | "setupIos" }
   | { type: "inspect"; app?: string }
   | { type: "close"; shutdown?: boolean }

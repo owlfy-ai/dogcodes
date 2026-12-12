@@ -3,6 +3,21 @@ import { executionTargetMessages } from "./executionTargets";
 // every other locale in ./ui implements UiMessages.
 export const uiEn = {
   browserUse: {
+    float: "Float panel",
+    dock: "Dock panel",
+    move: "Move panel",
+    newTab: "New tab",
+    global: "Global",
+    project: "Project",
+    access: "Browser access for Agent",
+    sources: "Device host",
+    follow: "Follow project",
+    local: "This computer",
+    ime: "Allow installation of the test keyboard on this phone for text input",
+    helper: "Device dependencies",
+    update: "Install / update",
+    fit: "Fit",
+    importGuide: "Choose Chrome Cookies, Safari Cookies.binarycookies or a JSON export. Only the specified host is imported.",
     emptyTitle: "No page open",
     inspectHint: "Click an element on the page",
     regionHint: "Drag to mark an area",

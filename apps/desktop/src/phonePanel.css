@@ -153,22 +153,31 @@
   overflow: hidden;
 }
 .phone-stage[data-rail] { --rail-space: 46px; }
+/* Screen corner radius as a fraction of the screen's width (--rx) and height (--ry).
+   The frame's radius is derived from the same fractions so both curves stay
+   concentric at any size: outer = inner + bezel, expressed in the frame's own
+   percentages (frame size = screen size + 2 * bezel). */
 .phone-frame {
-  --screen-radius: 13% / 6%;
+  --rx: 0.13;
+  --ry: 0.06;
+  --screen-radius: calc(var(--rx) * 100%) / calc(var(--ry) * 100%);
   position: relative;
   display: grid;
   padding: var(--bezel);
-  border-radius: calc(var(--bezel) + 34px);
+  border-radius:
+    calc(var(--rx) * 100% + (1 - 2 * var(--rx)) * var(--bezel))
+    / calc(var(--ry) * 100% + (1 - 2 * var(--ry)) * var(--bezel));
   background: light-dark(#1d1f1c, #0b0c0b);
   box-shadow:
     0 0 0 1px color-mix(in srgb, currentColor 16%, transparent),
     inset 0 0 0 1px #ffffff14,
     0 22px 46px -22px #000a;
 }
-.phone-frame[data-platform="android"] { --screen-radius: 7% / 3.3%; border-radius: calc(var(--bezel) + 22px); }
-.phone-frame[data-landscape] { --screen-radius: 6% / 13%; }
-.phone-frame[data-platform="android"][data-landscape] { --screen-radius: 3.3% / 7%; }
+.phone-frame[data-platform="android"] { --rx: 0.07; --ry: 0.033; }
+.phone-frame[data-landscape] { --rx: 0.06; --ry: 0.13; }
+.phone-frame[data-platform="android"][data-landscape] { --rx: 0.033; --ry: 0.07; }
 .phone-frame > img,
+.phone-frame > canvas,
 .phone-frame-screen {
   display: block;
   max-width: calc(100cqw - 2 * var(--bezel));
@@ -178,7 +187,8 @@
   -webkit-user-drag: none;
 }
 .phone-frame > img { object-fit: contain; }
-.phone-frame > img.is-interactive { cursor: pointer; touch-action: none; }
+.phone-frame > img.is-interactive,
+.phone-frame > canvas.is-interactive { cursor: pointer; touch-action: none; }
 .phone-frame-screen {
   display: grid;
   height: calc(100cqh - 2 * var(--bezel));

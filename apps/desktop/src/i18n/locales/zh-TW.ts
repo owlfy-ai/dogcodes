@@ -368,7 +368,7 @@ export const zhTW: TranslationDict = {
     tooltip: "語音輸入 · 按右鍵編輯熱詞",
     discard: "捨棄這次語音輸入",
     setupTitle: "下載離線語音辨識",
-    setupDescription: "首次使用需下載 Qwen3-ASR 0.6B 模型與執行環境（約 1 GB）。下載後，點擊麥克風開始錄音，再點一次即可在本機轉寫。",
+    setupDescription: "首次使用需下載 Qwen3-ASR 0.6B 模型與執行環境（{size} MB）。下載後，點擊麥克風開始錄音，再點一次即可在本機轉寫。",
     download: "下載",
     downloading: "正在下載模型…",
     downloadProgress: "已下載 {percent}%",

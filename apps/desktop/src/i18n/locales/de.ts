@@ -368,7 +368,7 @@ export const de: TranslationDict = {
     tooltip: "Spracheingabe · Rechtsklick zum Bearbeiten der Schlüsselwörter",
     discard: "Spracheingabe verwerfen",
     setupTitle: "Offline-Spracherkennung herunterladen",
-    setupDescription: "Lade Qwen3-ASR 0.6B und die zugehörige Laufzeit einmalig herunter (ca. 1 GB). Klicke dann zum Aufnehmen auf das Mikrofon und zur Transkription auf diesem Gerät erneut darauf.",
+    setupDescription: "Lade Qwen3-ASR 0.6B und die zugehörige Laufzeit einmalig herunter ({size} MB). Klicke dann zum Aufnehmen auf das Mikrofon und zur Transkription auf diesem Gerät erneut darauf.",
     download: "Herunterladen",
     downloading: "Modell wird heruntergeladen…",
     downloadProgress: "{percent} % heruntergeladen",

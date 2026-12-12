@@ -4,7 +4,11 @@
 //! Its accessibility tree is complete on the home screen but nearly empty inside
 //! many apps, so element snapshots of an app come from Callstack's `agent-device`,
 //! which reads them through an `XCUITest` runner, as T3 does.
-use super::{DeviceRef, Key, Orientation, Platform, Point, driver::Driver};
+use super::{
+    DeviceRef, Key, Orientation, Platform, Point, TouchPhase,
+    driver::{Driver, GESTURE_STEPS, TAP_HOLD},
+    ios_input::{Event, Input, receipt},
+};
 use agent_runtime::{Pipe, create_target_directory, remove_target_directory};
 use serde_json::{Value, json};
 use std::{
@@ -26,6 +30,8 @@ pub(super) struct Hid {
     setup: Mutex<()>,
     /// The app each simulator's element reader session is open on.
     readers: Mutex<BTreeMap<String, Option<String>>>,
+    /// Admitted input sockets of local helpers, by simulator.
+    inputs: Mutex<BTreeMap<String, Input>>,
 }
 
 struct Helper {
@@ -82,8 +88,12 @@ impl Hid {
     }
 
     fn reader_session(driver: &Driver, id: &str) -> Result<(PathBuf, PathBuf), String> {
+        use sha2::{Digest, Sha256};
         let (entry, base) = Self::reader(driver)?;
-        Ok((entry, driver.join(&base, id)))
+        Ok((
+            entry,
+            driver.join(&base, &format!("{:x}", Sha256::digest(id.as_bytes()))),
+        ))
     }
 
     async fn install(driver: &Driver, prefix: &Path, package: &str) -> Result<(), String> {
@@ -102,6 +112,68 @@ impl Hid {
             .run_with_deadline(&mut command, Duration::from_secs(150))
             .await
             .map(drop)
+    }
+
+    pub(super) async fn tools(&self, driver: &Driver) -> Result<Value, String> {
+        async fn version(
+            driver: &Driver,
+            name: impl AsRef<std::ffi::OsStr>,
+            args: &[&str],
+        ) -> Option<String> {
+            let bytes = driver.run(name, args).await.ok()?;
+            String::from_utf8_lossy(&bytes)
+                .lines()
+                .next()
+                .map(|s| s.chars().take(100).collect())
+        }
+        let reader = Self::reader(driver)?.0;
+        let reader_args = [reader.to_str().ok_or("Invalid tool path.")?, "--version"];
+        let (node, adb, ffmpeg, installed) = tokio::join!(
+            version(driver, "node", &["--version"]),
+            async { version(driver, driver.adb_program().await.ok()?, &["version"]).await },
+            version(driver, "ffmpeg", &["-version"]),
+            version(driver, "node", &reader_args)
+        );
+        let mut tools = json!({"Node.js ≥22.12":node,"adb":adb,"FFmpeg":ffmpeg,(READER):installed});
+        if let Ok(entry) = Self::entry(driver)
+            && let Some(path) = entry.to_str()
+        {
+            tools[PACKAGE] = json!(version(driver, "node", &[path, "--version"]).await);
+        }
+        Ok(tools)
+    }
+
+    pub(super) async fn setup_reader(&self, driver: &Driver) -> Result<(), String> {
+        let _lock = self.setup.lock().await;
+        if driver
+            .target
+            .inherited("DOGCODES_PHONE_IOS_READER_PATH")
+            .is_some()
+        {
+            return Err("Update your configured agent-device installation.".into());
+        }
+        let home = driver
+            .target
+            .inherited("HOME")
+            .or_else(|| driver.target.inherited("USERPROFILE"))
+            .ok_or("No home directory.")?;
+        Self::install(
+            driver,
+            &driver.join(Path::new(&home), READER_DIRECTORY),
+            READER,
+        )
+        .await?;
+        let entry = Self::reader(driver)?.0;
+        let actual = driver
+            .run(
+                "node",
+                &[entry.to_str().ok_or("Invalid tool path.")?, "--version"],
+            )
+            .await?;
+        if !String::from_utf8_lossy(&actual).contains("0.21.41") {
+            return Err("Unexpected agent-device version.".into());
+        }
+        Ok(())
     }
 
     pub(super) async fn setup(&self, driver: &Driver) -> Result<(), String> {
@@ -180,8 +252,13 @@ impl Hid {
                     "--no-preview",
                     "--host",
                     "127.0.0.1",
+                    // The preview follows touches at the display's pace. Native frames
+                    // are ~250KB; capped ones are half that and still sharp in the panel.
+                    // Agent screenshots are full-resolution captures from simctl.
                     "--mjpeg-fps",
-                    "15",
+                    "30",
+                    "--max-dimension",
+                    "1600",
                     "-q",
                     id,
                 ])
@@ -240,6 +317,7 @@ impl Hid {
     }
 
     pub(super) async fn close(&self, driver: &Driver, id: &str) {
+        self.inputs.lock().await.remove(id);
         if let Some(helper) = self.helpers.lock().await.remove(id) {
             helper.worker.abort();
             let _ = remove_target_directory(&driver.target, &helper.state).await;
@@ -324,7 +402,10 @@ impl Hid {
             Platform::Ios => device.ios_id()?,
             Platform::Android => device.android_id()?,
         };
-        if readers.get(id).and_then(Option::as_ref).is_none() {
+        let ime =
+            device.platform == Platform::Android && matches!(args.first(), Some(&"fill" | &"type"));
+        let mode = readers.get(id).and_then(Option::as_deref);
+        if mode.is_none() || (ime && mode != Some("ime")) {
             if device.platform == Platform::Ios {
                 return Err("Prepare the inspector for the foreground app first.".into());
             }
@@ -357,8 +438,16 @@ impl Hid {
                 .await?;
             }
             readers.insert(id.to_owned(), None);
-            Self::invoke_reader(driver, device.platform, id, &["open", "--test-ime"]).await?;
-            readers.insert(id.to_owned(), Some(String::new()));
+            let open: &[&str] = if ime {
+                &["open", "--test-ime"]
+            } else {
+                &["open"]
+            };
+            Self::invoke_reader(driver, device.platform, id, open).await?;
+            readers.insert(
+                id.to_owned(),
+                Some(if ime { "ime".into() } else { String::new() }),
+            );
         }
         drop(readers);
         tokio::time::timeout(
@@ -413,13 +502,64 @@ impl Hid {
         .map_err(|_| "Reading the app's elements timed out.".to_owned())?
     }
 
+    /// Deliver events over the helper's persistent input socket. `None` when this
+    /// process cannot reach the helper directly; callers then use the CLI.
+    async fn deliver(
+        &self,
+        driver: &Driver,
+        id: &str,
+        events: Vec<Event>,
+        confirm: bool,
+    ) -> Option<Result<(), String>> {
+        if !driver.target.is_local() {
+            return None;
+        }
+        let port = match self.start(driver, id).await {
+            Ok((_, port)) => port,
+            Err(error) => return Some(Err(error)),
+        };
+        let pending = {
+            let mut inputs = self.inputs.lock().await;
+            if !inputs
+                .get(id)
+                .is_some_and(|input| input.port == port && input.alive())
+            {
+                inputs.remove(id);
+                inputs.insert(id.to_owned(), Input::connect(port, id).await.ok()?);
+            }
+            match inputs[id].send(events, confirm) {
+                Ok(pending) => pending,
+                Err(error) => {
+                    inputs.remove(id);
+                    return Some(Err(error));
+                }
+            }
+        };
+        Some(receipt(pending).await)
+    }
+
+    /// One phase of a touch that follows the user's pointer; `None` without a local helper.
+    pub(super) async fn touch(
+        &self,
+        driver: &Driver,
+        id: &str,
+        phase: TouchPhase,
+        point: Point,
+    ) -> Option<Result<(), String>> {
+        let (name, confirm) = match phase {
+            TouchPhase::Begin => ("begin", false),
+            TouchPhase::Move => ("move", false),
+            TouchPhase::End => ("end", true),
+        };
+        let event = Event::touch(name, point.x, point.y, Duration::ZERO);
+        self.deliver(driver, id, vec![event], confirm).await
+    }
+
     async fn send(&self, driver: &Driver, id: &str, args: &[&str]) -> Result<(), String> {
         let (state, _) = self.start(driver, id).await?;
         let mut command = Self::command(driver, &state)?;
         command.args(args).args(["-d", id, "-q"]);
-        driver
-            .run_with_deadline(&mut command, Duration::from_secs(15))
-            .await?;
+        driver.run_input(&mut command).await?;
         Ok(())
     }
 
@@ -430,10 +570,18 @@ impl Hid {
         start: Point,
         end: Point,
         screen: (u32, u32),
+        duration_ms: u16,
     ) -> Result<(), String> {
         let (x, y) = start.pixels(screen);
         let (ex, ey) = end.pixels(screen);
         if x.abs_diff(ex) <= 6 && y.abs_diff(ey) <= 6 {
+            let events = vec![
+                Event::touch("begin", start.x, start.y, Duration::ZERO),
+                Event::touch("end", start.x, start.y, TAP_HOLD),
+            ];
+            if let Some(result) = self.deliver(driver, id, events, true).await {
+                return result;
+            }
             return self
                 .send(
                     driver,
@@ -454,11 +602,23 @@ impl Hid {
             0
         };
         let mut events = vec![json!({"type":"begin","x":start.x,"y":start.y,"edge":edge})];
-        for step in 1..=12 {
-            let ratio = f64::from(step) / 12.0;
+        for step in 1..=GESTURE_STEPS {
+            let ratio = f64::from(step) / f64::from(GESTURE_STEPS);
             events.push(json!({"type":"move","x":start.x+(end.x-start.x)*ratio,"y":start.y+(end.y-start.y)*ratio}));
         }
         events.push(json!({"type":"end","x":end.x,"y":end.y}));
+        // Spread the moves over the requested duration; the CLI spaces them 40ms apart.
+        let step = Duration::from_millis(u64::from(duration_ms) / u64::from(GESTURE_STEPS));
+        let paced = events
+            .iter()
+            .enumerate()
+            .map(|(index, event)| {
+                Event::touch_payload(event, if index == 0 { Duration::ZERO } else { step })
+            })
+            .collect();
+        if let Some(result) = self.deliver(driver, id, paced, true).await {
+            return result;
+        }
         self.send(driver, id, &["gesture", &json!(events).to_string()])
             .await
     }
@@ -485,9 +645,9 @@ impl Hid {
 
     pub(super) async fn key(&self, driver: &Driver, id: &str, key: Key) -> Result<(), String> {
         match key {
-            Key::Home => self.send(driver, id, &["button", "home"]).await,
-            Key::Recents => self.send(driver, id, &["button", "app_switcher"]).await,
-            Key::Lock => self.send(driver, id, &["button", "lock"]).await,
+            Key::Home => self.button(driver, id, "home").await,
+            Key::Recents => self.button(driver, id, "app_switcher").await,
+            Key::Lock => self.button(driver, id, "lock").await,
             Key::Back => {
                 self.gesture(
                     driver,
@@ -495,6 +655,7 @@ impl Hid {
                     Point { x: 0.01, y: 0.5 },
                     Point { x: 0.45, y: 0.5 },
                     (1000, 1000),
+                    300,
                 )
                 .await
             }
@@ -502,13 +663,22 @@ impl Hid {
         }
     }
 
+    async fn button(&self, driver: &Driver, id: &str, name: &str) -> Result<(), String> {
+        // Like the CLI, which closes its socket shortly after sending, a button is not confirmed.
+        if let Some(result) = self
+            .deliver(driver, id, vec![Event::button(name)], false)
+            .await
+        {
+            return result;
+        }
+        self.send(driver, id, &["button", name]).await
+    }
+
     pub(super) async fn text(&self, driver: &Driver, id: &str, text: &str) -> Result<(), String> {
         let (state, _) = self.start(driver, id).await?;
         let mut command = Self::command(driver, &state)?;
         command.args(["type", "-d", id, "-q", "--", text]);
-        driver
-            .run_with_deadline(&mut command, Duration::from_secs(15))
-            .await?;
+        driver.run_input(&mut command).await?;
         Ok(())
     }
 

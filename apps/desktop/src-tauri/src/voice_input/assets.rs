@@ -118,6 +118,17 @@ impl Assets {
         self.server().is_file() && MODEL_FILES.iter().all(|asset| asset.present_in(&self.root))
     }
 
+    /// Bytes `install` still has to fetch, skipping whatever is already in place.
+    pub fn missing_bytes(&self) -> u64 {
+        let runtime = if self.server().is_file() { 0 } else { self.runtime.bytes };
+        runtime
+            + MODEL_FILES
+                .iter()
+                .filter(|asset| !asset.present_in(&self.root))
+                .map(|asset| asset.bytes)
+                .sum::<u64>()
+    }
+
     pub async fn install(&self, progress: Channel<Progress>) -> Result<()> {
         tokio::fs::create_dir_all(&self.root).await?;
         let client = Client::builder()

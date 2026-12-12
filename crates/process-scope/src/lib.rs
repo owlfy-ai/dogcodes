@@ -120,6 +120,8 @@ struct LocalScope {
     _parent_lifetime: std::os::unix::net::UnixStream,
     #[cfg(windows)]
     job: windows::Job,
+    #[cfg(unix)]
+    quick_retirement: bool,
     signalled: bool,
     status: Option<ExitStatus>,
     confirmed: bool,
@@ -228,6 +230,8 @@ impl OwnedChild {
                 _parent_lifetime: parent_lifetime,
                 #[cfg(windows)]
                 job,
+                #[cfg(unix)]
+                quick_retirement: false,
                 signalled: false,
                 status: None,
                 confirmed: false,
@@ -255,6 +259,21 @@ impl OwnedChild {
             Scope::Local(scope) => scope.child.id(),
             Scope::Remote(process) => process.id(),
         }
+    }
+    /// For one-shot commands whose helpers have no work after the leader exits.
+    /// Only shorten the Unix TERM grace on natural exit. Cancellation, PID
+    /// reservation and confirmation that the entire group is gone are unchanged.
+    #[must_use]
+    pub fn quick_retirement(mut self) -> Self {
+        if let Scope::Local(scope) = &mut self.scope {
+            #[cfg(unix)]
+            {
+                scope.quick_retirement = true;
+            }
+            #[cfg(windows)]
+            let _ = scope;
+        }
+        self
     }
     /// Collect bounded output under supervision of the original process tree.
     /// Output and read errors are delivered after confirmed retirement. Once
@@ -329,7 +348,8 @@ impl LocalScope {
             }
             #[cfg(unix)]
             if self.leader_exited()? {
-                self.terminate().await?;
+                self.terminate_with_grace(if self.quick_retirement { 10 } else { 300 })
+                    .await?;
                 continue;
             }
             #[cfg(windows)]
@@ -352,6 +372,12 @@ impl LocalScope {
     /// Cancellation-safe: a subsequent caller continues the same termination,
     /// never resends a Unix signal after the leader has been reaped.
     async fn terminate(&mut self) -> io::Result<()> {
+        self.terminate_with_grace(300).await
+    }
+    async fn terminate_with_grace(
+        &mut self,
+        #[cfg_attr(windows, allow(unused_variables))] grace_ms: u64,
+    ) -> io::Result<()> {
         if self.confirmed {
             return Ok(());
         }
@@ -361,7 +387,7 @@ impl LocalScope {
                 self.signal(Some(nix::sys::signal::Signal::SIGTERM))?;
                 // If cancelled during grace, the next call repeats only TERM;
                 // no call has reaped the leader or released its identity.
-                tokio::time::sleep(Duration::from_millis(300)).await;
+                tokio::time::sleep(Duration::from_millis(grace_ms)).await;
                 self.signal(Some(nix::sys::signal::Signal::SIGKILL))?;
                 self.signalled = true;
             }
@@ -512,6 +538,13 @@ mod tests {
         })
         .await
         .expect("owned process must exit");
+    }
+    #[tokio::test]
+    async fn quick_retirement_still_waits_for_the_group() {
+        let mut child = spawn("sleep 30 >/dev/null & echo $!; exit 7").quick_retirement();
+        let pid = child_pid(&mut child).await;
+        assert_eq!(child.wait().await.unwrap().code(), Some(7));
+        gone(pid).await;
     }
     #[tokio::test]
     async fn bounded_output_preserves_exit_status_and_stops_an_over_budget_scope() {

@@ -368,7 +368,7 @@ export const ko: TranslationDict = {
     tooltip: "음성 입력 · 우클릭으로 키워드 편집",
     discard: "이 음성 입력 삭제",
     setupTitle: "오프라인 음성 인식 다운로드",
-    setupDescription: "처음에만 Qwen3-ASR 0.6B와 런타임(약 1GB)을 다운로드합니다. 마이크를 클릭해 녹음을 시작한 후 다시 클릭하면 기기에서 텍스트로 변환합니다.",
+    setupDescription: "처음에만 Qwen3-ASR 0.6B와 런타임({size}MB)을 다운로드합니다. 마이크를 클릭해 녹음을 시작한 후 다시 클릭하면 기기에서 텍스트로 변환합니다.",
     download: "다운로드",
     downloading: "모델 다운로드 중…",
     downloadProgress: "{percent}% 다운로드됨",

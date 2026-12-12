@@ -3,6 +3,21 @@ import { executionTargetMessages } from "./executionTargets";
 
 export const uiFr: UiMessages = {
   browserUse: {
+    float: "Panneau flottant",
+    dock: "Ancrer",
+    move: "Déplacer",
+    newTab: "Nouvel onglet",
+    global: "Global",
+    project: "Projet",
+    access: "Accès de l’agent au navigateur",
+    sources: "Hôte des appareils",
+    follow: "Suivre le projet",
+    local: "Cet ordinateur",
+    ime: "Autoriser l’installation du clavier de test sur ce téléphone pour la saisie",
+    helper: "Outils de l’appareil",
+    update: "Installer ou mettre à jour",
+    fit: "Ajuster",
+    importGuide: "Sélectionnez Cookies de Chrome, Cookies.binarycookies de Safari ou un export JSON. Seul le site indiqué sera importé.",
     emptyTitle: "Aucune page ouverte",
     inspectHint: "Cliquez sur un élément de la page",
     regionHint: "Faites glisser pour sélectionner une zone",

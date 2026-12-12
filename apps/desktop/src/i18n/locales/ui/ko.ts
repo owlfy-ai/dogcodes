@@ -3,6 +3,21 @@ import { executionTargetMessages } from "./executionTargets";
 
 export const uiKo: UiMessages = {
   browserUse: {
+    float: "창 분리",
+    dock: "고정",
+    move: "창 이동",
+    newTab: "새 탭",
+    global: "전체",
+    project: "프로젝트",
+    access: "에이전트 브라우저 접근",
+    sources: "기기 호스트",
+    follow: "프로젝트 설정 사용",
+    local: "이 컴퓨터",
+    ime: "텍스트 입력을 위해 이 휴대전화에 테스트 키보드 설치 허용",
+    helper: "기기 도구",
+    update: "설치 또는 업데이트",
+    fit: "자동 맞춤",
+    importGuide: "Chrome Cookies, Safari Cookies.binarycookies 또는 JSON을 선택하세요. 지정한 사이트만 가져옵니다.",
     emptyTitle: "열린 페이지가 없습니다",
     inspectHint: "페이지에서 요소를 클릭하세요",
     regionHint: "드래그하여 영역을 선택하세요",

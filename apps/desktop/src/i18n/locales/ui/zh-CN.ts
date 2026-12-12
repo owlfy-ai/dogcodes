@@ -3,6 +3,21 @@ import { executionTargetMessages } from "./executionTargets";
 
 export const uiZhCN: UiMessages = {
   browserUse: {
+    float: "浮动窗口",
+    dock: "停靠侧栏",
+    move: "移动窗口",
+    newTab: "新建标签页",
+    global: "全局",
+    project: "当前项目",
+    access: "允许智能体访问浏览器",
+    sources: "设备来源",
+    follow: "跟随项目",
+    local: "本机",
+    ime: "允许在此真机安装测试键盘以输入文字",
+    helper: "设备依赖检查",
+    update: "安装或更新",
+    fit: "自适应",
+    importGuide: "请选择 Chrome 的 Cookies、Safari 的 Cookies.binarycookies 或导出的 JSON。只导入指定站点的登录态。",
     emptyTitle: "尚未打开网页",
     inspectHint: "点击页面中的元素",
     regionHint: "拖动以框选区域",

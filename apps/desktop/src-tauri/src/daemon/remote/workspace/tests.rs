@@ -1230,14 +1230,34 @@ async fn paired_browser_subscription_shares_frames_without_exposing_desktop_cont
             .await
             .is_err()
     );
+    for operation in [
+        "access",
+        "profile",
+        "profiles",
+        "import_cookies",
+        "snapshot",
+    ] {
+        assert!(
+            fixture
+                .call("browser_control", json!([fixture.task,{"type":operation}]))
+                .await
+                .is_err()
+        );
+    }
     fixture
-        .core
-        .browser_use(
-            &fixture.task,
-            json!({"type":"navigate","url":format!("http://{address}")}),
+        .call(
+            "browser_control",
+            json!([fixture.task,{"type":"navigate","url":format!("http://{address}")}]),
         )
         .await
         .unwrap();
+    for operation in ["takeover", "release"] {
+        let state = fixture
+            .call("browser_control", json!([fixture.task,{"type":operation}]))
+            .await
+            .unwrap();
+        assert_eq!(state["manual"], operation == "takeover");
+    }
     fixture
         .core
         .browser_use(

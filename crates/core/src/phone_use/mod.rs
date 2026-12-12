@@ -1,16 +1,18 @@
 //! Conversation-scoped device state shared by the sidebar, paired clients and Agents.
 mod access;
+mod android_input;
 mod driver;
 mod elements;
 mod ios;
+mod ios_input;
 mod mcp;
 mod stream;
+mod video;
 
 use crate::Core;
 use access::{Attachment, DeviceAccess};
 use agent_domain::{TargetId, TaskId};
 use agent_runtime::{SharedTarget, local_target};
-use base64::{Engine, engine::general_purpose::STANDARD};
 use driver::Driver;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -19,7 +21,7 @@ use std::{
     path::{Component, Path, PathBuf},
     sync::{Arc, Mutex as StdMutex, MutexGuard, PoisonError, RwLock},
 };
-use tokio::sync::{Mutex, watch};
+use tokio::sync::{Mutex, mpsc, watch};
 
 pub(crate) use mcp::Lease;
 pub(crate) const MCP_NAME: &str = "dogcodes_phone";
@@ -134,6 +136,14 @@ pub enum Key {
 
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "lowercase")]
+pub enum TouchPhase {
+    Begin,
+    Move,
+    End,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Orientation {
     Portrait,
     Landscape,
@@ -196,6 +206,11 @@ pub enum Action {
     Gesture {
         start: Point,
         end: Point,
+    },
+    /// One phase of a touch that follows the user's pointer on a local iOS simulator.
+    Touch {
+        phase: TouchPhase,
+        point: Point,
     },
     /// An element from the session's latest screen inspection.
     Tap {
@@ -298,6 +313,17 @@ pub enum Call {
         device: Option<DeviceRef>,
     },
     SetupIos,
+    TestIme {
+        device: DeviceRef,
+        enabled: bool,
+    },
+    Tools,
+    SetupReader,
+    Sources,
+    Source {
+        target: Option<TargetId>,
+        follow: bool,
+    },
     AllowAgent {
         enabled: bool,
     },
@@ -328,6 +354,7 @@ impl Default for Host {
 
 #[derive(Default)]
 struct State {
+    test_ime: bool,
     size: Option<(u32, u32)>,
     snapshot: Option<(u64, elements::Snapshot)>,
     /// The app last launched here, which is likely the one in front.
@@ -338,6 +365,7 @@ struct State {
 
 impl State {
     fn reset_device(&mut self) {
+        self.test_ime = false;
         self.size = None;
         self.snapshot = None;
         self.app = None;
@@ -345,7 +373,24 @@ impl State {
     }
 }
 
+#[derive(Default)]
+enum DeviceSource {
+    #[default]
+    Project,
+    Host(Option<TargetId>),
+}
+
+impl DeviceSource {
+    fn resolve<'a>(&'a self, workspace: &'a crate::TaskWorkspace) -> Option<&'a TargetId> {
+        match self {
+            Self::Project => workspace.target_id.as_ref(),
+            Self::Host(target) => target.as_ref(),
+        }
+    }
+}
+
 struct Session {
+    source: tokio::sync::RwLock<DeviceSource>,
     id: uuid::Uuid,
     state: Mutex<State>,
     // Control requests must be able to interrupt a native input before waiting
@@ -358,6 +403,7 @@ struct Session {
 impl Default for Session {
     fn default() -> Self {
         Self {
+            source: tokio::sync::RwLock::default(),
             id: uuid::Uuid::new_v4(),
             state: Mutex::default(),
             attachment: StdMutex::default(),
@@ -405,8 +451,41 @@ impl Core {
             .map_err(|e| e.to_string())?
             .ok_or("Conversation unavailable.")?
             .workspace;
-        let adapter = self.phone_use.driver(workspace.target_id.as_ref())?;
         let session = self.phone_use.session(task).await;
+        if let Call::Source { target, follow } = call {
+            let mut source = session.source.write().await;
+            if !follow {
+                self.phone_use.driver(target.as_ref())?;
+            }
+            session.permission.allow(false);
+            self.revoke_phone_use(task).await;
+            let mut state = session.state.lock().await;
+            session.unbind(&mut state, false)?;
+            *source = if follow {
+                DeviceSource::Project
+            } else {
+                DeviceSource::Host(target)
+            };
+            return Ok(session.status(&state));
+        }
+        let source = session.source.read().await;
+        let target = source.resolve(&workspace);
+        if matches!(call, Call::Sources) {
+            let remotes = self
+                .phone_use
+                .remote
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            return Ok(
+                json!({"targets":remotes.keys().collect::<Vec<_>>(),"current":target,"follow":matches!(*source,DeviceSource::Project)}),
+            );
+        }
+        let adapter = self.phone_use.driver(target)?;
+        let root = if target == workspace.target_id.as_ref() {
+            &workspace.path
+        } else {
+            ""
+        };
         if let Call::Manual { enabled, owner } = call {
             session.manual(&adapter, enabled, owner).await?;
             let state = session.state.lock().await;
@@ -418,8 +497,39 @@ impl Core {
             return Ok(session.status(&state));
         }
         session
-            .execute(&adapter, Path::new(&workspace.path), call, false)
+            .execute(&adapter, Path::new(root), call, false)
             .await
+    }
+
+    /// H.264 preview packets of the device this conversation shows; see `video`.
+    pub async fn phone_video(
+        &self,
+        task: &TaskId,
+        device: Value,
+    ) -> Result<mpsc::Receiver<Result<Vec<u8>, String>>, String> {
+        let device = serde_json::from_value::<DeviceRef>(device)
+            .map_err(|e| e.to_string())?
+            .normalized()?;
+        let workspace = self
+            .repository
+            .task_execution_state(task)
+            .await
+            .map_err(|e| e.to_string())?
+            .ok_or("Conversation unavailable.")?
+            .workspace;
+        let session = self.phone_use.session(task).await;
+        let driver = {
+            let source = session.source.read().await;
+            self.phone_use.driver(source.resolve(&workspace))?
+        };
+        // Like the JPEG preview, only the device bound to this conversation is shown.
+        if session
+            .bound_access(&driver)
+            .is_none_or(|(bound, _)| bound != device)
+        {
+            return Err("The active simulator changed.".into());
+        }
+        Ok(video::start(driver, device))
     }
 
     pub(crate) async fn phone_lease(
@@ -430,10 +540,12 @@ impl Core {
     ) -> Option<Lease> {
         let program = self.history_query_program.as_deref()?;
         let session = self.phone_use.session(task).await;
+        let source = session.source.read().await;
+        let target = source.resolve(workspace);
         if !session.permission.allowed() {
             return None;
         }
-        let driver = self.phone_use.driver(workspace.target_id.as_ref()).ok()?;
+        let driver = self.phone_use.driver(target).ok()?;
         let server = self
             .phone_use
             .server
@@ -448,7 +560,14 @@ impl Core {
                 entry.insert(mcp::Endpoint::register(server, program, &session).ok()?)
             }
         };
-        Some(endpoint.lease(driver, PathBuf::from(&workspace.path)))
+        Some(endpoint.lease(
+            driver,
+            if target == workspace.target_id.as_ref() {
+                PathBuf::from(&workspace.path)
+            } else {
+                PathBuf::new()
+            },
+        ))
     }
 
     pub(crate) async fn revoke_phone_use(&self, task: &TaskId) {
@@ -518,7 +637,7 @@ impl Session {
             .as_ref()
             .and_then(|attached| attached.access.owner());
         json!({
-            "selected":attached.as_ref().map(|attached| &attached.device),
+            "testIme":state.test_ime,"selected":attached.as_ref().map(|attached| &attached.device),
             "agentEnabled":self.permission.allowed(),"manual":owner == Some(self.id),
             "controlBlocked":owner.is_some_and(|owner| owner != self.id),
             "revision":state.revision,"agentOpen":state.agent_open
@@ -626,6 +745,13 @@ impl Session {
         call: Call,
         agent: bool,
     ) -> Result<Value, String> {
+        if matches!(call, Call::SetupReader) && !agent {
+            driver.ios.setup_reader(driver).await?;
+            return Ok(Value::Null);
+        }
+        if matches!(call, Call::Tools) && !agent {
+            return driver.ios.tools(driver).await;
+        }
         if matches!(call, Call::SetupIos) {
             driver.ios.setup(driver).await?;
             return Ok(Value::Null);
@@ -648,12 +774,39 @@ impl Session {
             {
                 let access = driver.access(&reference);
                 let _operations = access.operations.lock().await;
-                self.bind(&mut state, driver, reference, access.clone(), false)?;
+                if let Some(attached) = self.attachment().as_mut() {
+                    attached.rebind(driver, reference, access.clone())?;
+                    state.reset_device();
+                }
             }
             inventory["session"] = self.status(&state);
             return Ok(inventory);
         }
 
+        // Native input can take seconds. Preview readers already know the bound
+        // device and can share its stream while a writer holds the session lock.
+        if let Call::Frame {
+            previous,
+            preview: true,
+        } = &call
+            && let Some((device, access)) = self.bound_access(driver)
+        {
+            let frame = driver.streams.frame(driver, &device).await?;
+            let mut state = self.state.try_lock().ok();
+            if !self
+                .bound_access(driver)
+                .is_some_and(|(selected, current)| {
+                    selected == device && Arc::ptr_eq(&current, &access)
+                })
+            {
+                return Err("The active simulator changed.".into());
+            }
+            if let Some(state) = state.as_mut() {
+                state.size = Some(frame.size);
+            }
+            drop(state);
+            return Ok(frame.response(&device, previous.as_deref()));
+        }
         let mut state = self.state.lock().await;
         if agent
             && matches!(
@@ -706,6 +859,17 @@ impl Session {
         self.restore_attachment(&mut state, driver).await?;
         let (device, access) = self.bound_access(driver).ok_or("Open a simulator first.")?;
         match call {
+            Call::TestIme {
+                device: expected,
+                enabled,
+            } if !agent && expected == device && device.physical() => {
+                let _operations = access.operations.lock().await;
+                access.authorize(self.id, false, self.permission.allowed() && enabled)?;
+                state.test_ime = enabled;
+                if !enabled {
+                    driver.ios.close(driver, &device.id).await;
+                }
+            }
             Call::Stop | Call::Close { shutdown: true } => {
                 let mut control =
                     access.authorize(self.id, agent, !agent && self.permission.allowed())?;
@@ -716,32 +880,18 @@ impl Session {
                         let _operations = access.operations.lock().await;
                         access.invalidate_snapshot();
                         driver.streams.reset(&device).await;
+                        if device.platform == Platform::Android {
+                            driver.android_input.close(&device.id).await;
+                        }
                         driver.stop(&device).await
                     } => result?,
                 }
                 self.unbind(&mut state, false)?;
             }
-            Call::Frame { previous, preview } => {
-                use sha2::{Digest, Sha256};
-                let stream = if preview {
-                    driver.streams.frame(driver, &device).await
-                } else {
-                    None
-                };
-                let (bytes, size, mime_type) = if let Some(frame) = stream {
-                    (frame.bytes, frame.size, "image/jpeg")
-                } else {
-                    let bytes = driver.screenshot(&device).await?;
-                    let size = dimensions(&bytes)?;
-                    (Arc::new(bytes), size, "image/png")
-                };
-                state.size = Some(size);
-                let version = format!("{:x}", Sha256::digest(bytes.as_slice()));
-                let image = (previous.as_deref() != Some(&version))
-                    .then(|| STANDARD.encode(bytes.as_slice()));
-                return Ok(
-                    json!({"image":image,"version":version,"width":size.0,"height":size.1,"device":device,"mimeType":mime_type}),
-                );
+            Call::Frame { previous, .. } => {
+                let frame = stream::Frame::png(driver.screenshot(&device).await?)?;
+                state.size = Some(frame.size);
+                return Ok(frame.response(&device, previous.as_deref()));
             }
             Call::Inspect { app } => {
                 let _operations = access.operations.lock().await;
@@ -863,16 +1013,18 @@ impl Session {
                                     driver.ios.interact(driver, &device, &["longpress", &x.to_string(), &y.to_string(), &duration.to_string()]).await
                                 }
                                 Action::Fill { text, .. } => {
+                                    if device.physical() && !state.test_ime { return Err("Enable the test keyboard for this phone first.".into()); }
                                     if text.len() > 4096 || text.contains('\0') { return Err("Enter up to 4096 bytes of text.".into()); }
                                     driver.ios.interact(driver, &device, &["fill", &x.to_string(), &y.to_string(), "--", &text]).await
                                 }
-                                _ => driver.gesture(&device, point, point, size).await,
+                                _ => driver.gesture(&device, point, point, size, 300).await,
                             }
                         } else {
                             // A native command can still change the screen if it fails later.
                             state.snapshot = None;
                             access.invalidate_snapshot();
-                            apply(driver, root, &device, state.size, action).await
+                            if device.physical() && !state.test_ime && matches!(&action,Action::Text{text} if !text.is_ascii()){return Err("Enable the test keyboard for this phone first.".into());}
+                            apply(driver, root, &device, driver.videos.size(&device).or(state.size), action, agent).await
                         }
                     } => result?,
                 }
@@ -883,6 +1035,7 @@ impl Session {
                     state.size = None;
                     state.snapshot = None;
                     driver.streams.reset(&device).await;
+                    driver.videos.restart(&device);
                 }
             }
             _ => return Err("Unknown device operation.".into()),
@@ -908,6 +1061,7 @@ async fn apply(
     device: &DeviceRef,
     size: Option<(u32, u32)>,
     action: Action,
+    agent: bool,
 ) -> Result<(), String> {
     match action {
         Action::PrepareInspector { app } => {
@@ -925,28 +1079,24 @@ async fn apply(
                 return Err("Touch coordinates must be in 0–1.".into());
             }
             let size = size.ok_or("Capture the screen before sending a gesture.")?;
-            driver.gesture(device, start, end, size).await?;
+            // Pointer gestures arrive on release. Keep automation timing stable,
+            // but avoid replaying a full 300ms drag for each wheel or touch event.
+            driver
+                .gesture(device, start, end, size, if agent { 300 } else { 160 })
+                .await?;
+        }
+        Action::Touch { phase, point } => {
+            if agent {
+                return Err("Agents send whole gestures.".into());
+            }
+            if !point.valid() {
+                return Err("Touch coordinates must be in 0–1.".into());
+            }
+            driver.touch(device, phase, point, size).await?;
         }
         Action::Key { key } => match device.platform {
             Platform::Ios => driver.ios.key(driver, device.ios_id()?, key).await?,
-            Platform::Android => {
-                driver
-                    .shell(
-                        device,
-                        &[
-                            "input",
-                            "keyevent",
-                            match key {
-                                Key::Home => "KEYCODE_HOME",
-                                Key::Back => "KEYCODE_BACK",
-                                Key::Recents => "KEYCODE_APP_SWITCH",
-                                Key::Lock => "KEYCODE_POWER",
-                                Key::Enter => "KEYCODE_ENTER",
-                            },
-                        ],
-                    )
-                    .await?;
-            }
+            Platform::Android => driver.android_key(device, key).await?,
         },
         Action::Text { text } => {
             if text.is_empty() || text.len() > 1024 || text.contains('\0') {
@@ -961,9 +1111,7 @@ async fn apply(
                             .interact(driver, device, &["type", "--", &text])
                             .await;
                     }
-                    driver
-                        .shell(device, &["input", "text", &text.replace(' ', "%s")])
-                        .await?;
+                    driver.android_text(device, &text).await?;
                 }
             }
         }
@@ -1024,6 +1172,9 @@ async fn apply(
             }
         }
         Action::Install { path } => {
+            if root.as_os_str().is_empty() {
+                return Err("Install requires the project host.".into());
+            }
             let relative = Path::new(&path);
             let extension = match device.platform {
                 Platform::Ios => "app",
@@ -1120,6 +1271,108 @@ mod tests {
             .execute(driver, Path::new("."), Call::Select { device }, false)
             .await
             .unwrap()
+    }
+
+    #[tokio::test]
+    async fn physical_keyboard_is_opt_in_and_cleared_on_switch() {
+        let driver = Arc::new(Driver::new(local_target()));
+        let session = Session::default();
+        let device = DeviceRef {
+            platform: Platform::Android,
+            id: "test-device-12345".into(),
+        };
+        select(&session, &driver, device.clone()).await;
+        let action = Call::Act {
+            action: Action::Text {
+                text: "测试".into(),
+            },
+            device: Some(device.clone()),
+        };
+        let root = Path::new(".");
+        assert!(
+            session
+                .execute(&driver, root, action, true)
+                .await
+                .unwrap_err()
+                .contains("test keyboard")
+        );
+        let enable = || Call::TestIme {
+            device: device.clone(),
+            enabled: true,
+        };
+        assert!(
+            session
+                .execute(&driver, root, enable(), true)
+                .await
+                .is_err()
+        );
+        assert_eq!(
+            session
+                .execute(&driver, root, enable(), false)
+                .await
+                .unwrap()["testIme"],
+            true
+        );
+        let other = DeviceRef {
+            platform: Platform::Android,
+            id: "test-device-999".into(),
+        };
+        assert_eq!(select(&session, &driver, other).await["testIme"], false);
+        assert!(
+            session
+                .execute(&driver, root, enable(), false)
+                .await
+                .is_err()
+        );
+    }
+
+    #[tokio::test]
+    async fn rebind_keeps_manual_client_and_rejects_conflicting_owner() {
+        let driver = Arc::new(Driver::new(local_target()));
+        let session = Session::default();
+        let avd = DeviceRef {
+            platform: Platform::Android,
+            id: "avd:Pixel".into(),
+        };
+        let live = DeviceRef {
+            platform: Platform::Android,
+            id: "emulator-5580".into(),
+        };
+        select(&session, &driver, avd.clone()).await;
+        session
+            .manual(&driver, true, Some("view".into()))
+            .await
+            .unwrap();
+        let access = driver.access(&live);
+        let rival = Session::default();
+        select(&rival, &driver, live.clone()).await;
+        rival.manual(&driver, true, None).await.unwrap();
+        assert!(
+            session
+                .attachment()
+                .as_mut()
+                .unwrap()
+                .rebind(&driver, live.clone(), access.clone())
+                .is_err()
+        );
+        assert_eq!(session.selected(), Some(avd));
+        rival.manual(&driver, false, None).await.unwrap();
+        session
+            .attachment()
+            .as_mut()
+            .unwrap()
+            .rebind(&driver, live, access.clone())
+            .unwrap();
+        session
+            .manual(&driver, false, Some("other".into()))
+            .await
+            .unwrap();
+        assert_eq!(access.owner(), Some(session.id));
+        session
+            .manual(&driver, false, Some("view".into()))
+            .await
+            .unwrap();
+        assert_eq!(access.owner(), None);
     }
 
     #[tokio::test]
@@ -1248,6 +1501,45 @@ mod live_checks {
     use super::*;
     use std::time::Duration;
 
+    // Passive probe: no input, images or device content in the test output.
+    #[tokio::test]
+    #[ignore = "requires an authorized Android device"]
+    async fn passive_android_preview() {
+        let device = DeviceRef {
+            platform: Platform::Android,
+            id: std::env::var("DOGCODES_TEST_ANDROID_SERIAL").unwrap(),
+        };
+        device.validate().unwrap();
+        let driver = Arc::new(Driver::new(local_target()));
+        let started = std::time::Instant::now();
+        let mut previous = None;
+        let mut samples = 0;
+        let mut first = None;
+        let mut bytes = 0;
+        while started.elapsed() < Duration::from_secs(6) {
+            let frame = driver.streams.frame(&driver, &device).await.unwrap();
+            let result = frame.response(&device, None);
+            let now = started.elapsed();
+            if first.is_none() {
+                first = Some(now);
+            }
+            assert_eq!(result["mimeType"], "image/jpeg");
+            if previous.as_ref().is_none_or(|p| !Arc::ptr_eq(p, &frame)) {
+                samples += 1;
+                bytes += result["image"].as_str().unwrap().len();
+                previous = Some(frame);
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        driver.streams.reset(&device).await;
+        assert!(samples > 1);
+        eprintln!(
+            "First frame {first:?}, {samples} captures in {:?}, average base64 bytes {}",
+            started.elapsed(),
+            bytes / samples
+        );
+    }
+
     /// Prints first-frame time, action-to-frame latency and sustained preview fps
     /// for `DOGCODES_TEST_PERF_DEVICE` (`ios:<udid>` or `android:<serial>`), booted.
     #[tokio::test]
@@ -1298,7 +1590,7 @@ mod live_checks {
         while first_stream.is_none() && started.elapsed() < Duration::from_secs(20) {
             let next = frame(Some(version.clone())).await;
             version = next["version"].as_str().unwrap().to_owned();
-            if next["mimeType"] == "image/jpeg" {
+            if next["live"] == true {
                 first_stream = Some(started.elapsed());
             } else {
                 tokio::time::sleep(Duration::from_millis(83)).await;
@@ -1345,7 +1637,7 @@ mod live_checks {
             tokio::time::sleep(Duration::from_secs(1)).await;
             version = frame(None).await["version"].as_str().unwrap().to_owned();
         }
-        // Sustained: scroll Settings for 5 s while reading at the preview's 83 ms cadence.
+        // Sustained: scroll Settings for 5 s while reading at the preview's 33 ms cadence.
         let app = if platform == Platform::Ios {
             "com.apple.Preferences"
         } else {
@@ -1355,31 +1647,18 @@ mod live_checks {
             .await
             .unwrap();
         tokio::time::sleep(Duration::from_secs(2)).await;
-        // Scroll from a second viewer: one session's input holds its state while it runs.
-        let other = Session::default();
-        other
-            .execute(
-                &driver,
-                root,
-                Call::Select {
-                    device: DeviceRef {
-                        platform,
-                        id: id.into(),
-                    },
-                },
-                false,
-            )
-            .await
-            .unwrap();
+        // Same conversation must keep presenting frames while it sends gestures.
         let (stop, mut stopped) = tokio::sync::watch::channel(false);
         let scroller = {
-            let (session, driver) = (&other, &driver);
+            let (session, driver) = (&session, &driver);
             async move {
                 let mut up = true;
                 while !*stopped.borrow_and_update() {
                     let (a, b) = (Point { x: 0.5, y: 0.75 }, Point { x: 0.5, y: 0.3 });
                     let (start, end) = if up { (a, b) } else { (b, a) };
-                    let _ = act(session, driver, Action::Gesture { start, end }).await;
+                    act(session, driver, Action::Gesture { start, end })
+                        .await
+                        .unwrap();
                     up = !up;
                 }
             }
@@ -1395,7 +1674,7 @@ mod live_checks {
                     fresh += 1;
                     version = next["version"].as_str().unwrap().to_owned();
                 }
-                tokio::time::sleep_until(tick + Duration::from_millis(83)).await;
+                tokio::time::sleep_until(tick + Duration::from_millis(33)).await;
             }
             let _ = stop.send(true);
             (f64::from(fresh) / window.as_secs_f64(), reads)

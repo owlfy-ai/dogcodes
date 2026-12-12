@@ -3774,8 +3774,8 @@ impl Core {
         } else {
             None
         };
-        let mut browser_lease = if driver.supports_app_mcp() {
-            self.browser_lease(task_id, &active.executor, project.target_id.as_ref())
+        let mut browser_lease = if driver.supports_browser_mcp() {
+            self.browser_lease(task_id, &active.executor, &project, &task.project_id)
                 .await
                 .ok()
                 .flatten()

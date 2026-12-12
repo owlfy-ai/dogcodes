@@ -1753,7 +1753,7 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
         <ConversationReviewDocks workspaceNavigation requestedTab={workspaceTabRequest} onOpenBrowser={browserTask ? () => openBrowserPanel(browserTask) : undefined} onOpenPhone={phoneAvailable ? openPhonePanel : undefined} onOpenConversation={taskId => { selectTask(taskId as TaskId); setActiveView("conversation"); setSubagentItemId(null); }} tasks={snapshot.tasks} targetOf={taskId => projectTarget(snapshot, snapshot.tasks.find(task => task.taskId === taskId)?.projectId)} selectedTaskId={selectedTaskId} onDetach={reviewWindow.available && !reviewWindow.opening ? view => void reviewWindow.detach(view) : undefined} open={activeView === "conversation" && reviewOpen && !reviewWindow.detached && !phoneOpen} sidePanelOpen={phoneOpen || browserOpen} fileRequest={reviewFileRequest} onClose={() => setReviewOpen(false)}
           onEditProject={selectedProject && client.updateProject ? () => setEditingProject(selectedProject) : undefined} />
       </AgentQuotaContext.Provider></PendingExecutorContext.Provider>
-      {browserTask && <BrowserPanel key={browserTask} taskId={browserTask} open={browserOpen} remote={!!selectedProjectTarget}
+      {browserTask && <BrowserPanel projectId={selectedTask?.projectId} timeline={timeline} key={browserTask} taskId={browserTask} open={browserOpen} remote={!!selectedProjectTarget}
         compactTabs={reviewWidth.width < 352 * uiScale / 100}
         running={Boolean(selectedTask.activePrimaryRun)} onAgentOpen={openBrowserPanel} onHide={() => setBrowserPanelTask(null)}
         onWorkspaceTab={tab => openWorkspaceTab(browserTask, tab)} onPhone={() => openPhonePanel(browserTask)}

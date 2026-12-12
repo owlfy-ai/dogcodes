@@ -22,6 +22,30 @@
 @media (prefers-reduced-motion: reduce) {
   .composer-voice-spinner { animation: none; }
 }
+.composer-controls > .composer-voice-button > svg.composer-voice-ring {
+  width: 100%;
+  height: 100%;
+  stroke-width: 2.2;
+}
+.composer-voice-ring-track {
+  stroke-opacity: .22;
+}
+.composer-voice-ring-bar {
+  transition: stroke-dasharray .3s ease-out;
+}
+.composer-voice-ring text {
+  fill: currentColor;
+  stroke: none;
+  font-size: 9px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -.2px;
+  text-anchor: middle;
+  dominant-baseline: central;
+}
+.composer-voice-ring tspan {
+  font-size: 6px;
+}
 .composer-voice-status {
   position: absolute;
   width: 1px;
@@ -29,12 +53,9 @@
   overflow: hidden;
   clip-path: inset(50%);
 }
-.composer-voice-hotwords,
-.composer-voice-progress {
+.composer-voice-hotwords {
   box-sizing: border-box;
   width: 100%;
-}
-.composer-voice-hotwords {
   font: inherit;
   padding: 8px;
   border: 1px solid color-mix(in srgb, currentColor 30%, transparent);

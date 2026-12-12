@@ -72,6 +72,11 @@ fn assets(app: &AppHandle) -> Result<Assets, VoiceError> {
 }
 
 #[tauri::command]
+pub(super) fn voice_input_download_size(app: AppHandle) -> Result<u64, VoiceError> {
+    Ok(assets(&app)?.missing_bytes())
+}
+
+#[tauri::command]
 pub(super) async fn voice_input_install(
     app: AppHandle,
     voice: State<'_, VoiceInput>,

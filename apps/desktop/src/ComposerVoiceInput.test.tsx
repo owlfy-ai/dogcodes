@@ -10,8 +10,12 @@ import { ComposerVoiceInput } from "./ComposerVoiceInput";
 vi.mock("@tauri-apps/api/core", async importOriginal => ({
   ...await importOriginal<typeof import("@tauri-apps/api/core")>(),
   invoke: vi.fn(),
-  Channel: class {},
+  Channel: class {
+    constructor(public onmessage: (value: unknown) => void = () => {}) {}
+  },
 }));
+
+type ProgressChannel = { onmessage: (value: { received: number; total: number }) => void };
 
 const selectedTask = {
   taskId: "tsk_test", projectId: "prj_test", title: "Test", streamVersion: 1, preferredExecutor: {
@@ -105,13 +109,16 @@ it("cancels an in-flight transcription when the conversation changes and discard
   expect(host.querySelector("textarea")?.value).toBe("Check");
 });
 
-it("asks before downloading the model and waits for another click before recording", async () => {
+it("asks before downloading, then shows progress on the button without blocking the window", async () => {
   let ready = false;
+  let channel: ProgressChannel | undefined;
   let completeDownload: () => void = () => {};
   const download = new Promise<void>(resolve => { completeDownload = resolve; });
-  call.mockImplementation(async command => {
+  call.mockImplementation(async (command, args) => {
     if (command === "voice_input_start" && !ready) throw "needsDownload";
+    if (command === "voice_input_download_size") return 1_036_424_068;
     if (command === "voice_input_install") {
+      channel = (args as { progress: ProgressChannel }).progress;
       await download;
       ready = true;
     }
@@ -119,18 +126,50 @@ it("asks before downloading the model and waits for another click before recordi
   await act(async () => root.render(<Composer scope="task" onSend={vi.fn()} />));
   await act(async () => mic().click());
   expect(document.querySelector("dialog h2")?.textContent).toBe("Download offline speech recognition");
-  expect(call.mock.calls.map(([command]) => command)).toEqual(["voice_input_start"]);
+  expect(document.querySelector("dialog p")?.textContent).toContain("(988 MB)");
+  expect(call.mock.calls.map(([command]) => command)).toEqual(["voice_input_start", "voice_input_download_size"]);
 
   await act(async () => document.querySelector<HTMLButtonElement>("dialog .app-dialog-button--primary")!.click());
-  await act(async () => document.querySelector<HTMLButtonElement>("dialog .app-dialog-button--default")!.click());
   expect(document.querySelector("dialog")).toBeNull();
+  await act(async () => channel!.onmessage({ received: 457, total: 1000 }));
+  expect(mic().querySelector(".composer-voice-ring text")?.textContent).toBe("45%");
+  expect(mic().getAttribute("aria-label")).toBe("Downloading 45%");
+  expect(mic().disabled).toBe(false);
+
   await act(async () => mic().click());
-  expect(document.querySelector("dialog progress")).not.toBeNull();
-  await act(async () => completeDownload());
   expect(document.querySelector("dialog")).toBeNull();
-  expect(call.mock.calls.map(([command]) => command)).toEqual(["voice_input_start", "voice_input_install"]);
+  await act(async () => root.render(<Composer scope="other" onSend={vi.fn()} />));
+  expect(mic().querySelector(".composer-voice-ring text")?.textContent).toBe("45%");
+
+  await act(async () => completeDownload());
+  expect(mic().querySelector(".composer-voice-ring")).toBeNull();
+  await act(async () => channel!.onmessage({ received: 1000, total: 1000 }));
+  expect(mic().querySelector(".composer-voice-ring")).toBeNull();
+  expect(document.querySelector("dialog")).toBeNull();
+  expect(call.mock.calls.map(([command]) => command)).toEqual(["voice_input_start", "voice_input_download_size", "voice_input_install"]);
 
   await act(async () => mic().click());
   expect(call).toHaveBeenLastCalledWith("voice_input_start", { id: expect.any(String) });
   expect(mic().getAttribute("aria-pressed")).toBe("true");
+});
+
+it("reopens the download prompt with the error when the download fails", async () => {
+  let failDownload: () => void = () => {};
+  const download = new Promise<void>((_, reject) => { failDownload = () => reject("network"); });
+  call.mockImplementation(async command => {
+    if (command === "voice_input_start") throw "needsDownload";
+    if (command === "voice_input_download_size") return call.mock.calls.some(([name]) => name === "voice_input_install") ? 214_392_544 : 1_036_424_068;
+    if (command === "voice_input_install") await download;
+  });
+  await act(async () => root.render(<Composer scope="task" onSend={vi.fn()} />));
+  await act(async () => mic().click());
+  await act(async () => document.querySelector<HTMLButtonElement>("dialog .app-dialog-button--primary")!.click());
+  expect(document.querySelector("dialog")).toBeNull();
+
+  await act(async () => failDownload());
+  expect(document.querySelector("dialog [role=alert]")?.textContent).toBe("The download could not finish. Check your connection and try again.");
+  expect(document.querySelector("dialog p")?.textContent).toContain("(204 MB)");
+  expect(mic().querySelector(".composer-voice-ring")).toBeNull();
+  await act(async () => document.querySelector<HTMLButtonElement>("dialog .app-dialog-button--default")!.click());
+  expect(document.querySelector("dialog")).toBeNull();
 });

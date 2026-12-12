@@ -90,8 +90,8 @@ impl AppMcp {
         let mut config = serde_json::json!({});
         for v in value {
             let mut server = v.server_config();
-            if v.is_computer() || v.name == "dogcodes_phone" {
-                // Both app-owned servers authorize each call against the user's current control lease.
+            if v.is_computer() || matches!(v.name.as_str(), "dogcodes_phone" | "dogcodes_browser") {
+                // These app-owned servers authorize each call against the user's current control lease.
                 server["default_tools_approval_mode"] = serde_json::json!("approve");
                 server["tool_timeout_sec"] = serde_json::json!(180);
             }
@@ -490,6 +490,9 @@ pub trait AgentDriver: Send + Sync {
         true
     }
     /// Drivers can expose the scoped device server independently of desktop tools.
+    fn supports_browser_mcp(&self) -> bool {
+        self.supports_app_mcp()
+    }
     fn supports_phone_mcp(&self) -> bool {
         self.supports_app_mcp()
     }

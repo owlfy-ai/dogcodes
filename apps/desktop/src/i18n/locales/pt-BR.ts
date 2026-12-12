@@ -368,7 +368,7 @@ export const ptBR: TranslationDict = {
     tooltip: "Entrada de voz · clique com o botão direito para editar palavras-chave",
     discard: "Descartar entrada de voz",
     setupTitle: "Baixar reconhecimento de voz offline",
-    setupDescription: "Baixe uma vez o Qwen3-ASR 0.6B e o motor de reconhecimento (cerca de 1 GB). Depois, clique no microfone para gravar e clique novamente para transcrever neste dispositivo.",
+    setupDescription: "Baixe uma vez o Qwen3-ASR 0.6B e o motor de reconhecimento ({size} MB). Depois, clique no microfone para gravar e clique novamente para transcrever neste dispositivo.",
     download: "Baixar",
     downloading: "Baixando o modelo…",
     downloadProgress: "{percent}% baixado",

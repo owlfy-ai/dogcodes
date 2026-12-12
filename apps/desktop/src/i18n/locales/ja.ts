@@ -368,7 +368,7 @@ export const ja: TranslationDict = {
     tooltip: "音声入力 · 右クリックで用語を編集",
     discard: "音声入力を破棄",
     setupTitle: "オフライン音声認識のダウンロード",
-    setupDescription: "初回のみ Qwen3-ASR 0.6B とランタイム（約 1 GB）をダウンロードします。マイクをクリックして録音を開始し、もう一度クリックして端末上で文字起こしします。",
+    setupDescription: "初回のみ Qwen3-ASR 0.6B とランタイム（{size} MB）をダウンロードします。マイクをクリックして録音を開始し、もう一度クリックして端末上で文字起こしします。",
     download: "ダウンロード",
     downloading: "モデルをダウンロード中…",
     downloadProgress: "{percent}% ダウンロード済み",

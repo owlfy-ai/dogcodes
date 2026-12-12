@@ -3,6 +3,21 @@ import { executionTargetMessages } from "./executionTargets";
 
 export const uiJa: UiMessages = {
   browserUse: {
+    float: "フローティング表示",
+    dock: "サイドバーに戻す",
+    move: "移動",
+    newTab: "新しいタブ",
+    global: "全体",
+    project: "プロジェクト",
+    access: "エージェントのブラウザ利用",
+    sources: "デバイスの接続先",
+    follow: "プロジェクトに従う",
+    local: "このコンピュータ",
+    ime: "文字入力用のテストキーボードをこの端末にインストールすることを許可",
+    helper: "デバイスツール",
+    update: "インストール・更新",
+    fit: "自動調整",
+    importGuide: "Chrome の Cookies、Safari の Cookies.binarycookies、または JSON を選択してください。指定サイトのみ取り込みます。",
     emptyTitle: "ページが開かれていません",
     inspectHint: "ページ内の要素をクリック",
     regionHint: "ドラッグして範囲を選択",

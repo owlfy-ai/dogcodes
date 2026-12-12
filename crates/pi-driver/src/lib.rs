@@ -200,7 +200,7 @@ impl PiDriver {
         if request
             .app_mcps
             .iter()
-            .any(|server| server.name != "dogcodes_phone")
+            .any(|server| !matches!(server.name.as_str(), "dogcodes_phone" | "dogcodes_browser"))
         {
             return Err(DriverError::CapabilityUnavailable(
                 "Unsupported app MCP server for Pi".into(),
@@ -371,6 +371,9 @@ impl AgentDriver for PiDriver {
     }
     fn supports_app_mcp(&self) -> bool {
         false
+    }
+    fn supports_browser_mcp(&self) -> bool {
+        self.supports_phone_mcp()
     }
     fn supports_phone_mcp(&self) -> bool {
         self.version

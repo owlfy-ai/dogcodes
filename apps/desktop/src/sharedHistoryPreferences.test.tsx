@@ -9,7 +9,13 @@ import { ConversationHistory } from "./ConversationHistory";
 import { COLLAPSED_STORAGE_KEY, SECTION_STORAGE_KEY } from "./historySections";
 
 const api = vi.hoisted(() => ({ read: vi.fn(), write: vi.fn(), subscribe: vi.fn() }));
-vi.mock("@tauri-apps/api/core", () => ({ isTauri: () => true }));
+vi.mock("@tauri-apps/api/core", () => ({
+  isTauri: () => true,
+  invoke: async (method: string) => {
+    if (method === "core_project_icons") return {};
+    throw new Error(`Unexpected command: ${method}`);
+  },
+}));
 vi.mock("@tauri-apps/api/path", () => ({ homeDir: async () => "/home/test" }));
 vi.mock("./tauriClient", () => ({ TauriCoreClient: class { historyPreferences = api.read; setHistoryPreferences = api.write; subscribe = api.subscribe; } }));
 

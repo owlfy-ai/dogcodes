@@ -31,6 +31,7 @@ type BrowserTargets = Arc<RwLock<BTreeMap<TargetId, SharedTarget>>>;
 pub(crate) const MCP_NAME: &str = "dogcodes_browser";
 
 pub(crate) struct Host {
+    policy: Arc<Mutex<BTreeMap<String, bool>>>,
     program: Option<PathBuf>,
     profiles: Option<PathBuf>,
     targets: BrowserTargets,
@@ -45,6 +46,7 @@ pub(crate) struct Host {
 impl Default for Host {
     fn default() -> Self {
         Self {
+            policy: Arc::default(),
             program: None,
             profiles: None,
             targets: BrowserTargets::default(),
@@ -58,6 +60,8 @@ impl Default for Host {
 
 #[derive(Default)]
 struct TaskBrowser {
+    policy: Option<Arc<Mutex<BTreeMap<String, bool>>>>,
+    project: tokio::sync::OnceCell<String>,
     page: Mutex<Page>,
     remote: Option<(TargetId, BrowserTargets)>,
     endpoints: Mutex<BTreeMap<String, Endpoint>>,
@@ -66,6 +70,9 @@ struct TaskBrowser {
 
 #[derive(Default)]
 struct Page {
+    id: String,
+    title: String,
+    tabs: BTreeMap<String, Box<Page>>,
     browser: Option<Browser>,
     profile: Option<(String, PathBuf)>,
     frame: Option<(std::time::Instant, String)>,
@@ -77,10 +84,24 @@ struct Page {
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 enum Action {
     Status,
+    Access {
+        scope: Option<String>,
+        enabled: Option<bool>,
+    },
+    NewTab,
+    SwitchTab {
+        id: String,
+    },
+    CloseTab {
+        id: String,
+    },
     Frame,
     Resize {
         width: u64,
         height: u64,
+        #[serde(default)]
+        mobile: bool,
+        appearance: Option<String>,
     },
     Profiles,
     Profile {
@@ -91,6 +112,7 @@ enum Action {
         end: Option<annotations::Point>,
     },
     ImportCookies {
+        profile: String,
         cookies: Vec<Value>,
     },
     Navigate {
@@ -151,6 +173,11 @@ impl Core {
 
     #[must_use]
     pub fn with_browser_profiles(mut self, directory: PathBuf) -> Self {
+        if let Ok(bytes) = std::fs::read(directory.join("access.json")) {
+            self.browser_use.policy = Arc::new(Mutex::new(
+                serde_json::from_slice(&bytes).unwrap_or_default(),
+            ));
+        }
         self.browser_use.profiles = Some(directory);
         self
     }
@@ -187,11 +214,25 @@ impl Core {
         &self,
         task_id: &TaskId,
         executor: &ExecutorRef,
-        target: Option<&TargetId>,
+        workspace: &crate::TaskWorkspace,
+        project_id: &agent_domain::ProjectId,
     ) -> Result<Option<Lease>, String> {
         let Some(program) = &self.browser_use.program else {
             return Ok(None);
         };
+        let target = workspace.target_id.as_ref();
+        let project = project_key(project_id);
+        if !self
+            .browser_use
+            .policy
+            .lock()
+            .await
+            .get(&project)
+            .copied()
+            .unwrap_or(false)
+        {
+            return Ok(None);
+        }
         let available = match target {
             Some(id) => self.browser_use.remote_chromium(id).await,
             None => chromium::executable().is_some(),
@@ -203,6 +244,10 @@ impl Core {
         let mut tasks = self.browser_use.tasks.lock().await;
         let task = self.browser_use.task(&mut tasks, task_id, target.cloned());
         drop(tasks);
+        let _ = task.project.set(project);
+        if !task.allowed(task.page.lock().await.profile.as_ref()).await {
+            return Ok(None);
+        }
         let key = serde_json::to_string(executor).map_err(|error| error.to_string())?;
         let mut endpoints = task.endpoints.lock().await;
         if task.retired.load(Ordering::Acquire) {
@@ -215,7 +260,13 @@ impl Core {
         Ok(Some(endpoint.lease()?))
     }
 
-    pub async fn browser_use(&self, task_id: &TaskId, call: Value) -> Result<Value, String> {
+    pub async fn browser_use(&self, task_id: &TaskId, mut call: Value) -> Result<Value, String> {
+        let expected = call
+            .as_object_mut()
+            .and_then(|o| o.remove("expectedTab"))
+            .map(serde_json::from_value::<String>)
+            .transpose()
+            .map_err(|e| e.to_string())?;
         let action: Action = serde_json::from_value(call).map_err(|error| error.to_string())?;
         if matches!(action, Action::Profiles) {
             let root = self
@@ -226,15 +277,25 @@ impl Core {
             return Ok(json!({"profiles": profiles::list(root).await?}));
         }
         let mut tasks = self.browser_use.tasks.lock().await;
-        let task = if matches!(action, Action::Navigate { .. } | Action::Profile { .. }) {
+        let task = if matches!(
+            action,
+            Action::Navigate { .. }
+                | Action::Profile { .. }
+                | Action::Access { .. }
+                | Action::NewTab
+        ) {
             let state = self
                 .repository
                 .task_execution_state(task_id)
                 .await
                 .map_err(|error| error.to_string())?
                 .ok_or("Conversation unavailable.")?;
-            self.browser_use
-                .task(&mut tasks, task_id, state.workspace.target_id)
+            let key = project_key(&state.task.project_id);
+            let task = self
+                .browser_use
+                .task(&mut tasks, task_id, state.workspace.target_id);
+            let _ = task.project.set(key);
+            task
         } else if let Some(task) = tasks.get(task_id) {
             task.clone()
         } else if matches!(action, Action::Status | Action::Frame | Action::Close) {
@@ -243,6 +304,45 @@ impl Core {
             return Err("Open a page first.".into());
         };
         drop(tasks);
+        if let Action::Access { scope, enabled } = action {
+            let page = task.page.lock().await;
+            if expected.as_ref().is_some_and(|id| id != &page.id) {
+                return Err("Active tab changed.".into());
+            }
+            let project = task.project.get().ok_or("Missing workspace.")?;
+            let profile = page
+                .profile
+                .as_ref()
+                .map(|(name, _)| format!("profile:{name}"));
+            let mut rules = self.browser_use.policy.lock().await;
+            if let (Some(scope), Some(enabled)) = (scope, enabled) {
+                let key = match scope.as_str() {
+                    "global" => "global",
+                    "project" => project,
+                    "profile" => profile.as_deref().ok_or("Select a named profile first.")?,
+                    _ => return Err("Invalid scope.".into()),
+                };
+                let mut next = rules.clone();
+                next.insert(key.to_owned(), enabled);
+                let root = self
+                    .browser_use
+                    .profiles
+                    .as_ref()
+                    .ok_or("Missing profile directory.")?;
+                profiles::create_directory(root).await?;
+                let temp = root.join("access.tmp");
+                tokio::fs::write(&temp, json!(next).to_string())
+                    .await
+                    .map_err(|e| e.to_string())?;
+                tokio::fs::rename(temp, root.join("access.json"))
+                    .await
+                    .map_err(|e| e.to_string())?;
+                *rules = next;
+            }
+            return Ok(
+                json!({"global":rules.get("global").copied().unwrap_or(true),"project":rules.get(project).copied().unwrap_or(false),"profile":profile.and_then(|p|rules.get(&p).copied()).unwrap_or(false)}),
+            );
+        }
         if let Action::Profile { name } = action {
             if task.remote.is_some() {
                 return Err(
@@ -250,6 +350,9 @@ impl Core {
                 );
             }
             let mut page = task.page.lock().await;
+            if expected.as_ref().is_some_and(|id| id != &page.id) {
+                return Err("Active tab changed.".into());
+            }
             if page.browser.is_some() {
                 return Err("Close the browser page before switching profiles.".into());
             }
@@ -268,7 +371,8 @@ impl Core {
             };
             return page.state(false).await;
         }
-        task.execute(action, None, &self.browser_use.slots).await
+        task.execute_on(action, None, &self.browser_use.slots, expected.as_deref())
+            .await
     }
 }
 
@@ -331,7 +435,7 @@ impl Host {
             previous.retired.store(true, Ordering::Release);
             tokio::spawn(async move {
                 previous.endpoints.lock().await.clear();
-                previous.page.lock().await.close().await;
+                previous.page.lock().await.close_all().await;
             });
             tasks.remove(task_id);
         }
@@ -339,6 +443,7 @@ impl Host {
             .entry(task_id.clone())
             .or_insert_with(|| {
                 Arc::new(TaskBrowser {
+                    policy: Some(self.policy.clone()),
                     remote: target.map(|id| (id, self.targets.clone())),
                     ..TaskBrowser::default()
                 })
@@ -360,7 +465,7 @@ impl Host {
         if let Some(task) = task {
             task.retired.store(true, Ordering::Release);
             task.endpoints.lock().await.clear();
-            task.page.lock().await.close().await;
+            task.page.lock().await.close_all().await;
         }
     }
 }
@@ -369,11 +474,34 @@ fn closed_state() -> Value {
     json!({"open":false,"manual":false,"profile":null})
 }
 
+fn project_key(project: &agent_domain::ProjectId) -> String {
+    format!("project:{}", json!(project))
+}
+
 impl Page {
+    async fn close_all(&mut self) {
+        for (_, mut tab) in std::mem::take(&mut self.tabs) {
+            tab.close().await;
+        }
+        self.close().await;
+    }
+
+    fn activate(&mut self, mut next: Box<Self>) {
+        self.references.clear();
+        next.tabs = std::mem::take(&mut self.tabs);
+        std::mem::swap(self, next.as_mut());
+        self.tabs.insert(next.id.clone(), next);
+    }
+
+    fn tab_state(&self) -> Value {
+        json!({"id":self.id,"title":self.title,"profile":self.profile.as_ref().map(|v|&v.0)})
+    }
+
     async fn close(&mut self) {
         if let Some(browser) = self.browser.take() {
             browser.close().await;
         }
+        self.title.clear();
         self.manual = false;
         self.frame = None;
         self.references.clear();
@@ -387,16 +515,30 @@ impl Page {
         {
             self.close().await;
         }
+        if self.id.is_empty() {
+            self.id = uuid::Uuid::new_v4().to_string();
+        }
+        let tabs: Vec<_> = self.tabs.values().map(|p| p.tab_state()).collect();
         let profile = self.profile.as_ref().map(|(name, _)| name);
         let Some(browser) = &mut self.browser else {
             let mut state = closed_state();
             state["profile"] = json!(profile);
+            state["tab"] = json!(self.id);
+            state["tabs"] = json!(tabs);
             return Ok(state);
         };
         let metadata = browser.metadata().await?;
+        self.title = metadata["title"]
+            .as_str()
+            .filter(|t| !t.is_empty())
+            .or_else(|| metadata["url"].as_str())
+            .unwrap_or_default()
+            .chars()
+            .take(80)
+            .collect();
         let (width, height) = browser.size();
         let mut result = json!({
-            "open":true,"manual":self.manual,"url":metadata["url"],"title":metadata["title"],
+            "tab":self.id,"tabs":tabs,"open":true,"manual":self.manual,"url":metadata["url"],"title":metadata["title"],
             "width":width,"height":height,"profile":profile,
         });
         if image {
@@ -472,6 +614,21 @@ impl Page {
 }
 
 impl TaskBrowser {
+    async fn allowed(&self, profile: Option<&(String, PathBuf)>) -> bool {
+        let Some(policy) = &self.policy else {
+            return true;
+        };
+        let rules = policy.lock().await;
+        rules.get("global").copied().unwrap_or(true)
+            && self
+                .project
+                .get()
+                .and_then(|p| rules.get(p))
+                .copied()
+                .unwrap_or(false)
+            && profile.is_none_or(|(name, _)| rules.get(&format!("profile:{name}")) == Some(&true))
+    }
+
     /// Agent leases and manual input share the page lock. Takeover acknowledges only
     /// after earlier actions finish, and later Agent mutations observe the new owner.
     async fn execute(
@@ -480,18 +637,77 @@ impl TaskBrowser {
         agent: Option<&AtomicBool>,
         slots: &Arc<Semaphore>,
     ) -> Result<Value, String> {
+        let mut result = self.execute_on(action, agent, slots, None).await?;
+        if agent.is_some()
+            && let Some(data) = result.as_object_mut()
+        {
+            data.remove("tabs");
+            data.remove("tab");
+        }
+        Ok(result)
+    }
+
+    async fn execute_on(
+        &self,
+        action: Action,
+        agent: Option<&AtomicBool>,
+        slots: &Arc<Semaphore>,
+        expected: Option<&str>,
+    ) -> Result<Value, String> {
         let mut page = self.page.lock().await;
+        if expected.is_some_and(|id| page.id != id) {
+            return Err("Active browser tab changed.".into());
+        }
         if self.retired.load(Ordering::Acquire) {
             return Err("This conversation was closed.".into());
+        }
+        if agent.is_some() && !self.allowed(page.profile.as_ref()).await {
+            return Err("Browser access is disabled.".into());
         }
         if agent.is_some_and(|active| !active.load(Ordering::Acquire)) {
             return Err("Browser tools are available only during this Agent's active turn.".into());
         }
         match action {
             Action::Status => return page.state(false).await,
-            Action::Resize { width, height } if agent.is_none() => {
+            Action::NewTab if agent.is_none() => {
+                if page.tabs.len() >= MAX_PAGES - 1 {
+                    return Err("Close a tab first.".into());
+                }
+                if page.id.is_empty() {
+                    page.id = uuid::Uuid::new_v4().to_string();
+                }
+                page.activate(Box::default());
+                return page.state(false).await;
+            }
+            Action::SwitchTab { id } if agent.is_none() => {
+                if id != page.id {
+                    let next = page.tabs.remove(&id).ok_or("Tab closed.")?;
+                    page.activate(next);
+                }
+                return page.state(false).await;
+            }
+            Action::CloseTab { id } if agent.is_none() => {
+                if id == page.id {
+                    page.close().await;
+                    if let Some((_, mut next)) = page.tabs.pop_first() {
+                        next.tabs = std::mem::take(&mut page.tabs);
+                        *page = *next;
+                    }
+                } else if let Some(mut other) = page.tabs.remove(&id) {
+                    other.close().await;
+                }
+                return page.state(false).await;
+            }
+            Action::Resize {
+                width,
+                height,
+                mobile,
+                appearance,
+            } if agent.is_none() => {
                 if let Some(browser) = &mut page.browser
-                    && browser.resize(width, height).await?
+                    && browser
+                        .resize(width, height, mobile, appearance.as_deref().unwrap_or(""))
+                        .await?
                 {
                     page.frame = None;
                     page.references.clear();
@@ -515,8 +731,8 @@ impl TaskBrowser {
                 )
                 .await;
             }
-            Action::ImportCookies { cookies } if agent.is_none() => {
-                if page.profile.is_none() {
+            Action::ImportCookies { cookies, profile } if agent.is_none() => {
+                if page.profile.as_ref().is_none_or(|p| p.0 != profile) {
                     return Err("Choose a named profile before importing browser cookies.".into());
                 }
                 if page.browser.is_some() && !page.manual {
@@ -534,6 +750,10 @@ impl TaskBrowser {
                 return Ok(state);
             }
             Action::Frame
+            | Action::NewTab
+            | Action::SwitchTab { .. }
+            | Action::CloseTab { .. }
+            | Action::Access { .. }
             | Action::Resize { .. }
             | Action::Takeover
             | Action::Release
@@ -817,6 +1037,63 @@ mod tests {
     fn content(result: &Value) -> Value {
         assert_ne!(result["isError"], true, "{result}");
         serde_json::from_str(result["content"][0]["text"].as_str().unwrap()).unwrap()
+    }
+
+    #[tokio::test]
+    async fn tab_switch_rejects_stale_input_and_rechecks_policy() {
+        let rules = Arc::new(Mutex::new(BTreeMap::new()));
+        let task = TaskBrowser {
+            policy: Some(rules.clone()),
+            ..Default::default()
+        };
+        task.project.set("project".into()).unwrap();
+        let slots = Arc::new(Semaphore::new(2));
+        let active = AtomicBool::new(true);
+        assert!(
+            task.execute(Action::Status, Some(&active), &slots)
+                .await
+                .is_err()
+        );
+        rules.lock().await.insert("project".into(), true);
+        let first = task.execute(Action::Status, None, &slots).await.unwrap();
+        let id = first["tab"].as_str().unwrap();
+        let second = task.execute(Action::NewTab, None, &slots).await.unwrap();
+        assert_eq!(second["tabs"][0]["id"], id);
+        assert!(
+            task.execute_on(Action::Close, None, &slots, Some(id))
+                .await
+                .is_err()
+        );
+        task.execute(Action::SwitchTab { id: id.into() }, None, &slots)
+            .await
+            .unwrap();
+        assert_eq!(
+            task.execute(Action::Status, Some(&active), &slots)
+                .await
+                .unwrap(),
+            closed_state()
+        );
+        task.page.lock().await.profile = Some(("work".into(), PathBuf::new()));
+        assert!(
+            task.execute(Action::Status, Some(&active), &slots)
+                .await
+                .is_err()
+        );
+        rules.lock().await.insert("profile:work".into(), true);
+        task.execute(Action::Status, Some(&active), &slots)
+            .await
+            .unwrap();
+        rules.lock().await.insert("global".into(), false);
+        assert!(
+            task.execute(Action::Status, Some(&active), &slots)
+                .await
+                .is_err()
+        );
+        let after = task
+            .execute(Action::CloseTab { id: id.into() }, None, &slots)
+            .await
+            .unwrap();
+        assert_eq!(after["tab"], second["tab"]);
     }
 
     #[tokio::test]

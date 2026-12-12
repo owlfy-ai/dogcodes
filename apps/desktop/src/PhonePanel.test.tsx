@@ -8,7 +8,7 @@ import { I18nProvider } from "./i18n";
 import { PhonePanel } from "./PhonePanel";
 import { noDevice, type DeviceRef } from "./phoneUse";
 
-vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(), Channel: class { onmessage?: (message: unknown) => void } }));
 
 it("previews the selected simulator and stops capturing when the panel closes", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -68,10 +68,34 @@ it("previews the selected simulator and stops capturing when the panel closes", 
     expect(host.querySelector('[role="toolbar"] button[aria-label="Back"]')).not.toBeNull();
     expect(mock).toHaveBeenCalledWith("core_phone_use", { taskId: "task", call: { type: "frame", previous: undefined, preview: true } });
 
+    const image = host.querySelector("img")!;
+    vi.spyOn(image, "getBoundingClientRect").mockReturnValue({ width: 300, height: 600, left: 0, top: 0 } as DOMRect);
+    await act(async () => {
+      for (let i = 0; i < 6; i++) {
+        image.dispatchEvent(new WheelEvent("wheel", { deltaY: 10, clientX: 150, clientY: 300, cancelable: true }));
+      }
+      await vi.advanceTimersByTimeAsync(40);
+    });
+    const actions = mock.mock.calls.filter(([, payload]) => (payload as { call?: { type: string } })?.call?.type === "act");
+    expect(actions).toHaveLength(1);
+    expect(actions[0]?.[1]).toMatchObject({ call: { action: {
+      type: "gesture", start: { x: 0.5, y: 0.55 }, end: { x: 0.5, y: 0.45 },
+    } } });
+
+    image.setPointerCapture = vi.fn();
+    const down = Object.assign(new MouseEvent("pointerdown", { bubbles: true, clientX: 150, clientY: 300 }), {
+      pointerId: 1, isPrimary: true,
+    });
+    await act(async () => { image.dispatchEvent(down); });
     await act(async () => click("Hide device panel"));
     expect(onClose).toHaveBeenCalledOnce();
     await act(async () => root.unmount());
     unmounted = true;
+    for (const phase of ["begin", "end"]) {
+      expect(mock).toHaveBeenCalledWith("core_phone_use", { taskId: "task", call: {
+        type: "act", device: selected, action: { type: "touch", phase, point: { x: 0.5, y: 0.5 } },
+      } });
+    }
     const before = mock.mock.calls.length;
     await vi.advanceTimersByTimeAsync(5000);
     expect(mock).toHaveBeenCalledTimes(before);
@@ -285,5 +309,113 @@ it("starts a stopped device while the Agent may control devices", async () => {
     host.remove();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
+  }
+});
+
+it("streams a drag as live touches and coalesces queued moves", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const selected: DeviceRef = { platform: "ios", id: "00000000-0000-0000-0000-000000000000" };
+  let physical = false;
+  let releaseBegin = () => {};
+  const mock = vi.mocked(invoke);
+  mock.mockReset();
+  mock.mockImplementation(async (_, payload) => {
+    const call = (payload as { call: { type: string; action?: { type: string; phase?: string } } }).call;
+    if (call.type === "list") return { devices: [{ ...selected, name: "iPhone", ready: true, physical }], available: true, session: { ...noDevice, selected } };
+    if (call.type === "frame") return { image: "YQ==", device: selected, version: "v", width: 200, height: 400, mimeType: "image/jpeg" };
+    if (call.action?.phase === "begin") await new Promise<void>(resolve => { releaseBegin = resolve; });
+    return { ...noDevice, selected };
+  });
+  const pointer = (type: string, x: number, y: number) => {
+    const event = new MouseEvent(type, { bubbles: true, button: 0, clientX: x, clientY: y });
+    Object.assign(event, { pointerId: 1, isPrimary: true });
+    host.querySelector("img")!.dispatchEvent(event);
+  };
+  const touches = () => mock.mock.calls
+    .map(([, payload]) => (payload as { call?: { type: string; action?: { type: string } } }).call)
+    .filter(call => call?.type === "act")
+    .map(call => call!.action);
+  try {
+    await act(async () => root.render(<I18nProvider language="en"><PhonePanel taskId="touch-task" onClose={() => {}} /></I18nProvider>));
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)); });
+    const image = host.querySelector("img")!;
+    Object.defineProperty(image, "naturalWidth", { value: 200 });
+    image.setPointerCapture = () => {};
+    vi.spyOn(image, "getBoundingClientRect").mockReturnValue({ width: 100, height: 200, left: 0, top: 0 } as DOMRect);
+
+    await act(async () => {
+      pointer("pointerdown", 50, 150);
+      // The device is still taking the first phase; these moves collapse into the latest one.
+      pointer("pointermove", 50, 120);
+      pointer("pointermove", 50, 100);
+      pointer("pointermove", 50, 80);
+      pointer("pointerup", 50, 60);
+      await new Promise(resolve => setTimeout(resolve, 0));
+    });
+    expect(touches()).toEqual([{ type: "touch", phase: "begin", point: { x: 0.5, y: 0.75 } }]);
+    await act(async () => { releaseBegin(); await new Promise(resolve => setTimeout(resolve, 0)); });
+    expect(touches()).toEqual([
+      { type: "touch", phase: "begin", point: { x: 0.5, y: 0.75 } },
+      { type: "touch", phase: "move", point: { x: 0.5, y: 0.4 } },
+      { type: "touch", phase: "end", point: { x: 0.5, y: 0.3 } },
+    ]);
+
+    // A connected iPhone takes the drag as one gesture when it is released.
+    physical = true;
+    mock.mockClear();
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 1900)); });
+    await act(async () => {
+      pointer("pointerdown", 50, 150);
+      pointer("pointermove", 50, 100);
+      pointer("pointerup", 50, 60);
+      await new Promise(resolve => setTimeout(resolve, 0));
+    });
+    expect(touches()).toEqual([{ type: "gesture", start: { x: 0.5, y: 0.75 }, end: { x: 0.5, y: 0.3 } }]);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("shows the H.264 preview on a canvas and falls back to still frames when video fails", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("__TAURI_INTERNALS__", {});
+  vi.stubGlobal("VideoDecoder", class {});
+  vi.stubGlobal("EncodedVideoChunk", class {});
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const selected: DeviceRef = { platform: "android", id: "emulator-5554" };
+  let rejectVideo = (_: string) => {};
+  const mock = vi.mocked(invoke);
+  mock.mockReset();
+  mock.mockImplementation(async (command, payload) => {
+    if (command === "core_phone_video") return new Promise((_, reject) => { rejectVideo = reject; });
+    if (command === "core_phone_watch" || command === "core_unsubscribe") return undefined;
+    const call = (payload as { call: { type: string } }).call;
+    if (call.type === "list") return { devices: [{ ...selected, name: "Pixel", ready: true }], available: true, session: { ...noDevice, selected } };
+    return { ...noDevice, selected };
+  });
+  const commands = () => mock.mock.calls.map(([command]) => command);
+  try {
+    await act(async () => root.render(<I18nProvider language="en"><PhonePanel taskId="video-task" onClose={() => {}} /></I18nProvider>));
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+    expect(commands()).toContain("core_phone_video");
+    expect(commands()).not.toContain("core_phone_watch");
+    // The canvas waits for its first decoded picture behind the loading status.
+    expect(host.querySelector<HTMLCanvasElement>("canvas")?.style.display).toBe("none");
+    expect(host.querySelector(".phone-frame-screen")).not.toBeNull();
+
+    await act(async () => { rejectVideo("Screen recording is unavailable on this device."); await new Promise(resolve => setTimeout(resolve, 0)); });
+    expect(host.querySelector("canvas")).toBeNull();
+    expect(commands()).toContain("core_phone_watch");
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
   }
 });

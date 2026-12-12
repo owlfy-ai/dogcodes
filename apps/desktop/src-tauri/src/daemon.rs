@@ -102,6 +102,38 @@ impl CoreClient {
         self.call("phone_use", json!((task, call))).await
     }
 
+    /// H.264 preview packets, each a tag byte and its payload. A capture
+    /// failure arrives as the last item.
+    pub async fn phone_video(
+        &self,
+        task: &TaskId,
+        device: Value,
+    ) -> Result<tokio::sync::mpsc::Receiver<Result<Vec<u8>, String>>, String> {
+        #[cfg(any(test, feature = "review-acceptance"))]
+        if let Self::Local(core, _) = self {
+            return core.phone_video(task, device).await;
+        }
+        let mut stream = self
+            .connect("phone_video_watch", json!((task, device)))
+            .await?;
+        read_frame::<Result<(), String>>(&mut stream).await??;
+        let (sender, receiver) = tokio::sync::mpsc::channel(8);
+        tokio::spawn(async move {
+            loop {
+                let packet = tokio::select! {
+                    () = sender.closed() => break,
+                    result = read_video_packet(&mut stream) => result,
+                };
+                let failed = packet.is_err();
+                tokio::select! {
+                    () = sender.closed() => break,
+                    sent = sender.send(packet) => if sent.is_err() || failed { break },
+                }
+            }
+        });
+        Ok(receiver)
+    }
+
     pub async fn computer_use(&self, call: Value) -> Result<Value, String> {
         self.call("computer_use", call).await
     }
@@ -1493,6 +1525,41 @@ async fn write_frame<T: Serialize>(stream: &mut TcpStream, value: &T) -> Result<
         .map_err(|e| e.to_string())?;
     stream.write_all(&bytes).await.map_err(|e| e.to_string())
 }
+/// Video packets travel as raw bytes after a length: JSON would triple them.
+/// A zero tag carries a capture error's message.
+async fn write_video_packet(
+    stream: &mut TcpStream,
+    packet: Result<Vec<u8>, String>,
+) -> Result<(), String> {
+    let bytes = packet.unwrap_or_else(|error| {
+        let mut bytes = vec![0];
+        bytes.extend_from_slice(error.as_bytes());
+        bytes
+    });
+    if bytes.len() > MAX_FRAME {
+        return Err("service frame exceeds limit".into());
+    }
+    stream
+        .write_u32(u32::try_from(bytes.len()).map_err(|_| "service frame exceeds limit")?)
+        .await
+        .map_err(|e| e.to_string())?;
+    stream.write_all(&bytes).await.map_err(|e| e.to_string())
+}
+async fn read_video_packet(stream: &mut TcpStream) -> Result<Vec<u8>, String> {
+    let length = stream.read_u32().await.map_err(|e| e.to_string())? as usize;
+    if length == 0 || length > MAX_FRAME {
+        return Err("service frame exceeds limit".into());
+    }
+    let mut bytes = vec![0; length];
+    stream
+        .read_exact(&mut bytes)
+        .await
+        .map_err(|e| e.to_string())?;
+    if bytes[0] == 0 {
+        return Err(String::from_utf8_lossy(&bytes[1..]).into_owned());
+    }
+    Ok(bytes)
+}
 async fn read_frame<T: DeserializeOwned>(stream: &mut TcpStream) -> Result<T, String> {
     let length = stream.read_u32().await.map_err(|e| e.to_string())? as usize;
     if length > MAX_FRAME {
@@ -1821,6 +1888,29 @@ async fn serve_connection(
             tokio::select! {
                 _ = stream.read_u8() => return Ok(()),
                 changed = receiver.changed() => { if changed.is_err() { return Ok(()); } }
+            }
+        }
+    }
+    if request.method == "phone_video_watch" {
+        let (task, device): (TaskId, Value) =
+            serde_json::from_value(request.args).map_err(|e| e.to_string())?;
+        drop(request_guard);
+        let mut packets = match core.phone_video(&task, device).await {
+            Ok(packets) => packets,
+            Err(error) => return write_frame(&mut stream, &Err::<(), _>(error)).await,
+        };
+        write_frame(&mut stream, &Ok::<(), String>(())).await?;
+        loop {
+            tokio::select! {
+                _ = stream.read_u8() => return Ok(()),
+                next = packets.recv() => match next {
+                    Some(packet) => {
+                        let failed = packet.is_err();
+                        write_video_packet(&mut stream, packet).await?;
+                        if failed { return Ok(()); }
+                    }
+                    None => return Ok(()),
+                },
             }
         }
     }

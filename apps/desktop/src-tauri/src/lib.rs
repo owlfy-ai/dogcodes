@@ -645,6 +645,56 @@ async fn core_phone_watch(
     Ok(())
 }
 
+/// Stream H.264 preview packets as raw bytes. A capture error ends the stream
+/// with a packet whose first byte is zero, followed by its message.
+#[tauri::command]
+async fn core_phone_video(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, DesktopState>,
+    task_id: TaskId,
+    device: serde_json::Value,
+    subscription_id: String,
+    on_packet: Channel<tauri::ipc::InvokeResponseBody>,
+) -> Result<(), String> {
+    let mut packets = state.core.phone_video(&task_id, device).await?;
+    let (cancel, mut stopped) = oneshot::channel();
+    {
+        let mut subscriptions = state.subscriptions.lock().map_err(|e| e.to_string())?;
+        if subscriptions.contains_key(&subscription_id) {
+            return Err("Duplicate preview subscription".into());
+        }
+        subscriptions.insert(subscription_id.clone(), cancel);
+    }
+    tauri::async_runtime::spawn(async move {
+        loop {
+            let packet = tokio::select! {
+                _ = &mut stopped => break,
+                packet = packets.recv() => packet,
+            };
+            let Some(packet) = packet else { break };
+            let failed = packet.is_err();
+            let bytes = packet.unwrap_or_else(|error| {
+                let mut bytes = vec![0];
+                bytes.extend_from_slice(error.as_bytes());
+                bytes
+            });
+            if on_packet
+                .send(tauri::ipc::InvokeResponseBody::Raw(bytes))
+                .is_err()
+                || failed
+            {
+                break;
+            }
+        }
+        if let Some(state) = app.try_state::<DesktopState>()
+            && let Ok(mut subscriptions) = state.subscriptions.lock()
+        {
+            subscriptions.remove(&subscription_id);
+        }
+    });
+    Ok(())
+}
+
 #[tauri::command]
 async fn core_phone_use(
     state: tauri::State<'_, DesktopState>,
@@ -677,6 +727,9 @@ async fn core_browser_import(
     state: tauri::State<'_, DesktopState>,
     task_id: agent_domain::TaskId,
     site: String,
+    tab: String,
+    profile: String,
+    source: String,
 ) -> Result<serde_json::Value, String> {
     require_main_artifact_window(window.label())?;
     let site = site.trim();
@@ -703,14 +756,15 @@ async fn core_browser_import(
     let path = path
         .into_path()
         .map_err(|_| "Choose a local cookie file.")?;
-    let cookies = tauri::async_runtime::spawn_blocking(move || browser_cookies::read(&path, &host))
-        .await
-        .map_err(|_| "Cookie import stopped.")??;
+    let cookies =
+        tauri::async_runtime::spawn_blocking(move || browser_cookies::read(&path, &host, &source))
+            .await
+            .map_err(|_| "Cookie import stopped.")??;
     state
         .core
         .browser_use(
             &task_id,
-            serde_json::json!({"type":"import_cookies","cookies":cookies}),
+            serde_json::json!({"type":"import_cookies","cookies":cookies,"profile":profile,"expectedTab":tab}),
         )
         .await
 }
@@ -1463,6 +1517,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            voice_input::voice_input_download_size,
             voice_input::voice_input_install,
             voice_input::voice_input_start,
             voice_input::voice_input_cancel,
@@ -1567,6 +1622,7 @@ pub fn run() {
             core_browser_import,
             core_phone_use,
             core_phone_watch,
+            core_phone_video,
             computer_notice::core_computer_notice,
             computer_notice::computer_use_permissions,
             turn_review::core_review_executors,

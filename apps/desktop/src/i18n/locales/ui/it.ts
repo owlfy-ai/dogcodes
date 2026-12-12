@@ -3,6 +3,21 @@ import { executionTargetMessages } from "./executionTargets";
 
 export const uiIt: UiMessages = {
   browserUse: {
+    float: "Pannello mobile",
+    dock: "Ancora",
+    move: "Sposta pannello",
+    newTab: "Nuova scheda",
+    global: "Globale",
+    project: "Progetto",
+    access: "Accesso dell’agente al browser",
+    sources: "Host dei dispositivi",
+    follow: "Segui il progetto",
+    local: "Questo computer",
+    ime: "Consenti l’installazione della tastiera di prova su questo telefono per inserire testo",
+    helper: "Strumenti dispositivo",
+    update: "Installa o aggiorna",
+    fit: "Adatta",
+    importGuide: "Scegli Cookies di Chrome, Cookies.binarycookies di Safari o un file JSON. Si importa solo il sito indicato.",
     emptyTitle: "Nessuna pagina aperta",
     inspectHint: "Fai clic su un elemento della pagina",
     regionHint: "Trascina per contrassegnare un’area",
