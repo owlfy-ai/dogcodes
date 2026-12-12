@@ -18,6 +18,7 @@ import { InlineError } from "./InlineError";
 import { BrowserComponentDialog, browserDependencies, engineChanged } from "./BrowserComponentDialog";
 import { ReviewEmptyState } from "./ReviewEmptyState";
 import { userFacingError } from "./userFacingError";
+import { addressUrl } from "./browserAddress";
 import "./browserPanel.css";
 
 type Access = {global:boolean;project:boolean;profile:boolean};
@@ -42,7 +43,7 @@ const unsavedRecordings = new Map<string, Blob>();
 const emptyPage: Page = { open: false, manual: false };
 const editingKeys = new Set([
   "Backspace", "Tab", "Enter", "PageUp", "PageDown", "End", "Home",
-  "ArrowLeft", "ArrowUp", "ArrowRight", "ArrowDown", "Delete",
+  "ArrowLeft", "ArrowUp", "ArrowRight", "ArrowDown", "Delete", "Escape",
 ]);
 
 function coordinates(event: MouseEvent<HTMLImageElement> | WheelEvent<HTMLImageElement> | PointerEvent<HTMLImageElement>) {
@@ -273,7 +274,7 @@ export function BrowserPanel({ projectId, timeline = [], taskId, open, running, 
     const resize = new ResizeObserver(([entry]) => {
       if (!entry) return;
       const sizes = preset ? preset.split("×").map(Number) : [entry.contentRect.width, entry.contentRect.height];
-      if (rotated) sizes.reverse();
+      if (rotated && preset) sizes.reverse();
       const width = Math.round(sizes[0]! * 100 / zoom);
       const height = Math.round(sizes[1]! * 100 / zoom);
       if (width < 1 || height < 1) return;
@@ -474,10 +475,8 @@ export function BrowserPanel({ projectId, timeline = [], taskId, open, running, 
 
   function navigate(event: FormEvent) {
     event.preventDefault();
-    const destination = (address ?? page.url ?? "").trim();
-    if (destination && !pending && (!page.open || page.manual)) void command("navigate", {
-      url: destination.includes("://") ? destination : `http://${destination}`,
-    });
+    const url = addressUrl(address ?? page.url ?? "");
+    if (url && !pending && (!page.open || page.manual)) void command("navigate", { url });
   }
 
   if (!open) return null;
@@ -485,6 +484,9 @@ export function BrowserPanel({ projectId, timeline = [], taskId, open, running, 
   const profileLabel = page.profile ?? t("browserUse.temporary");
   const controlLabel = t(page.manual ? "browserUse.release" : "browserUse.takeover");
   const destination = (address ?? page.url ?? "").trim();
+  const dialogSite = (() => {
+    try { return new URL(page.url ?? "").host || t("browserUse.title"); } catch { return t("browserUse.title"); }
+  })();
   const canNavigate = !pending && (!page.open || page.manual);
   const canImport = Boolean(page.profile) && (!page.open || page.manual);
   const modal = profileName !== null ? "profile" : importSite !== null ? "import" : null;
@@ -530,12 +532,17 @@ export function BrowserPanel({ projectId, timeline = [], taskId, open, running, 
       </div>
     </header>
     {page.dialog && page.manual && open && !modal && !access && !engineOpen && <AppDialog
-      title={t("browserUse.title")} onCancel={() => void respondToDialog(false)} onSubmit={() => void respondToDialog(true)}
-      actions={<>
-        <DialogButton onClick={() => void respondToDialog(false)}>{t("common.cancel")}</DialogButton>
-        <DialogButton type="submit" tone="primary">{t("common.confirm")}</DialogButton>
-      </>}>
-      <p>{page.dialog.message}</p>
+      title={page.dialog.type === "beforeunload" ? t("browserUse.leaveTitle") : t("browserUse.dialogFrom", { site: dialogSite })}
+      onCancel={() => void respondToDialog(page.dialog?.type === "alert")} onSubmit={() => void respondToDialog(true)}
+      actions={page.dialog.type === "alert"
+        ? <DialogButton type="submit" tone="primary">{t("common.confirm")}</DialogButton>
+        : <>
+          <DialogButton onClick={() => void respondToDialog(false)}>{t(page.dialog.type === "beforeunload" ? "browserUse.stay" : "common.cancel")}</DialogButton>
+          <DialogButton type="submit" tone={page.dialog.type === "beforeunload" ? "danger" : "primary"}>
+            {t(page.dialog.type === "beforeunload" ? "browserUse.leave" : "common.confirm")}
+          </DialogButton>
+        </>}>
+      {(page.dialog.message || page.dialog.type === "beforeunload") && <p>{page.dialog.message || t("browserUse.unsaved")}</p>}
       {page.dialog.type === "prompt" && <label className="browser-dialog-field">
         <input data-dialog-default aria-label={page.dialog.message} value={promptText} onChange={e => setPromptText(e.currentTarget.value)} />
       </label>}
@@ -620,10 +627,12 @@ export function BrowserPanel({ projectId, timeline = [], taskId, open, running, 
       </div>}
     </div>
     {page.open ? <div className="preview-options">
-      <select aria-label={t("browserUse.viewport")} value={preset} onChange={e=>setPreset(e.target.value)}>
+      <select aria-label={t("browserUse.viewport")} value={preset} onChange={e=>{ setPreset(e.target.value); if (!e.target.value) setRotated(false); }}>
         <option value="">{t("browserUse.fit")}</option>{["390×844","412×915","768×1024","1440×900"].map(size=><option key={size}>{size}</option>)}
       </select>
-      <button type="button" aria-label={t("phoneUse.rotate")} data-tooltip={t("phoneUse.rotate")} aria-pressed={rotated} onClick={()=>setRotated(!rotated)}>↻</button>
+      {/* A fitted viewport follows the panel, so only a device size can turn sideways. */}
+      <button type="button" aria-label={t("phoneUse.rotate")} data-tooltip={t(preset ? "phoneUse.rotate" : "browserUse.rotateNeedsSize")}
+        aria-pressed={rotated} disabled={!preset} onClick={()=>setRotated(!rotated)}>↻</button>
       <select aria-label="Zoom" value={zoom} onChange={e=>setZoom(Number(e.target.value))}>{[75,90,100,110,125,150,200].map(z=><option key={z} value={z}>{z}%</option>)}</select>
       <button type="button" aria-label={t(appearance==="dark"?"phoneUse.light":"phoneUse.dark")} onClick={()=>setAppearance(appearance==="dark"?"light":"dark")}>{appearance==="dark"?"☀":"☾"}</button>
     </div> : servers.length>0 && <div className="preview-options">{servers.map(url=><button key={url} type="button" disabled={pending} onClick={()=>void command("navigate",{url})}>{url}</button>)}</div>}
@@ -751,12 +760,9 @@ export function BrowserPanel({ projectId, timeline = [], taskId, open, running, 
           }}
           onKeyDown={event => {
             if (composing.current || event.nativeEvent.isComposing) return;
-            if (event.key === "Escape") {
-              event.preventDefault();
-              event.stopPropagation();
-              void command("release");
-              return;
-            }
+            // Escape belongs to the page, as in any browser. It cancels a selection mode first;
+            // the header's button returns control to the Agent.
+            if (event.key === "Escape" && mode) return;
             if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "c") {
               event.preventDefault();
               event.stopPropagation();

@@ -264,3 +264,67 @@ it("offers engine setup when missing and refreshes when preferences change", asy
     vi.unstubAllGlobals();
   }
 });
+
+it("gives page dialogs their own buttons, leaves Escape to the page and searches from the address bar", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const visibility = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  let dialog: { type: string; message: string } | undefined = { type: "alert", message: "Saved" };
+  vi.mocked(invoke).mockReset();
+  vi.mocked(invoke).mockImplementation(async (name, args) => {
+    if (name === "core_browser_frame") {
+      return { open: true, manual: true, tab: "active", url: "http://localhost:3000/a", image: "data:image/jpeg;base64,YQ==", dialog };
+    }
+    const { call } = args as { call: { type: string } };
+    if (call.type === "dialog") dialog = undefined;
+    return call.type === "profiles" ? { profiles: [] } : { open: true, manual: true, tab: "active", url: "http://localhost:3000/a" };
+  });
+  const dialogButtons = () => Array.from(document.querySelectorAll(".app-dialog footer button")).map(button => button.textContent);
+  HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) { this.open = true; };
+  HTMLDialogElement.prototype.close ??= function (this: HTMLDialogElement) { this.open = false; };
+  const wait = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 30)); });
+  try {
+    await act(async () => root.render(<I18nProvider language="en">
+      <BrowserPanel taskId="task" open running={false} onAgentOpen={() => {}} onHide={() => {}} />
+    </I18nProvider>));
+    await wait();
+    expect(document.body.textContent).toContain("localhost:3000 says");
+    expect(dialogButtons()).toEqual(["Confirm"]);
+
+    dialog = { type: "beforeunload", message: "" };
+    await wait();
+    expect(document.body.textContent).toContain("Leave this page?");
+    expect(dialogButtons()).toEqual(["Stay", "Leave"]);
+    dialog = undefined;
+    await wait();
+
+    vi.mocked(invoke).mockClear();
+    await act(async () => {
+      host.querySelector("textarea")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+      await new Promise(resolve => setTimeout(resolve, 0));
+    });
+    const calls = vi.mocked(invoke).mock.calls.map(([, payload]) => (payload as { call?: { type: string; key?: string } }).call).filter(Boolean);
+    expect(calls).toContainEqual(expect.objectContaining({ type: "key", key: "Escape" }));
+    expect(calls.map(call => call!.type)).not.toContain("release");
+
+    // Fitted viewports cannot rotate.
+    expect(host.querySelector<HTMLButtonElement>("button[aria-label='Rotate']")?.disabled).toBe(true);
+
+    const address = host.querySelector<HTMLInputElement>("input[aria-label='Page address']")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(address, "react hooks");
+      address.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => { address.form!.requestSubmit(); await new Promise(resolve => setTimeout(resolve, 0)); });
+    expect(invoke).toHaveBeenCalledWith("core_browser_use", expect.objectContaining({
+      call: expect.objectContaining({ type: "navigate", url: "https://www.bing.com/search?q=react%20hooks" }),
+    }));
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    visibility.mockRestore();
+    vi.unstubAllGlobals();
+  }
+});
