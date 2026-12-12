@@ -26,6 +26,8 @@ import "./browserPanel.css";
 
 type Access = {global:boolean;project:boolean;profile:boolean};
 type Page = {
+  loading?: boolean;
+  disconnected?: boolean;
   embedded?: boolean;
   tab?: string;
   tabs?: {id:string;title:string;profile?:string}[];
@@ -173,7 +175,7 @@ export function BrowserPanel({ projectId, timeline = [], taskId, open, running, 
   }, [taskId, projectId, page.open, open, preparing]);
   const [address, setAddress] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
-  const loading = useLoadingVisibility((pending || page.open) && !page.image && !page.embedded);
+  const loading = useLoadingVisibility((pending || page.open) && !page.image && !page.embedded, 300, 0);
   const [error, setError] = useState("");
   const [frameError, setFrameError] = useState("");
   const [profiles, setProfiles] = useState<string[]>([]);
@@ -207,7 +209,7 @@ export function BrowserPanel({ projectId, timeline = [], taskId, open, running, 
   const canInput = shared || page.manual;
   const native = Boolean(shared && open && !preparing && !access &&
     !engineOpen && !page.dialog && !preset && zoom === 100 && profileName === null && importSite === null);
-  useNativeBounds(native, viewport, taskId, page.tab);
+  const nativeVisible = useNativeBounds(native, viewport, taskId, page.tab);
   const [editing, setEditing] = useState(false);
   const hold = shared && open && (editing || (!!mode && !native) || !!access || !!page.dialog ||
     profileName !== null || importSite !== null || engineOpen);
@@ -253,12 +255,13 @@ export function BrowserPanel({ projectId, timeline = [], taskId, open, running, 
     let timer: ReturnType<typeof setTimeout>;
     let since: number | undefined;
     let quiet = 0;
+    let failures = 0;
     const refresh = async () => {
       let delay = 300;
       const revision = generation.current;
       if (!document.hidden) {
         try {
-          const stream = open && !preparing && (!native || recording || !page.image);
+          const stream = open && !preparing && (!nativeVisible || recording || !page.image);
           const data = stream
             ? await invoke<ArrayBuffer>("core_browser_frame", { taskId, since })
             : await invoke<Page>("core_browser_use", { taskId, call: { type: "status" } });
@@ -267,7 +270,8 @@ export function BrowserPanel({ projectId, timeline = [], taskId, open, running, 
           since = next.sequence;
           cursor.current = next.pointer;
           quiet = next.image ? 0 : quiet + 1;
-          delay = !stream ? 300 : !next.open ? 300 : quiet < 5 ? 12 : quiet < 15 ? 30 : 65;
+          if (next.loading) delay = 80;
+          else if (stream && next.open && (!native || recording)) delay = quiet < 5 ? 12 : quiet < 15 ? 30 : 65;
           if (next.image || !next.open) {
             if (frameUrl.current) URL.revokeObjectURL(frameUrl.current);
             frameUrl.current = next.image?.startsWith("blob:") ? next.image : undefined;
@@ -276,7 +280,7 @@ export function BrowserPanel({ projectId, timeline = [], taskId, open, running, 
           seenOpen.current = next.open;
           setPage(previous => {
             const current = !next.image && next.open && next.tab === previous.tab ? { ...next, image: previous.image } : next;
-            if (previous.embedded === next.embedded && previous.image === current.image && previous.open === next.open && previous.manual === next.manual &&
+            if (previous.disconnected === next.disconnected && previous.loading === next.loading && previous.embedded === next.embedded && previous.image === current.image && previous.open === next.open && previous.manual === next.manual &&
               previous.url === next.url && previous.title === next.title && previous.tab === next.tab &&
               previous.canGoForward === next.canGoForward && previous.canGoBack === next.canGoBack &&
               previous.recordRequest === next.recordRequest && previous.dialog?.type === next.dialog?.type &&
@@ -285,10 +289,18 @@ export function BrowserPanel({ projectId, timeline = [], taskId, open, running, 
               previous.profile === next.profile && JSON.stringify(previous.tabs) === JSON.stringify(next.tabs)) return previous;
             return current;
           });
+          failures = 0;
           setFrameError("");
         } catch (reason) {
           if (open && !disposed && revision === generation.current) {
-            setFrameError(String(reason));
+            // A document swap can invalidate a single Runtime.evaluate.
+            // Do not move the viewport for a transient renderer context.
+            const message = String(reason);
+            if (/^Navigation (failed|timed out)/.test(message)) {
+              setError(showError(reason));
+            } else if (++failures > 1 || !/Chromium (disconnected|stopped responding)|context.*(destroyed|not found)|cannot find context|inspected target navigated/i.test(message)) {
+              setFrameError(message);
+            }
           }
         }
       }
@@ -296,7 +308,7 @@ export function BrowserPanel({ projectId, timeline = [], taskId, open, running, 
     };
     void refresh();
     return () => { disposed = true; clearTimeout(timer); };
-  }, [taskId, open, running, pending, recording, onAgentOpen, preparing, native, !!page.image]);
+  }, [taskId, open, running, pending, recording, onAgentOpen, preparing, native, nativeVisible, !!page.image]);
 
   useEffect(() => {
     if (preparing || !open || !page.open || recording || (mode && !native) || !viewport.current || typeof ResizeObserver === "undefined") return;
@@ -315,10 +327,12 @@ export function BrowserPanel({ projectId, timeline = [], taskId, open, running, 
     });
     resize.observe(viewport.current);
     return () => { resize.disconnect(); clearTimeout(timer); };
-  }, [taskId, open, page.open, page.tab, recording, mode, native, preset, rotated, zoom, appearance]);
+  }, [taskId, open, page.open, page.tab, recording, !!mode && !native, native, preset, rotated, zoom, appearance]);
 
   async function command(type: string, args: Record<string, string | null> = {}) {
-    if (type === "navigate" || type === "history") setMode(null);
+    // Stop polling the old picker before the active tab can change.
+    const changesTab = type === "close" || type.endsWith("_tab");
+    if (changesTab || type === "navigate" || type === "history") setMode(null);
     ++generation.current;
     setPending(true);
     setError("");
@@ -328,10 +342,7 @@ export function BrowserPanel({ projectId, timeline = [], taskId, open, running, 
       await input.current;
       const next = await invoke<Page>("core_browser_use", { taskId, call: { type, ...args, ...(type === "navigate" && local ? { embedded: true } : {}), ...(page.tab ? {expectedTab:page.tab} : {}) } });
       seenOpen.current = next.open;
-      if (type === "close" || type.endsWith("_tab")) {
-        stopRecording.current?.();
-        setMode(null);
-      }
+      if (changesTab) stopRecording.current?.();
       if (type === "profile" && next.profile) setProfiles(items => [...new Set([...items, next.profile!])].sort());
       setPage(previous => next.open && previous.open && previous.tab===next.tab ? { ...next, image: previous.image } : next);
       setAddress(null);
@@ -612,7 +623,7 @@ export function BrowserPanel({ projectId, timeline = [], taskId, open, running, 
           {t(`browserUse.${scope}`)} {scope==="profile"&&page.profile}</label>)}</div>
     </AppDialog>}
     <div className="browser-toolbar">
-      <form className="browser-address" onSubmit={navigate}>
+      <form className="browser-address" aria-busy={!!page.loading} onSubmit={navigate}>
         <div className="browser-buttons">
           <BrowserButton icon="back" label={t("browserUse.back")} disabled={pending || !canInput || !page.canGoBack}
             onClick={() => void command("history", { direction: "back" })} />
@@ -657,7 +668,11 @@ export function BrowserPanel({ projectId, timeline = [], taskId, open, running, 
         </BrowserButton>}
         <div className="browser-buttons browser-page-tools">
           {(native || page.image) && <BrowserButton icon="inspect" label={t("browserUse.inspect")} aria-pressed={!!mode} disabled={pending}
-            onClick={() => setMode(mode ? null : "element")} />}
+            onClick={event => {
+              // WebKit does not focus clicked buttons. Keep Escape in the sidebar.
+              if (!mode) event.currentTarget.focus({ preventScroll: true });
+              setMode(mode ? null : "element");
+            }} />}
           {recording && <BrowserButton icon="stop" className="browser-record"
             label={t("browserUse.stopRecording")} aria-pressed={recording}
             onClick={toggleRecording} />}
@@ -737,6 +752,8 @@ export function BrowserPanel({ projectId, timeline = [], taskId, open, running, 
     </AppDialog>}
     <div className="browser-stage">
       <div ref={viewport} className={`browser-viewport${canInput ? " manual" : ""}`}>
+        {/* Keep the backing surface painted when AppKit reorders the owner on a toolbar click. */}
+        {native && page.image && <img className="browser-backdrop" alt="" draggable={false} src={page.image} />}
         {mode && native && page.tab && <NativeBrowserPicker key={page.tab} taskId={taskId} tab={page.tab}
           close={() => setMode(null)} onAttach={onAttach} onError={reason => setError(showError(reason))} />}
         {mode && !native && page.image && <BrowserPicker key={page.tab} taskId={taskId} tab={page.tab} embedded={page.embedded}
@@ -769,7 +786,12 @@ export function BrowserPanel({ projectId, timeline = [], taskId, open, running, 
           style={{ left: `${page.pointer.x * 100}%`, top: `${page.pointer.y * 100}%` }} />}
         </div>}
         {loading.visible && <LoadingStatus layout="panel">{t("browserUse.opening")}</LoadingStatus>}
-        {!loading.pending && !page.open && <ReviewEmptyState kind="browser"
+        {!loading.pending && page.disconnected && <ReviewEmptyState kind="browser"
+          title={t("history.disconnected")} description={page.url}
+          action={<DialogButton tone="primary" disabled={pending} onClick={() => void command("navigate", { url: page.url! })}>
+            {t("common.retry")}
+          </DialogButton>} />}
+        {!loading.pending && !page.open && !page.disconnected && <ReviewEmptyState kind="browser"
           title={engineMissing ? t("browserUse.missingEngine") : t("browserUse.emptyTitle")}
           description={engineMissing ? t(remote ? "browserUse.remoteMissing" : "browserUse.installHint") : t("browserUse.empty")}
           action={engineMissing && <DialogButton tone="primary" onClick={() => setEngineOpen(true)}>{t("browserUse.engine")}</DialogButton>} />}

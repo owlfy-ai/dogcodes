@@ -47,17 +47,32 @@ export function BrowserEngineProgress({ status, retry }: ReturnType<typeof useBr
 }
 
 export function useNativeBounds(active: boolean, viewport: RefObject<HTMLDivElement | null>, taskId: string, tab?: string) {
+  const [visibleTab, setVisibleTab] = useState<string>();
   useEffect(() => {
+    setVisibleTab(undefined);
     const node = viewport.current;
     if (!active || !node || !tab) return;
     let previous = "";
     let last = 0;
+    let revision = 0;
+    let disposed = false;
     function place(rect: number[]) {
-      void invoke("core_cef_layout", { taskId, tab, rect, scale: window.devicePixelRatio }).catch(() => {});
+      const id = ++revision;
+      const shown = rect[2] !== 0;
+      if (!shown && !disposed) setVisibleTab(undefined);
+      void invoke<boolean>("core_cef_layout", { taskId, tab, rect, scale: window.devicePixelRatio })
+        .catch(() => false).then(visible => {
+          if (!disposed && id === revision) setVisibleTab(shown && visible ? tab : undefined);
+        });
     }
     function update() {
       const { left, top, width, height } = node!.getBoundingClientRect();
-      const hidden = document.hidden || document.querySelector("dialog[open], [role=menu]:not([hidden])") || width < 1 || height < 1;
+      const covered = Array.from(document.querySelectorAll("dialog[open], [role=menu]:not([hidden])")).some(element => {
+        const box = element.getBoundingClientRect();
+        return box.width > 0 && box.height > 0 && box.right > left && box.left < left + width &&
+          box.bottom > top && box.top < top + height && getComputedStyle(element).visibility !== "hidden";
+      });
+      const hidden = document.hidden || covered || width < 1 || height < 1;
       const rect = hidden ? [0, 0, 0, 0] : [left, top, width, height].map(Math.round);
       const key = rect.join(",");
       const now = performance.now();
@@ -66,13 +81,23 @@ export function useNativeBounds(active: boolean, viewport: RefObject<HTMLDivElem
       last = now;
       place(rect);
     }
+    function restore() {
+      previous = "";
+      update();
+    }
     update();
+    window.addEventListener("focus", restore);
+    window.addEventListener("pointerup", restore, true);
     const timer = setInterval(update, 60);
     document.addEventListener("visibilitychange", update);
     return () => {
+      disposed = true;
+      window.removeEventListener("focus", restore);
+      window.removeEventListener("pointerup", restore, true);
       clearInterval(timer);
       document.removeEventListener("visibilitychange", update);
       place([0, 0, 0, 0]);
     };
   }, [active, taskId, tab, viewport]);
+  return active && !!tab && visibleTab === tab;
 }

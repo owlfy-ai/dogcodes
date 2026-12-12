@@ -39,7 +39,22 @@ try {
   }
   await wait(600);
   assert(document.querySelector(".browser-address"),"Missing browser controls");
+  const started = performance.now();
+  const opening = await call({type:"navigate",embedded:true,url:"http://127.0.0.1:14380/slow"});
+  assert(opening.open && opening.loading && opening.url.endsWith("/slow"),"Blocked on response headers");
+  await send("Cold CEF accepted navigation after " + Math.round(performance.now()-started) + " ms");
+  let live;
+  for (let i=0; i<100; i++) {
+    live = await call({type:"status"});
+    assert(live.open && live.tab === opening.tab,"Browser closed during event burst");
+    if (live.title === "survived") break;
+    await wait(100);
+  }
+  assert(live.title === "survived","Event burst stalled CEF");
+  await send("1200 console events survived, page ready after " + Math.round(performance.now()-started) + " ms");
+  const warm = performance.now();
   const page = await call({type:"navigate",embedded:true,url:"http://127.0.0.1:14380"});
+  await send("Warm CEF accepted navigation after " + Math.round(performance.now()-warm) + " ms");
   assert(page.embedded && !page.manual, "Local CEF locked the agent out");
   await wait(1200);
   assert((await call({type:"screenshot"})).startsWith("/9j/"),"No screenshot");
@@ -53,6 +68,14 @@ try {
     for(let i=0;i<100;i++){ if(predicate()) return; await wait(50); }
     throw Error(reason);
   };
+  // Covering menus hide the OS surface, but must leave the page visible.
+  const menu = document.createElement("div");
+  menu.setAttribute("role","menu");
+  menu.style.cssText = "position:fixed;inset:0";
+  document.body.append(menu);
+  await until(()=>document.querySelector(".browser-backdrop")?.naturalWidth > 0,"Blank browser under menu");
+  menu.remove();
+  await send("Browser backdrop verified");
   const start = async () => {
     files = null;
     document.querySelector('[aria-label="Pick element"]').click();
@@ -139,11 +162,18 @@ try {
   await start();
   await call({type:"new_tab"});
   await until(()=>!document.querySelector("[data-native-picker]"),"Tab switch left the picker running");
+  assert(!document.querySelector(".browser-feedback"),"Tab switch reported a stale picker error");
   const switched = await call({type:"switch_tab",id:page.tab});
   assert(switched.embedded && !switched.manual && switched.title==="1","Lost CEF page after switching tabs");
   await call({type:"click",x:0.6,y:0.5});
   await wait(250);
   assert((await call({type:"status"})).title==="2","Page blocked after release");
+  await until(()=>document.querySelector('[aria-label="Pick element"]'),"Missing picker after switch");
+  await start();
+  document.querySelector('[aria-label="New tab"]').click();
+  await until(()=>!document.querySelector('[aria-label="Pick element"]'),"New tab did not open");
+  assert(!document.querySelector(".browser-feedback"),"Toolbar switch left an error");
+  await call({type:"switch_tab",id:page.tab});
   await call({type:"close"});
   await send("END ok");
 } catch(error){await send("END "+String(error))}

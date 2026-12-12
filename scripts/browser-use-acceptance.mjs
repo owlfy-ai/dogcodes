@@ -43,7 +43,14 @@ const server = http.createServer(async (req, res) => {
     if (message?.startsWith("END ")) finish(message);
   } else vite.middlewares(req, res);
 });
-const page = http.createServer((_req, res) => {
+const page = http.createServer((req, res) => {
+  if (cef && req.url === "/slow") {
+    setTimeout(() => res.end(`<!doctype html><title>burst</title><script>
+      for (let i = 0; i < 1200; i++) console.log("burst", i, "x".repeat(512));
+      document.title = "survived";
+    </script>`), 2000);
+    return;
+  }
   res.setHeader("Content-Type", "text/html");
   res.end(`<!doctype html><title>native</title>
     <style>body{margin:0;background:white;font:20px system-ui}

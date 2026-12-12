@@ -353,7 +353,7 @@ pub async fn core_cef_layout(
     tab: String,
     rect: [i32; 4],
     scale: f64,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     crate::require_main_artifact_window(window.label())?;
     let density = if cfg!(target_os = "macos") {
         window.scale_factor().map_err(|e| e.to_string())?
@@ -371,8 +371,10 @@ pub async fn core_cef_layout(
         bounds[0] = bounds[0].saturating_add(pos.x);
         bounds[1] = bounds[1].saturating_add(pos.y);
     }
-    state.core.browser_use(&task_id,serde_json::json!({"type":"native_layout","expectedTab":tab,"rect":bounds,"owner":std::process::id()})).await?;
-    Ok(())
+    let result = state.core.browser_use(&task_id, serde_json::json!({
+        "type": "native_layout", "expectedTab": tab, "rect": bounds, "owner": std::process::id()
+    })).await?;
+    Ok(result["visible"].as_bool().unwrap_or(false))
 }
 
 #[cfg(test)]

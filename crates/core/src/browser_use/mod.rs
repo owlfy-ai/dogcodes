@@ -80,6 +80,7 @@ struct Page {
     picker: Option<live_picker::Picker>,
     id: String,
     title: String,
+    last_url: Option<String>,
     tabs: BTreeMap<String, Box<Page>>,
     browser: Option<Browser>,
     profile: Option<(String, PathBuf)>,
@@ -522,6 +523,7 @@ impl Core {
             if page.browser.is_some() {
                 return Err("Close the browser page before switching profiles.".into());
             }
+            page.last_url = None;
             page.profile = match name {
                 Some(name) => {
                     let root = self
@@ -702,6 +704,7 @@ impl Page {
             browser.close().await;
         }
         self.title.clear();
+        self.last_url = None;
         self.reset_recording();
         self.manual = false;
         self.preview_active = false;
@@ -713,12 +716,16 @@ impl Page {
     }
 
     async fn preview_state(&mut self, image: bool, since: Option<u64>) -> Result<Value, String> {
-        if self
-            .browser
-            .as_ref()
-            .is_some_and(|browser| !browser.connected())
-        {
+        if let Some(browser) = self.browser.as_ref().filter(|browser| !browser.connected()) {
+            // Preserve the destination only for unexpected local CEF exits.
+            // Never replay a request or reopen a deliberately closed page.
+            let retry = if browser.embedded() {
+                self.last_url.take()
+            } else {
+                None
+            };
             self.close().await;
+            self.last_url = retry;
         }
         if self.id.is_empty() {
             self.id = uuid::Uuid::new_v4().to_string();
@@ -727,6 +734,10 @@ impl Page {
         let profile = self.profile.as_ref().map(|(name, _)| name);
         let Some(browser) = &mut self.browser else {
             let mut state = closed_state();
+            if let Some(url) = &self.last_url {
+                state["disconnected"] = json!(true);
+                state["url"] = json!(url);
+            }
             state["profile"] = json!(profile);
             state["tab"] = json!(self.id);
             state["tabs"] = json!(tabs);
@@ -735,6 +746,13 @@ impl Page {
         if let Some(dialog) = browser.events().dialog.as_ref() {
             return Ok(
                 json!({"open":true,"embedded":browser.embedded(),"tab":self.id,"tabs":tabs,"manual":self.manual,"title":self.title,"dialog":{"message":dialog["message"],"type":dialog["type"]}}),
+            );
+        }
+        if let Some(url) = browser.pending_url()? {
+            self.title = url.chars().take(80).collect();
+            return Ok(
+                json!({"open":true,"embedded":true,"tab":self.id,"tabs":tabs,"manual":self.manual,
+                "url":url,"title":self.title,"profile":profile,"loading":true}),
             );
         }
         if image {
@@ -746,6 +764,12 @@ impl Page {
         } else {
             browser.metadata().await?
         };
+        if browser.embedded()
+            && let Some(url) = metadata["url"].as_str()
+            && (url.starts_with("https://") || url.starts_with("http://"))
+        {
+            self.last_url = Some(url.to_owned());
+        }
         self.title = metadata["title"]
             .as_str()
             .filter(|t| !t.is_empty())
@@ -762,6 +786,8 @@ impl Page {
         result["recordRequest"] = json!(self.record_request);
         if image {
             browser.preview(&mut result, since).await?;
+        } else if browser.embedded() {
+            browser.history_availability(&mut result).await;
         }
         Ok(result)
     }
@@ -840,6 +866,7 @@ impl Page {
         target: Option<SharedTarget>,
         runtime: Option<&runtime::BrowserRuntime>,
         require_embedded: bool,
+        interactive: bool,
     ) -> Result<bool, String> {
         let url = url::Url::parse(url.trim()).map_err(|_| "Enter a complete http or https URL.")?;
         if !matches!(url.scheme(), "http" | "https") || url.host().is_none() {
@@ -853,6 +880,11 @@ impl Page {
         self.preview_active = false;
         self.references.clear();
         let browser = self.browser.as_mut().ok_or("Open a page first.")?;
+        if interactive && browser.embedded() {
+            browser.begin_navigation(url.as_str()).await?;
+            self.last_url = Some(url.to_string());
+            return Ok(false);
+        }
         let result = browser
             .call("Page.navigate", json!({"url":url.as_str()}))
             .await?;
@@ -940,6 +972,11 @@ impl TaskBrowser {
                 || page.id != original
                 || expected.is_some_and(|id| page.id != id)
             {
+                // A tab switch ends the picker. Its last in-flight poll must
+                // neither inspect the next tab nor surface a spurious error.
+                if agent.is_none() && matches!(action, Action::PickerRead { .. }) {
+                    return Ok(json!({"closed":true}));
+                }
                 return Err("Active browser tab changed.".into());
             }
             if self.retired.load(Ordering::Acquire) {
@@ -1174,9 +1211,9 @@ impl TaskBrowser {
                     {
                         return Err("Invalid layout".into());
                     }
-                    browser
+                    return Ok(browser
                         .call("DogCodes.layout", json!({"rect":rect,"owner":owner}))
-                        .await?;
+                        .await?);
                 }
                 return Ok(json!({}));
             }
@@ -1340,7 +1377,14 @@ impl TaskBrowser {
                         .ok_or("Connect to the conversation's remote host before opening a browser.")
                 }).transpose()?;
                 let ready = page
-                    .navigate(url, slots, target, self.runtime.as_ref(), embedded)
+                    .navigate(
+                        url,
+                        slots,
+                        target,
+                        self.runtime.as_ref(),
+                        embedded,
+                        embedded && agent.is_none() && !paired,
+                    )
                     .await?;
                 if agent.is_none() {
                     page.manual = paired
@@ -1716,6 +1760,41 @@ mod tests {
         });
 
         (url, server)
+    }
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    #[ignore = "requires DOGCODES_TEST_CEF_PROFILES from an isolated CEF acceptance run"]
+    async fn embedded_disconnect_keeps_retry_url_until_explicit_close() {
+        let root = PathBuf::from(std::env::var_os("DOGCODES_TEST_CEF_PROFILES").unwrap());
+        let task = TaskBrowser {
+            runtime: Some(runtime::BrowserRuntime::new(&root)),
+            ..Default::default()
+        };
+        let slots = Arc::new(Semaphore::new(1));
+        let (url, server) = serve_page("<title>Reconnect</title>").await;
+        let navigate = || Action::Navigate {
+            url: url.clone(),
+            embedded: true,
+        };
+        let first = task.execute(navigate(), None, &slots).await.unwrap();
+        {
+            let mut page = task.page.lock().await;
+            let browser = page.browser.as_mut().unwrap();
+            let _ = browser.call("Browser.close", json!({})).await;
+            assert!(!browser.connected());
+        }
+        let lost = task.execute(Action::Status, None, &slots).await.unwrap();
+        assert_eq!(lost["disconnected"], true);
+        assert_eq!(lost["url"], format!("{url}/"));
+        let retried = task.execute(navigate(), None, &slots).await.unwrap();
+        assert_eq!(retried["tab"], first["tab"]);
+        assert_eq!(retried["open"], true);
+        task.execute(Action::Close, None, &slots).await.unwrap();
+        let closed = task.execute(Action::Status, None, &slots).await.unwrap();
+        assert!(closed.get("disconnected").is_none());
+        assert!(closed.get("url").is_none());
+        server.abort();
     }
 
     #[cfg(target_os = "macos")]

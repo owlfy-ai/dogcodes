@@ -433,3 +433,93 @@ it("gates local manual controls through download and installation, leaving agent
     vi.unstubAllGlobals();
   }
 });
+
+it("keeps the native picker mounted while the OS panel is obscured and restores it on focus", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("__TAURI_INTERNALS__", {});
+  vi.useFakeTimers();
+  const visibility = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+  const bounds = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 500, 400));
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const page = { open: true, embedded: true, tab: "one", url: "http://localhost", image: "data:image/jpeg;base64,YQ==" };
+  let visible = true;
+  vi.mocked(invoke).mockReset().mockImplementation(async (name, args) => {
+    if (name === "core_cef_status") return { phase: "ready" };
+    if (name === "core_cef_layout") return visible;
+    const type = (args as { call?: { type: string } }).call?.type;
+    if (type === "picker_read") return null;
+    if (type === "profiles") return { profiles: [] };
+    return page;
+  });
+  try {
+    await act(async () => root.render(<I18nProvider language="en">
+      <BrowserPanel taskId="task" open running={false} onAgentOpen={() => {}} onHide={() => {}} />
+    </I18nProvider>));
+    const backdrop = () => host.querySelector<HTMLImageElement>(".browser-backdrop");
+    const backing = backdrop();
+    expect(backing?.src).toBe(page.image);
+    visible = false;
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[aria-label="Pick element"]')!.click();
+      window.dispatchEvent(new Event("pointerup"));
+    });
+    const picker = host.querySelector('[data-native-picker="ready"]');
+    expect(picker).not.toBeNull();
+    expect(backdrop()?.src).toBe(page.image);
+    visible = true;
+    await act(async () => { window.dispatchEvent(new Event("focus")); });
+    expect(backdrop()).toBe(backing);
+    expect(host.querySelector("[data-native-picker]")).toBe(picker);
+    expect(document.activeElement).toBe(host.querySelector('[aria-label="Pick element"]'));
+    await act(async () => {
+      document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    expect(host.querySelector("[data-native-picker]")).toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    bounds.mockRestore();
+    visibility.mockRestore();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("keeps a disconnected CEF tab's address and retries only on request", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("__TAURI_INTERNALS__", {});
+  const visibility = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const url = "https://example.org/recover";
+  const opened = vi.fn();
+  let disconnected = true;
+  vi.mocked(invoke).mockReset().mockImplementation(async (name, args) => {
+    if (name === "core_cef_status") return { phase: "ready" };
+    if (name === "core_cef_layout") return true;
+    const call = (args as { call?: { type: string } }).call;
+    if (call?.type === "profiles") return { profiles: [] };
+    if (call?.type === "navigate") {
+      opened(call);
+      disconnected = false;
+    }
+    return { open: !disconnected, embedded: !disconnected, disconnected, tab: "a", url };
+  });
+  try {
+    await act(async () => root.render(<I18nProvider language="en">
+      <BrowserPanel taskId="task" open running={false} onAgentOpen={() => {}} onHide={() => {}} />
+    </I18nProvider>));
+    expect(host.querySelector<HTMLInputElement>(".browser-address input")?.value).toBe(url);
+    expect(host.textContent).toContain("Connection interrupted");
+    expect(opened).not.toHaveBeenCalled();
+    await act(async () => host.querySelector<HTMLButtonElement>(".review-empty-state button")!.click());
+    expect(opened).toHaveBeenCalledWith({ type: "navigate", embedded: true, expectedTab: "a", url });
+    expect(host.querySelector(".review-empty-state")).toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    visibility.mockRestore();
+    vi.unstubAllGlobals();
+  }
+});

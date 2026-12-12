@@ -9,7 +9,7 @@ use std::{
 unsafe extern "C" {
     fn dog_cef_parent() -> *mut c_void;
     fn dog_cef_events();
-    fn dog_cef_place(x: i32, y: i32, w: i32, h: i32, owner: i32, number: i32);
+    fn dog_cef_place(x: i32, y: i32, w: i32, h: i32, owner: i32, number: i32) -> i32;
     fn dog_cef_number(window: *mut c_void) -> i32;
 }
 
@@ -59,6 +59,26 @@ fn tick(engine: &Engine) {
     }
 }
 
+// DevTools emits bursts of network and console events while the parent
+// isn't reading (in particular for background tabs). Diagnostics are
+// best-effort, but replies, input, dialogs and frame ACKs must survive.
+fn forward(tx: &mpsc::SyncSender<Vec<u8>>, data: &[u8]) {
+    if let Err(mpsc::TrySendError::Full(packet)) = tx.try_send(data.to_vec()) {
+        if let Ok(event) = serde_json::from_slice::<Value>(&packet)
+            && event.get("id").is_none()
+            && let Some(method) = event["method"].as_str()
+            && (method.starts_with("Network.")
+                || matches!(
+                    method,
+                    "Runtime.consoleAPICalled" | "Runtime.exceptionThrown"
+                ))
+        {
+            return;
+        }
+        let _ = tx.send(packet);
+    }
+}
+
 fn serve(exe: &Path) -> Result<()> {
     let mut args = std::env::args_os().skip(1);
     let cache = PathBuf::from(args.next().context("Missing profile")?).canonicalize()?;
@@ -105,11 +125,7 @@ fn serve(exe: &Path) -> Result<()> {
     let view = engine.open(
         handle,
         (!temporary).then(|| cache.join("Default")),
-        Box::new(move |data| {
-            if reply.try_send(data.to_vec()).is_err() {
-                std::process::exit(1);
-            }
-        }),
+        Box::new(move |data| forward(&reply, data)),
     )?;
     let (tx, commands) = mpsc::sync_channel(64);
     std::thread::spawn(move || {
@@ -144,7 +160,7 @@ fn serve(exe: &Path) -> Result<()> {
             #[cfg(target_os = "macos")]
             // SAFETY: see panel creation above.
             unsafe {
-                dog_cef_place(0, 0, 0, 0, 0, 0)
+                dog_cef_place(0, 0, 0, 0, 0, 0);
             }
         }
         let Some(data) = data else { continue };
@@ -159,7 +175,7 @@ fn serve(exe: &Path) -> Result<()> {
             shown = (w > 0 && h > 0).then(Instant::now);
             #[cfg(target_os = "macos")]
             // SAFETY: event loop thread, finite integer bounds from the host.
-            unsafe {
+            let visible = unsafe {
                 dog_cef_place(
                     x,
                     y,
@@ -167,8 +183,10 @@ fn serve(exe: &Path) -> Result<()> {
                     h,
                     request["params"]["owner"].as_i64().unwrap_or(0) as i32,
                     parent as i32,
-                )
-            }
+                ) != 0
+            };
+            #[cfg(not(target_os = "macos"))]
+            let visible = w > 0 && h > 0;
             if rect != layout {
                 layout = rect;
                 view.layout(if cfg!(target_os = "macos") {
@@ -178,7 +196,7 @@ fn serve(exe: &Path) -> Result<()> {
                 });
             }
             output.send(serde_json::to_vec(
-                &json!({"id":request["id"],"result":{}}),
+                &json!({"id":request["id"],"result":{"visible":visible}}),
             )?)?;
         } else if !view.command(&data) {
             output.send(serde_json::to_vec(
@@ -195,4 +213,29 @@ fn serve(exe: &Path) -> Result<()> {
     drop(output);
     drop(writer);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn burst_drops_diagnostics_but_keeps_control_messages() {
+        let (tx, rx) = mpsc::sync_channel(1);
+        forward(&tx, br#"{"id":1}"#);
+        for _ in 0..512 {
+            forward(&tx, br#"{"method":"Network.dataReceived"}"#);
+        }
+        let writer = std::thread::spawn(move || {
+            forward(&tx, br#"{"method":"Page.javascriptDialogOpening"}"#);
+            forward(&tx, br#"{"id":2}"#);
+        });
+        assert_eq!(rx.recv().unwrap(), br#"{"id":1}"#);
+        assert_eq!(
+            rx.recv().unwrap(),
+            br#"{"method":"Page.javascriptDialogOpening"}"#
+        );
+        assert_eq!(rx.recv().unwrap(), br#"{"id":2}"#);
+        writer.join().unwrap();
+    }
 }

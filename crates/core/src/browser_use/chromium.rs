@@ -172,6 +172,8 @@ impl Browser {
         let cdp = Cdp {
             transport,
             next_id: 0,
+            navigation: None,
+            navigation_error: None,
             connected: true,
             activity: super::activity::Activity::default(),
             cast: Cast::default(),
@@ -344,6 +346,8 @@ impl Browser {
         let mut cdp = Cdp {
             transport,
             next_id: 0,
+            navigation: None,
+            navigation_error: None,
             connected: true,
             activity: super::activity::Activity::default(),
             cast: Cast::default(),
@@ -538,6 +542,41 @@ impl Browser {
         }
     }
 
+    // Manual navigation must not hold the page lock through DNS, response
+    // headers or a compositor readback. The sidebar can place CEF immediately.
+    pub(super) async fn begin_navigation(&mut self, url: &str) -> Result<(), String> {
+        self.cdp.next_id += 1;
+        let id = self.cdp.next_id;
+        self.cdp
+            .write(
+                json!({"id":id,"method":"Page.navigate","params":{"url":url}}),
+                "Page.navigate",
+            )
+            .await?;
+        self.cdp.navigation = Some((id, url.to_owned(), std::time::Instant::now()));
+        self.cdp.navigation_error = None;
+        Ok(())
+    }
+
+    pub(super) fn pending_url(&mut self) -> Result<Option<&str>, String> {
+        if self.cdp.navigation.is_some() {
+            self.cdp.drain_ready()?;
+        }
+        if let Some(error) = self.cdp.navigation_error.take() {
+            return Err(format!("Navigation failed: {error}"));
+        }
+        if self
+            .cdp
+            .navigation
+            .as_ref()
+            .is_some_and(|(_, _, start)| start.elapsed() > reply_timeout("Page.navigate"))
+        {
+            self.cdp.navigation = None;
+            return Err("Navigation timed out.".into());
+        }
+        Ok(self.cdp.navigation.as_ref().map(|(_, url, _)| url.as_str()))
+    }
+
     pub(super) async fn metadata(&mut self) -> Result<Value, String> {
         let result = self
             .call(
@@ -646,11 +685,7 @@ impl Browser {
         Ok(self.cdp.cast.metadata.clone().unwrap_or_default())
     }
 
-    pub(super) async fn preview(
-        &mut self,
-        result: &mut Value,
-        since: Option<u64>,
-    ) -> Result<(), String> {
+    pub(super) async fn history_availability(&mut self, result: &mut Value) {
         if !self.remote
             && self
                 .cdp
@@ -666,6 +701,15 @@ impl Browser {
             result["canGoBack"] = json!(back);
             result["canGoForward"] = json!(forward);
         }
+    }
+
+    pub(super) async fn preview(
+        &mut self,
+        result: &mut Value,
+        since: Option<u64>,
+    ) -> Result<(), String> {
+        self.history_availability(result).await;
+        let cast = &self.cdp.cast;
         // Bootstrap immediately and recover from compositors which stop delivering frames.
         let interval = if cast.started {
             Duration::from_secs(2)
@@ -884,6 +928,8 @@ impl Cast {
 struct Cdp {
     transport: Transport,
     next_id: u64,
+    navigation: Option<(u64, String, std::time::Instant)>,
+    navigation_error: Option<String>,
     connected: bool,
     activity: super::activity::Activity,
     cast: Cast,
@@ -892,6 +938,18 @@ struct Cdp {
 
 impl Cdp {
     fn observe(&mut self, reply: &mut Value) {
+        if self
+            .navigation
+            .as_ref()
+            .is_some_and(|(id, _, _)| reply["id"].as_u64() == Some(*id))
+        {
+            self.navigation = None;
+            self.navigation_error = reply["error"]["message"]
+                .as_str()
+                .or_else(|| reply["result"]["errorText"].as_str())
+                .filter(|message| *message != "net::ERR_ABORTED")
+                .map(str::to_owned);
+        }
         if reply["method"] == "Runtime.bindingCalled" && reply["params"]["name"] == "dogActivity" {
             let kind = reply["params"]["payload"].as_str().unwrap_or_default();
             self.activity.observe(kind);
