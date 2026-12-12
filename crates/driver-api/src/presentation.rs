@@ -193,7 +193,6 @@ pub fn presentation_events(provider: &str, method: &str, v: &Value) -> Vec<Drive
                 out.push(event(id,data));
             }
         }
-        "cursor"=>out.push(event(s(v,"toolCallId"),json!({"type":"subagent","childId":s(v,"agentId"),"title":s(v,"description"),"details":"unavailable","durationMs":v["durationMs"]}))),
         "antigravity"=>{
             let p=&v["step_update"];
             if matches!(s(p,"step_type"), "tool" | "subagent") {

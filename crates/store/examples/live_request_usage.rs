@@ -56,7 +56,7 @@ fn driver(provider: &str, override_path: Option<String>) -> Result<Drivers, Erro
             None,
             resume,
         )?),
-        "kimi" | "grok" | "cursor" | "codebuddy" | "opencode" | "deepseek-harness" | "kiro" => {
+        "kimi" | "grok" | "codebuddy" | "opencode" | "deepseek-harness" | "kiro" => {
             let (binary, args) = match provider {
                 "kimi" => (".kimi-code/bin/kimi", vec!["acp"]),
                 "grok" => (".local/bin/grok", vec!["agent", "--no-leader", "stdio"]),
@@ -64,7 +64,6 @@ fn driver(provider: &str, override_path: Option<String>) -> Result<Drivers, Erro
                     ".nvm-arm/versions/node/v22.23.2/bin/codebuddy",
                     vec!["--acp"],
                 ),
-                "cursor" => (".local/bin/cursor-agent", vec!["acp"]),
                 "opencode" => (".opencode/bin/opencode", vec!["acp"]),
                 "kiro" => (
                     ".local/bin/kiro-cli",

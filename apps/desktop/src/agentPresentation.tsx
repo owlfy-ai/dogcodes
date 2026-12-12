@@ -1,7 +1,6 @@
 import { t, useI18n, type ResolvedLanguage } from "./i18n";
 import type { CSSProperties } from "react";
 import chatgptSvg from "./assets/chatgpt.svg?raw";
-import cursorSvg from "./assets/cursor.svg?raw";
 import grokSvg from "./assets/grok.svg?raw";
 import zcodeSvg from "./assets/zcode.svg?raw";
 
@@ -13,7 +12,7 @@ const kimiLogo = new URL("./assets/kimi.svg", import.meta.url).href;
 // Keep artwork and frame in one replaced element. Theme-specific SVG sources
 // avoid nested artwork layers and filter-related raster offsets in popovers.
 const monochromeLogos: Record<string, { dark: string; light: string }> = Object.fromEntries(
-  Object.entries({ codex: chatgptSvg, cursor: cursorSvg, grok: grokSvg, zcode: zcodeSvg })
+  Object.entries({ codex: chatgptSvg, grok: grokSvg, zcode: zcodeSvg })
     .map(([providerId, svg]) => [providerId, {
       dark: `data:image/svg+xml,${encodeURIComponent(svg)}`,
       light: `data:image/svg+xml,${encodeURIComponent(svg.replace(/fill="#[^"]+"/g, 'fill="#000"'))}`,
@@ -38,7 +37,6 @@ export function providerLabel(providerId: string, lang: ResolvedLanguage = "zh-C
     codex: "Codex",
     "claude-code": "Claude Code",
     kimi: "Kimi",
-    cursor: "Cursor",
     codebuddy: "CodeBuddy",
     antigravity: "Antigravity",
     grok: "Grok Build",

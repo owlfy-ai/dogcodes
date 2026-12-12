@@ -156,13 +156,13 @@ it("refreshes a failed model's catalog and preserves the choice until the user r
   expect(client.submitTurn).toHaveBeenLastCalledWith(expect.anything(),"retry with new model","new",null,null,[],expect.any(String));
 });
 
-it.each([null, "ins_old_cursor"])("loads the restored Agent's models when its installation is %s", async (installationId) => {
-  const executor = { providerId: "cursor", installationId: "ins_current_cursor" } as const;
-  snapshot.tasks[0].preferredExecutor = { providerId: "cursor", installationId };
+it.each([null, "ins_old_grok"])("loads the restored Agent's models when its installation is %s", async (installationId) => {
+  const executor = { providerId: "grok", installationId: "ins_current_grok" } as const;
+  snapshot.tasks[0].preferredExecutor = { providerId: "grok", installationId };
   snapshot.installations = [{ ...snapshot.installations[0], ...executor }];
   snapshot.sessionMaps = [];
   const availableModels = vi.fn().mockResolvedValue({ defaultModel: "auto", models: [
-    { id: "auto", label: "Cursor Auto", thinkingOptions: [], defaultThinking: null },
+    { id: "auto", label: "Grok Auto", thinkingOptions: [], defaultThinking: null },
   ] });
   const permissionCatalog = vi.fn().mockImplementation(async (target) => {
     if (target.installationId !== executor.installationId) throw Error("driver unavailable");
@@ -172,7 +172,7 @@ it.each([null, "ins_old_cursor"])("loads the restored Agent's models when its in
   // A remount models a reload: the saved task still refers to the old installation,
   // while discovery and runtime registration expose only the current executable.
   await act(async () => root.render(<App key="reload" client={client} />));
-  expect(element.querySelector(PICKER)?.textContent).toContain("Cursor Auto");
+  expect(element.querySelector(PICKER)?.textContent).toContain("Grok Auto");
   expect(permissionCatalog).toHaveBeenCalledWith(executor, undefined);
   expect(element.querySelector('[aria-label^="权限策略"]')?.textContent).not.toContain("不可用");
   await click(element.querySelector(PICKER)!);
@@ -214,7 +214,7 @@ it.each([false, true])("recovers a replaced installation after delayed registrat
   expect(availableModels).toHaveBeenCalledTimes(2);
 });
 
-it.each(["antigravity", "claude-code", "codebuddy", "codex", "cursor", "deepseek-harness", "grok", "kimi", "kiro", "opencode", "pi", "zcode"])(
+it.each(["antigravity", "claude-code", "codebuddy", "codex", "deepseek-harness", "grok", "kimi", "kiro", "opencode", "pi", "zcode"])(
   "loads %s models and thinking for an unsent conversation without a synthetic task ID", async providerId => {
     const executor = { providerId, installationId: `ins_${providerId}` } as const;
     snapshot.tasks[0].preferredExecutor = executor;

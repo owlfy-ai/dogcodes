@@ -479,7 +479,7 @@ mod tests {
     #[tokio::test]
     async fn shutdown_waits_for_setup_before_marking_a_session_closed() {
         let driver = AcpDriver::new(
-            "cursor",
+            "grok",
             &agent_domain::InstallationId::new().to_string(),
             AcpLaunch {
                 executable: "unused-fixture".into(),

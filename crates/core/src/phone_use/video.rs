@@ -29,7 +29,7 @@ const MAX_PACKET: usize = 8 * 1024 * 1024;
 const FRAME_GAP: Duration = Duration::from_millis(6);
 /// A capture that produces nothing this soon after starting is not available.
 const FIRST_FRAME: Duration = Duration::from_secs(10);
-const ANDROID_BIT_RATE: &str = "8000000";
+use super::quality::Quality;
 
 pub(super) type Packets = mpsc::Receiver<Result<Vec<u8>, String>>;
 
@@ -104,15 +104,34 @@ pub(super) fn start(driver: Arc<Driver>, device: DeviceRef) -> Packets {
     let (sender, packets) = mpsc::channel(8);
     tokio::spawn(async move {
         let restarts = driver.videos.subscribe(&device);
-        let output = Output {
-            driver: &driver,
-            device: &device,
-            sender: &sender,
-        };
         let capture = async {
-            match device.platform {
-                Platform::Ios => ios(&output, restarts).await,
-                Platform::Android => android(&output, restarts).await,
+            let mut quality = driver.link.current(&driver).await;
+            loop {
+                let output = Output {
+                    driver: &driver,
+                    device: &device,
+                    sender: &sender,
+                    quality,
+                };
+                let next = async {
+                    loop {
+                        tokio::time::sleep(Duration::from_secs(12)).await;
+                        let new = driver.link.current(&driver).await;
+                        if new != quality {
+                            return new;
+                        }
+                    }
+                };
+                let stream = async {
+                    match device.platform {
+                        Platform::Ios => ios(&output, restarts.clone()).await,
+                        Platform::Android => android(&output, restarts.clone()).await,
+                    }
+                };
+                tokio::select! {
+                    result = stream => return result,
+                    new = next, if quality != Quality::Local => quality = new,
+                }
             }
         };
         // A static display may never send another packet after unsubscribe.
@@ -129,6 +148,7 @@ pub(super) fn start(driver: Arc<Driver>, device: DeviceRef) -> Packets {
 }
 
 struct Output<'a> {
+    quality: Quality,
     driver: &'a Driver,
     device: &'a DeviceRef,
     sender: &'a mpsc::Sender<Result<Vec<u8>, String>>,
@@ -150,9 +170,9 @@ async fn ios(output: &Output<'_>, mut restarts: watch::Receiver<u64>) -> Result<
     let driver = output.driver;
     let id = output.device.ios_id()?;
     loop {
-        let port = driver.ios.preview_port(driver, id).await?;
+        let port = driver.ios.video_port(driver, id, output.quality).await?;
         // The helper starts capturing for an MJPEG viewer; its AVCC stream alone may not.
-        prime_ios(driver, port, id).await;
+        let prime = prime_ios(driver, port, id);
         let mut command = driver.command("curl");
         command
             .args([
@@ -166,7 +186,14 @@ async fn ios(output: &Output<'_>, mut restarts: watch::Receiver<u64>) -> Result<
         let stdout = child.stdout.take().ok_or("No iOS video stream.")?;
         restarts.borrow_and_update();
         tokio::select! {
-            result = read_avcc(stdout, output) => return match result {
+            result = async {
+                let video = read_avcc(stdout, output);
+                tokio::pin!(video);
+                tokio::select! {
+                    () = prime => video.await,
+                    result = &mut video => result,
+                }
+            } => return match result {
                 Ok(()) | Err(Failure::Closed) => Ok(()),
                 Err(Failure::Capture(error)) => Err(error),
             },
@@ -255,7 +282,12 @@ async fn android(output: &Output<'_>, mut restarts: watch::Receiver<u64>) -> Res
     let driver = output.driver;
     let serial = output.device.android_id()?;
     let program = driver.adb_program().await?.clone();
-    if output.device.physical() {
+    if output.quality != Quality::Local
+        && codec_video(output, serial, restarts.clone()).await.is_ok()
+    {
+        return Ok(());
+    }
+    if output.device.physical() && output.quality == Quality::Local {
         let check = driver
             .run(
                 &program,
@@ -281,7 +313,7 @@ async fn android(output: &Output<'_>, mut restarts: watch::Receiver<u64>) -> Res
                 "screenrecord",
                 "--output-format=h264",
                 "--bit-rate",
-                ANDROID_BIT_RATE,
+                output.quality.settings().0,
                 "-",
             ])
             .stdio(Pipe::Null, Pipe::Piped, Pipe::Null);
@@ -300,7 +332,7 @@ async fn android(output: &Output<'_>, mut restarts: watch::Receiver<u64>) -> Res
             Err(Failure::Closed) => return Ok(()),
             // screenrecord stops after its time limit; a corrupt frame needs a new key frame.
             Ok(()) | Err(Failure::Capture(_)) if framer.frames > 0 => {}
-            _ if output.device.physical() => {
+            _ if output.device.physical() && output.quality == Quality::Local => {
                 drop(child);
                 return codec_video(output, serial, restarts).await;
             }
@@ -324,8 +356,9 @@ async fn codec_video(
             "/data/local/tmp/dogcodes-{}.dex",
             uuid::Uuid::new_v4().simple()
         );
+        let (rate, fps, edge) = output.quality.settings();
         let script = format!(
-            "umask 077; trap 'rm -f {path}' EXIT; cat > {path} && chmod 400 {path} && CLASSPATH={path} app_process /system/bin Video {path}"
+            "umask 077; trap 'rm -f {path}' EXIT; cat > {path} && chmod 400 {path} && CLASSPATH={path} app_process /system/bin Video {path} {rate} {fps} {edge}"
         );
         let mut command = driver.command(driver.adb_program().await?);
         command.args(["-s", serial, "shell", "-T", &script]).stdio(
@@ -793,6 +826,7 @@ mod tests {
         let _watch = driver.videos.subscribe(&device);
         let (sender, mut packets) = mpsc::channel(8);
         let output = Output {
+            quality: Quality::Local,
             driver: &driver,
             device: &device,
             sender: &sender,

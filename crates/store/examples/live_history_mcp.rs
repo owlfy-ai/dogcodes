@@ -57,7 +57,6 @@ fn driver(name: &str, id: &str) -> Result<Arc<dyn AgentDriver>, Box<dyn std::err
                         "stdio",
                     ],
                 ),
-                "cursor" => (format!("{home}/.local/bin/cursor-agent"), vec!["acp"]),
                 "codebuddy" => (
                     format!(
                         "{home}/.nvm-arm/versions/node/v22.23.2/lib/node_modules/@tencent-ai/codebuddy-code/bin/codebuddy"

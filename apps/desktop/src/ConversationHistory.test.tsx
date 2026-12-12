@@ -37,11 +37,11 @@ it("keeps a selected conversation outside the preview visible", async () => {
   expect(container.querySelector('[aria-current="page"]')?.textContent).toBe("对话 0");
 });
 it("shows the last primary Agent independently of the next Agent selection", async () => {
-  const task = { ...tasks[0], lastTurnExecutor: { providerId: "cursor", installationId: null } };
+  const task = { ...tasks[0], lastTurnExecutor: { providerId: "grok", installationId: null } };
   await render([task], task.taskId);
-  expect(container.querySelector('.history-agent[aria-label="最后一轮 Agent：Cursor"]')).not.toBeNull();
+  expect(container.querySelector('.history-agent[aria-label="最后一轮 Agent：Grok Build"]')).not.toBeNull();
   await render([{ ...task, preferredExecutor: { providerId: "kimi", installationId: null } }]);
-  expect(container.querySelector(".history-agent .agent-cursor")).not.toBeNull();
+  expect(container.querySelector(".history-agent .agent-grok")).not.toBeNull();
   const active = { executor: { providerId: "claude-code", installationId: null } } as NonNullable<TaskSummary["activePrimaryRun"]>;
   await render([{ ...task, activePrimaryRun: active }]);
   expect(container.querySelector(".history-agent .agent-claude-code")).not.toBeNull();

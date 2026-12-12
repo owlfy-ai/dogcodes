@@ -131,7 +131,7 @@ async fn setup(
 ) -> (Arc<Core>, Arc<ApprovalDriver>, TaskId) {
     let core = Arc::new(Core::new(Arc::new(SqliteStore::open_in_memory().unwrap())));
     let driver = Arc::new(ApprovalDriver {
-        executor: installations::probe(&core, "cursor").await,
+        executor: installations::probe(&core, "grok").await,
         question,
         pause,
         decision: Arc::default(),
@@ -221,94 +221,9 @@ async fn idle(core: &Core) {
 }
 
 #[tokio::test]
-async fn full_access_handles_existing_and_future_requests_without_leaking_into_the_next_turn() {
-    let (core, driver, task) = setup(false, None).await;
-    start(&core, &task, None).await;
-    let run = pending(&core, &task).await;
-    let wrong = ExecutorRef {
-        installation_id: Some("ins_other".into()),
-        ..driver.executor.clone()
-    };
-    assert!(
-        core.set_running_permission_mode(&task, &run.run_id, &wrong, "full-access")
-            .await
-            .is_err()
-    );
-    assert!(driver.replies.lock().unwrap().is_empty());
-    core.set_running_permission_mode(&task, &run.run_id, &driver.executor, "full-access")
-        .await
-        .unwrap();
-    idle(&core).await;
-    assert_eq!(
-        *driver.replies.lock().unwrap(),
-        ["vendor-allow", "vendor-allow"]
-    );
-    assert!(core.pending_approvals(&task, 50).await.unwrap().is_empty());
-    let events = core.sync_events(0, 1000).await.unwrap();
-    assert_eq!(
-        events
-            .iter()
-            .filter(|e| e.event_type == "approval.resolved"
-                && e.payload["permissionMode"] == "full-access")
-            .count(),
-        2
-    );
-    start(&core, &task, None).await;
-    let next = pending(&core, &task).await;
-    assert_ne!(run.run_id, next.run_id);
-    assert!(
-        core.set_running_permission_mode(&task, &run.run_id, &driver.executor, "full-access")
-            .await
-            .is_err()
-    );
-    assert_eq!(driver.replies.lock().unwrap().len(), 2);
-    core.set_running_permission_mode(&task, &next.run_id, &driver.executor, "full-access")
-        .await
-        .unwrap();
-    idle(&core).await;
-}
-
-#[tokio::test]
-async fn reverting_live_full_access_restores_confirmations_and_reports_the_actual_policy() {
-    let pause = Arc::new(Semaphore::new(0));
-    let (core, driver, task) = setup(false, Some(pause.clone())).await;
-    start(&core, &task, None).await;
-    let run = pending(&core, &task).await;
-    core.set_running_permission_mode(&task, &run.run_id, &driver.executor, "full-access")
-        .await
-        .unwrap();
-    assert_eq!(
-        core.permission_catalog(&driver.executor, Some(&task))
-            .await
-            .unwrap()
-            .default_mode_id
-            .as_deref(),
-        Some("full-access")
-    );
-    core.set_running_permission_mode(&task, &run.run_id, &driver.executor, "default")
-        .await
-        .unwrap();
-    pause.add_permits(1);
-    pending(&core, &task).await;
-    assert_eq!(driver.replies.lock().unwrap().len(), 1);
-    assert_eq!(
-        core.permission_catalog(&driver.executor, Some(&task))
-            .await
-            .unwrap()
-            .default_mode_id
-            .as_deref(),
-        Some("default")
-    );
-    core.set_running_permission_mode(&task, &run.run_id, &driver.executor, "full-access")
-        .await
-        .unwrap();
-    idle(&core).await;
-}
-
-#[tokio::test]
 async fn minimax_conversation_catalog_retains_ask_in_both_read_paths() {
     let core = Arc::new(Core::new(Arc::new(SqliteStore::open_in_memory().unwrap())));
-    for (provider, default) in [("minimax-code", "default"), ("cursor", "full-access")] {
+    for (provider, default) in [("minimax-code", "default"), ("grok", "full-access")] {
         let executor = installations::probe(&core, provider).await;
         core.register_driver(Arc::new(ApprovalDriver {
             executor: executor.clone(),
@@ -331,84 +246,9 @@ async fn minimax_conversation_catalog_retains_ask_in_both_read_paths() {
     }
 }
 
-#[tokio::test]
-async fn full_access_never_answers_questions_or_claims_to_restrict_a_force_started_process() {
-    let (core, driver, task) = setup(true, None).await;
-    start(&core, &task, Some("full-access")).await;
-    let run = pending(&core, &task).await;
-    core.set_running_permission_mode(&task, &run.run_id, &driver.executor, "full-access")
-        .await
-        .unwrap();
-    assert!(driver.replies.lock().unwrap().is_empty());
-    assert_eq!(core.pending_approvals(&task, 50).await.unwrap().len(), 1);
-    assert!(
-        core.set_running_permission_mode(&task, &run.run_id, &driver.executor, "default")
-            .await
-            .is_err()
-    );
-}
-
-#[tokio::test]
-async fn concurrent_manual_answer_and_full_access_deliver_each_request_once() {
-    let (core, driver, task) = setup(false, None).await;
-    start(&core, &task, None).await;
-    let run = pending(&core, &task).await;
-    let version = core.bootstrap().await.unwrap().tasks[0].stream_version;
-    let approval = core.pending_approvals(&task, 50).await.unwrap().remove(0);
-    let mut answer = CommandEnvelope::local(CoreCommand::RespondToApproval(RespondToApproval {
-        turn_id: approval.turn_id,
-        requested_at_sequence: approval.requested_at_sequence,
-        task_id: task.clone(),
-        approval_id: "request-0".into(),
-        option_id: "vendor-allow".into(),
-        answer: None,
-    }));
-    answer.expected_stream_version = Some(version);
-    let (manual, full) = tokio::join!(
-        core.execute(answer),
-        core.set_running_permission_mode(&task, &run.run_id, &driver.executor, "full-access")
-    );
-    assert!(manual.is_ok() || full.is_ok());
-    full.unwrap();
-    idle(&core).await;
-    assert_eq!(
-        *driver.replies.lock().unwrap(),
-        ["vendor-allow", "vendor-allow"]
-    );
-    assert_eq!(
-        core.sync_events(0, 1000)
-            .await
-            .unwrap()
-            .iter()
-            .filter(|e| e.event_type == "approval.resolved")
-            .count(),
-        2
-    );
-}
-
-#[tokio::test]
-async fn stopping_a_run_rejects_a_late_full_access_change() {
-    let (core, driver, task) = setup(false, None).await;
-    start(&core, &task, None).await;
-    let run = pending(&core, &task).await;
-    let mut cancel = CommandEnvelope::local(CoreCommand::CancelTurn(CancelTurn {
-        task_id: task.clone(),
-        turn_id: run.turn_id.clone(),
-        run_id: run.run_id.clone(),
-    }));
-    cancel.expected_stream_version = Some(core.bootstrap().await.unwrap().tasks[0].stream_version);
-    core.execute(cancel).await.unwrap();
-    assert!(
-        core.set_running_permission_mode(&task, &run.run_id, &driver.executor, "full-access")
-            .await
-            .is_err()
-    );
-    assert!(driver.replies.lock().unwrap().is_empty());
-}
-
 async fn disable_running_agent(core: &Arc<Core>) {
     let mut disable = CommandEnvelope::local(CoreCommand::SetAgentPreferences(AgentPreferences {
-        disabled: vec!["cursor".into()],
+        disabled: vec!["grok".into()],
         ..Default::default()
     }));
     disable.expected_stream_version = Some(0);
@@ -419,25 +259,30 @@ async fn disable_running_agent(core: &Arc<Core>) {
 }
 
 #[tokio::test]
-async fn disabled_agent_keeps_accepted_turn_approvals_and_permission_updates() {
+async fn disabled_agent_keeps_accepted_turn_approvals() {
     let (core, driver, task) = setup(false, None).await;
     start(&core, &task, None).await;
-    let run = pending(&core, &task).await;
+    pending(&core, &task).await;
     disable_running_agent(&core).await;
-    let approval = core.pending_approvals(&task, 50).await.unwrap().remove(0);
-    let mut answer = CommandEnvelope::local(CoreCommand::RespondToApproval(RespondToApproval {
-        task_id: task.clone(),
-        turn_id: approval.turn_id,
-        requested_at_sequence: approval.requested_at_sequence,
-        approval_id: "request-0".into(),
-        option_id: "vendor-allow".into(),
-        answer: None,
-    }));
-    answer.expected_stream_version = Some(core.bootstrap().await.unwrap().tasks[0].stream_version);
-    core.execute(answer).await.unwrap();
-    core.set_running_permission_mode(&task, &run.run_id, &driver.executor, "full-access")
-        .await
-        .unwrap();
+    for expected in ["request-0", "request-1"] {
+        let approval = core.pending_approvals(&task, 50).await.unwrap().remove(0);
+        assert_eq!(approval.approval_id, expected);
+        let mut answer =
+            CommandEnvelope::local(CoreCommand::RespondToApproval(RespondToApproval {
+                task_id: task.clone(),
+                turn_id: approval.turn_id,
+                requested_at_sequence: approval.requested_at_sequence,
+                approval_id: approval.approval_id,
+                option_id: "vendor-allow".into(),
+                answer: None,
+            }));
+        answer.expected_stream_version =
+            Some(core.bootstrap().await.unwrap().tasks[0].stream_version);
+        core.execute(answer).await.unwrap();
+        if expected == "request-0" {
+            pending(&core, &task).await;
+        }
+    }
     idle(&core).await;
     assert_eq!(
         *driver.replies.lock().unwrap(),
@@ -467,7 +312,7 @@ async fn replace_running_driver(
     original: &ApprovalDriver,
     same_identity: bool,
 ) -> Arc<ApprovalDriver> {
-    core.select_installation("cursor", Some("replacement-cursor".into()))
+    core.select_installation("grok", Some("replacement-grok".into()))
         .await;
     let mut executor = original.executor.clone();
     if !same_identity {
@@ -486,41 +331,36 @@ async fn replace_running_driver(
 }
 
 #[tokio::test]
-async fn installation_switch_keeps_manual_and_automatic_approval_on_original_driver() {
+async fn installation_switch_keeps_manual_approval_on_original_driver() {
     for same_identity in [false, true] {
         let (core, driver, task) = setup(false, None).await;
         start(&core, &task, None).await;
-        let run = pending(&core, &task).await;
+        pending(&core, &task).await;
         let replacement = replace_running_driver(&core, &driver, same_identity).await;
-        let approval = core.pending_approvals(&task, 50).await.unwrap().remove(0);
-        let mut answer =
-            CommandEnvelope::local(CoreCommand::RespondToApproval(RespondToApproval {
-                task_id: task.clone(),
-                turn_id: approval.turn_id,
-                requested_at_sequence: approval.requested_at_sequence,
-                approval_id: "request-0".into(),
-                option_id: "vendor-allow".into(),
-                answer: None,
-            }));
-        answer.expected_stream_version =
-            Some(core.bootstrap().await.unwrap().tasks[0].stream_version);
-        core.execute(answer).await.unwrap();
-        // Wait for manual delivery before switching the automatic policy.
-        tokio::time::timeout(std::time::Duration::from_secs(3), async {
-            while driver.replies.lock().unwrap().is_empty() {
-                tokio::task::yield_now().await;
+        for expected in ["request-0", "request-1"] {
+            let approval = core.pending_approvals(&task, 50).await.unwrap().remove(0);
+            assert_eq!(approval.approval_id, expected);
+            let mut answer =
+                CommandEnvelope::local(CoreCommand::RespondToApproval(RespondToApproval {
+                    task_id: task.clone(),
+                    turn_id: approval.turn_id,
+                    requested_at_sequence: approval.requested_at_sequence,
+                    approval_id: approval.approval_id,
+                    option_id: "vendor-allow".into(),
+                    answer: None,
+                }));
+            answer.expected_stream_version =
+                Some(core.bootstrap().await.unwrap().tasks[0].stream_version);
+            core.execute(answer).await.unwrap();
+            if expected == "request-0" {
+                pending(&core, &task).await;
             }
-        })
-        .await
-        .unwrap();
+        }
         assert!(
             core.permission_catalog(&driver.executor, Some(&task))
                 .await
                 .is_ok()
         );
-        core.set_running_permission_mode(&task, &run.run_id, &driver.executor, "full-access")
-            .await
-            .unwrap();
         idle(&core).await;
         assert_eq!(
             *driver.replies.lock().unwrap(),

@@ -6,6 +6,7 @@ import { ExecutionTargets, HostProjectDialog, TargetOfflineBanner } from "./Exec
 import type { TargetEntry } from "./executionTargetClient";
 import { GitCredentialPrompt } from "./GitCredentialPrompt";
 import { AppUpdateNotice } from "./AppUpdateNotice";
+import { BrowserComponentDialog } from "./BrowserComponentDialog";
 import { ComputerUseControl } from "./ComputerUseControl";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { AttachmentUploadRecovery } from "./AttachmentUploadRecovery";
@@ -283,6 +284,7 @@ function ThemeOptionIcon({ kind }: { kind: UiTheme }) {
 }
 
 function PreferencesMenu({
+  onBrowserComponent,
   client,
   open,
   section,
@@ -305,6 +307,7 @@ function PreferencesMenu({
   popoverRef: RefObject<HTMLDivElement | null>;
   notifications: boolean;
   onNotifications: (enabled: boolean) => void;
+  onBrowserComponent: () => void;
   open: boolean;
   section: PreferencesSection;
   language: UiLanguage;
@@ -433,6 +436,10 @@ function PreferencesMenu({
       </div>
       {isTauri() && <button type="button" role="switch" aria-checked={notifications} aria-label={t("attention.notifications")} className="computer-use-settings-toggle" onClick={() => onNotifications(!notifications)}>
         <PreferencesIcon kind="notifications" /><span>{t("attention.notifications")}</span><span className="computer-use-switch" aria-hidden="true"><span /></span>
+      </button>}
+      {isTauri() && <button type="button" role="menuitem" onClick={onBrowserComponent}>
+        <svg className="preferences-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></svg>
+        <span>{t("browserUse.engine")}</span><span aria-hidden="true">›</span>
       </button>}
       <ComputerUseControl client={client} />
       {optionMenu}
@@ -576,6 +583,7 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
   const [timelineLoading, setTimelineLoading] = useState(false);
   const [loadedTaskId, setLoadedTaskId] = useState<TaskId | null>(null);
   const [timelineError, setTimelineError] = useState<string | null>(null);
+  const [engineOpen, setEngineOpen] = useState(false);
   const [preferencesOpen, setPreferencesOpen] = useState(false);
   const [preferencesSection, setPreferencesSection] = useState<PreferencesSection>(null);
   const [uiLanguage, setUiLanguage] = useState<UiLanguage>(() => readPreference("dogcodes.ui.language", "system"));
@@ -1415,7 +1423,6 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
         || !Array.isArray(pendingApprovalResponses) || pendingApprovalResponses.some(record => record.accepted
           && record.query.approvalId === approval.approvalId && record.query.turnId === approval.turnId && record.query.requestedAtSequence === approval.requestedAtSequence)}
       onRespond={(optionId, answer) => void answerApproval(approval, optionId, answer)} />)}
-    {selectedTask?.activePrimaryRun?.executor.providerId === "cursor" && <div className="approval-permissions">{permissionPicker}</div>}
     {error && <p className="error" role="alert">{error}</p>}
   </div> : null;
 
@@ -1543,7 +1550,9 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
             <span className="brand-name">dog.codes</span>
             <svg className="preferences-gear" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z" /><circle cx="12" cy="12" r="3" /></svg>
           </button>
+          {engineOpen && <BrowserComponentDialog onClose={() => setEngineOpen(false)} />}
           <PreferencesMenu
+            onBrowserComponent={() => { setPreferencesOpen(false); setPreferencesSection(null); setEngineOpen(true); }}
             client={client}
             anchorRef={preferencesRef}
             popoverRef={preferencesPopoverRef}
@@ -1844,7 +1853,6 @@ export function QuotaRing({ quota, providerId, diagnostic, turnQuotaExhausted = 
   if (inline) {
     const rows: [string, string][] = [];
     if (providerId === "antigravity") rows.push([t("quota.ring"), t("quota.geminiFiveHours")]);
-    if (providerId === "cursor" && primary?.id === "cursor-models") rows.push([t("quota.ring"), t("quota.cursorMonthly")]);
     const plan = quota?.planType && quota.planType !== "demo" ? quotaPlanLabel(quota) : null;
     if (plan) rows.push([t("quota.plan"), plan]);
     if (exhausted) rows.push([t("quota.status"), providerId === "antigravity" ? t("quota.geminiExhausted") : t("agentUi.exhausted")]);
@@ -1865,13 +1873,12 @@ export function QuotaRing({ quota, providerId, diagnostic, turnQuotaExhausted = 
     </span>;
   }
   return (
-    <div onMouseEnter={() => setQuotaOpen(true)} onMouseLeave={() => setQuotaOpen(false)} onFocus={() => setQuotaOpen(true)} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setQuotaOpen(false); }} onKeyDown={event => { if (event.key === "Escape") setQuotaOpen(false); }} className={`quota-ring ${exhausted ? "exhausted" : ""}`} tabIndex={0} aria-label={exhausted ? t("quota.exhaustedDetails") : remaining === null ? t("quota.noReadingDetails") : t(mode === "used" ? "quota.usedDetails" : "quota.remainingDetails", { window: `${providerId === "cursor" && primary?.scope ? `${primary.scope} · ` : ""}${quotaWindowLabel(primary!.windowMinutes, primary!.id)}`, percent: shownDetail(remaining, mode) })}>
+    <div onMouseEnter={() => setQuotaOpen(true)} onMouseLeave={() => setQuotaOpen(false)} onFocus={() => setQuotaOpen(true)} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setQuotaOpen(false); }} onKeyDown={event => { if (event.key === "Escape") setQuotaOpen(false); }} className={`quota-ring ${exhausted ? "exhausted" : ""}`} tabIndex={0} aria-label={exhausted ? t("quota.exhaustedDetails") : remaining === null ? t("quota.noReadingDetails") : t(mode === "used" ? "quota.usedDetails" : "quota.remainingDetails", { window: quotaWindowLabel(primary!.windowMinutes, primary!.id), percent: shownDetail(remaining, mode) })}>
       {indicator}
       <FloatingPopover open={quotaOpen} className="quota-popover" role="tooltip">
         <header>
           <b>{quotaTitle}</b>
           {providerId === "antigravity" && <small>{t("quota.labelValue", { label: t("quota.ring"), value: t("quota.geminiFiveHours") })}</small>}
-          {providerId === "cursor" && primary?.id === "cursor-models" && <small>{t("quota.labelValue", { label: t("quota.ring"), value: t("quota.cursorMonthly") })}</small>}
           {quota?.planType && quota.planType !== "demo" && <small>{quotaPlanLabel(quota)}</small>}
           {primaryReset && <small className="quota-stale">{t("quota.resetWaiting")}</small>}
           {!!quota?.windows.length && quotaShowsLastReading(diagnostic) && <small className="quota-stale">{quotaDiagnostic(diagnostic)}{t("agentUi.previousReading")}</small>}

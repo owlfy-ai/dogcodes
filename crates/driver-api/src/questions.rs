@@ -42,7 +42,7 @@ pub fn native_form(provider: &str, params: &Value) -> Result<QuestionForm, Strin
         }
         let options:Vec<Value>=q["options"].as_array().into_iter().flatten().map(|o|{
             let label=o.as_str().or_else(||o["label"].as_str()).unwrap_or("");
-            let value=if provider=="cursor"{o["id"].as_str().unwrap_or(label)}else{o["value"].as_str().unwrap_or(label)};
+            let value=o["value"].as_str().unwrap_or(label);
             json!({"const":value,"title":label,"description":o["description"],"preview":o["preview"]})
         }).collect();
         let multiple = [
@@ -53,8 +53,7 @@ pub fn native_form(provider: &str, params: &Value) -> Result<QuestionForm, Strin
         ]
         .iter()
         .any(|k| q[k].as_bool() == Some(true));
-        let other =
-            provider != "cursor" && (provider != "codex" || q["isOther"].as_bool() == Some(true));
+        let other = provider != "codex" || q["isOther"].as_bool() == Some(true);
         let mut item = json!({"type":"string","minLength":1});
         if !options.is_empty() {
             item["x-options"] = json!(options);
@@ -145,13 +144,6 @@ pub fn native_answer(provider: &str, params: &Value, answer: &QuestionAnswer) ->
                 json!({"behavior":"allow","updatedInput":input})
             }
         }
-        "cursor" => {
-            if answer.cancelled {
-                json!({"outcome":{"outcome":"cancelled"}})
-            } else {
-                json!({"outcome":{"outcome":"answered","answers":arrays.into_iter().map(|(k,v)|json!({"questionId":k,"selectedOptionIds":v})).collect::<Vec<_>>()}})
-            }
-        }
         "codebuddy" => {
             if answer.cancelled {
                 json!({"outcome":"cancelled"})
@@ -194,27 +186,6 @@ pub fn native_answer(provider: &str, params: &Value, answer: &QuestionAnswer) ->
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn cursor_keeps_ids_and_rejects_free_text() {
-        let p = json!({"questions":[{"id":"q","prompt":"Pick","options":[{"id":"a","label":"Alpha"}],"allowMultiple":true}]});
-        let f = native_form("cursor", &p).unwrap();
-        let a = QuestionAnswer {
-            cancelled: false,
-            values: json!({"q":["a"]}),
-        };
-        assert!(f.validate(&a).is_ok());
-        assert_eq!(
-            native_answer("cursor", &p, &a)["outcome"]["answers"][0]["selectedOptionIds"],
-            json!(["a"])
-        );
-        assert!(
-            f.validate(&QuestionAnswer {
-                values: json!({"q":["other"]}),
-                ..a
-            })
-            .is_err()
-        );
-    }
     #[test]
     fn grok_free_text_uses_annotation_and_cancel_is_not_failure() {
         let p = json!({"questions":[{"question":"Pick","options":[{"label":"A"}]}]});

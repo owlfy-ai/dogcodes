@@ -449,7 +449,7 @@ mod tests {
         let mut run: super::ReviewRun = serde_json::from_value(json!({
             "workspaceReview":true, "request":{"taskId":agent_domain::TaskId::new(),
                 "runId":agent_domain::RunId::new(), "turnId":null, "sourceSnapshot":"snapshot",
-                "executor":{"providerId":"cursor", "installationId":null}, "kind":"code", "retryOf":null},
+                "executor":{"providerId":"grok", "installationId":null}, "kind":"code", "retryOf":null},
             "status":"completed", "createdAt":"2026-10-14T08:21:00Z", "finishedAt":"2026-10-14T08:24:01Z",
             "nativeSessionId":null, "sourceSequence":1, "sourceArtifact":null,
             "inputSha256":"hash", "coverage":"", "result":original, "error":null

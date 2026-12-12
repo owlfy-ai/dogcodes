@@ -28,7 +28,6 @@ describe("selected agent runtime source", () => {
   it.each([
     ["claude-code", "/Users/me/.local/bin/claude"], // Desktop credentials do not change this.
     ["codex", "/opt/homebrew/bin/codex"],
-    ["cursor", "C:/Users/me/AppData/Local/cursor-agent/cursor-agent.cmd"],
     ["kiro", "/Applications/Kiro CLI.app/Contents/MacOS/kiro-cli"],
     ["kimi", "/Users/me/.kimi-code/bin/kimi"],
     ["antigravity", "/Users/me/.local/bin/agy"],

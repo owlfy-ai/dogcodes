@@ -14,17 +14,17 @@ it("review cannot select an old connected executor excluded by command resolutio
   expect(reviewAgentExecutors(selected, connected.slice(0, 1))).toEqual([]);
 });
 it("reconciles replaced or missing installation IDs without changing Agents", () => {
-  const current = installation("cursor", "ins_current");
+  const current = installation("grok", "ins_current");
   for (const installationId of [null, "ins_old"]) {
-    expect(currentAgentExecutor({ providerId: "cursor", installationId }, [current]))
-      .toEqual({ providerId: "cursor", installationId: "ins_current" });
+    expect(currentAgentExecutor({ providerId: "grok", installationId }, [current]))
+      .toEqual({ providerId: "grok", installationId: "ins_current" });
   }
-  const selected = { providerId: "cursor", installationId: "ins_current" };
+  const selected = { providerId: "grok", installationId: "ins_current" };
   expect(currentAgentExecutor(selected, [current])).toBe(selected);
   expect(currentAgentExecutor(selected, [installation("codex", "ins_codex")])).toBe(selected);
-  expect(currentAgentExecutor(selected, [installation("cursor", "ins_new", "broken")])).toBe(selected);
+  expect(currentAgentExecutor(selected, [installation("grok", "ins_new", "broken")])).toBe(selected);
   expect(currentAgentExecutor(selected, [])).toBe(selected);
-  expect(currentAgentExecutor(selected, [installation("cursor", "ins_a"), installation("cursor", "ins_b")])).toBe(selected);
+  expect(currentAgentExecutor(selected, [installation("grok", "ins_a"), installation("grok", "ins_b")])).toBe(selected);
 });
 
 it("offers only the agents on the machine holding the conversation's project", () => {

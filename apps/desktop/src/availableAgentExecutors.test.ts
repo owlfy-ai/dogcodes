@@ -6,6 +6,6 @@ it("excludes stale registered drivers and non-ready installations from run and c
   const current = { providerId: "codex", installationId: "ins_current" };
   vi.mocked(invoke).mockImplementation(async command => command === "core_bootstrap" ? { installations: [
     { ...current, status: "ready" }, { providerId: "kimi", installationId: "ins_kimi", status: "broken" },
-  ] } : [current, { providerId: "codex", installationId: "ins_old" }, { providerId: "kimi", installationId: "ins_kimi" }, { providerId: "cursor", installationId: "ins_removed" }]);
+  ] } : [current, { providerId: "codex", installationId: "ins_old" }, { providerId: "kimi", installationId: "ins_kimi" }, { providerId: "grok", installationId: "ins_removed" }]);
   expect(await availableAgentExecutors()).toEqual([current]);
 });

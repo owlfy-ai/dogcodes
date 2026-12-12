@@ -29,12 +29,16 @@ pub(super) async fn subscribe(
 
     let mut last = Value::Null;
     loop {
+        if out.is_closed() {
+            return Ok(());
+        }
         let frame = core
             .browser_use(&task, json!({"type":"frame"}))
             .await
             .unwrap_or_else(|error| json!({"open":false,"error":error}));
         // Browser frames are disposable. Leave queue space for replies and approvals.
-        if frame != last && out.capacity() > out.max_capacity().saturating_sub(3) {
+        let changed = frame != last;
+        if changed && out.capacity() > out.max_capacity().saturating_sub(3) {
             match out.try_send(json!({
                 "type":"notification","subscriptionId":id,"method":"browser_watch","taskId":task,"event":frame,
             })) {
@@ -43,10 +47,12 @@ pub(super) async fn subscribe(
                 Err(mpsc::error::TrySendError::Closed(_)) => return Ok(()),
             }
         }
-        let delay = if last["open"].as_bool() == Some(true) {
-            90
-        } else {
+        let delay = if last["open"] != true {
             900
+        } else if changed {
+            32
+        } else {
+            90
         };
         tokio::time::sleep(Duration::from_millis(delay)).await;
     }

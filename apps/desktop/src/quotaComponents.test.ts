@@ -21,9 +21,9 @@ const quota: NonNullable<QuotaSnapshotView["quota"]> = {
 describe("quota components", () => {
   it("identifies CLI-only agents in the uninstalled management list", () => {
     const html = renderToStaticMarkup(createElement(components.QuotaPanel, { management: true, views: [], installations: [] }));
-    expect(html.match(/data-runtime-support="cli"/g)).toHaveLength(8);
+    expect(html.match(/data-runtime-support="cli"/g)).toHaveLength(7);
     expect(html).toContain("仅安装桌面客户端无法使用");
-    for (const name of ["Cursor", "Antigravity", "CodeBuddy", "Kimi Code", "Grok Build", "Pi", "Kiro", "MiniMax Code"]) {
+    for (const name of ["Antigravity", "CodeBuddy", "Kimi Code", "Grok Build", "Pi", "Kiro", "MiniMax Code"]) {
       const row = html.slice(html.indexOf(`<li aria-label="${name}"`)).split("</li>")[0];
       expect(row).toContain('data-runtime-support="cli"');
       expect(row).toContain("安装 CLI");
@@ -145,26 +145,14 @@ describe("quota components", () => {
     expect(authentication).toContain("授权缺失、失效或被拒绝");
     expect(authentication).toContain("当前会话上下文");
   });
-  it("labels the Cursor overview pool and displays both separate allowances", () => {
-    const split = { ...quota, context: null, planType: "Pro", nativeResetOn: "Oct 4", staleAfterUnixMs: Date.now() + 60_000,
+  it("displays Antigravity Gemini pool windows in the agent quota ring", () => {
+    const grouped = { ...quota, context: null, planType: "Pro", staleAfterUnixMs: Date.now() + 60_000,
       windows: [
-        { id: "cursor-models", scope: "Cursor Models", windowMinutes: 0, usedPercent: 20 },
-        { id: "cursor-other-models", scope: "Other Models", windowMinutes: 0, usedPercent: 100 },
+        { id: "gemini-5h", scope: "Gemini Models", windowMinutes: 300, usedPercent: 0 },
+        { id: "gemini-week", scope: "Gemini Models", windowMinutes: 10080, usedPercent: 40 },
+        { id: "claude-5h", scope: "Claude and GPT models", windowMinutes: 300, usedPercent: 10 },
+        { id: "claude-week", scope: "Claude and GPT models", windowMinutes: 10080, usedPercent: 80 },
       ] };
-    const ring = renderToStaticMarkup(createElement(components.QuotaRing, { quota: split, providerId: "cursor" }));
-    expect(ring).toContain('aria-label="Cursor Models · 每月剩余额度 80%"');
-    expect(ring).toContain("Other Models · 每月");
-    expect(ring).toContain("圆环：Cursor Models · 每月");
-    expect(ring).not.toContain("Coding Agent 额度已用尽");
-    const picker = renderToStaticMarkup(createElement(AgentQuotaRing, { quota: split, providerId: "cursor" }));
-    for (const value of ["Cursor", "80%", "其他", "用尽"]) expect(picker).toContain(value);
-    const grouped = { ...split, windows: [
-      ...split.windows,
-      { id: "gemini-5h", scope: "Gemini Models", windowMinutes: 300, usedPercent: 0 },
-      { id: "gemini-week", scope: "Gemini Models", windowMinutes: 10080, usedPercent: 40 },
-      { id: "claude-5h", scope: "Claude and GPT models", windowMinutes: 300, usedPercent: 10 },
-      { id: "claude-week", scope: "Claude and GPT models", windowMinutes: 10080, usedPercent: 80 },
-    ] };
     const gemini = renderToStaticMarkup(createElement(AgentQuotaRing, { providerId: "antigravity", quota: grouped, model: "claude-sonnet-4-6" }));
     for (const value of ["5 小时", "100%", "每周", "60%"]) expect(gemini).toContain(value);
     expect(gemini).not.toContain("Gemini");
@@ -173,11 +161,6 @@ describe("quota components", () => {
     expect(unspecified).toContain("5 小时");
     expect(unspecified).not.toContain("Gemini");
     expect(unspecified).not.toContain("模型组未确定");
-    const panel = renderToStaticMarkup(createElement(components.QuotaPanel, {
-      views: [{ providerId: "cursor", installationId: "ins_cursor", quota: split }],
-      installations: [{ installationId: "ins_cursor", version: "2026.09.23" }],
-    }));
-    for (const label of ["Cursor Models", "Other Models", "80%", "已用尽", "10/4"]) expect(panel).toContain(label);
   });
   it("does not show an expired balance as a current progress value", () => {
     const html = renderToStaticMarkup(createElement(components.QuotaPanel, {

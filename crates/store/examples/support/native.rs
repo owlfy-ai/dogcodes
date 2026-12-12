@@ -19,15 +19,14 @@ pub async fn driver(name: &str, installation: &str) -> Result<Arc<dyn AgentDrive
                     .into(),
             )?)
         }
-        "kimi" | "grok" | "cursor" | "codebuddy" => {
+        "kimi" | "grok" | "codebuddy" => {
             let (path, args) = match name {
                 "kimi" => (".kimi-code/bin/kimi", vec!["acp"]),
                 "grok" => (".local/bin/grok", vec!["agent", "--no-leader", "stdio"]),
-                "codebuddy" => (
+                _ => (
                     ".nvm-arm/versions/node/v22.23.2/bin/codebuddy",
                     vec!["--acp"],
                 ),
-                _ => (".local/bin/cursor-agent", vec!["acp"]),
             };
             let launch = acp_driver::AcpLaunch {
                 executable: (PathBuf::from(&home).join(path)).into(),

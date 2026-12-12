@@ -1004,7 +1004,6 @@ async fn existing_agents_reuse_session_apis_without_a_readonly_capability_gate()
         "codex",
         "claude-code",
         "kimi",
-        "cursor",
         "grok",
         "codebuddy",
         "zcode",
@@ -1051,7 +1050,7 @@ async fn existing_agents_reuse_session_apis_without_a_readonly_capability_gate()
         );
     }
     let sessions = sessions.lock().unwrap();
-    assert_eq!(sessions.len(), 8);
+    assert_eq!(sessions.len(), 7);
     for request in sessions.iter() {
         assert_eq!(request.permission_mode.as_deref(), Some("full-access"));
         assert!(request.app_mcps.is_empty());

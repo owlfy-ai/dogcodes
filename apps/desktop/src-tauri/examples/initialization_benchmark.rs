@@ -77,9 +77,8 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     };
     let start = Instant::now();
     let driver: Box<dyn AgentDriver> = match provider.as_str() {
-        "cursor" | "grok" | "kimi" | "codebuddy" => {
+        "grok" | "kimi" | "codebuddy" => {
             let native_args: Vec<String> = match provider.as_str() {
-                "cursor" => vec!["--disable-auto-update", "acp"],
                 "grok" => vec!["agent", "stdio"],
                 "codebuddy" => vec!["--acp"],
                 _ => vec!["acp"],
@@ -91,7 +90,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
                 executable: executable.into(),
                 args: native_args,
             };
-            if provider == "cursor" || std::env::var_os("DOGCODES_BENCH_RETAIN_PROBE").is_some() {
+            if std::env::var_os("DOGCODES_BENCH_RETAIN_PROBE").is_some() {
                 Box::new(AcpDriver::connect_ready(&provider, id, launch, version).await?)
             } else {
                 let report = AcpDriver::probe_ready(&launch).await?;

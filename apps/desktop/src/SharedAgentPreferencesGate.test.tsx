@@ -67,7 +67,7 @@ it("asks before importing local settings and preserves the original local copy",
 });
 
 it("uses existing host settings without importing a different window's local copy", async () => {
-  const preferences = { order: ["cursor"], disabled: ["kimi"] };
+  const preferences = { order: ["grok"], disabled: ["kimi"] };
   api.read.mockResolvedValue({ revision: 7, lastSequence: 20, preferences });
   await act(async () => root.render(<SharedAgentPreferencesGate><Child /></SharedAgentPreferencesGate>));
   expect(host.querySelector("output")?.textContent).toBe(JSON.stringify(preferences));

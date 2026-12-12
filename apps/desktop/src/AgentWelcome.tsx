@@ -17,7 +17,6 @@ export const supportedAgents = [
   { id: "codex", installUrl: "https://developers.openai.com/codex/cli/", name: "Codex" },
   { id: "claude-code", installUrl: "https://code.claude.com/docs/en/setup", name: "Claude Code" },
   { id: "grok", installUrl: "https://docs.x.ai/build/overview", name: "Grok Build" },
-  { id: "cursor", installUrl: "https://cursor.com/docs/cli/overview", name: "Cursor" },
   { id: "antigravity", installUrl: "https://antigravity.google/docs/cli", name: "Antigravity" },
   { id: "zcode", installUrl: "https://zcode.z.ai/en/docs/install", name: "ZCode" },
   { id: "kimi", installUrl: "https://moonshotai.github.io/kimi-code/", name: "Kimi Code" },

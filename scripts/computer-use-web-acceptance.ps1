@@ -1,4 +1,4 @@
-param([ValidateSet('codex','deepseek-harness','claude-code','cursor','kimi','grok','codebuddy','kiro','opencode','antigravity','zcode')][string]$Agent='codex', [string]$Executable, [string]$OutputDirectory)
+param([ValidateSet('codex','deepseek-harness','claude-code','kimi','grok','codebuddy','kiro','opencode','antigravity','zcode')][string]$Agent='codex', [string]$Executable, [string]$OutputDirectory)
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
 $stamp=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()

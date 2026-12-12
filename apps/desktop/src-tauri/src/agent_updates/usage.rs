@@ -504,8 +504,8 @@ mod tests {
             agent_store::SqliteStore::open_in_memory().unwrap(),
         ))));
         let updates = AgentUpdates::default();
-        let i = super::super::tests::installation_for("cursor", &binary, "1.0.0");
-        let plan = Plan::Native("cursor");
+        let i = super::super::tests::installation_for("grok", &binary, "1.0.0");
+        let plan = Plan::Native("grok");
         let first = prepare(&core, &updates, &i, &plan, None)
             .await
             .unwrap()
@@ -632,11 +632,11 @@ mod tests {
 
     #[test]
     fn consent_rejects_reused_pids_new_runs_expiry_and_changed_installations() {
-        let mut i = super::super::tests::installation_for("cursor", Path::new("/cursor"), "1.0.0");
+        let mut i = super::super::tests::installation_for("grok", Path::new("/grok"), "1.0.0");
         let original = Identity {
             pid: Pid::from_u32(999),
             start: 12,
-            exe: "/cursor".into(),
+            exe: "/grok".into(),
         };
         let mut ticket = Ticket {
             key: key(&i),

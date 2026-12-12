@@ -1,7 +1,10 @@
 //! A conversation-owned Chromium page shared by its local Agent and the desktop.
 mod annotations;
 mod chromium;
+mod diagnostics;
 mod profiles;
+pub mod runtime;
+mod snapshot;
 mod tools;
 
 use crate::Core;
@@ -12,7 +15,7 @@ use driver_api::AppMcp;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
-    collections::{BTreeMap, BTreeSet, btree_map::Entry},
+    collections::{BTreeMap, btree_map::Entry},
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex as StdMutex, RwLock,
@@ -60,6 +63,7 @@ impl Default for Host {
 
 #[derive(Default)]
 struct TaskBrowser {
+    runtime: Option<runtime::BrowserRuntime>,
     policy: Option<Arc<Mutex<BTreeMap<String, bool>>>>,
     project: tokio::sync::OnceCell<String>,
     page: Mutex<Page>,
@@ -75,9 +79,11 @@ struct Page {
     tabs: BTreeMap<String, Box<Page>>,
     browser: Option<Browser>,
     profile: Option<(String, PathBuf)>,
-    frame: Option<(std::time::Instant, String)>,
+    preview_active: bool,
+    record_request: Option<bool>,
+    recording: bool,
     manual: bool,
-    references: BTreeSet<u64>,
+    references: snapshot::Snapshot,
 }
 
 #[derive(Deserialize)]
@@ -95,7 +101,9 @@ enum Action {
     CloseTab {
         id: String,
     },
-    Frame,
+    Frame {
+        since: Option<u64>,
+    },
     Resize {
         width: u64,
         height: u64,
@@ -104,6 +112,7 @@ enum Action {
         appearance: Option<String>,
     },
     Profiles,
+    Dependencies,
     Profile {
         name: Option<String>,
     },
@@ -121,28 +130,111 @@ enum Action {
     History {
         direction: HistoryDirection,
     },
-    Snapshot,
+    Snapshot {
+        offset: Option<usize>,
+    },
     Screenshot,
+    Console,
+    Network,
+    Dialog {
+        accept: Option<bool>,
+        text: Option<String>,
+    },
+    Evaluate {
+        expression: String,
+    },
+    Probe {
+        selector: Option<String>,
+        text: Option<String>,
+        #[serde(default)]
+        hidden: bool,
+    },
+    Hover {
+        #[serde(rename = "ref")]
+        reference: u64,
+    },
+    Drag {
+        from: u64,
+        to: u64,
+    },
+    Fill {
+        #[serde(rename = "ref")]
+        reference: u64,
+        text: String,
+    },
+    Select {
+        #[serde(rename = "ref")]
+        reference: u64,
+        value: String,
+    },
+    Upload {
+        #[serde(rename = "ref")]
+        reference: u64,
+        name: String,
+        content: String,
+        mime: Option<String>,
+    },
+    Tabs {
+        action: Option<String>,
+        id: Option<String>,
+    },
+    Record {
+        enabled: Option<bool>,
+    },
+    Recording {
+        enabled: bool,
+    },
     Click {
         #[serde(rename = "ref")]
         reference: Option<u64>,
+        button: Option<String>,
+        count: Option<u8>,
         x: Option<f64>,
         y: Option<f64>,
     },
     Type {
         text: String,
     },
+    Selection,
+    Find {
+        text: String,
+        #[serde(default)]
+        backwards: bool,
+    },
+    Pointer {
+        phase: PointerPhase,
+        x: f64,
+        y: f64,
+        button: u8,
+        buttons: u8,
+        count: u8,
+        modifiers: u8,
+    },
     Key {
         key: String,
+        #[serde(default)]
+        modifiers: u8,
     },
     Scroll {
+        #[serde(rename = "ref")]
+        reference: Option<u64>,
         x: Option<f64>,
         y: Option<f64>,
         delta: f64,
+        #[serde(default, rename = "deltaX")]
+        delta_x: f64,
     },
     Takeover,
     Release,
     Close,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum PointerPhase {
+    Down,
+    Move,
+    Up,
 }
 
 #[derive(Deserialize)]
@@ -235,7 +327,10 @@ impl Core {
         }
         let available = match target {
             Some(id) => self.browser_use.remote_chromium(id).await,
-            None => chromium::executable().is_some(),
+            None => self.browser_use.profiles.as_deref().map_or_else(
+                || chromium::executable().is_some(),
+                |root| runtime::BrowserRuntime::new(root).selected().is_some(),
+            ),
         };
         if !available {
             return Ok(None);
@@ -268,6 +363,37 @@ impl Core {
             .transpose()
             .map_err(|e| e.to_string())?;
         let action: Action = serde_json::from_value(call).map_err(|error| error.to_string())?;
+        if matches!(action, Action::Dependencies) {
+            let state = self
+                .repository
+                .task_execution_state(task_id)
+                .await
+                .map_err(|e| e.to_string())?
+                .ok_or("Conversation unavailable.")?;
+            if let Some(id) = state.workspace.target_id {
+                let target = self
+                    .browser_use
+                    .targets
+                    .read()
+                    .map_err(|_| "Browser targets unavailable.")?
+                    .get(&id)
+                    .cloned()
+                    .ok_or("Connect to the browser host first.")?;
+                let result = Browser::remote_details(target).await?;
+                self.browser_use
+                    .remote_chromium
+                    .lock()
+                    .map_err(|_| "Remote browser cache unavailable.")?
+                    .remove(&id);
+                return Ok(result);
+            }
+            let root = self
+                .browser_use
+                .profiles
+                .as_deref()
+                .ok_or("Browser profiles unavailable.")?;
+            return Ok(runtime::BrowserRuntime::new(root).status());
+        }
         if matches!(action, Action::Profiles) {
             let root = self
                 .browser_use
@@ -298,7 +424,10 @@ impl Core {
             task
         } else if let Some(task) = tasks.get(task_id) {
             task.clone()
-        } else if matches!(action, Action::Status | Action::Frame | Action::Close) {
+        } else if matches!(
+            action,
+            Action::Status | Action::Frame { .. } | Action::Close
+        ) {
             return Ok(closed_state());
         } else {
             return Err("Open a page first.".into());
@@ -444,6 +573,7 @@ impl Host {
             .or_insert_with(|| {
                 Arc::new(TaskBrowser {
                     policy: Some(self.policy.clone()),
+                    runtime: self.profiles.as_deref().map(runtime::BrowserRuntime::new),
                     remote: target.map(|id| (id, self.targets.clone())),
                     ..TaskBrowser::default()
                 })
@@ -479,6 +609,11 @@ fn project_key(project: &agent_domain::ProjectId) -> String {
 }
 
 impl Page {
+    fn reset_recording(&mut self) {
+        self.record_request = None;
+        self.recording = false;
+    }
+
     async fn close_all(&mut self) {
         for (_, mut tab) in std::mem::take(&mut self.tabs) {
             tab.close().await;
@@ -487,6 +622,7 @@ impl Page {
     }
 
     fn activate(&mut self, mut next: Box<Self>) {
+        self.reset_recording();
         self.references.clear();
         next.tabs = std::mem::take(&mut self.tabs);
         std::mem::swap(self, next.as_mut());
@@ -502,12 +638,17 @@ impl Page {
             browser.close().await;
         }
         self.title.clear();
+        self.reset_recording();
         self.manual = false;
-        self.frame = None;
+        self.preview_active = false;
         self.references.clear();
     }
 
     async fn state(&mut self, image: bool) -> Result<Value, String> {
+        self.preview_state(image, None).await
+    }
+
+    async fn preview_state(&mut self, image: bool, since: Option<u64>) -> Result<Value, String> {
         if self
             .browser
             .as_ref()
@@ -527,7 +668,20 @@ impl Page {
             state["tabs"] = json!(tabs);
             return Ok(state);
         };
-        let metadata = browser.metadata().await?;
+        if let Some(dialog) = browser.events().dialog.as_ref() {
+            return Ok(
+                json!({"open":true,"tab":self.id,"tabs":tabs,"manual":self.manual,"title":self.title,"dialog":{"message":dialog["message"],"type":dialog["type"]}}),
+            );
+        }
+        if image {
+            browser.prepare_preview(!self.preview_active).await?;
+            self.preview_active = true;
+        }
+        let metadata = if image {
+            browser.preview_metadata().await?
+        } else {
+            browser.metadata().await?
+        };
         self.title = metadata["title"]
             .as_str()
             .filter(|t| !t.is_empty())
@@ -542,20 +696,8 @@ impl Page {
             "width":width,"height":height,"profile":profile,
         });
         if image {
-            if let Ok(history) = browser.call("Page.getNavigationHistory", json!({})).await {
-                let index = history["currentIndex"].as_u64().unwrap_or(0);
-                let length = history["entries"].as_array().map_or(0, Vec::len);
-                result["canGoBack"] = json!(index > 0);
-                result["canGoForward"] = json!(index + 1 < length as u64);
-            }
-            let frame = match &self.frame {
-                Some((captured, frame)) if captured.elapsed() < Duration::from_millis(80) => frame,
-                _ => {
-                    let frame = browser.screenshot().await?;
-                    &self.frame.insert((std::time::Instant::now(), frame)).1
-                }
-            };
-            result["image"] = json!(frame);
+            browser.preview(&mut result, since).await?;
+            result["recordRequest"] = json!(self.record_request);
         }
         Ok(result)
     }
@@ -564,6 +706,7 @@ impl Page {
         &mut self,
         slots: &Arc<Semaphore>,
         target: Option<SharedTarget>,
+        runtime: Option<&runtime::BrowserRuntime>,
     ) -> Result<(), String> {
         if self
             .browser
@@ -578,8 +721,12 @@ impl Page {
             self.browser = Some(match target {
                 Some(target) => Browser::start_remote(target, permit).await?,
                 None => {
-                    Browser::start(permit, self.profile.as_ref().map(|(_, path)| path.clone()))
-                        .await?
+                    Browser::start_local(
+                        permit,
+                        self.profile.as_ref().map(|(_, path)| path.clone()),
+                        runtime,
+                    )
+                    .await?
                 }
             });
         }
@@ -591,13 +738,14 @@ impl Page {
         url: String,
         slots: &Arc<Semaphore>,
         target: Option<SharedTarget>,
+        runtime: Option<&runtime::BrowserRuntime>,
     ) -> Result<bool, String> {
         let url = url::Url::parse(url.trim()).map_err(|_| "Enter a complete http or https URL.")?;
         if !matches!(url.scheme(), "http" | "https") || url.host().is_none() {
             return Err("Only http and https pages can be opened.".into());
         }
-        self.ensure_browser(slots, target).await?;
-        self.frame = None;
+        self.ensure_browser(slots, target, runtime).await?;
+        self.preview_active = false;
         self.references.clear();
         let browser = self.browser.as_mut().ok_or("Open a page first.")?;
         let result = browser
@@ -669,6 +817,113 @@ impl TaskBrowser {
         }
         match action {
             Action::Status => return page.state(false).await,
+            Action::Record { .. }
+            | Action::Tabs { .. }
+            | Action::Dialog { .. }
+            | Action::Resize { .. }
+                if agent.is_some() && page.manual =>
+            {
+                return Err("The user has browser control.".into());
+            }
+            Action::Recording { enabled } if agent.is_none() => {
+                page.recording = enabled;
+                page.record_request = None;
+                return Ok(json!({"ok":true}));
+            }
+            Action::Record { enabled } if agent.is_some() && !page.manual => {
+                if page.browser.is_none() {
+                    return Err("Open a page first.".into());
+                }
+                if let Some(value) = enabled {
+                    page.record_request = (page.recording != value).then_some(value);
+                }
+                return Ok(json!({"recording":page.recording,"pending":page.record_request}));
+            }
+            Action::Tabs { action, id } if agent.is_some() && !page.manual => {
+                let op = action.as_deref().unwrap_or("list");
+                match op {
+                    "new" => {
+                        if page.tabs.len() >= MAX_PAGES - 1 {
+                            return Err("Close a tab first.".into());
+                        }
+                        if page.id.is_empty() {
+                            page.id = uuid::Uuid::new_v4().to_string();
+                        }
+                        page.activate(Box::default());
+                        page.id = uuid::Uuid::new_v4().to_string();
+                    }
+                    "switch" | "close" => {
+                        let id = id.ok_or("Provide a tab id.")?;
+                        if id == page.id {
+                            if op == "close" {
+                                page.close().await;
+                                let candidates: Vec<_> = page
+                                    .tabs
+                                    .iter()
+                                    .filter(|(_, tab)| !tab.manual)
+                                    .map(|(key, tab)| (key.clone(), tab.profile.clone()))
+                                    .collect();
+                                for (key, profile) in candidates {
+                                    if self.allowed(profile.as_ref()).await
+                                        && let Some(mut next) = page.tabs.remove(&key)
+                                    {
+                                        next.tabs = std::mem::take(&mut page.tabs);
+                                        *page = *next;
+                                        break;
+                                    }
+                                }
+                            }
+                        } else {
+                            let profile = page
+                                .tabs
+                                .get(&id)
+                                .filter(|p| !p.manual)
+                                .ok_or("Tab unavailable.")?
+                                .profile
+                                .clone();
+                            if !self.allowed(profile.as_ref()).await {
+                                return Err("Tab unavailable.".into());
+                            }
+                            let mut target = page.tabs.remove(&id).ok_or("Tab unavailable.")?;
+                            if op == "close" {
+                                target.close().await;
+                            } else {
+                                page.activate(target);
+                            }
+                        }
+                    }
+                    "list" => {}
+                    _ => return Err("Unknown tab action.".into()),
+                }
+                if page.id.is_empty() {
+                    page.id = uuid::Uuid::new_v4().to_string();
+                }
+                let mut items = vec![json!({"id":page.id,"title":page.title})];
+                let candidates: Vec<_> = page
+                    .tabs
+                    .values()
+                    .filter(|tab| !tab.manual)
+                    .map(|tab| (tab.profile.clone(), json!({"id":tab.id,"title":tab.title})))
+                    .collect();
+                for (profile, item) in candidates {
+                    if self.allowed(profile.as_ref()).await {
+                        items.push(item);
+                    }
+                }
+                return Ok(json!({"active":page.id,"items":items}));
+            }
+            Action::Dialog { accept, text }
+                if (agent.is_none() && page.manual) || (agent.is_some() && !page.manual) =>
+            {
+                let browser = page.browser.as_mut().ok_or("Open a page first.")?;
+                if let Some(accept) = accept {
+                    return browser.handle_dialog(accept, text).await;
+                }
+                let dialog = browser.events().dialog.clone().unwrap_or_default();
+                return Ok(
+                    json!({"pending":!dialog.is_null(),"type":dialog["type"],"message":dialog["message"]}),
+                );
+            }
             Action::NewTab if agent.is_none() => {
                 if page.tabs.len() >= MAX_PAGES - 1 {
                     return Err("Close a tab first.".into());
@@ -703,23 +958,35 @@ impl TaskBrowser {
                 height,
                 mobile,
                 appearance,
-            } if agent.is_none() => {
+            } if agent.is_none() || !page.manual => {
+                if page.browser.is_none() {
+                    return Err("Open a page first.".into());
+                }
                 if let Some(browser) = &mut page.browser
                     && browser
                         .resize(width, height, mobile, appearance.as_deref().unwrap_or(""))
                         .await?
                 {
-                    page.frame = None;
+                    page.preview_active = false;
                     page.references.clear();
                 }
                 return Ok(json!({"ok":true}));
             }
-            Action::Frame if agent.is_none() => return page.state(true).await,
+            Action::Frame { since } if agent.is_none() => {
+                return page.preview_state(true, since).await;
+            }
             Action::Takeover | Action::Release if agent.is_none() => {
                 if page.browser.is_none() {
                     return Err("Open a page first.".into());
                 }
+                if let Some(browser) = page.browser.as_mut() {
+                    if browser.events().dialog.is_none() {
+                        let _ = browser.call("Page.getFrameTree", json!({})).await;
+                    }
+                    browser.clear_logs();
+                }
                 page.manual = matches!(action, Action::Takeover);
+                page.record_request = None;
                 page.references.clear();
                 return page.state(false).await;
             }
@@ -738,7 +1005,8 @@ impl TaskBrowser {
                 if page.browser.is_some() && !page.manual {
                     return Err("Take control before importing browser cookies.".into());
                 }
-                page.ensure_browser(slots, None).await?;
+                page.ensure_browser(slots, None, self.runtime.as_ref())
+                    .await?;
                 page.manual = true;
                 let browser = page.browser.as_mut().ok_or("Browser unavailable.")?;
                 let count = cookies.len();
@@ -749,7 +1017,7 @@ impl TaskBrowser {
                 state["imported"] = json!(count);
                 return Ok(state);
             }
-            Action::Frame
+            Action::Frame { .. }
             | Action::NewTab
             | Action::SwitchTab { .. }
             | Action::CloseTab { .. }
@@ -763,7 +1031,7 @@ impl TaskBrowser {
             | Action::ImportCookies { .. } => {
                 return Err("Action is reserved for the desktop.".into());
             }
-            Action::Snapshot | Action::Screenshot => {}
+            Action::Snapshot { .. } | Action::Screenshot => {}
             _ if agent.is_some() && page.manual => {
                 return Err("The user has browser control. Wait until they return control.".into());
             }
@@ -776,6 +1044,9 @@ impl TaskBrowser {
             }
             Action::Click { .. }
             | Action::Type { .. }
+            | Action::Pointer { .. }
+            | Action::Find { .. }
+            | Action::Selection
             | Action::Key { .. }
             | Action::Scroll { .. }
                 if agent.is_none() && !page.manual =>
@@ -790,7 +1061,9 @@ impl TaskBrowser {
                     targets.read().expect("browser targets").get(id).cloned()
                         .ok_or("Connect to the conversation's remote host before opening a browser.")
                 }).transpose()?;
-                let ready = page.navigate(url, slots, target).await?;
+                let ready = page
+                    .navigate(url, slots, target, self.runtime.as_ref())
+                    .await?;
                 if agent.is_none() {
                     page.manual = true;
                 }
@@ -803,7 +1076,7 @@ impl TaskBrowser {
                     return Err("Take control of the browser first.".into());
                 }
                 page.references.clear();
-                page.frame = None;
+                page.preview_active = false;
                 let browser = page.browser.as_mut().ok_or("Open a page first.")?;
                 if matches!(direction, HistoryDirection::Reload) {
                     browser.call("Page.reload", json!({})).await?;
@@ -831,7 +1104,6 @@ impl TaskBrowser {
                 page.state(false).await
             }
             action => {
-                page.frame = None;
                 let Page {
                     browser,
                     references,
@@ -841,6 +1113,7 @@ impl TaskBrowser {
                     browser.as_mut().ok_or("Open a page first.")?,
                     references,
                     action,
+                    agent,
                 )
                 .await
             }
@@ -1135,9 +1408,8 @@ mod tests {
         );
     }
 
-    #[tokio::test]
-    #[ignore = "requires locally installed Chromium, talks only to a local test page"]
-    async fn chromium_page_is_shared_by_agent_and_desktop() {
+    async fn serve_page(html: impl Into<String>) -> (String, tokio::task::JoinHandle<()>) {
+        let html = html.into();
         let host = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", host.local_addr().unwrap());
         let server = tokio::spawn(async move {
@@ -1150,10 +1422,6 @@ mod tests {
                 {
                     continue;
                 }
-                let html = r#"<!doctype html><title>Browser fixture</title>
-                    <input aria-label="Message" style="position:absolute;left:30px;top:80px">
-                    <button style="position:absolute;left:30px;top:150px"
-                    onclick="this.textContent = 'Sent: ' + document.querySelector('input').value">Send message</button>"#;
                 let reply = format!(
                     "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{html}",
                     html.len()
@@ -1162,6 +1430,304 @@ mod tests {
             }
         });
 
+        (url, server)
+    }
+
+    #[tokio::test]
+    #[ignore = "requires Chromium and uses isolated loopback pages"]
+    async fn chromium_extended_tools() {
+        let (child,frame_server)=serve_page(r#"<button onclick="parent.postMessage('child','*')">Foreign</button><input aria-label="Remote input" oninput="parent.postMessage(this.value,'*')">"#).await;
+        let child = child.replace("127.0.0.1", "localhost");
+        let html = format!(
+            r#"<!doctype html><title>tools</title>
+          <input aria-label="Name" value="before">
+          <select aria-label="Pick"><option value="1">A</option><option value="2">B</option></select>
+          <input type="file" aria-label="File" onchange="document.title=this.files[0].name">
+          <button onmouseover="document.title='hovered'">Hover</button>
+          <button onclick="document.title=confirm('Proceed?')?'yes':'no'">Ask</button>
+          <button onmouseup="document.title='dragged'">Drop</button>
+          <br><iframe style="margin:45px" src="{child}"></iframe>
+          <script>onmessage=e=>document.title=e.data; console.warn("fixture-log");fetch('/?token=private');</script>"#
+        );
+        let (url, server) = serve_page(html).await;
+        let task = Arc::new(TaskBrowser::default());
+        let slots = Arc::new(Semaphore::new(2));
+        let endpoints = Server::start(slots.clone()).await.unwrap();
+        let endpoint =
+            Endpoint::register(&endpoints, &std::env::current_exe().unwrap(), &task).unwrap();
+        let lease = endpoint.lease().unwrap();
+        let d = &lease.descriptor;
+        content(&mcp(d, "browser_navigate", json!({"url":url})).await);
+        content(
+            &mcp(
+                d,
+                "browser_wait_for",
+                json!({"text":"Hover","selector":"button"}),
+            )
+            .await,
+        );
+        assert_eq!(
+            mcp(
+                d,
+                "browser_wait_for",
+                json!({"selector":"#absent","timeoutMs":50})
+            )
+            .await["isError"],
+            true
+        );
+        assert!(
+            content(&mcp(d, "browser_console", json!({})).await)
+                .to_string()
+                .contains("fixture-log")
+        );
+        let network = content(&mcp(d, "browser_network", json!({})).await);
+        assert!(!network.to_string().contains("private") && network.to_string().contains("GET"));
+        let snapshot = content(&mcp(d, "browser_snapshot", json!({})).await);
+        let el = |name: &str| {
+            snapshot["elements"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|v| v["name"] == name && v["role"] != "StaticText")
+                .unwrap_or_else(|| panic!("Missing {name}: {snapshot}"))["ref"]
+                .clone()
+        };
+        content(&mcp(d, "browser_fill", json!({"ref":el("Name"),"text":"new"})).await);
+        content(&mcp(d, "browser_select", json!({"ref":el("Pick"),"value":"2"})).await);
+        assert_eq!(
+            content(
+                &mcp(
+                    d,
+                    "browser_evaluate",
+                    json!({"expression":"document.querySelector('input').value"})
+                )
+                .await
+            )["value"],
+            "new"
+        );
+        assert_eq!(
+            content(
+                &mcp(
+                    d,
+                    "browser_evaluate",
+                    json!({"expression":"document.querySelector('select').value"})
+                )
+                .await
+            )["value"],
+            "2"
+        );
+        content(
+            &mcp(
+                d,
+                "browser_upload",
+                json!({"ref":el("File"),"name":"ok.txt","content":"b2s="}),
+            )
+            .await,
+        );
+        assert_eq!(
+            content(&mcp(d, "browser_status", json!({})).await)["title"],
+            "ok.txt"
+        );
+        content(&mcp(d, "browser_hover", json!({"ref":el("Hover")})).await);
+        assert_eq!(
+            content(&mcp(d, "browser_status", json!({})).await)["title"],
+            "hovered"
+        );
+        content(
+            &mcp(
+                d,
+                "browser_drag",
+                json!({"from":el("Hover"),"to":el("Drop")}),
+            )
+            .await,
+        );
+        assert_eq!(
+            content(&mcp(d, "browser_status", json!({})).await)["title"],
+            "dragged"
+        );
+        let _ = mcp(d, "browser_click", json!({"ref":el("Ask")})).await;
+        assert_eq!(
+            content(&mcp(d, "browser_dialog", json!({})).await)["message"],
+            "Proceed?"
+        );
+        content(&mcp(d, "browser_dialog", json!({"accept":true})).await);
+        assert_eq!(
+            content(&mcp(d, "browser_status", json!({})).await)["title"],
+            "yes"
+        );
+        assert!(
+            !task
+                .page
+                .lock()
+                .await
+                .browser
+                .as_ref()
+                .unwrap()
+                .events()
+                .frames
+                .is_empty(),
+            "expected an out-of-process iframe"
+        );
+        content(&mcp(d, "browser_click", json!({"ref":el("Foreign")})).await);
+        tokio::time::sleep(Duration::from_millis(80)).await;
+        assert_eq!(
+            content(&mcp(d, "browser_status", json!({})).await)["title"],
+            "child"
+        );
+        content(
+            &mcp(
+                d,
+                "browser_fill",
+                json!({"ref":el("Remote input"),"text":"remote"}),
+            )
+            .await,
+        );
+        content(&mcp(d, "browser_type", json!({"text":"!"})).await);
+        tokio::time::sleep(Duration::from_millis(80)).await;
+        assert_eq!(
+            content(&mcp(d, "browser_status", json!({})).await)["title"],
+            "remote!"
+        );
+        content(&mcp(d, "browser_resize", json!({"width":900,"height":600})).await);
+        let first = content(&mcp(d, "browser_tabs", json!({})).await)["active"].clone();
+        let other =
+            content(&mcp(d, "browser_tabs", json!({"action":"new"})).await)["active"].clone();
+        assert_ne!(first, other);
+        content(&mcp(d, "browser_tabs", json!({"action":"switch","id":first})).await);
+        content(&mcp(d, "browser_tabs", json!({"action":"close","id":other})).await);
+        assert_eq!(
+            content(&mcp(d, "browser_record", json!({"enabled":true})).await)["pending"],
+            true
+        );
+        task.execute(Action::Takeover, None, &slots).await.unwrap();
+        for name in [
+            "browser_tabs",
+            "browser_record",
+            "browser_network",
+            "browser_resize",
+        ] {
+            assert_eq!(mcp(d, name, json!({})).await["isError"], true);
+        }
+        task.execute(Action::Close, None, &slots).await.unwrap();
+        server.abort();
+        frame_server.abort();
+    }
+
+    #[tokio::test]
+    #[ignore = "requires locally installed Chromium, talks only to a local test page"]
+    async fn chromium_actionability_and_stream() {
+        let html = r#"<!doctype html><title>Browser fixture</title>
+                    <style>button{width:130px;height:45px}#cover{position:absolute;left:8px;top:8px;z-index:4}
+                    #dot{position:fixed;pointer-events:none;bottom:0;width:40px;height:40px;background:red;animation:slide 1s infinite alternate linear}
+                    @keyframes slide{from{left:0}to{left:70%}}</style>
+                    <div style="height:60px"></div>
+                    <button style="position:absolute;left:8px;top:8px">Target</button>
+                    <button id="cover" onclick="document.title='wrong'">Cover</button>
+                    <button disabled>Disabled</button><input type=checkbox checked aria-label="Check">
+                    <button onclick="document.title='normal'">Normal</button>
+                    <iframe srcdoc="<button onclick='parent.document.title=&quot;inner&quot;'>Inner</button>"></iframe>
+                    <div id="dot"></div><div id="shadow"></div><script>
+                    document.querySelector('#shadow').attachShadow({mode:'open'}).innerHTML='<button onclick="document.title=123">Shadow</button>';
+                    for(let i=0;i<300;i++){let b=document.createElement('button');b.textContent='row'+i;document.body.append(b)}</script>"#;
+        let (url, server) = serve_page(html).await;
+        let task = Arc::new(TaskBrowser::default());
+        let slots = Arc::new(Semaphore::new(1));
+        let endpoints = Server::start(slots.clone()).await.unwrap();
+        let endpoint =
+            Endpoint::register(&endpoints, &std::env::current_exe().unwrap(), &task).unwrap();
+        let lease = endpoint.lease().unwrap();
+        let descriptor = lease.descriptor.clone();
+        assert_eq!(
+            content(&mcp(&descriptor, "browser_navigate", json!({"url":url})).await)["open"],
+            true
+        );
+        let snapshot = tokio::time::timeout(Duration::from_secs(8), async {
+            loop {
+                let snapshot = content(&mcp(&descriptor, "browser_snapshot", json!({})).await);
+                if snapshot["title"] == "Browser fixture" {
+                    break snapshot;
+                }
+                tokio::time::sleep(Duration::from_millis(30)).await;
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(snapshot["truncated"], true);
+        let mut rows = snapshot["elements"].as_array().unwrap().clone();
+        let mut next = snapshot;
+        while let Some(offset) = next["nextOffset"].as_u64() {
+            next = content(&mcp(&descriptor, "browser_snapshot", json!({"offset":offset})).await);
+            rows.extend_from_slice(next["elements"].as_array().unwrap());
+        }
+        let el = |name: &str| {
+            rows.iter()
+                .find(|v| v["name"] == name && v["role"] != "StaticText")
+                .unwrap_or_else(|| panic!("Missing {name}"))
+        };
+        assert!(el("row299")["ref"].is_number());
+        assert!(el("Inner")["frameRef"].is_number());
+        assert!(el("Normal")["bounds"].is_array());
+        assert_eq!(el("Check")["checked"], "true");
+        assert_eq!(el("Disabled")["disabled"], true);
+        for name in ["Target", "Disabled"] {
+            let response = mcp(&descriptor, "browser_click", json!({"ref":el(name)["ref"]})).await;
+            assert_eq!(response["isError"], true, "{name}: {response}");
+            assert_eq!(
+                content(&mcp(&descriptor, "browser_status", json!({})).await)["title"],
+                "Browser fixture"
+            );
+        }
+        assert_eq!(
+            mcp(&descriptor, "browser_type", json!({"text":"missing focus"})).await["isError"],
+            true
+        );
+        for (name, title) in [("Normal", "normal"), ("Shadow", "123"), ("Inner", "inner")] {
+            content(&mcp(&descriptor, "browser_click", json!({"ref":el(name)["ref"]})).await);
+            assert_eq!(
+                content(&mcp(&descriptor, "browser_status", json!({})).await)["title"],
+                title
+            );
+        }
+        content(&mcp(&descriptor, "browser_snapshot", json!({})).await);
+        assert_eq!(
+            mcp(
+                &descriptor,
+                "browser_click",
+                json!({"ref":el("Normal")["ref"]})
+            )
+            .await["isError"],
+            true
+        );
+        let now = std::time::Instant::now();
+        let mut images = std::collections::BTreeSet::new();
+        let mut since = None;
+        for _ in 0..100 {
+            let f = task
+                .execute(Action::Frame { since }, None, &slots)
+                .await
+                .unwrap();
+            if since == f["sequence"].as_u64() {
+                assert!(f.get("image").is_none());
+            } else {
+                images.insert(f["image"].as_str().unwrap().to_owned());
+            }
+            since = f["sequence"].as_u64();
+            tokio::time::sleep(Duration::from_millis(12)).await;
+        }
+        eprintln!("{} distinct in {:?}", images.len(), now.elapsed());
+        assert!(images.len() > 10);
+        task.execute(Action::Close, None, &slots).await.unwrap();
+        server.abort();
+    }
+
+    #[tokio::test]
+    #[ignore = "requires locally installed Chromium, talks only to a local test page"]
+    async fn chromium_page_is_shared_by_agent_and_desktop() {
+        let html = r#"<!doctype html><title>Browser fixture</title>
+                    <input aria-label="Message" style="position:absolute;left:30px;top:80px">
+                    <button style="position:absolute;left:30px;top:150px"
+                    onclick="this.textContent = 'Sent: ' + document.querySelector('input').value">Send message</button>"#;
+        let (url, server) = serve_page(html).await;
         let task = Arc::new(TaskBrowser::default());
         let slots = Arc::new(Semaphore::new(1));
         let endpoints = Server::start(slots.clone()).await.unwrap();
@@ -1191,9 +1757,27 @@ mod tests {
             .find(|element| element["role"] == "button" && element["name"] == "Send message")
             .unwrap()["ref"]
             .clone();
-        let frame = task.execute(Action::Frame, None, &slots).await.unwrap();
+        let frame = task
+            .execute(Action::Frame { since: None }, None, &slots)
+            .await
+            .unwrap();
         assert!(frame["image"].as_str().unwrap().starts_with("/9j/"));
         assert_eq!(frame["title"], "Browser fixture");
+        let mut since = frame["sequence"].as_u64();
+        let mut unchanged = 0;
+        for _ in 0..10 {
+            tokio::time::sleep(Duration::from_millis(25)).await;
+            let next = task
+                .execute(Action::Frame { since }, None, &slots)
+                .await
+                .unwrap();
+            if next.get("image").is_none() {
+                unchanged += 1;
+                assert_eq!(next["sequence"].as_u64(), since);
+            }
+            since = next["sequence"].as_u64();
+        }
+        assert!(unchanged >= 5, "Static frames should skip the JPEG payload");
         let selection = task
             .execute(
                 Action::Annotate {
@@ -1234,17 +1818,14 @@ mod tests {
                 .unwrap()
                 .contains("user has browser control")
         );
-        task.execute(
-            Action::Click {
-                reference: None,
-                x: Some(50.0 / f64::from(WIDTH)),
-                y: Some(90.0 / f64::from(HEIGHT)),
-            },
-            None,
-            &slots,
-        )
-        .await
-        .unwrap();
+        for (phase, buttons) in [("move", 0), ("down", 1), ("up", 0)] {
+            let pointer = serde_json::from_value(json!({
+                "type":"pointer","phase":phase,"button":0,"buttons":buttons,"count":1,"modifiers":0,
+                "x":50.0/f64::from(WIDTH),"y":90.0/f64::from(HEIGHT)
+            }))
+            .unwrap();
+            task.execute(pointer, None, &slots).await.unwrap();
+        }
         task.execute(
             Action::Type {
                 text: "shared".into(),

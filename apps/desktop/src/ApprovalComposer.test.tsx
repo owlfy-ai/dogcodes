@@ -60,34 +60,6 @@ it("keeps failed approvals visible and preserves native dropdown decisions", asy
   expect(element.querySelector<HTMLButtonElement>(".approval-primary")?.disabled).toBe(false);
 });
 
-it("applies full access to the active Cursor run while an approval is displayed", async () => {
-  const snapshot=await client.bootstrap();
-  const executor={providerId:"cursor",installationId:"ins_cursor"} as const;
-  const task=snapshot.tasks[0];
-  task.preferredExecutor=executor;
-  task.activePrimaryRun={runId:"run_cursor",turnId:"trn_cursor",executor,state:"waiting_for_approval",startedAt:""};
-  snapshot.installations=[{...snapshot.installations[0],...executor}];
-  pending=[{...approvalFixture,turnId:"trn_cursor"}];
-  vi.spyOn(client,"bootstrap").mockResolvedValue(snapshot);
-  let permissionMode="default";
-  const update=vi.fn(async()=>{pending=[];permissionMode="full-access";});
-  Object.assign(client,{
-    setRunningPermissionMode:update,
-    permissionCatalog:vi.fn(async()=>({defaultModeId:permissionMode,modes:[
-      {id:"default",label:"操作前确认",description:"",dangerous:false},
-      {id:"full-access",label:"完全访问",description:"",dangerous:true},
-    ]})),
-  });
-  await act(async()=>root.render(<App key="cursor" client={client}/>));
-  expect(element.querySelectorAll(".approval-card")).toHaveLength(1);
-  await click(element.querySelector('[aria-label^="权限策略"]')!);
-  await click(element.querySelectorAll('[role="menuitemradio"]')[1]);
-  expect(update).toHaveBeenCalledExactlyOnceWith(task.taskId,"run_cursor",executor,"full-access");
-  await sync();
-  expect(element.querySelector(".approval-card")).toBeNull();
-  expect(element.querySelector('[aria-label^="权限策略"]')?.textContent).toContain("跳过审批");
-});
-
 it("keeps answers transient and resets a form when a native ID is reused", async () => {
   pending = [{ ...approvalFixture, question: { title: "Question", schema: { type: "object", required: ["password"], properties: { password: { type: "string", title: "Password", writeOnly: true } } } } }];
   await sync();

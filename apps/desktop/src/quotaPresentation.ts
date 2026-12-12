@@ -25,9 +25,6 @@ function byWindowLength(windows: QuotaWindow[]): QuotaWindow[] {
 
 /** Picker rows list every window the user can act on. Antigravity always shows the Gemini pool. */
 export function pickerQuotaWindows(windows: QuotaWindow[], providerId?: string, _model?: string | null): QuotaWindow[] {
-  if (providerId === "cursor") {
-    return ["cursor-models", "cursor-other-models"].flatMap((id) => windows.filter((window) => window.id === id));
-  }
   if (providerId === "antigravity") {
     const group = "Gemini Models";
     return byWindowLength(windows.filter((window) => window.scope === group || window.id.startsWith(`${group}:`)));
@@ -49,17 +46,13 @@ export function composerQuotaWindows(windows: QuotaWindow[], providerId?: string
   return short.length ? short : picked;
 }
 
-export function pickerWindowLabel(window: QuotaWindow, providerId?: string, lang: ResolvedLanguage = "zh-CN"): string {
-  const period = quotaWindowLabel(window.windowMinutes, window.id, lang);
-  if (providerId === "cursor" && window.id === "cursor-models") return t("quota.cursorPool", undefined, lang);
-  if (providerId === "cursor" && window.id === "cursor-other-models") return t("quota.otherPool", undefined, lang);
-  return period;
+export function pickerWindowLabel(window: QuotaWindow, _providerId?: string, lang: ResolvedLanguage = "zh-CN"): string {
+  return quotaWindowLabel(window.windowMinutes, window.id, lang);
 }
 
 /** Overview rings use a named pool, never a synthetic total across model groups. */
 export function ringQuotaWindow(windows: QuotaWindow[], providerId?: string): QuotaWindow | null {
   if (providerId === "opencode") return windows.find(window => window.id === "opencode-go-rolling") ?? primaryQuotaWindow(windows);
-  if (providerId === "cursor") return windows.find(window => window.id === "cursor-models") ?? primaryQuotaWindow(windows);
   if (providerId !== "antigravity") return primaryQuotaWindow(windows);
   return windows.find(window => window.windowMinutes === 300
     && (window.scope === "Gemini Models" || window.id.startsWith("Gemini Models:"))) ?? null;
@@ -131,7 +124,7 @@ export function nativeDateEndsPeriod(id?: string): boolean {
 }
 
 function hasNativeBillingDate(id?: string): boolean {
-  return id === "cursor-included" || id === "cursor-models" || id === "cursor-other-models" || id === "kiro-included";
+  return id === "kiro-included";
 }
 
 const NATIVE_MONTHS: Record<string, number> = {

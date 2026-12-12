@@ -1,5 +1,5 @@
 param(
-    [string[]]$Agents=@('codex','deepseek-harness','claude-code','cursor','kimi','grok','codebuddy','kiro','opencode','antigravity','zcode'),
+    [string[]]$Agents=@('codex','deepseek-harness','claude-code','kimi','grok','codebuddy','kiro','opencode','antigravity','zcode'),
     [ValidateRange(1,20)][int]$Repeat=3,
     [switch]$Web,
     [switch]$IncludeClaude=$true,

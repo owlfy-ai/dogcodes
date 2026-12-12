@@ -176,13 +176,11 @@ pub async fn core_upgrade_agent(
                 new_agents::version_spec(&i, &p, crate::terminal_installation::npm_runtime).await?,
             )
             .await?;
-            i.version = Some(if i.provider_id == "cursor" {
-                actual.trim().to_string()
-            } else {
+            i.version = Some(
                 version(&actual)
                     .ok_or("backendText.updateVersionUnverified")?
-                    .to_string()
-            });
+                    .to_string(),
+            );
         }
         let mut value = inspect(&i, &p).await?;
         if !value.can_upgrade {
@@ -468,12 +466,12 @@ mod tests {
     async fn independent_native_upgrades_do_not_share_an_installation_lock() {
         let state = AgentUpdates::default();
         let kimi = installation_for("kimi", Path::new("/kimi"), "1.0.0");
-        let cursor = installation_for("cursor", Path::new("/cursor"), "1.0.0");
+        let grok = installation_for("grok", Path::new("/grok"), "1.0.0");
         let first = state
             .resource_lock(upgrade_resource(&kimi, &Plan::Native("kimi")).unwrap())
             .await;
         let other = state
-            .resource_lock(upgrade_resource(&cursor, &Plan::Native("cursor")).unwrap())
+            .resource_lock(upgrade_resource(&grok, &Plan::Native("grok")).unwrap())
             .await;
         let same = state
             .resource_lock(upgrade_resource(&kimi, &Plan::Native("kimi")).unwrap())
@@ -820,16 +818,8 @@ mod tests {
     fn success_requires_the_target_build_to_be_installed() {
         assert!(!verified_version("kimi", "0.42.0", "0.43.0"));
         assert!(verified_version("kimi", "0.43.0", "0.43.0"));
-        assert!(verified_version(
-            "cursor",
-            "2026.9.10-fd3934a",
-            "2026.09.10-fd3934a"
-        ));
-        assert!(!verified_version(
-            "cursor",
-            "2026.9.10-old",
-            "2026.09.10-new"
-        ));
+        assert!(verified_version("grok", "1.0.93", "1.0.92"));
+        assert!(!verified_version("grok", "1.0.91", "1.0.92"));
     }
     #[test]
     fn interrupted_download_diagnostic_is_actionable_without_exposing_cli_output() {
@@ -843,17 +833,6 @@ mod tests {
         let unknown = command_failure(Some(2), "", "unknown private-token");
         assert!(unknown.contains("backendText.updateCommandFailed"));
         assert!(unknown.contains('2'));
-    }
-    #[test]
-    fn cursor_install_lock_has_a_specific_safe_diagnostic() {
-        let message = command_failure(
-            Some(1),
-            "private-account",
-            "Error: Update failed: Another CLI update is already in progress. remove /private/path/.install.lock private-token",
-        );
-        assert!(message.contains("backendText.updateCursorLocked"));
-        assert!(!message.contains("private"));
-        assert!(!message.contains("remove"));
     }
     #[cfg(unix)]
     #[test]
@@ -943,7 +922,7 @@ mod tests {
     #[tokio::test]
     async fn cache_tracks_installation_and_running_updates() {
         let state = AgentUpdates::default();
-        let mut i = installation_for("cursor", Path::new("/none"), "1.0.0");
+        let mut i = installation_for("grok", Path::new("/none"), "1.0.0");
         let mut value = base(&i);
         value.status = "up_to_date".into();
         state.save(&i, value.clone()).await;
@@ -1075,7 +1054,6 @@ mod tests {
     async fn live_readonly_checks() {
         let home = std::env::var("HOME").unwrap();
         let entries = [
-            ("cursor", format!("{home}/.local/bin/cursor-agent")),
             ("grok", format!("{home}/.local/bin/grok")),
             ("kimi", format!("{home}/.kimi-code/bin/kimi")),
             ("antigravity", format!("{home}/.local/bin/agy")),

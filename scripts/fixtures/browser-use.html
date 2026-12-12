@@ -1,0 +1,94 @@
+<!doctype html>
+<meta charset="utf-8">
+<div id="root" style="height:96vh;display:grid;grid-template-columns:1fr 0 580px"></div>
+<script type="module">
+import React from "react";
+import { createRoot } from "react-dom/client";
+import { BrowserPanel } from "/src/BrowserPanel.tsx";
+import { I18nProvider } from "/src/i18n/index.tsx";
+import { Channel, invoke } from "@tauri-apps/api/core";
+import "/src/styles.css";
+import "/src/conversation.css";
+
+const send = message => fetch("/results?" + new URLSearchParams({ message }));
+const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+const tick = () => new Promise(resolve => requestAnimationFrame(resolve));
+const assert = (passed, message) => { if (!passed) throw Error(message); };
+try {
+  await invoke("show_main_window");
+  let taskId;
+  for (let i = 0; i < 60 && !taskId; i++) {
+    taskId = (await invoke("core_bootstrap")).tasks[0]?.taskId;
+    await wait(100);
+  }
+  assert(taskId, "No isolated task");
+  const call = call => invoke("core_browser_use", { taskId, call });
+  const fallback = false;
+  const component = action => invoke("core_browser_component", { action, progress: new Channel() });
+  const dependencies = await call({ type: "dependencies" });
+  if (fallback) assert(dependencies.path === "/usr/bin/false" && !dependencies.installed, "Expected an isolated fallback fixture");
+  const engine = await component(fallback ? "install" : "inspect");
+  assert(engine.version && (fallback ? engine.source === "managed" : engine.path === dependencies.path), "Unexpected browser selection");
+  await send(JSON.stringify({ source: engine.source, version: engine.version }));
+  await call({ type: "navigate", url: "http://127.0.0.1:14380" });
+  await send(JSON.stringify({ navigated: true, visibility: document.visibilityState }));
+  const mount = performance.now();
+  const h = React.createElement;
+  createRoot(document.querySelector("#root")).render(h(I18nProvider, { language: "en" },
+    h(BrowserPanel, { taskId, open: true, running: false, onAgentOpen() {}, onHide() {} })));
+  let img;
+  do {
+    await wait(25);
+    img = document.querySelector(".browser-canvas img");
+  } while (!img?.naturalWidth && performance.now() - mount < 6000);
+  assert(img?.naturalWidth, "No loaded browser image. Hidden=" + document.hidden + " " + document.body.innerText.slice(0, 200));
+  await send(JSON.stringify({ firstFrameAfterMountMs: Math.round(performance.now() - mount) }));
+  await wait(500);
+  await send(JSON.stringify({ width: img.naturalWidth, height: img.naturalHeight, engine: navigator.userAgent }));
+  const record = document.querySelector(".browser-record");
+  record.click();
+  const start = performance.now();
+  let previous;
+  let distinct = 0;
+  while (performance.now() - start < 3000) {
+    await tick();
+    if (img.complete && img.currentSrc !== previous) {
+      distinct++;
+      previous = img.currentSrc;
+    }
+  }
+  const fps = distinct * 1000 / (performance.now() - start);
+  assert(record.getAttribute("aria-pressed") === "true", "Recording did not start");
+  record.click();
+  await wait(500);
+  assert(document.querySelector('[aria-label="Save recording"]'), "No recording available");
+  assert((await call({ type: "find", text: "Browser acceptance" })).found, "Find failed");
+  assert((await call({ type: "screenshot" })).startsWith("/9j/"), "No JPEG screenshot");
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = 1;
+  const context = canvas.getContext("2d", { willReadFrequently: true });
+  function matches(index) {
+    if (!img.complete || !img.naturalWidth) return false;
+    context.drawImage(img, Math.floor(img.naturalWidth / 2), Math.floor(img.naturalHeight / 2), 1, 1, 0, 0, 1, 1);
+    const red = context.getImageData(0, 0, 1, 1).data[0];
+    return index % 2 === 0 ? red < 40 : red > 210;
+  }
+  const times = [];
+  for (let i = 0; i < 30; i++) {
+    const t = performance.now();
+    await call({ type: "click", x: 0.6, y: 0.5 });
+    while (!matches(i) && performance.now() - t < 800) await tick();
+    assert(matches(i), "Expected background did not appear");
+    times.push(Math.round(performance.now() - t));
+    await wait(80);
+  }
+  const p95 = times.toSorted((a, b) => a - b)[Math.ceil(times.length * 0.95) - 1];
+  await send(JSON.stringify({ distinct, fps, times, p95 }));
+  await call({ type: "close" });
+  if (fallback) assert(!(await component("remove")).installed, "Fallback still installed");
+  assert(fps >= 30 && p95 <= 100, "Missed the local preview performance target");
+  await send("END ok");
+} catch (error) {
+  await send("END " + String(error));
+}
+</script>

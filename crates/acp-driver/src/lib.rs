@@ -61,7 +61,6 @@ use async_trait::async_trait;
 mod activity;
 #[cfg(test)]
 mod codebuddy_reuse_tests;
-mod cursor_quota;
 mod kiro_quota;
 mod models;
 mod permissions;
@@ -959,9 +958,6 @@ impl AcpDriver {
         {
             opencode_models::filter_retired(models);
         }
-        if provider_id == "cursor" {
-            catalogs.permissions = Some(permissions::cursor_catalog());
-        }
         if provider_id == "kimi"
             && let Some(permissions) = &mut catalogs.permissions
         {
@@ -990,7 +986,7 @@ impl AcpDriver {
         // session, so unauthenticated installs report NotConfigured instead
         // of a Ready that fails on the first turn.
         let probe = tokio::time::timeout(
-            // A cold Cursor session also fetches model/configuration data;
+            // Some cold ACP sessions also fetch model/configuration data;
             // real installations can take over 20 seconds after initialize.
             std::time::Duration::from_secs(45),
             Client
@@ -1059,11 +1055,10 @@ impl AcpDriver {
         self.ensure_workspace_connection(mode, None).await
     }
 
-    // Cursor and agy use a process flag for explicit bypass. Keep that choice
+    // agy uses a process flag for explicit bypass. Keep that choice
     // separate from the session's work mode, including when resuming.
     fn permission_modes<'a>(&self, mode: Option<&'a str>) -> (Option<&'a str>, Option<&'a str>) {
         match self.executor.provider_id.as_str() {
-            "cursor" => (Some(mode.unwrap_or("default")), None),
             "antigravity" => match mode {
                 None | Some("configured" | "desktop-approvals") => {
                     (Some("desktop-approvals"), Some("default"))
@@ -1083,10 +1078,6 @@ impl AcpDriver {
         let provider = self.executor.provider_id.as_str();
         let antigravity = provider == "antigravity";
         let skip_mode = match provider {
-            "cursor" => {
-                permissions::cursor_catalog().validate(mode)?;
-                Some("full-access")
-            }
             "antigravity" => {
                 driver_api::permissions::antigravity().validate(mode)?;
                 Some("dangerously-skip-permissions")
@@ -1197,9 +1188,6 @@ impl AcpDriver {
         let (cancel_tx, cancel_rx) = mpsc::unbounded_channel();
         let finished = Arc::new(AtomicBool::new(false));
         let mut launch = self.shared.launch.clone();
-        if provider == "cursor" {
-            permissions::cursor_launch_args(&mut launch.args, force);
-        }
         if antigravity && force {
             launch.args.push("--dangerously-skip-permissions".into());
         }
@@ -1217,14 +1205,7 @@ impl AcpDriver {
             &launch,
             codebuddy_cwd.as_deref(),
             Some(self.shared.quota.stderr_tail.clone()),
-            if self.executor.provider_id.as_str() == "cursor" && launch.executable.target.is_local()
-            {
-                // Cursor may keep its event loop alive after stdin closes. Do
-                // not add five idle seconds to every helper/session retirement.
-                std::time::Duration::from_millis(250)
-            } else {
-                std::time::Duration::from_secs(5)
-            },
+            std::time::Duration::from_secs(5),
             antigravity,
         )?;
         child.control.observe_owner(self.stopping.subscribe());
@@ -1484,9 +1465,6 @@ async fn run_connection(
     let vendor_quota = Arc::clone(&tasks.quota);
     let vendor_updates = Arc::clone(&tasks.updates);
     let vendor_owner = tasks.owner.clone();
-    let cursor_updates = Arc::clone(&tasks.updates);
-    let cursor_activity = tasks.activity.clone();
-    let cursor_owner = tasks.owner.clone();
     let session_states = Arc::new(std::sync::Mutex::new(
         session_state::SessionStates::default(),
     ));
@@ -1663,7 +1641,6 @@ async fn run_connection(
         .on_receive_request(async move |message: agent_client_protocol::UntypedMessage, responder: Responder<serde_json::Value>, _connection| {
             let provider = match message.method.as_str() {
                 "elicitation/create" => Some("acp"),
-                "cursor/ask_question" | "_cursor/ask_question" => Some("cursor"),
                 "_x.ai/ask_user_question" => Some("grok"),
                 "_codebuddy.ai/question" => Some("codebuddy"),
                 _ => None,
@@ -1697,16 +1674,7 @@ async fn run_connection(
                 });
                 return Ok(agent_client_protocol::Handled::Yes);
             }
-            if message.method != "cursor/task" { responder.respond_with_internal_error("Unsupported client method")?; return Ok(agent_client_protocol::Handled::Yes); }
-            let owner=cursor_owner.as_ref().and_then(std::sync::Weak::upgrade);
-            let _gate=owner.as_ref().map(|owner|owner.lifecycle.lock().expect("ACP lifecycle"));
-            if cursor_owner.is_some() && owner.as_ref().is_none_or(|owner|!owner.accepts_update(message.params["sessionId"].as_str())) {
-                responder.respond(serde_json::json!({"outcome":{"outcome":"rejected","reason":"Task session is not active"}}))?;
-                return Ok(agent_client_protocol::Handled::Yes);
-            }
-            let (reply, event) = cursor_activity.lock().expect("activity").cursor_task(&message.params);
-            if let (Some(updates), Some(event)) = (cursor_updates.lock().expect("updates").as_ref(), event) { let _ = updates.send(event); }
-            responder.respond(reply)?;
+            responder.respond_with_internal_error("Unsupported client method")?;
             Ok(agent_client_protocol::Handled::Yes)
         }, on_receive_request!())
         .connect_with(transport, async move |connection| {
@@ -2547,9 +2515,6 @@ impl AgentDriver for AcpDriver {
         &self,
         workspace: Option<&str>,
     ) -> Result<driver_api::PermissionCatalog, DriverError> {
-        if self.executor.provider_id.as_str() == "cursor" {
-            return Ok(permissions::cursor_catalog());
-        }
         let workspace = workspace.map(str::to_owned);
         let scope_workspace = workspace.clone();
         let mut catalog = self
@@ -3140,18 +3105,7 @@ impl AgentDriver for AcpDriver {
                     .reconnect_required
                     .store(true, Ordering::Release);
             }
-            // A local Cursor that ignores cancel need not hold the UI for ten
-            // seconds when this run is the connection's only remaining owner.
-            // Peer sessions keep the normal budget and can never be killed here.
-            let cancel_timeout = if self.executor.provider_id.as_str() == "cursor"
-                && self.shared.launch.executable.target.is_local()
-                && self.shared.may_stop_connection(&turn.session, &turn.epoch)
-            {
-                timeout.min(std::time::Duration::from_secs(1))
-            } else {
-                timeout
-            };
-            turn.stop(cancel_timeout)
+            turn.stop(timeout)
         };
         turn::wait(receipt, timeout + std::time::Duration::from_secs(1)).await
     }
@@ -3501,7 +3455,7 @@ impl AcpDriver {
             read_kimi_web_usage(executable, permit).await?
         } else {
             drop(permit);
-            cursor_quota::on_target(
+            on_target_operation(
                 &executable.target,
                 &agent_management::operation::Request::KimiUsage {
                     executable: executable.path.to_string_lossy().into_owned(),
@@ -3513,7 +3467,7 @@ impl AcpDriver {
     }
 
     /// Context-only quota answer for agents whose only quota surface is the
-    /// ACP `session/update` `UsageUpdate` push (Kimi, Cursor, ...). Windows
+    /// ACP `session/update` `UsageUpdate` push (Kimi, ...). Windows
     /// stay empty — the hub never invents subscription limits.
     fn context_only_quota(
         &self,
@@ -3628,7 +3582,6 @@ impl QuotaProvider for AcpDriver {
             usage.request_usage = Some(driver_api::usage::RequestUsageReport::unavailable(
                 match self.executor.provider_id.as_str() {
                     "kiro" => "backendText.mfeebe28d",
-                    "cursor" => "backendText.mecf100f9",
                     _ => "backendText.maa1a419b",
                 },
             ));
@@ -3654,7 +3607,7 @@ impl QuotaProvider for AcpDriver {
     ) -> Result<QuotaSnapshot, DriverError> {
         if !matches!(
             self.executor.provider_id.as_str(),
-            "kimi" | "grok" | "cursor" | "kiro" | "qoder-cn" | "qoder"
+            "kimi" | "grok" | "kiro" | "qoder-cn" | "qoder"
         ) {
             return self.context_only_quota(native_session_id);
         }
@@ -3685,9 +3638,6 @@ impl QuotaProvider for AcpDriver {
                     })
                     .await?;
                 return kiro_quota::parse(&payload);
-            }
-            if self.executor.provider_id.as_str() == "cursor" {
-                return cursor_quota::read(&self.shared.launch.executable.target).await;
             }
             if matches!(self.executor.provider_id.as_str(), "qoder-cn" | "qoder") {
                 let usage = qoder_quota::read(&self.shared.launch).await?;
@@ -4987,16 +4937,6 @@ mod real_turn_acceptance {
         )
         .await;
     }
-
-    #[tokio::test(flavor = "multi_thread")]
-    #[ignore = "consumes real model quota; run only with explicit operator authorization"]
-    async fn real_turn_acceptance_cursor() {
-        run_acceptance(
-            "cursor",
-            home_executable(".local/bin/cursor-agent", &["acp"]),
-        )
-        .await;
-    }
 }
 
 /// Cross-process resume acceptance: turn 1 in one driver instance, then a
@@ -5177,16 +5117,21 @@ mod real_resume_acceptance {
         )
         .await;
     }
+}
 
-    #[tokio::test(flavor = "multi_thread")]
-    #[ignore = "consumes real model quota; run only with explicit operator authorization"]
-    async fn real_resume_acceptance_cursor() {
-        run_resume(
-            "cursor",
-            home_executable(".local/bin/cursor-agent", &["acp"]),
-        )
-        .await;
-    }
+/// The shim answers from the account signed in over there; the token stays on that machine.
+async fn on_target_operation(
+    target: &agent_runtime::SharedTarget,
+    request: &agent_management::operation::Request,
+) -> Result<serde_json::Value, DriverError> {
+    agent_management::operation::call(target, request)
+        .await
+        .map_err(|failure| match failure.kind.as_str() {
+            "login" => DriverError::NotConfigured(failure.message),
+            "capability" => DriverError::CapabilityUnavailable(failure.message),
+            "protocol" => DriverError::Protocol(failure.message),
+            _ => DriverError::Disconnected(failure.message),
+        })
 }
 
 /// Real Kimi usage probe: one minimal turn, then `read_quota` must answer

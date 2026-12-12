@@ -19,7 +19,7 @@ let container: HTMLDivElement;
 afterEach(async () => { if (root) await act(async () => root?.unmount()); root = undefined; container?.remove(); vi.useRealTimers(); vi.mocked(isTauri).mockReturnValue(false); vi.mocked(invoke).mockReset(); vi.unstubAllGlobals(); });
 
 describe("welcome account states", () => {
-  it("lists the fifteen supported products", () => expect(supportedAgents).toHaveLength(15));
+  it("lists the fourteen supported products", () => expect(supportedAgents).toHaveLength(14));
   it("does not mistake network failure, stale quota or a ready handshake for valid credentials", () => {
     expect(welcomeStatus({ installation, failed: true }).label).toBe("检测失败");
     expect(welcomeStatus({ installation }).label).toBe("授权待确认");
@@ -72,7 +72,7 @@ async function mount(client: CoreClient) {
 describe("welcome scan workflow", () => {
   it("explains CLI-only support before the agent is installed", async () => {
     await mount({ scanAgent: async () => ({ installations: [] }), quotaSnapshots: async () => [] } as unknown as CoreClient);
-    for (const name of ["Cursor", "Antigravity", "CodeBuddy", "Kimi Code", "Grok Build", "Pi", "Kiro"]) {
+    for (const name of ["Antigravity", "CodeBuddy", "Kimi Code", "Grok Build", "Pi", "Kiro"]) {
       const card = container.querySelector(`article[aria-label="${name}"]`)!;
       expect(card.querySelector('[data-runtime-support="cli"]')?.textContent).toBe("支持 CLI");
       expect(card.querySelector('[data-runtime-support="cli"]')?.getAttribute("data-tooltip")).toContain("仅安装桌面客户端无法使用");
@@ -300,24 +300,6 @@ describe("welcome scan workflow", () => {
     expect(container.querySelector('[aria-label="CodeBuddy"]')?.textContent).toContain("连接就绪");
     expect(container.querySelector('[aria-label="CodeBuddy"]')?.textContent).toContain("暂未接入账户额度查询");
   });
-  it("displays Cursor Models and Other Models as separate monthly allowances", async () => {
-    const cursor = { ...installation, providerId: "cursor", installationId: "ins_cursor" };
-    const q = { ...quota(), planType: "Pro", nativeResetOn: "Oct 4", windows: [
-      { id: "cursor-models", scope: "Cursor Models", windowMinutes: 0, usedPercent: 20, resetsAtUnix: null },
-      { id: "cursor-other-models", scope: "Other Models", windowMinutes: 0, usedPercent: 100, resetsAtUnix: null },
-    ] };
-    await mount({ scanAgent: async (id: string) => ({ installations: id === "cursor" ? [cursor] : [] }),
-      quotaSnapshots: async () => [{ providerId: "cursor", installationId: "ins_cursor", quota: q }],
-    } as unknown as CoreClient);
-    const card = container.querySelector('[aria-label="Cursor"]')!;
-    for (const label of ["已登录", "Cursor Models", "Other Models", "80%", "0%", "每月", "10/4"]) expect(card.textContent).toContain(label);
-    expect(card.querySelectorAll('[role="img"]')).toHaveLength(2);
-    // Pool names ride inside each ring panel, right-aligned, so the card keeps
-    // the same height as neighbours without headings above the rings.
-    expect(card.querySelectorAll("h3")).toHaveLength(0);
-    const panels = [...card.querySelectorAll(".welcome-window")];
-    expect(panels.map(panel => panel.querySelector(".welcome-window-title em")?.textContent)).toEqual(["Cursor Models", "Other Models"]);
-  });
   it("queries Kiro account allowance and displays its native billing date", async () => {
     const kiro = { ...installation, providerId: "kiro", installationId: "ins_kiro" };
     const resetDate = `${new Date().getFullYear()}-10-01`;
@@ -375,7 +357,7 @@ describe("independent native agent detection", () => {
     expect(container.querySelector('[aria-label="Codex"]')?.textContent).toContain("已登录");
     expect(container.querySelector('[aria-label="Codex"]')?.textContent).toContain("75%");
     expect(container.querySelector('[aria-label="Kimi Code"] .welcome-status')?.textContent).toBe("等待检测");
-    expect(container.querySelector('[aria-label="Cursor"]')?.textContent).toContain("未检测到 CLI");
+    expect(container.querySelector('[aria-label="Grok Build"]')?.textContent).toContain("未检测到 CLI");
     await act(async () => release({ installations: [] } as unknown as BootstrapSnapshot));
     expect(container.querySelector('[aria-label="Kimi Code"]')?.textContent).toContain("未检测到 CLI");
   });
@@ -455,7 +437,7 @@ describe("detection lifecycle recovery", () => {
     expect(button.disabled).toBe(false);
     scanAgent.mockImplementation(async () => ({ installations: [] } as unknown as BootstrapSnapshot));
     await act(async () => button.click());
-    expect(container.querySelector('[aria-label="Cursor"]')?.textContent).toContain("未检测到 CLI");
+    expect(container.querySelector('[aria-label="Grok Build"]')?.textContent).toContain("未检测到 CLI");
     expect(scanAgent).toHaveBeenCalledTimes(supportedAgents.length * 2);
   });
   it("bounds an orphaned quota reply without blocking other cards", async () => {
@@ -539,11 +521,11 @@ describe("welcome installation and upgrades", () => {
   });
   it("offers login for explicit auth failures but not custom providers, network failures, or demo data", async () => {
     await mount({
-      scanAgent: async (id: string) => ({ installations: ["codex", "claude-code", "grok", "cursor", "kiro", "pi"].includes(id)
+      scanAgent: async (id: string) => ({ installations: ["codex", "claude-code", "grok", "kimi", "kiro", "pi"].includes(id)
         ? [{ ...installation, providerId: id, installationId: `ins_${id}`, ...(id === "pi" ? { status: "not_configured", version: "demo" } : {}) }] : [] }),
       quotaSnapshots: async (_: unknown, id: string) => [{ installationId: id, providerId: id.slice(4), quota: null,
         diagnostic: id === "ins_codex" ? "quota_login_required" : id === "ins_claude-code" ? "claude_quota_login_required"
-          : id === "ins_grok" ? "quota_network_error" : id === "ins_cursor" ? "claude_quota_custom_provider" : "quota_timeout" }],
+          : id === "ins_grok" ? "quota_network_error" : id === "ins_kimi" ? "claude_quota_custom_provider" : "quota_timeout" }],
     } as unknown as CoreClient);
     expect([...container.querySelectorAll(".agent-login-button")].map(button => button.getAttribute("aria-label")))
       .toEqual(["Codex：去登录", "Claude Code：去登录"]);

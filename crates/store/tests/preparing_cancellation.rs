@@ -670,41 +670,6 @@ async fn selected_submit(f: &Fixture) {
     f.core.execute(command).await.unwrap();
 }
 
-#[tokio::test]
-async fn cursor_submission_reuses_inventory_but_native_selection_still_gates_the_prompt() {
-    let f = fixture_with_provider(
-        PromptMode::Complete,
-        10,
-        10,
-        10,
-        SqliteStore::open_in_memory().unwrap(),
-        "cursor",
-    )
-    .await;
-    // Populate the same inventory used by the model picker before Send.
-    f.core
-        .cached_model_catalog(&f.driver.executor, None, Some(&f.task), false)
-        .await
-        .unwrap();
-    let reads = f.driver.catalog_reads.load(Ordering::Acquire);
-    assert_eq!(reads, 1);
-    f.driver.create_rejected.store(true, Ordering::Release);
-    selected_submit(&f).await;
-    idle(&f.core, &f.task).await;
-    assert_eq!(f.driver.catalog_reads.load(Ordering::Acquire), reads);
-    assert_eq!(f.driver.creates.load(Ordering::Acquire), 1);
-    assert_eq!(f.driver.prompts.load(Ordering::Acquire), 0);
-    let events = f.core.sync_events(0, 1000).await.unwrap();
-    assert!(events.iter().any(|event| event.event_type == "turn.failed"
-        && event.payload["failureKind"] == "selection_rejected"));
-
-    f.driver.create_rejected.store(false, Ordering::Release);
-    selected_submit(&f).await;
-    idle(&f.core, &f.task).await;
-    assert_eq!(f.driver.prompts.load(Ordering::Acquire), 1);
-    assert_eq!(f.driver.catalog_reads.load(Ordering::Acquire), reads);
-}
-
 /// A send checks the chosen model against the inventory the model picker
 /// used; only a model missing there costs a live native catalog query.
 #[tokio::test]

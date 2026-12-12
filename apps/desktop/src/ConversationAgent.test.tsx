@@ -12,9 +12,9 @@ it("attributes each historical response once, including turns without thoughts",
     client: {} as CoreClient, onSubagent: () => {},
     items: [
       item("u1", "trn_1", "user_message", null),
-      item("s1", "trn_1", "activity", "cursor", JSON.stringify({ type: "status" })),
-      item("t1", "trn_1", "activity", "cursor", JSON.stringify({ type: "thought", status: "completed", durationMs: 3000 })),
-      item("a1", "trn_1", "assistant_message", "cursor"),
+      item("s1", "trn_1", "activity", "grok", JSON.stringify({ type: "status" })),
+      item("t1", "trn_1", "activity", "grok", JSON.stringify({ type: "thought", status: "completed", durationMs: 3000 })),
+      item("a1", "trn_1", "assistant_message", "grok"),
       item("u2", "trn_2", "user_message", null),
       item("a2", "trn_2", "assistant_message", "codex"),
       item("a3", "trn_2", "assistant_message", "codex"),
@@ -23,7 +23,7 @@ it("attributes each historical response once, including turns without thoughts",
     renderAgent: provider => createElement("span", { "data-provider": provider }, provider),
   }));
   expect(html.match(/response-agent-badge/g)).toHaveLength(2);
-  expect(html.match(/data-provider="cursor"/g)).toHaveLength(1);
+  expect(html.match(/data-provider="grok"/g)).toHaveLength(1);
   expect(html.match(/data-provider="codex"/g)).toHaveLength(1);
-  expect(html.indexOf('data-provider="cursor"')).toBeLessThan(html.indexOf("思考"));
+  expect(html.indexOf('data-provider="grok"')).toBeLessThan(html.indexOf("思考"));
 });

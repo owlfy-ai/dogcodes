@@ -12,7 +12,7 @@ let host: HTMLDivElement, root: Root;
 const installations: InstallationSummary[] = [
   { providerId: "codex", installationId: "ins_codex", version: "1.0", status: "ready" },
   { providerId: "kimi", installationId: "ins_kimi", version: "1.0", status: "ready" },
-  { providerId: "cursor", installationId: "ins_cursor", version: "1.0", status: "broken" },
+  { providerId: "grok", installationId: "ins_grok", version: "1.0", status: "broken" },
 ].map(item => ({ executable: "fixture", fingerprint: "fixture", versionText: "1.0", diagnostic: null, probeElapsedMillis: 0, probedAt: "2026-10-01", ...item, installationId: item.installationId as `ins_${string}`, status: item.status as InstallationSummary["status"] }));
 function Fixture() {
   useAgentPreferences();
@@ -25,9 +25,9 @@ beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); localStorage
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); localStorage.clear(); vi.unstubAllGlobals(); });
 it("keeps preference order and disabled state by provider across replacement installs", () => {
   setAgentEnabled("codex", false);
-  moveAgent("kimi", "codex", ["codex", "kimi", "cursor"]);
+  moveAgent("kimi", "codex", ["codex", "kimi", "grok"]);
   const preferences = readAgentPreferences();
-  expect(preferences.order).toEqual(["kimi", "codex", "cursor"]);
+  expect(preferences.order).toEqual(["kimi", "codex", "grok"]);
   expect(JSON.parse(localStorage.getItem(AGENT_PREFERENCES_KEY)!)).toEqual(preferences);
   const replacement = [...installations, { ...installations[0], installationId: "ins_replaced" as const }];
   expect(enabledAgents(readyAgentInstallations(replacement), item => item.providerId, preferences).map(item => item.providerId)).toEqual(["kimi"]);
@@ -78,7 +78,7 @@ it("updates open menus immediately and restores a disabled Agent in its saved po
   await act(async () => root.render(<Fixture />));
   expect(menuNames()).toEqual(["Codex", "Kimi"]);
   // Known but uninstalled Agents are listed compactly with an install link, never as sortable rows or menu candidates.
-  expect(cardNames()).toEqual(["Codex", "Cursor", "Kimi"]);
+  expect(cardNames()).toEqual(["Codex", "Grok Build", "Kimi"]);
   const missing = host.querySelector('.agent-uninstalled li[aria-label="Claude Code"]')!;
   expect(missing.querySelector('[role="switch"], .agent-drag-handle')).toBeNull();
   expect(missing.querySelector('a')!.getAttribute("aria-label")).toBe("Claude Code：前往官网安装");
@@ -114,16 +114,16 @@ function layOut() {
   });
 }
 it("computes insertion slots and ignores drops that keep the order", () => {
-  const order = ["codex", "cursor", "kimi"];
+  const order = ["codex", "grok", "kimi"];
   expect(agentDropSlot("kimi", "codex", "before", order)).toBe(0);
-  expect(agentDropSlot("kimi", "cursor", "after", order)).toBeNull();
+  expect(agentDropSlot("kimi", "grok", "after", order)).toBeNull();
   expect(agentDropSlot("kimi", "kimi", "before", order)).toBeNull();
   expect(agentDropSlot("codex", "kimi", "after", order)).toBe(3);
-  expect(agentDropSlot("codex", "cursor", "before", order)).toBeNull();
+  expect(agentDropSlot("codex", "grok", "before", order)).toBeNull();
   moveAgentToSlot("codex", 3, order);
-  expect(readAgentPreferences().order).toEqual(["cursor", "kimi", "codex"]);
-  moveAgentToSlot("codex", 2, ["cursor", "kimi", "codex"]);
-  expect(readAgentPreferences().order).toEqual(["cursor", "kimi", "codex"]);
+  expect(readAgentPreferences().order).toEqual(["grok", "kimi", "codex"]);
+  moveAgentToSlot("codex", 2, ["grok", "kimi", "codex"]);
+  expect(readAgentPreferences().order).toEqual(["grok", "kimi", "codex"]);
 });
 it("shows the drop slot while dragging and drops exactly there, then applies it to the shared picker", async () => {
   await act(async () => root.render(<Fixture />));
@@ -132,7 +132,7 @@ it("shows the drop slot while dragging and drops exactly there, then applies it 
   await dispatch(handle("Kimi"), "dragstart");
   await act(async () => { await new Promise(resolve => requestAnimationFrame(resolve)); });
   expect(card("Kimi").hasAttribute("data-dragging")).toBe(true);
-  // Lower half of Codex: between Codex and Cursor.
+  // Lower half of Codex: between Codex and Grok Build.
   await dispatch(card("Codex"), "dragover", { clientX: 100, clientY: 150 });
   expect(card("Codex").getAttribute("data-drop-edge")).toBe("after");
   expect(host.querySelector('.agent-list')!.hasAttribute("data-dragging")).toBe(true);
@@ -143,7 +143,7 @@ it("shows the drop slot while dragging and drops exactly there, then applies it 
   await dispatch(host.querySelector('.agent-list')!, "dragover", { clientX: 100, clientY: 208 });
   expect(edges()).toEqual(["before", null, null]);
   await dispatch(card("Codex"), "drop", { clientX: 100, clientY: 20 });
-  expect(cardNames()).toEqual(["Kimi", "Codex", "Cursor"]);
+  expect(cardNames()).toEqual(["Kimi", "Codex", "Grok Build"]);
   expect(edges()).toEqual([null, null, null]);
   expect(host.querySelector('[role="status"]')!.textContent).toBe("Kimi 已移到第 1 位，共 3 个");
   expect(menuNames()).toEqual(["Kimi", "Codex"]);
@@ -165,21 +165,21 @@ it("keeps the order when dropped in place or after leaving the cards", async () 
   await act(async () => root.render(<Fixture />));
   layOut();
   const { dispatch } = dragHarness();
-  await dispatch(handle("Cursor"), "dragstart");
-  await dispatch(card("Cursor"), "dragover", { clientX: 100, clientY: 230 });
+  await dispatch(handle("Grok Build"), "dragstart");
+  await dispatch(card("Grok Build"), "dragover", { clientX: 100, clientY: 230 });
   await dispatch(card("Codex"), "dragover", { clientX: 100, clientY: 150 });
   expect(edges()).toEqual([null, null, null]);
-  await dispatch(card("Cursor"), "drop", { clientX: 100, clientY: 230 });
-  expect(cardNames()).toEqual(["Codex", "Cursor", "Kimi"]);
+  await dispatch(card("Grok Build"), "drop", { clientX: 100, clientY: 230 });
+  expect(cardNames()).toEqual(["Codex", "Grok Build", "Kimi"]);
   expect(localStorage.getItem(AGENT_PREFERENCES_KEY)).toBeNull();
-  await dispatch(handle("Cursor"), "dragstart");
+  await dispatch(handle("Grok Build"), "dragstart");
   await dispatch(card("Codex"), "dragover", { clientX: 100, clientY: 20 });
   expect(edges()).toEqual(["before", null, null]);
   await dispatch(host.querySelector('.agent-list')!, "dragleave", { clientX: 2000, clientY: 20 });
   expect(edges()).toEqual([null, null, null]);
-  await dispatch(handle("Cursor"), "dragend");
-  expect(cardNames()).toEqual(["Codex", "Cursor", "Kimi"]);
-  expect(card("Cursor").hasAttribute("data-dragging")).toBe(false);
+  await dispatch(handle("Grok Build"), "dragend");
+  expect(cardNames()).toEqual(["Codex", "Grok Build", "Kimi"]);
+  expect(card("Grok Build").hasAttribute("data-dragging")).toBe(false);
 });
 it("supports keyboard ordering and changes from another window", async () => {
   await act(async () => root.render(<><AgentManagementControls providerId="kimi" enabled order={["codex","kimi"]} onDragStart={()=>{}} onDragEnd={()=>{}}/><Fixture /></>));
@@ -189,7 +189,7 @@ it("supports keyboard ordering and changes from another window", async () => {
   const kimi = host.querySelectorAll('[aria-label="调整 Kimi 排序"]')[1]!;
   expect(kimi.getAttribute("aria-keyshortcuts")).toContain("ArrowDown");
   await act(async () => kimi.dispatchEvent(new KeyboardEvent("keydown", {key:"ArrowDown",bubbles:true})));
-  expect(cardNames()).toEqual(["Codex", "Kimi", "Cursor"]);
+  expect(cardNames()).toEqual(["Codex", "Kimi", "Grok Build"]);
   expect(host.querySelector('[role="status"]')!.textContent).toBe("Kimi 已移到第 2 位，共 3 个");
   await act(async () => { localStorage.setItem(AGENT_PREFERENCES_KEY, JSON.stringify({order:["codex","kimi"],disabled:["kimi"]})); window.dispatchEvent(new StorageEvent("storage",{key:AGENT_PREFERENCES_KEY})); });
   expect(menuNames()).toEqual(["Codex"]);

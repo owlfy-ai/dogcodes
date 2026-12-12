@@ -38,7 +38,6 @@ fn script(provider: &str) -> Option<String> {
     let steps = match provider {
         "antigravity" => official("bash", "https://antigravity.google/cli/install.sh", ""),
         "claude-code" => official("bash", "https://claude.ai/install.sh", ""),
-        "cursor" => official("bash", "https://cursor.com/install", ""),
         "grok" => official("bash", "https://x.ai/cli/install.sh", ""),
         "kimi" => official("bash", "https://code.kimi.com/kimi-code/install.sh", ""),
         // Without a terminal it would refuse to replace one this scan couldn't find.

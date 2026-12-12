@@ -63,8 +63,8 @@ describe("quota presentation", () => {
       planType: "KIRO FREE", nativeResetOn: `${nextYear}-01-02`, collectedAtUnixMs: 1000, staleAfterUnixMs: 2000,
       source: "native_pull", confidence: "provider_reported", parserVersion: "test" };
     expect(nativeResetDisplay(q, q.windows[0])).toContain(String(nextYear));
-    const cursor = { ...q, planType: "Pro", nativeResetOn: "Oct 4" };
-    expect(nativeResetDisplay(cursor, { ...q.windows[0], id: "cursor-models" })).toBe("10/4");
+    const named = { ...q, nativeResetOn: "Oct 4" };
+    expect(nativeResetDisplay(named, q.windows[0])).toBe("10/4");
   });
   it("maps only the explicitly selected model group", () => {
     const quota = { windows: [
@@ -78,23 +78,7 @@ describe("quota presentation", () => {
     expect(primaryQuotaWindow(antigravityQuotaForModel(quota, null)!.windows)).toBeNull();
     expect(quota.windows[0].scope).toBe("Gemini Models");
   });
-  it("keeps Cursor model pools separate and never blocks spillover or paid usage", () => {
-    const q = { windows: [
-      { id: "cursor-models", scope: "Cursor Models", windowMinutes: 0, usedPercent: 20 },
-      { id: "cursor-other-models", scope: "Other Models", windowMinutes: 0, usedPercent: 100 },
-    ], planType: "Pro", nativeResetOn: "Oct 4", onDemand: false, collectedAtUnixMs: 1000, staleAfterUnixMs: 2000,
-    source: "native_tui", confidence: "provider_reported", parserVersion: "cursor-tui-usage-v2" };
-    expect(primaryQuotaWindow(q.windows)).toBeNull();
-    expect(ringQuotaWindow([...q.windows].reverse(), "cursor")?.id).toBe("cursor-models");
-    expect(quotaIsExhausted(q, 1500)).toBe(false);
-    expect(quotaIsExhausted({ ...q, windows: q.windows.map(w => ({ ...w, usedPercent: 100 })) }, 1500)).toBe(false);
-    for (const window of q.windows) {
-      expect(quotaWindowLabel(window.windowMinutes, window.id)).toBe("每月");
-      expect(quotaNativeResetLabel(q, window)).toBe("重置时间：10/4");
-    }
-    expect(quotaPlanLabel(q)).toBe("Pro · 按量付费关闭");
-  });
-  it("displays Cursor's informational account pool without blocking", () => {
+  it("displays an informational account pool without blocking", () => {
     const windows = [{ id: "included", scope: "included", windowMinutes: 0, usedPercent: 100 }];
     expect(primaryQuotaWindow(windows)?.id).toBe("included");
     expect(quotaIsExhausted({ windows, collectedAtUnixMs: 1000, staleAfterUnixMs: 2000,
@@ -106,18 +90,11 @@ describe("quota presentation", () => {
     expect(quotaIsExhausted({ windows, collectedAtUnixMs: 1000, staleAfterUnixMs: 2000,
       source: "native_pull", confidence: "provider_reported", parserVersion: "test" }, 1500)).toBe(false);
   });
-  it("lists every picker window, both Cursor pools, and the Gemini Antigravity pool", () => {
+  it("lists every picker window and the Gemini Antigravity pool", () => {
     expect(pickerQuotaWindows([
       { id: "secondary", windowMinutes: 10_080, usedPercent: 100 },
       { id: "primary", windowMinutes: 300, usedPercent: 0 },
     ]).map(window => window.id)).toEqual(["primary", "secondary"]);
-    const cursor = [
-      { id: "cursor-other-models", scope: "Other Models", windowMinutes: 0, usedPercent: 100 },
-      { id: "cursor-models", scope: "Cursor Models", windowMinutes: 0, usedPercent: 20 },
-    ];
-    expect(pickerQuotaWindows(cursor, "cursor").map(window => window.id)).toEqual(["cursor-models", "cursor-other-models"]);
-    expect(pickerWindowLabel(cursor[1], "cursor")).toBe("Cursor");
-    expect(pickerWindowLabel(cursor[0], "cursor")).toBe("其他");
     const anti = [
       { id: "g5", scope: "Gemini Models", windowMinutes: 300, usedPercent: 1 },
       { id: "g7", scope: "Gemini Models", windowMinutes: 10_080, usedPercent: 2 },

@@ -4,7 +4,7 @@ import { applyTimelineBatch, applyTimelineDelta, StreamingTimeline } from "./str
 const event = (sequence: number, eventType = "message.delta", payload: Record<string, unknown> = {}): EventEnvelope => ({
   schemaVersion: 1, sequence, eventId: `evt_${sequence}`, stream: { streamType: "task", streamId: "tsk_one" },
   streamVersion: sequence, eventType, occurredAt: "2026-09-28T00:00:00Z", recordedAt: "2026-09-28T00:00:00Z",
-  correlationId: "cor_test", causationId: null, source: { kind: "driver", providerId: "cursor" }, vendorExtensions: null,
+  correlationId: "cor_test", causationId: null, source: { kind: "driver", providerId: "grok" }, vendorExtensions: null,
   payload: { taskId: "tsk_one", turnId: "trn_one", itemId: "answer", text: "你", ...payload },
 });
 const seed = (stream: StreamingTimeline) => stream.replace(stream.beginRead(), { items: [], lastSequence: 0 });

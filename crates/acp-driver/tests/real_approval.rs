@@ -304,11 +304,6 @@ async fn real_approval_grok() {
     )
     .await;
 }
-#[tokio::test]
-#[ignore = "consumes two real model turns; requires operator authorization"]
-async fn real_approval_cursor() {
-    verify("cursor", ".local/bin/cursor-agent", &["acp"]).await;
-}
 
 #[tokio::test]
 #[ignore = "requires signed-in CodeBuddy; real approve and deny in isolated directories"]

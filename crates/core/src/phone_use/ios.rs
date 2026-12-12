@@ -8,6 +8,7 @@ use super::{
     DeviceRef, Key, Orientation, Platform, Point, TouchPhase,
     driver::{Driver, GESTURE_STEPS, TAP_HOLD},
     ios_input::{Event, Input, receipt},
+    quality::Quality,
 };
 use agent_runtime::{Pipe, create_target_directory, remove_target_directory};
 use serde_json::{Value, json};
@@ -16,7 +17,11 @@ use std::{
     path::{Path, PathBuf},
     time::Duration,
 };
-use tokio::{sync::Mutex, task::JoinHandle};
+use tokio::{
+    io::{AsyncBufReadExt, AsyncReadExt, BufReader},
+    sync::Mutex,
+    task::JoinHandle,
+};
 
 const PACKAGE: &str = "@expo/serve-sim@0.14.6";
 const ENTRY: &str = "node_modules/@expo/serve-sim/dist/serve-sim.js";
@@ -35,6 +40,7 @@ pub(super) struct Hid {
 }
 
 struct Helper {
+    quality: Quality,
     state: PathBuf,
     port: u16,
     worker: JoinHandle<()>,
@@ -232,14 +238,46 @@ impl Hid {
     }
 
     async fn start(&self, driver: &Driver, id: &str) -> Result<(PathBuf, u16), String> {
+        self.ensure_helper(driver, id, None).await
+    }
+
+    pub(super) fn running(&self, id: &str) -> bool {
+        self.helpers.try_lock().is_ok_and(|helpers| {
+            helpers
+                .get(id)
+                .is_some_and(|helper| !helper.worker.is_finished())
+        })
+    }
+
+    pub(super) async fn video_port(
+        &self,
+        driver: &Driver,
+        id: &str,
+        quality: Quality,
+    ) -> Result<u16, String> {
+        self.ensure_helper(driver, id, Some(quality))
+            .await
+            .map(|(_, port)| port)
+    }
+
+    async fn ensure_helper(
+        &self,
+        driver: &Driver,
+        id: &str,
+        requested: Option<Quality>,
+    ) -> Result<(PathBuf, u16), String> {
         let mut helpers = self.helpers.lock().await;
-        if let Some(helper) = helpers
-            .get(id)
-            .filter(|helper| !helper.worker.is_finished())
-        {
+        if let Some(helper) = helpers.get(id).filter(|helper| {
+            !helper.worker.is_finished() && requested.is_none_or(|q| q == helper.quality)
+        }) {
             return Ok((helper.state.clone(), helper.port));
         }
+        let quality = match requested {
+            Some(quality) => quality,
+            None => driver.link.current(driver).await,
+        };
         if let Some(old) = helpers.remove(id) {
+            old.worker.abort();
             let _ = remove_target_directory(&driver.target, &old.state).await;
         }
         let state = create_target_directory(&driver.target)
@@ -247,54 +285,66 @@ impl Hid {
             .map_err(|e| e.to_string())?;
         let start = async {
             let mut command = Self::command(driver, &state)?;
+            // The pinned CLI normally launches this worker after installing optional
+            // capabilities. Streaming and HID only need the worker itself.
+            if driver
+                .target
+                .inherited("DOGCODES_PHONE_IOS_TOOL_PATH")
+                .is_none()
+            {
+                command.env("SERVE_SIM_STREAM_HELPER", "1");
+            } else {
+                command.arg("--no-preview");
+            }
+            let (rate, fps, edge) = quality.settings();
+            if quality != Quality::Local {
+                command.args(["--video-bitrate", rate, "--video-fps", fps]);
+            }
             command
                 .args([
-                    "--no-preview",
                     "--host",
                     "127.0.0.1",
-                    // The preview follows touches at the display's pace. Native frames
-                    // are ~250KB; capped ones are half that and still sharp in the panel.
-                    // Agent screenshots are full-resolution captures from simctl.
+                    "--port",
+                    "3100",
                     "--mjpeg-fps",
                     "30",
                     "--max-dimension",
-                    "1600",
+                    if quality == Quality::Local {
+                        "1600"
+                    } else {
+                        edge
+                    },
                     "-q",
                     id,
                 ])
-                .stdio(Pipe::Null, Pipe::Null, Pipe::Null);
+                .stdio(Pipe::Null, Pipe::Piped, Pipe::Null);
             let mut child = command.spawn().map_err(|e| e.to_string())?;
-            // If the caller cancels during startup, dropping this child retires the helper.
-            for _ in 0..24 {
-                tokio::time::sleep(Duration::from_millis(250)).await;
-                let mut query = Self::command(driver, &state)?;
-                query.args(["--list", id, "-q"]);
-                let result = driver
-                    .run_with_deadline(&mut query, Duration::from_secs(2))
-                    .await;
-                if let Ok(bytes) = result
-                    && let Ok(value) = serde_json::from_slice::<Value>(&bytes)
-                    && value["device"] == id
-                    && value["running"] == true
-                    && let Some(port) = value["port"]
-                        .as_u64()
-                        .and_then(|port| u16::try_from(port).ok())
-                {
-                    return Ok((
-                        port,
-                        tokio::spawn(async move {
-                            let _ = child.wait().await;
-                        }),
-                    ));
+            let stdout = child.stdout.take().ok_or("No simulator startup output.")?;
+            let mut lines = BufReader::new(stdout.take(16384)).lines();
+            let port = tokio::time::timeout(Duration::from_secs(25), async {
+                while let Ok(Some(line)) = lines.next_line().await {
+                    if let Ok(value) = serde_json::from_str::<Value>(&line)
+                        && value["device"] == id
+                        && let Some(port) =
+                            value["port"].as_u64().and_then(|p| u16::try_from(p).ok())
+                        && port != 0
+                    {
+                        return Some(port);
+                    }
                 }
-                if matches!(
-                    tokio::time::timeout(Duration::ZERO, child.wait()).await,
-                    Ok(Ok(_))
-                ) {
-                    break;
-                }
-            }
-            Err("iOS input isn't ready. Set up the iOS controls on this device host.".to_owned())
+                None
+            })
+            .await
+            .ok()
+            .flatten()
+            .ok_or("iOS input isn't ready. Set up the iOS controls on this device host.")?;
+            Ok::<_, String>((
+                port,
+                tokio::spawn(async move {
+                    let _stdout = lines;
+                    let _ = child.wait().await;
+                }),
+            ))
         }
         .await;
         match start {
@@ -302,6 +352,7 @@ impl Hid {
                 helpers.insert(
                     id.into(),
                     Helper {
+                        quality,
                         state: state.clone(),
                         port,
                         worker,
@@ -687,7 +738,6 @@ impl Hid {
     }
 
     /// A one-shot helper command, such as `ui` or `permissions`, that needs no stream.
-    /// A one-shot helper command, such as `ui` or `permissions`, that needs no stream.
     pub(super) async fn tool(
         &self,
         driver: &Driver,
@@ -773,6 +823,7 @@ mod tests {
         driver.ios.helpers.lock().await.insert(
             device.id.clone(),
             Helper {
+                quality: Quality::Local,
                 state: directory.path().to_path_buf(),
                 port: 1,
                 worker,

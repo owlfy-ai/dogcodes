@@ -36,17 +36,24 @@ fn shim_answering(directory: &Path, reply: &str) -> SharedTarget {
 }
 
 #[tokio::test]
-async fn cursor_quota_comes_from_the_shim_on_its_machine() {
+async fn kimi_quota_comes_from_the_shim_on_its_machine() {
     let directory = tempfile::tempdir().unwrap();
     let target = shim_answering(
         directory.path(),
-        r#"{"Ok":{"usage":{"planUsage":{"autoPercentUsed":25,"apiPercentUsed":50}},"plan":{"planInfo":{"planName":"Pro"}}}}"#,
+        r#"{"Ok":{"code":0,"data":{"kind":"ok","summary":{"window":{"duration":1,"unit":"week"},"used":25,"limit":100,"reset_at":"2026-10-01T00:00:00Z"},"limits":[]}}}"#,
     );
-    let quota = cursor_quota::read(&target).await.unwrap();
-    assert_eq!(quota.windows[0].used_percent, Some(25.0));
-    assert_eq!(quota.plan_type.as_deref(), Some("Pro"));
+    let reply = on_target_operation(
+        &target,
+        &agent_management::operation::Request::KimiUsage {
+            executable: "/x/kimi".into(),
+        },
+    )
+    .await
+    .unwrap();
+    let windows = parse_kimi_web_quota(&reply).unwrap();
+    assert_eq!(windows[0].used_percent, Some(25.0));
     let request = std::fs::read_to_string(directory.path().join("shim.request")).unwrap();
-    assert!(request.contains("cursor_usage"));
+    assert!(request.contains("kimi_usage"));
 }
 
 #[tokio::test]
@@ -57,7 +64,13 @@ async fn a_missing_login_over_there_reads_as_not_configured() {
         r#"{"Err":{"kind":"login","message":"sign in"}}"#,
     );
     assert!(matches!(
-        cursor_quota::read(&target).await,
+        on_target_operation(
+            &target,
+            &agent_management::operation::Request::KimiUsage {
+                executable: "/x/kimi".into(),
+            },
+        )
+        .await,
         Err(DriverError::NotConfigured(_))
     ));
 }

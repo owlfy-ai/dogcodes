@@ -145,7 +145,7 @@ impl Activities {
                 }
             }
         }
-        // Cursor can report completed without a result after rejecting a tool.
+        // Some ACP agents can report completed without a result after rejecting a tool.
         // That closes its protocol call; it is not successful command execution.
         if state["_rejected"] == true && state["status"] == "completed" {
             state["status"] = json!("failed");
@@ -210,38 +210,6 @@ impl Activities {
             }
         }
         events
-    }
-    pub fn cursor_task(&mut self, params: &Value) -> (Value, Option<DriverEvent>) {
-        let call = text(params, "toolCallId");
-        let found = self
-            .tools
-            .iter_mut()
-            .find(|(_, u)| u["toolCallId"] == call && u["rawInput"]["_toolName"] == "task");
-        let Some((id, u)) = found else {
-            return (
-                json!({"outcome":{"outcome":"rejected","reason":"Unknown Task"}}),
-                None,
-            );
-        };
-        if !matches!(u["status"].as_str(), Some("completed" | "failed")) {
-            return (
-                json!({"outcome":{"outcome":"rejected","reason":"Task has not completed"}}),
-                None,
-            );
-        }
-        let status = if u["status"] == "failed" {
-            "failed"
-        } else if u["rawOutput"]["isBackground"] == true {
-            "running"
-        } else {
-            "completed"
-        };
-        u["_settled"] = json!(status != "running");
-        u["_childStatus"] = json!(status);
-        (
-            json!({"outcome":{"outcome":"completed","agentId":params["agentId"],"durationMs":params["durationMs"]}}),
-            Some(child(id, u, status)),
-        )
     }
     pub fn finish(&mut self) -> Vec<DriverEvent> {
         self.tools
@@ -359,7 +327,7 @@ mod tests {
         );
     }
     #[test]
-    fn rejected_cursor_tool_completion_is_not_execution_success() {
+    fn rejected_acp_tool_completion_is_not_execution_success() {
         let mut activity = super::Activities::default();
         activity.reject("rejected-session", "call");
         for session in ["rejected-session", "other-session"] {
@@ -490,17 +458,5 @@ mod tests {
         let done = a.update(&json!({"sessionId":"s","update":{"sessionUpdate":"tool_call_update","toolCallId":"agent","status":"completed","rawOutput":"found","_meta":{}}}));
         assert!(done.iter().any(|e| matches!(e,DriverEvent::Presentation { data, .. } if data["type"] == "subagent" && data["status"] == "completed" && data["output"] == "found")));
         assert!(a.finish().is_empty());
-    }
-    #[test]
-    fn task_background_launch_is_not_completion() {
-        let mut a = Activities::default();
-        a.update(&json!({"sessionId":"s","update":{"sessionUpdate":"tool_call","toolCallId":"t","status":"completed","rawInput":{"_toolName":"task","prompt":"inspect"},"rawOutput":{"isBackground":true}}}));
-        let (_, e) = a.cursor_task(&json!({"toolCallId":"t"}));
-        assert!(
-            matches!(e.unwrap(),DriverEvent::Presentation { data, .. } if data["status"] == "running")
-        );
-        assert!(
-            matches!(a.finish()[0],DriverEvent::Presentation { ref data, .. } if data["status"] == "interrupted")
-        );
     }
 }

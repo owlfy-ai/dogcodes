@@ -342,10 +342,10 @@ mod tests {
             version: 4,
         };
 
-        state.set_preferred_executor(executor("cursor"), 4).unwrap();
+        state.set_preferred_executor(executor("grok"), 4).unwrap();
 
         assert_eq!(state.active_primary_run.unwrap().executor, active_executor);
-        assert_eq!(state.preferred_executor, executor("cursor"));
+        assert_eq!(state.preferred_executor, executor("grok"));
         assert_eq!(state.version, 5);
     }
 

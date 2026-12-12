@@ -419,3 +419,39 @@ it("shows the H.264 preview on a canvas and falls back to still frames when vide
     vi.unstubAllGlobals();
   }
 });
+
+it("resumes a warm iOS preview while device enumeration is pending", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("__TAURI_INTERNALS__", {});
+  vi.stubGlobal("VideoDecoder", class {});
+  vi.stubGlobal("EncodedVideoChunk", class {});
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const selected: DeviceRef = { platform: "ios", id: "53F097FD-9299-4B6A-AEE1-52F0EEF06B7B" };
+  const session = { ...noDevice, selected, previewReady: true };
+  let finishList = () => {};
+  const mock = vi.mocked(invoke);
+  mock.mockReset();
+  mock.mockImplementation(async (command, payload) => {
+    if (command !== "core_phone_use") return undefined;
+    const { call } = payload as { call: { type: string } };
+    if (call.type === "status") return session;
+    if (call.type === "list") {
+      await new Promise<void>(resolve => { finishList = resolve; });
+      return { devices: [{ ...selected, name: "iPhone", ready: true }], available: true, session };
+    }
+    return {};
+  });
+  try {
+    await act(async () => root.render(<I18nProvider language="en"><PhonePanel taskId="warm" onClose={() => {}} /></I18nProvider>));
+    const subscriptions = () => mock.mock.calls.filter(([command]) => command === "core_phone_video");
+    expect(subscriptions()).toHaveLength(1);
+    await act(async () => finishList());
+    expect(subscriptions()).toHaveLength(1);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});

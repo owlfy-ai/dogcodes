@@ -25,7 +25,6 @@ const INSTALLATION: &str = "ins_01JTAPE0000000000000000000";
 
 const ACP_AGENTS: &[&str] = &[
     "codebuddy",
-    "cursor",
     "deepseek-harness",
     "grok",
     "kimi",
@@ -164,10 +163,7 @@ async fn connect(agent: &str, executable: &Path) -> Result<Arc<dyn AgentDriver>,
             )
         }
         acp if ACP_AGENTS.contains(&acp) => {
-            let mut args = manifest_launch_args(acp);
-            if acp == "cursor" {
-                args.insert(0, "--disable-auto-update".into());
-            }
+            let args = manifest_launch_args(acp);
             let launch = acp_driver::AcpLaunch {
                 executable: executable.to_path_buf().into(),
                 args,

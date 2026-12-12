@@ -487,13 +487,13 @@ it("blocks a fresh send while the outcome is unknown and returns the text once t
 it("keeps the selected Agent's quota ring in a new conversation and updates it when switching Agent", async () => {
   const snapshot = await client.bootstrap();
   const codex = snapshot.installations.find(i => i.providerId === "codex")!;
-  const cursor = { ...codex, providerId: "cursor", installationId: "ins_cursor" as const };
-  snapshot.installations = [codex, cursor];
+  const grok = { ...codex, providerId: "grok", installationId: "ins_grok" as const };
+  snapshot.installations = [codex, grok];
   vi.spyOn(client, "bootstrap").mockImplementation(async () => structuredClone(snapshot));
   const readings = await client.quotaSnapshots();
   vi.spyOn(client, "quotaSnapshots").mockResolvedValue([...readings, {
-    providerId: "cursor", installationId: cursor.installationId,
-    quota: { ...readings[0].quota!, context: null, windows: [{ id: "cursor-models", windowMinutes: 43200, usedPercent: 20 }] },
+    providerId: "grok", installationId: grok.installationId,
+    quota: { ...readings[0].quota!, context: null, windows: [{ id: "grok-5h", windowMinutes: 300, usedPercent: 20 }] },
   }]);
   await act(async () => root.render(<App key="draft-quota" client={client} />));
   // The selected agent's quota is the highlighted item of the strip under the message box: its tightest window.
@@ -503,7 +503,7 @@ it("keeps the selected Agent's quota ring in a new conversation and updates it w
   expect(element.querySelector(".welcome-stage")).not.toBeNull();
   expect(ring()?.textContent).toBe("37%");
   await click(element.querySelector('[aria-label="选择 Agent、模型和思考强度"]')!);
-  await click(element.querySelector('.agent-picker-option[aria-label="Cursor"]')!);
+  await click(element.querySelector('.agent-picker-option[aria-label="Grok Build"]')!);
   expect(ring()?.textContent).toBe("80%");
   expect(client.createTask).not.toHaveBeenCalled();
 });

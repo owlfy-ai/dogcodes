@@ -257,7 +257,6 @@ pub fn plan(i: &InstallationSummary) -> Plan {
         "codex" if codex_standalone::install(&real).is_some() => {
             Plan::Native("Codex {agentUi.nativeUpdater}")
         }
-        "cursor" => Plan::Native("Cursor CLI"),
         "grok" => Plan::Native("Grok {agentUi.nativeUpdater}"),
         "antigravity" => Plan::Native("Antigravity CLI"),
         "claude-code"
@@ -344,7 +343,6 @@ pub fn stable_launcher(i: &InstallationSummary) -> PathBuf {
         return original;
     };
     let relative = match i.provider_id.as_str() {
-        "cursor" => ".local/bin/cursor-agent",
         "claude-code" => ".local/bin/claude",
         "kimi" => ".kimi-code/bin/kimi",
         "grok" => ".local/bin/grok",
@@ -369,33 +367,10 @@ pub fn stable_launcher(i: &InstallationSummary) -> PathBuf {
         original
     }
 }
-pub fn normalize_build(v: &str) -> String {
-    let (head, suffix) = v
-        .trim()
-        .split_once('-')
-        .map_or((v.trim(), ""), |(a, b)| (a, b));
-    let normalized = head
-        .split('.')
-        .map(|p| {
-            p.parse::<u64>()
-                .map_or_else(|_| p.into(), |v| v.to_string())
-        })
-        .collect::<Vec<_>>()
-        .join(".");
-    if suffix.is_empty() {
-        normalized
-    } else {
-        format!("{normalized}-{suffix}")
-    }
-}
-pub fn verified_version(provider: &str, actual: &str, target: &str) -> bool {
-    if provider == "cursor" {
-        normalize_build(actual) == normalize_build(target)
-    } else {
-        version(actual)
-            .zip(version(target))
-            .is_some_and(|(a, b)| a >= b)
-    }
+pub fn verified_version(_provider: &str, actual: &str, target: &str) -> bool {
+    version(actual)
+        .zip(version(target))
+        .is_some_and(|(a, b)| a >= b)
 }
 pub fn key(i: &InstallationSummary) -> String {
     format!(
@@ -524,9 +499,6 @@ pub async fn command(p: ProcessSpec) -> Result<String, String> {
 pub fn command_failure(code: Option<i32>, stdout: &str, stderr: &str) -> String {
     // Match known diagnostics, but never return the raw output: it may contain secrets.
     let output = format!("{stdout}\n{stderr}").to_ascii_lowercase();
-    if output.contains("another cli update is already in progress") {
-        return "backendText.updateCursorLocked".into();
-    }
     if [
         "connection dropped while downloading",
         "download stalled",
@@ -734,14 +706,6 @@ pub async fn inspect(i: &InstallationSummary, p: &Plan) -> Result<AgentUpdate, S
         Plan::Native(source) => {
             out.source = (*source).into();
             match i.provider_id.as_str() {
-                "cursor" => {
-                    let v=json(&command(spec(Path::new(&i.executable),vec!["about".into(),"--format".into(),"json".into()],false)).await?)?;
-                    let latest=field(&v,"latestVersion")?;
-                    let status=field(&v,"latestStatus")?;
-                    // Cursor uses date/hash builds, not semver; trust its native comparator.
-                    out.status=match status.as_str(){"up_to_date"=>"up_to_date","update_available"=>"available",_=>return Err("backendText.updateCursorUnconfirmed".into())}.into();
-                    out.latest_version=Some(latest);out.can_upgrade=out.status=="available";return Ok(out);
-                },
                 "grok"=> {let v=json(&command(spec(Path::new(&i.executable),vec!["update".into(),"--check".into(),"--json".into()],false)).await?)?;if !v["error"].is_null(){return Err("backendText.updateGrokFailed".into());} field(&v,"latestVersion")?},
                 "antigravity"=> {let os=if cfg!(target_os="macos"){"darwin"}else if cfg!(windows){"windows"}else{"linux"};let arch=if cfg!(target_arch="aarch64"){"arm64"}else{"amd64"};let suffix=if cfg!(target_env="musl"){"_musl"}else{""};field(&json(&get(&format!("https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/{os}_{arch}{suffix}.json")).await?)?,"version")?},
                 "kimi"=>get("https://code.kimi.com/kimi-code/latest").await?.trim().to_string(),
@@ -828,7 +792,7 @@ pub fn install_spec(
                 "kiro" if kiro::bundle(Path::new(&i.executable)).is_some() => {
                     vec!["update".into(), "--non-interactive".into()]
                 }
-                "cursor" | "grok" | "antigravity" | "claude-code" | "kiro" | "minimax-code" => {
+                "grok" | "antigravity" | "claude-code" | "kiro" | "minimax-code" => {
                     vec!["update".into()]
                 }
                 "opencode" => vec![

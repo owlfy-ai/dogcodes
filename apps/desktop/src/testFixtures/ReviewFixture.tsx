@@ -48,7 +48,7 @@ const api: typeof reviewClient = {
   discard: async () => { throw new Error("验收用冲突：文件已被其他程序修改。没有修改磁盘。"); },
 };
 const reviewMode = new URLSearchParams(window.location.search).get("review");
-const executor = { providerId: reviewMode === "network" ? "cursor" : "antigravity", installationId: "visual" };
+const executor = { providerId: reviewMode === "network" ? "grok" : "antigravity", installationId: "visual" };
 const reviewRun = (runId: string, kind: "code" | "performance", createdAt: string, findings: number): TurnReviewRun => ({
   workspaceReview: true, status: "completed", createdAt, finishedAt: createdAt, nativeSessionId: null, sourceSequence: 1, sourceArtifact: null, inputSha256: runId, coverage: "", error: null,
   request: { taskId: "visual", turnId: null, sourceSnapshot: "visual", kind, executor, runId, retryOf: null },

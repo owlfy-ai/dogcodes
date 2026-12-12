@@ -37,19 +37,17 @@ for line in sys.stdin:
  if method is None:
   if mode=='codebuddy-bridge' and pending and r.get('id')=='codebuddy-'+pending['params']['prompt'][0]['text']:
    reply(pending,{'stopReason':'end_turn'});pending=None
-  if r.get('id')=='task-fixture' and pending:reply(pending,{'stopReason':'end_turn'});pending=None
   if r.get('id')=='permission-fixture' and pending:
    selected=r.get('result',{}).get('outcome',{}).get('outcome')=='selected'
    reply(pending,{'stopReason':'end_turn' if selected else 'cancelled'});pending=None
   if r.get('id')=='question-fixture' and pending:
-   submitted=r.get('result',{}).get('outcome',{}).get('outcome')=='answered'
+   submitted=r.get('result',{}).get('action')=='accept'
    reply(pending,{'stopReason':'end_turn' if submitted else 'cancelled'});pending=None
   continue
  if 'id' not in r:
   if method=='session/cancel' and pending and mode!='stop-stuck' and not (mode.startswith('native-close') and pending['params']['sessionId']=='s-1'):
    if mode=='late-permission':permission(r['params']['sessionId'])
    if mode=='delayed-stop':time.sleep(0.3)
-   if mode=='slow-cursor-stop':time.sleep(1.2)
    reply(pending,{'stopReason':'cancelled'});pending=None
   continue
  if method=='initialize':
@@ -117,21 +115,17 @@ for line in sys.stdin:
     threading.Thread(target=finish,args=(r,),daemon=True).start()
   elif mode in ['question','unscoped-question']:
    pending=r
-   params={'questions':[{'id':'q','prompt':'Choose','options':[{'id':'yes','label':'Yes'}]}]}
+   params={'mode':'form','message':'Choose','requestedSchema':{'type':'object','properties':{'q':{'type':'string','enum':['yes']}},'required':['q']}}
    if mode=='question':params['sessionId']=r['params']['sessionId']
-   out({'jsonrpc':'2.0','id':'question-fixture','method':'cursor/ask_question','params':params})
+   out({'jsonrpc':'2.0','id':'question-fixture','method':'elicitation/create','params':params})
   elif r['params']['prompt'][0]['text'] in ['ambiguous','scoped']:
    pending=r
-   params={'questions':[{'id':'q','prompt':'Choose','options':[{'id':'yes','label':'Yes'}]}]}
+   params={'mode':'form','message':'Choose','requestedSchema':{'type':'object','properties':{'q':{'type':'string','enum':['yes']}},'required':['q']}}
    if r['params']['prompt'][0]['text']=='scoped':params['sessionId']=r['params']['sessionId']
-   out({'jsonrpc':'2.0','id':'question-fixture','method':'cursor/ask_question','params':params})
+   out({'jsonrpc':'2.0','id':'question-fixture','method':'elicitation/create','params':params})
   elif r['params']['prompt'][0]['text']=='grok-cost':
    pending=r
    out({'jsonrpc':'2.0','method':'_x.ai/session_notification','params':{'sessionId':r['params']['sessionId'],'update':{'sessionUpdate':'response_completed','message_id':'cost-fixture','usage':{'input_tokens':80,'cache_read_input_tokens':20,'cache_creation_input_tokens':0,'output_tokens':10,'reasoning_tokens':5}}}})
-  elif r['params']['prompt'][0]['text']=='foreign-task':
-   pending=r
-   out({'jsonrpc':'2.0','method':'session/update','params':{'sessionId':r['params']['sessionId'],'update':{'sessionUpdate':'tool_call','toolCallId':'task-1','title':'Task','kind':'other','status':'completed','rawInput':{'_toolName':'task'},'rawOutput':{'result':'fixture'}}}})
-   out({'jsonrpc':'2.0','id':'task-fixture','method':'cursor/task','params':{'sessionId':'s-1','toolCallId':'task-1'}})
   elif r['params']['prompt'][0]['text']=='slow':pending=r
   else:reply(r,{'stopReason':'end_turn'})
  elif method=='session/close':
@@ -150,7 +144,7 @@ if mode in ['probe','eof','leader','stubborn','usage']:
  while True:time.sleep(60)
 ";
 fn fixture(mode: &str) -> (tempfile::TempDir, Arc<AcpDriver>) {
-    fixture_as(mode, "cursor")
+    fixture_as(mode, "grok")
 }
 fn fixture_as(mode: &str, provider: &str) -> (tempfile::TempDir, Arc<AcpDriver>) {
     let root = tempfile::tempdir().unwrap();

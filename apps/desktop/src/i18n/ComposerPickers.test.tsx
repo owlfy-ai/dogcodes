@@ -46,7 +46,6 @@ it("renders the permission picker in the UI language, including core-built mode 
 
 const mode = (id: string, dangerous = false) => ({ id, label: "核心模式", description: "核心生成的说明", dangerous });
 const agentCatalogs: Record<string, PermissionCatalog["modes"]> = {
-  cursor: [mode("default"), mode("full-access", true)],
   codex: [mode("read-only"), mode("default"), mode("full-access", true)],
   "claude-code": ["plan", "default", "acceptEdits", "auto", "dontAsk"].map(id => mode(id)).concat(mode("bypassPermissions", true)),
   codebuddy: ["default", "acceptEdits", "plan", "auto", "dontAsk"].map(id => mode(id)).concat(mode("bypassPermissions", true), mode("fullAccess", true)),

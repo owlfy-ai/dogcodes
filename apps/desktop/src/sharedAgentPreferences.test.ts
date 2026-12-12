@@ -41,14 +41,14 @@ function host(initial: AgentPreferencesSnapshot = { revision: 0, lastSequence: 4
 
 it("uses the host value across two clients and reopening, retaining local settings only as backup", async () => {
   const fixture = host({ revision: 3, lastSequence: 50, preferences: { order: ["kimi", "codex"], disabled: ["codex"] } });
-  const a = await fixture.open({ order: ["cursor"], disabled: ["kimi"] });
+  const a = await fixture.open({ order: ["grok"], disabled: ["kimi"] });
   const b = await fixture.open();
   expect(a.getSnapshot().importRequired).toBe(false);
   expect(a.getSnapshot().snapshot?.preferences).toEqual(fixture.current().preferences);
   await a.write({ order: ["codex", "kimi"], disabled: [] });
   expect(b.getSnapshot().snapshot?.preferences.disabled).toEqual([]);
   a.stop();
-  const reopened = await fixture.open({ order: ["cursor"], disabled: ["kimi"] });
+  const reopened = await fixture.open({ order: ["grok"], disabled: ["kimi"] });
   expect(reopened.getSnapshot().snapshot?.revision).toBe(4);
   expect(fixture.client.setAgentPreferences).toHaveBeenCalledTimes(1);
 });
@@ -57,7 +57,7 @@ it("requires an explicit import/default choice and never overwrites another clie
   const fixture = host();
   const legacy = { order: ["kimi"], disabled: ["codex"] };
   const first = await fixture.open(legacy);
-  const second = await fixture.open({ order: ["cursor"], disabled: [] });
+  const second = await fixture.open({ order: ["grok"], disabled: [] });
   expect(first.getSnapshot().importRequired).toBe(true);
   expect(fixture.client.setAgentPreferences).not.toHaveBeenCalled();
   await first.importLegacy(true);
@@ -106,7 +106,7 @@ it("retries an unknown result with the same request and prevents intervening edi
   await store.write({ order: ["kimi"], disabled: [] });
   const original = fixture.client.setAgentPreferences.mock.calls[0];
   expect(store.getSnapshot().unconfirmed).toBe(true);
-  await store.write({ order: ["cursor"], disabled: [] });
+  await store.write({ order: ["grok"], disabled: [] });
   expect(fixture.client.setAgentPreferences).toHaveBeenCalledTimes(1);
   await store.retry();
   expect(fixture.client.setAgentPreferences.mock.calls[1]).toEqual(original);

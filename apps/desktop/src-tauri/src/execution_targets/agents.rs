@@ -83,11 +83,7 @@ async fn connect_driver(
                 .await?,
         ),
         "acp" => {
-            let mut args = manifest.discovery.launch_args.clone();
-            // Same reason as locally: no background installer beside a session.
-            if manifest.id.as_str() == "cursor" {
-                args.insert(0, "--disable-auto-update".into());
-            }
+            let args = manifest.discovery.launch_args.clone();
             connected(
                 acp_driver::AcpDriver::connect_ready(
                     manifest.id.as_str(),

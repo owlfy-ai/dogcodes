@@ -144,7 +144,7 @@ export function PhonePanel({ taskId, visible = true, onClose, onAttach, onBrowse
     });
   },[selected]);
   const selectedKey = session.selected ? deviceKey(session.selected) : "";
-  const ready = selected?.ready === true;
+  const ready = selected?.ready === true || (!inventory && session.previewReady === true);
   const currentFrame = frame && deviceKey(frame.device) === selectedKey ? frame : undefined;
   const videoMode = ready && visible && Boolean(selectedKey) && videoOff !== selectedKey && phoneVideoSupported();
   const currentVideo = videoMode && video?.key === selectedKey ? video : undefined;
@@ -153,7 +153,7 @@ export function PhonePanel({ taskId, visible = true, onClose, onAttach, onBrowse
   const canInput = !session.controlBlocked && (!session.agentEnabled || session.manual);
   // Touches follow the pointer. A host without live input replays each one as a gesture
   // when it ends; a connected iPhone takes only whole gestures.
-  const liveTouch = Boolean(selected && !(selected.platform === "ios" && selected.physical));
+  const liveTouch = Boolean(session.selected && !(session.selected.platform === "ios" && selected?.physical));
   const failed = t("phoneUse.failed");
   useEffect(() => () => {
     ++inputEpoch.current;
@@ -194,11 +194,22 @@ export function PhonePanel({ taskId, visible = true, onClose, onAttach, onBrowse
     if (!visible) return;
     let disposed = false;
     let timer: ReturnType<typeof setTimeout>;
+    // A running helper can resume before the full ADB and simctl inventory arrives.
+    let listed = false;
+    const initial = revision.current;
+    if (phoneVideoSupported()) {
+      void phoneCall<DeviceState>(taskId, { type: "status" }).then(state => {
+        if (!disposed && !listed && initial === revision.current && state.previewReady && state.selected?.platform === "ios") {
+          setSession(state);
+        }
+      }).catch(() => { /* The full inventory below reports failures. */ });
+    }
     async function list() {
       const tick = revision.current;
       try {
         const next = await phoneCall<DeviceInventory>(taskId, { type: "list" });
         if (!disposed && tick === revision.current) {
+          listed = true;
           setInventory(next);
           setSession(next.session);
           setListError("");
@@ -545,7 +556,7 @@ export function PhonePanel({ taskId, visible = true, onClose, onAttach, onBrowse
     } catch (reason) { setError(userFacingError(reason, failed)); }
   }
 
-  const ios = selected?.platform === "ios";
+  const ios = session.selected?.platform === "ios";
   // The menus mark what the device has now, so read it before showing them.
   const readSettings = () => phoneCall<DeviceSettings>(taskId, { type: "settings" });
   async function textSizeMenu() {

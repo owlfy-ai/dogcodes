@@ -12,14 +12,14 @@ it("waits for runtime registration and updates after a late ready event", async 
   let notify = () => {};
   const stop = vi.fn();
   const client = {
-    modelReadyExecutors: vi.fn(async () => ready ? [{ providerId: "cursor", installationId: "ins_cursor" }] : []),
+    modelReadyExecutors: vi.fn(async () => ready ? [{ providerId: "grok", installationId: "ins_grok" }] : []),
     onQuotaProviderReady: async (callback: () => void) => { notify = callback; return stop; },
   } as unknown as CoreClient;
   const readModels = vi.fn();
   function Probe() {
     const ids = useModelReadyExecutors(client);
     const key = ids.join(",");
-    useEffect(() => { if (ids.includes("cursor:ins_cursor")) readModels(); }, [key]);
+    useEffect(() => { if (ids.includes("grok:ins_grok")) readModels(); }, [key]);
     return <span>{key}</span>;
   }
   try {
@@ -29,7 +29,7 @@ it("waits for runtime registration and updates after a late ready event", async 
     // Persisted installation status never changes; only registration does.
     ready = true;
     await act(async () => notify());
-    expect(container.textContent).toBe("cursor:ins_cursor");
+    expect(container.textContent).toBe("grok:ins_grok");
     expect(readModels).toHaveBeenCalledOnce();
     await act(async () => notify());
     expect(readModels).toHaveBeenCalledOnce();

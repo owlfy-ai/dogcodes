@@ -315,7 +315,6 @@ pub const BUILTIN_MANIFESTS: &[&str] = &[
     include_str!("../../../drivers/manifests/kimi.toml"),
     include_str!("../../../drivers/manifests/grok.toml"),
     include_str!("../../../drivers/manifests/zcode.toml"),
-    include_str!("../../../drivers/manifests/cursor.toml"),
     include_str!("../../../drivers/manifests/codebuddy.toml"),
     include_str!("../../../drivers/manifests/antigravity.toml"),
     include_str!("../../../drivers/manifests/pi.toml"),
@@ -918,16 +917,13 @@ mod tests {
     #[test]
     #[cfg(windows)]
     fn batch_launcher_startup_budget_does_not_change_native_or_longer_probe_limits() {
-        assert_eq!(
-            installation_probe_timeout(3000, Path::new("cursor-agent.CMD")),
-            8000
-        );
+        assert_eq!(installation_probe_timeout(3000, Path::new("dsh.CMD")), 8000);
         assert_eq!(
             installation_probe_timeout(3000, Path::new("kimi.exe")),
             3000
         );
         assert_eq!(
-            installation_probe_timeout(12000, Path::new("cursor-agent.cmd")),
+            installation_probe_timeout(12000, Path::new("dsh.cmd")),
             12000
         );
         assert_eq!(installation_probe_timeout(0, Path::new("invalid.cmd")), 0);
@@ -1397,10 +1393,6 @@ mod tests {
             (
                 include_str!("../../../drivers/manifests/claude-code.toml"),
                 "claude-code",
-            ),
-            (
-                include_str!("../../../drivers/manifests/cursor.toml"),
-                "cursor",
             ),
             (
                 include_str!("../../../drivers/manifests/antigravity.toml"),

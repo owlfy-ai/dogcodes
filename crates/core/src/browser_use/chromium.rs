@@ -1,9 +1,9 @@
 use super::profiles::Profile;
 use agent_runtime::{Pipe, SharedTarget, TargetCommand};
-use futures::{SinkExt, StreamExt};
+use futures::{FutureExt, SinkExt, StreamExt};
 use process_scope::{OwnedChild, ProcessInput, ProcessOutput};
 use serde_json::{Value, json};
-use std::{path::PathBuf, process::Stdio, time::Duration};
+use std::{path::PathBuf, process::Stdio, sync::Arc, time::Duration};
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
     net::TcpStream,
@@ -14,6 +14,8 @@ use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, tungstenite::Message};
 
 pub(super) const WIDTH: u32 = 1100;
 pub(super) const HEIGHT: u32 = 740;
+const METADATA: &str =
+    "({url: location.href, title: document.title, readyState: document.readyState})";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// How long a reply may take. Navigation waits for the server's response and
@@ -70,7 +72,7 @@ pub(super) fn executable() -> Option<PathBuf> {
     }
     candidates
         .into_iter()
-        .find(|path| path.is_absolute() && path.is_file())
+        .find(|path| super::runtime::runnable(path))
 }
 
 pub(super) struct Browser {
@@ -78,19 +80,59 @@ pub(super) struct Browser {
     session: String,
     child: OwnedChild,
     mobile: bool,
+    remote: bool,
+    pointer: Option<(std::time::Instant, Value)>,
     appearance: String,
     size: (u32, u32),
     _temporary_profile: Option<tempfile::TempDir>,
     _persistent_profile: Option<Profile>,
-    _permit: OwnedSemaphorePermit,
+    _permit: Arc<OwnedSemaphorePermit>,
+    pub(super) runtime_lock: Option<std::fs::File>,
 }
 
 impl Browser {
+    #[cfg(test)]
     pub(super) async fn start(
         permit: OwnedSemaphorePermit,
         profile: Option<PathBuf>,
     ) -> Result<Self, String> {
-        let binary = executable().ok_or("Install Chrome, Chromium, or Edge to use the browser.")?;
+        Self::start_local(permit, profile, None).await
+    }
+
+    pub(super) async fn start_local(
+        permit: OwnedSemaphorePermit,
+        profile: Option<PathBuf>,
+        runtime: Option<&super::runtime::BrowserRuntime>,
+    ) -> Result<Self, String> {
+        let (binary, lease) = match runtime {
+            Some(runtime) => runtime.launch()?,
+            None => (executable().ok_or("Browser component missing.")?, None),
+        };
+        let permit = Arc::new(permit);
+        let mut browser =
+            match Self::start_binary(permit.clone(), profile.clone(), binary.clone()).await {
+                Ok(browser) => browser,
+                Err(error) => {
+                    let Some(runtime) = runtime.filter(|runtime| {
+                        lease.is_none() && runtime.managed().is_some_and(|path| path != binary)
+                    }) else {
+                        return Err(error);
+                    };
+                    let (path, lock) = runtime.fallback()?;
+                    let mut fallback = Self::start_binary(permit, profile, path).await?;
+                    fallback.runtime_lock = lock;
+                    return Ok(fallback);
+                }
+            };
+        browser.runtime_lock = lease;
+        Ok(browser)
+    }
+
+    pub(super) async fn start_binary(
+        permit: Arc<OwnedSemaphorePermit>,
+        profile: Option<PathBuf>,
+        binary: PathBuf,
+    ) -> Result<Self, String> {
         let (temporary, persistent) = if let Some(path) = profile {
             (None, Some(Profile::claim(path).await?))
         } else {
@@ -119,6 +161,7 @@ impl Browser {
             .arg(profile_arg)
             .args([
                 "--headless",
+                "--site-per-process",
                 "--no-first-run",
                 "--no-default-browser-check",
                 "--disable-background-networking",
@@ -162,8 +205,33 @@ impl Browser {
                 .take()
                 .ok_or("Remote browser has no output channel.")?,
         );
-        Self::attach(Transport::Pipe { input, output }, child, None, None, permit).await
+        Self::attach(Transport::Pipe { input, output, partial:Vec::new() }, child, None, None, Arc::new(permit)).await
             .map_err(|error| format!("Remote Chromium unavailable. Install Chrome or Chromium on the host and check its sandbox. {error}"))
+    }
+
+    pub(super) async fn remote_details(target: SharedTarget) -> Result<Value, String> {
+        let mut command = TargetCommand::new(target, "/bin/sh");
+        command
+            .args(["-c", include_str!("chromium-host.sh"), "sh", "details"])
+            .inherit("PATH")
+            .inherit("HOME")
+            .inherit("DOGCODES_CHROMIUM_PATH")
+            .without_terminal()
+            .stdio(Pipe::Null, Pipe::Piped, Pipe::Null);
+        let child = command.spawn().map_err(|e| e.to_string())?;
+        let output = tokio::time::timeout(Duration::from_secs(12), child.wait_with_output(8192))
+            .await
+            .map_err(|_| "Browser probe timed out.")?
+            .map_err(|e| e.to_string())?;
+        if output.status.code() == Some(127) {
+            return Ok(json!({"remote":true,"available":false}));
+        }
+        if !output.status.success() {
+            return Err("Remote browser probe failed.".into());
+        }
+        let text = String::from_utf8_lossy(&output.stdout);
+        let mut lines = text.lines();
+        Ok(json!({"remote":true,"available":true,"path":lines.next(),"version":lines.next()}))
     }
 
     /// Whether the execution target has a Chromium the host script can start.
@@ -190,12 +258,14 @@ impl Browser {
         child: OwnedChild,
         temporary: Option<tempfile::TempDir>,
         persistent: Option<Profile>,
-        permit: OwnedSemaphorePermit,
+        permit: Arc<OwnedSemaphorePermit>,
     ) -> Result<Self, String> {
         let mut cdp = Cdp {
             transport,
             next_id: 0,
             connected: true,
+            cast: Cast::default(),
+            events: super::diagnostics::Events::default(),
         };
         let targets = cdp.send(None, "Target.getTargets", json!({})).await?;
         let target = targets["targetInfos"]
@@ -219,16 +289,67 @@ impl Browser {
             session,
             child,
             mobile: false,
+            remote: temporary.is_none() && persistent.is_none(),
+            pointer: None,
             appearance: String::new(),
             size: (0, 0),
             _temporary_profile: temporary,
             _persistent_profile: persistent,
             _permit: permit,
+            runtime_lock: None,
         };
         browser
             .resize(WIDTH.into(), HEIGHT.into(), false, "")
             .await?;
+        browser.enable_session(&browser.session.clone()).await?;
         Ok(browser)
+    }
+
+    pub fn root(&self) -> String {
+        self.session.clone()
+    }
+    pub fn events(&self) -> &super::diagnostics::Events {
+        &self.cdp.events
+    }
+    pub async fn in_session(
+        &mut self,
+        session: &str,
+        method: &str,
+        params: Value,
+    ) -> Result<Value, String> {
+        self.cdp.send(Some(session), method, params).await
+    }
+    pub async fn enable_session(&mut self, session: &str) -> Result<(), String> {
+        for method in ["Page.enable", "Runtime.enable", "Network.enable"] {
+            self.in_session(session, method, json!({})).await?;
+        }
+        self.in_session(
+            session,
+            "Target.setAutoAttach",
+            json!({"autoAttach":true,"waitForDebuggerOnStart":false,"flatten":true,
+            "filter":[{"type":"iframe","exclude":false},{"exclude":true}]}),
+        )
+        .await?;
+        Ok(())
+    }
+    pub async fn handle_dialog(
+        &mut self,
+        accept: bool,
+        text: Option<String>,
+    ) -> Result<Value, String> {
+        let dialog = self.events().dialog.clone().ok_or("No pending dialog.")?;
+        let mut params = json!({"accept":accept});
+        if let Some(text) = text {
+            params["promptText"] = json!(text);
+        }
+        self.in_session(
+            dialog["session"].as_str().ok_or("Dialog closed.")?,
+            "Page.handleJavaScriptDialog",
+            params,
+        )
+        .await?;
+        self.cdp.events.dialog = None;
+        Ok(json!({"ok":true}))
     }
 
     pub(super) fn size(&self) -> (u32, u32) {
@@ -275,7 +396,18 @@ impl Browser {
     }
 
     pub(super) async fn call(&mut self, method: &str, params: Value) -> Result<Value, String> {
+        if method == "Input.dispatchMouseEvent" && params["type"] != "mouseWheel" {
+            self.pointer = Some((
+                std::time::Instant::now(),
+                json!({"x":params["x"].as_f64().unwrap_or_default()/f64::from(self.size.0),"y":params["y"].as_f64().unwrap_or_default()/f64::from(self.size.1),"click":params["type"]!="mouseMoved"}),
+            ));
+        }
         self.cdp.send(Some(&self.session), method, params).await
+    }
+
+    pub fn clear_logs(&mut self) {
+        self.cdp.events.console.clear();
+        self.cdp.events.network.clear();
     }
 
     pub(super) async fn close(mut self) {
@@ -293,7 +425,7 @@ impl Browser {
             .call(
                 "Runtime.evaluate",
                 json!({
-                    "expression":"({url: location.href, title: document.title, readyState: document.readyState})",
+                    "expression":METADATA,
                     "returnByValue":true,
                 }),
             )
@@ -320,6 +452,119 @@ impl Browser {
         })
         .await
         .is_ok_and(|result| result.is_ok())
+    }
+
+    // ACK only while a viewer is requesting frames. Chromium limits unacknowledged
+    // frames, so a hidden tab or a slow SSH link cannot build an unbounded queue.
+    pub(super) async fn prepare_preview(&mut self, reset: bool) -> Result<(), String> {
+        if self.remote {
+            self.cdp.drain_ready()?;
+        }
+        let cast = &self.cdp.cast;
+        let idle = cast
+            .updated
+            .is_some_and(|last| last.elapsed() > Duration::from_millis(800));
+        let compact = !reset && !idle && (cast.compact || cast.large_frames >= 6);
+        if (reset || compact != cast.compact) && cast.started {
+            self.call("Page.stopScreencast", json!({})).await?;
+            self.cdp.cast = Cast::default();
+        }
+        if !self.cdp.cast.started {
+            self.cdp.cast.compact = compact;
+            let quality = if compact { 60 } else { 80 };
+            self.cdp.cast.started = self
+                .call(
+                    "Page.startScreencast",
+                    json!({"format":"jpeg","quality":quality,"everyNthFrame":1}),
+                )
+                .await
+                .is_ok();
+        }
+        for id in std::mem::take(&mut self.cdp.cast.pending) {
+            // id 0 is reserved for ACKs. The next normal call drains their replies.
+            let request = json!({"id":0,"sessionId":self.session,"method":"Page.screencastFrameAck","params":{"sessionId":id}});
+            self.cdp.write(request, "Page.screencastFrameAck").await?;
+        }
+        Ok(())
+    }
+
+    pub(super) async fn preview_metadata(&mut self) -> Result<Value, String> {
+        if !self.remote {
+            return self.metadata().await;
+        }
+        // Pipeline bookkeeping over SSH. A round trip for the title or history
+        // must not block frame consumption or hold the page lock during input.
+        if self.cdp.cast.metadata.is_none() {
+            let data = self.metadata().await?;
+            self.cdp.cast.metadata = Some(data);
+        }
+        if self
+            .cdp
+            .cast
+            .refresh
+            .is_none_or(|time| time.elapsed() >= Duration::from_millis(300))
+        {
+            self.cdp.cast.refresh = Some(std::time::Instant::now());
+            for (id, method, params) in [
+                (
+                    -1,
+                    "Runtime.evaluate",
+                    json!({"expression":METADATA,"returnByValue":true}),
+                ),
+                (-2, "Page.getNavigationHistory", json!({})),
+            ] {
+                self.cdp
+                    .write(
+                        json!({"id":id,"method":method,"sessionId":self.session,"params":params}),
+                        method,
+                    )
+                    .await?;
+            }
+        }
+        Ok(self.cdp.cast.metadata.clone().unwrap_or_default())
+    }
+
+    pub(super) async fn preview(
+        &mut self,
+        result: &mut Value,
+        since: Option<u64>,
+    ) -> Result<(), String> {
+        if !self.remote
+            && self
+                .cdp
+                .cast
+                .history
+                .is_none_or(|(last, _, _)| last.elapsed() > Duration::from_millis(300))
+            && let Ok(history) = self.call("Page.getNavigationHistory", json!({})).await
+        {
+            self.cdp.cast.update_history(&history);
+        }
+        let cast = &self.cdp.cast;
+        if let Some((_, back, forward)) = cast.history {
+            result["canGoBack"] = json!(back);
+            result["canGoForward"] = json!(forward);
+        }
+        // Bootstrap immediately and recover from compositors which stop delivering frames.
+        let interval = if cast.started {
+            Duration::from_secs(2)
+        } else {
+            Duration::from_millis(80)
+        };
+        if cast.updated.is_none_or(|last| last.elapsed() >= interval) {
+            let image = self.screenshot().await?;
+            self.cdp.cast.update(image);
+        }
+        let cast = &self.cdp.cast;
+        if let Some((created, pointer)) = &self.pointer
+            && created.elapsed() < Duration::from_millis(650)
+        {
+            result["pointer"] = pointer.clone();
+        }
+        result["sequence"] = json!(cast.sequence);
+        if since != Some(cast.sequence) {
+            result["image"] = json!(cast.latest);
+        }
+        Ok(())
     }
 
     pub(super) async fn screenshot(&mut self) -> Result<String, String> {
@@ -380,6 +625,7 @@ fn local_transport(child: &mut OwnedChild) -> Result<Transport, String> {
     Ok(Transport::Pipe {
         input,
         output: BufReader::new(output),
+        partial: Vec::new(),
     })
 }
 
@@ -422,6 +668,7 @@ enum Transport {
     Pipe {
         input: ProcessInput,
         output: BufReader<ProcessOutput>,
+        partial: Vec<u8>,
     },
 }
 
@@ -448,17 +695,22 @@ impl Transport {
                     Message::Close(_) => return None,
                     _ => None,
                 },
-                Self::Pipe { output, .. } => {
-                    let mut bytes = Vec::new();
+                Self::Pipe {
+                    output, partial, ..
+                } => {
+                    // A nonblocking drain may stop halfway through a remote packet.
+                    // Keep the prefix on the transport across cancellation.
                     (&mut *output)
-                        .take(FRAME_LIMIT)
-                        .read_until(0, &mut bytes)
+                        .take(FRAME_LIMIT.saturating_sub(partial.len() as u64))
+                        .read_until(0, partial)
                         .await
                         .ok()?;
-                    if bytes.pop()? != 0 {
+                    if partial.pop()? != 0 {
                         return None;
                     }
-                    serde_json::from_slice(&bytes).ok()
+                    let parsed = serde_json::from_slice(partial).ok();
+                    partial.clear();
+                    parsed
                 }
             };
             if event.is_some() {
@@ -468,13 +720,102 @@ impl Transport {
     }
 }
 
+#[derive(Default)]
+struct Cast {
+    started: bool,
+    compact: bool,
+    large_frames: u8,
+    metadata: Option<Value>,
+    refresh: Option<std::time::Instant>,
+    history: Option<(std::time::Instant, bool, bool)>,
+    pending: Vec<Value>,
+    latest: String,
+    updated: Option<std::time::Instant>,
+    sequence: u64,
+}
+
+impl Cast {
+    fn update_history(&mut self, history: &Value) {
+        let index = history["currentIndex"].as_u64().unwrap_or(0);
+        let length = history["entries"].as_array().map_or(0, Vec::len);
+        self.history = Some((
+            std::time::Instant::now(),
+            index > 0,
+            index + 1 < length as u64,
+        ));
+    }
+
+    fn update(&mut self, image: String) {
+        static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        self.updated = Some(std::time::Instant::now());
+        if self.latest != image {
+            self.large_frames = if image.len() > 160_000 {
+                self.large_frames.saturating_add(1)
+            } else {
+                0
+            };
+            self.latest = image;
+            self.sequence = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+}
+
 struct Cdp {
     transport: Transport,
     next_id: u64,
     connected: bool,
+    cast: Cast,
+    events: super::diagnostics::Events,
 }
 
 impl Cdp {
+    fn observe(&mut self, reply: &mut Value) {
+        match reply["id"].as_i64() {
+            Some(-1) if reply["result"]["result"]["value"].is_object() => {
+                self.cast.metadata = Some(reply["result"]["result"]["value"].take());
+            }
+            Some(-2) if reply["result"].is_object() => self.cast.update_history(&reply["result"]),
+            _ => {}
+        }
+        if reply["method"] == "Page.screencastFrame" {
+            let params = &mut reply["params"];
+            self.cast.pending.push(params["sessionId"].take());
+            if let Value::String(image) = params["data"].take() {
+                self.cast.update(image);
+            }
+        } else if reply["method"].is_string() {
+            self.events.observe(reply);
+        }
+    }
+
+    // The page lock serializes CDP commands. Between commands only events,
+    // ACK replies and expired requests can be waiting on the pipe.
+    fn drain_ready(&mut self) -> Result<(), String> {
+        for _ in 0..256 {
+            match self.transport.read().now_or_never() {
+                Some(Some(mut message)) => self.observe(&mut message),
+                Some(None) => {
+                    self.connected = false;
+                    return Err("Chromium disconnected.".into());
+                }
+                None => break,
+            }
+        }
+        Ok(())
+    }
+
+    async fn write(&mut self, request: Value, method: &str) -> Result<(), String> {
+        // A write cut short would corrupt the stream, so only a failed or stuck
+        // send ends the connection.
+        let sent = tokio::time::timeout(REQUEST_TIMEOUT, self.transport.send(request)).await;
+        if !matches!(sent, Ok(Some(()))) {
+            self.connected = false;
+            return Err(format!(
+                "Chromium stopped responding to {method}. Open a new page."
+            ));
+        }
+        Ok(())
+    }
     async fn send(
         &mut self,
         session: Option<&str>,
@@ -490,18 +831,14 @@ impl Cdp {
         if let Some(session) = session {
             request["sessionId"] = json!(session);
         }
-        // A write cut short would corrupt the stream, so only a failed or stuck
-        // send ends the connection.
-        let sent = tokio::time::timeout(REQUEST_TIMEOUT, self.transport.send(request)).await;
-        if !matches!(sent, Ok(Some(()))) {
-            self.connected = false;
-            return Err(format!(
-                "Chromium stopped responding to {method}. Open a new page."
-            ));
-        }
+        self.write(request, method).await?;
         // Replies are matched by id, so a late one is skipped by the next request.
         let reply = tokio::time::timeout(reply_timeout(method), async {
-            while let Some(reply) = self.transport.read().await {
+            while let Some(mut reply) = self.transport.read().await {
+                self.observe(&mut reply);
+                if reply["method"]=="Page.javascriptDialogOpening" && method!="Page.handleJavaScriptDialog"{
+                    return Some(json!({"error":{"message":"A browser dialog opened. Check browser_dialog before continuing."}}));
+                }
                 if reply["id"].as_u64() == Some(id) {
                     return Some(reply);
                 }

@@ -26,6 +26,7 @@ mod execution_admission;
 mod followups;
 pub use execution_admission::{AcceptedExecution, ExecutionAdmission};
 mod browser_use;
+pub use browser_use::runtime as browser_runtime;
 pub mod computer_use;
 pub mod history;
 pub mod history_bridge;
@@ -39,7 +40,6 @@ pub mod recovery;
 pub mod review_analysis;
 mod run_cleanup;
 mod run_control;
-mod running_permissions;
 mod session_lanes;
 mod session_recovery;
 mod session_startup;
@@ -720,7 +720,6 @@ pub struct Core {
     target_executors: RwLock<BTreeMap<ExecutorRef, TargetId>>,
     /// The working directories of connected machines' projects.
     target_workspaces: std::sync::RwLock<BTreeMap<TargetId, Arc<dyn WorkspaceContextProvider>>>,
-    running_permissions: running_permissions::RunningPermissions,
     session_lanes: session_lanes::SessionLanes,
     followups: followups::Workers,
     exclusive_turns: exclusive_turns::ExclusiveTurns,
@@ -825,12 +824,7 @@ impl Core {
         .await
         .map_err(|_| CoreError::CapabilityUnavailable("backendText.mbabf1442".into()))?
         .map_err(CoreError::from)?;
-        let mut catalog = conversation_permissions(&executor.provider_id, catalog);
-        if let Some(task_id) = task_id
-            && let Some(mode) = self.running_permission_mode(task_id, executor).await
-        {
-            catalog.default_mode_id = Some(mode);
-        }
+        let catalog = conversation_permissions(&executor.provider_id, catalog);
         Ok(catalog)
     }
     pub async fn model_catalog(
@@ -957,7 +951,6 @@ impl Core {
             selected_installations: RwLock::new(BTreeMap::new()),
             target_executors: RwLock::new(BTreeMap::new()),
             target_workspaces: std::sync::RwLock::new(BTreeMap::new()),
-            running_permissions: running_permissions::RunningPermissions::default(),
             session_lanes: session_lanes::SessionLanes::default(),
             followups: followups::Workers::default(),
             exclusive_turns: exclusive_turns::ExclusiveTurns::default(),
@@ -1022,7 +1015,7 @@ impl Core {
     pub async fn cached_permission_catalog(
         &self,
         executor: &ExecutorRef,
-        task_id: Option<&TaskId>,
+        _task_id: Option<&TaskId>,
         refresh: bool,
     ) -> Result<driver_api::PermissionCatalog, CoreError> {
         let (driver, generation) = {
@@ -1038,12 +1031,7 @@ impl Core {
             .catalogs
             .permissions(driver, generation, refresh, true)
             .await?;
-        let mut catalog = conversation_permissions(&executor.provider_id, catalog);
-        if let Some(task_id) = task_id
-            && let Some(mode) = self.running_permission_mode(task_id, executor).await
-        {
-            catalog.default_mode_id = Some(mode);
-        }
+        let catalog = conversation_permissions(&executor.provider_id, catalog);
         Ok(catalog)
     }
 
@@ -1465,13 +1453,6 @@ impl Core {
                         .as_ref()
                         .unwrap_or(&task.preferred_executor);
                     let provider_id = executor.provider_id.as_str();
-                    let local_cursor = provider_id == "cursor"
-                        && self
-                            .drivers
-                            .read()
-                            .await
-                            .get(executor)
-                            .is_some_and(|driver| driver.runs_on_this_machine());
                     // The model menu is built from the cached inventory, so check
                     // the selection there first; a native catalog query costs
                     // seconds for some agents (ZCode, OpenCode) on every send.
@@ -1481,9 +1462,6 @@ impl Core {
                         .cached_model_catalog(executor, model, Some(&command.task_id), false)
                         .await;
                     let catalog = match cached {
-                        // Creating a temporary native Cursor session is expensive;
-                        // its menu inventory already came from Cursor.
-                        cached if local_cursor => cached?,
                         Ok(cached)
                             if validate_model_selection(&cached, provider_id, model, thinking)
                                 .is_ok() =>
@@ -3667,9 +3645,6 @@ impl Core {
                 .cached_permissions(&active.executor)
                 .and_then(|catalog| catalog.most_permissive_mode())
         });
-        let _permission_lease =
-            self.running_permissions
-                .track(task_id, &active, permission_mode.as_deref());
         let driver = self.run_driver(&active.run_id, &active.executor)?;
         // Agents that run one turn at a time queue this turn behind the running one.
         let Some(_turn_slot) = self
@@ -4580,11 +4555,6 @@ impl Core {
             } else {
                 self.append_runtime_event(task_id, event_type, payload, source)
                     .await?;
-                if event_type == "approval.requested" {
-                    // Explicit, run-scoped full access also covers requests arriving
-                    // after the picker changed. Failures leave the approval visible.
-                    let _ = self.apply_running_permission(task_id, &active.run_id).await;
-                }
             }
             if is_first_text {
                 timing.mark("first_text_published");
@@ -5466,7 +5436,7 @@ mod tests {
             "review.started",
             json!({"review":{
                 "request":{"taskId":task_id, "runId":run_id, "turnId":null,
-                    "sourceSnapshot":"saved-snapshot", "executor":executor("cursor"),
+                    "sourceSnapshot":"saved-snapshot", "executor":executor("grok"),
                     "kind":"code", "retryOf":null},
                 "status":"completed", "createdAt":Utc::now(), "finishedAt":null,
                 "nativeSessionId":null, "sourceSequence":1, "sourceArtifact":null,

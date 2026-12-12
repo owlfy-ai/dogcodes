@@ -45,80 +45,9 @@ it("prevents changing policy while a turn is running",async()=>{
  const client={permissionCatalog:vi.fn(async()=>catalog)} as unknown as CoreClient;
  await act(async()=>root.render(<PermissionPicker client={client} executor={executor} taskId="tsk_a" disabled onChange={()=>{}}/>));
  expect(host.querySelector<HTMLButtonElement>("button")!.disabled).toBe(true);
-});
-
-const cursor={providerId:"cursor",installationId:"ins_cursor"} as const;
-const run:ActiveRunSummary={runId:"run_current",turnId:"trn_current",executor:cursor,state:"waiting_for_approval",startedAt:""};
-const cursorCatalog:PermissionCatalog={defaultModeId:"default",modes:[
- {id:"default",label:"操作前确认",description:"",dangerous:false},
- {id:"full-access",label:"完全访问",description:"",dangerous:true},
-]};
-it("applies a running policy before updating the label and saved choice",async()=>{
- let finish!:()=>void;
- const update=vi.fn(()=>new Promise<void>(resolve=>{finish=resolve;}));
- const client={permissionCatalog:vi.fn(async()=>cursorCatalog),setRunningPermissionMode:update} as unknown as CoreClient;
- const change=vi.fn();
- await act(async()=>root.render(<PermissionPicker client={client} executor={cursor} taskId="tsk_a" run={run} disabled={false} onChange={change}/>));
- await act(async()=>host.querySelector<HTMLButtonElement>("button")!.click());
- await act(async()=>host.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')[1].click());
- expect(update).toHaveBeenCalledExactlyOnceWith("tsk_a","run_current",cursor,"full-access");
- expect(host.querySelector('.permission-trigger')?.textContent).toContain("操作前确认");
- expect(host.textContent).toContain("正在应用权限策略");
- expect(localStorage.getItem("dogcodes.permissions:tsk_a:cursor:ins_cursor")).toBeNull();
- await act(async()=>finish());
- expect(host.querySelector('.permission-trigger')?.textContent).toContain("跳过审批");
- expect(change).toHaveBeenLastCalledWith("full-access");
- expect(localStorage.getItem("dogcodes.permissions:tsk_a:cursor:ins_cursor")).toBe("full-access");
-});
-it("keeps the actual running policy when the backend rejects a change",async()=>{
- const client={permissionCatalog:vi.fn(async()=>cursorCatalog),setRunningPermissionMode:vi.fn().mockRejectedValue(Error("运行已结束"))} as unknown as CoreClient;
- const change=vi.fn();
- localStorage.setItem("dogcodes.permissions:tsk_a:cursor:ins_cursor","full-access");
- await act(async()=>root.render(<PermissionPicker client={client} executor={cursor} taskId="tsk_a" run={run} disabled={false} onChange={change}/>));
- // A saved next-turn policy is not evidence that this run has full access.
- expect(host.querySelector('.permission-trigger')?.textContent).toContain("操作前确认");
- await act(async()=>host.querySelector<HTMLButtonElement>("button")!.click());
- await act(async()=>host.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')[1].click());
- expect(host.querySelector('[role="alert"]')?.textContent).toContain("运行已结束");
- expect(change).toHaveBeenLastCalledWith("default");
- expect(host.querySelector('.permission-trigger')?.textContent).toContain("操作前确认");
-});
-it("reads the current run's policy rather than another task's cached catalog",async()=>{
- const permissionCatalog=vi.fn().mockResolvedValueOnce(cursorCatalog).mockResolvedValueOnce({...cursorCatalog,defaultModeId:"full-access"});
- const client={permissionCatalog,setRunningPermissionMode:vi.fn()} as unknown as CoreClient;
- await act(async()=>root.render(<PermissionPicker client={client} executor={cursor} taskId="tsk_a" disabled={false} onChange={()=>{}}/>));
- await act(async()=>root.render(<PermissionPicker client={client} executor={cursor} taskId="tsk_b" run={run} disabled={false} onChange={()=>{}}/>));
- expect(permissionCatalog).toHaveBeenCalledTimes(2);
- expect(host.querySelector('.permission-trigger')?.textContent).toContain("跳过审批");
-});
-it("disables live changes for an unsupported Agent or a different running executor",async()=>{
- const client={permissionCatalog:vi.fn(async()=>catalog),setRunningPermissionMode:vi.fn()} as unknown as CoreClient;
+ const run:ActiveRunSummary={runId:"run_current",turnId:"trn_current",executor,state:"waiting_for_approval",startedAt:""};
  await act(async()=>root.render(<PermissionPicker client={client} executor={executor} taskId="tsk_a" run={run} disabled={false} onChange={()=>{}}/>));
  expect(host.querySelector<HTMLButtonElement>("button")!.disabled).toBe(true);
- expect(client.setRunningPermissionMode).not.toHaveBeenCalled();
-});
-it("keeps an accepted preference on its original task when the picker remounts before acknowledgement",async()=>{
- let finish!:()=>void;
- const client={permissionCatalog:vi.fn(async()=>cursorCatalog),setRunningPermissionMode:vi.fn(()=>new Promise<void>(resolve=>{finish=resolve;}))} as unknown as CoreClient;
- const change=vi.fn();
- await act(async()=>root.render(<PermissionPicker key="old" client={client} executor={cursor} taskId="tsk_a" run={run} disabled={false} onChange={change}/>));
- await act(async()=>host.querySelector<HTMLButtonElement>("button")!.click());
- await act(async()=>host.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')[1].click());
- await act(async()=>root.render(<PermissionPicker key="new" client={client} executor={cursor} taskId="tsk_b" disabled={false} onChange={change}/>));
- await act(async()=>finish());
- expect(change).toHaveBeenLastCalledWith("default");
- expect(host.querySelector('.permission-trigger')?.textContent).toContain("操作前确认");
- expect(localStorage.getItem("dogcodes.permissions:tsk_a:cursor:ins_cursor")).toBe("full-access");
- expect(localStorage.getItem("dogcodes.permissions:tsk_b:cursor:ins_cursor")).toBeNull();
-});
-it("refreshes the effective policy once a starting run becomes ready",async()=>{
- const permissionCatalog=vi.fn().mockResolvedValueOnce(cursorCatalog).mockResolvedValueOnce({...cursorCatalog,defaultModeId:"full-access"});
- const client={permissionCatalog,setRunningPermissionMode:vi.fn()} as unknown as CoreClient;
- await act(async()=>root.render(<PermissionPicker client={client} executor={cursor} taskId="tsk_a" run={{...run,state:"starting"}} disabled={false} onChange={()=>{}}/>));
- expect(host.querySelector<HTMLButtonElement>("button")!.disabled).toBe(true);
- await act(async()=>root.render(<PermissionPicker client={client} executor={cursor} taskId="tsk_a" run={run} disabled={false} onChange={()=>{}}/>));
- expect(permissionCatalog).toHaveBeenCalledTimes(2);
- expect(host.querySelector('.permission-trigger')?.textContent).toContain("跳过审批");
 });
 
 it("keeps usable options visible when a manual refresh fails",async()=>{
@@ -150,7 +79,7 @@ it("does not carry an invalidated cached default policy into the next turn",asyn
 });
 it.each([
  ["codex","full-access",true],["codebuddy","fullAccess",true],["claude","bypassPermissions",true],
- ["cursor","full-access",true],["kimi","auto",true],["new-agent","default",true],["claude","default",false],["codex","default",false],
+ ["grok","always-approve",true],["kimi","auto",true],["new-agent","default",true],["claude","default",false],["codex","default",false],
 ])("shows %s %s like any other mode",async(providerId,id,dangerous)=>{
  const modes=[{id,label:id,description:"",dangerous}];
  const client={permissionCatalog:vi.fn(async()=>({defaultModeId:id,modes}))} as unknown as CoreClient;

@@ -19,7 +19,7 @@ it("keeps a separate choice for each Agent", () => {
   rememberModel("claude-code", "third", null);
   expect(readRememberedModel("codex")?.model).toBe("second");
   expect(readRememberedModel("claude-code")?.model).toBe("third");
-  expect(initialModelChoice("cursor", models)?.model).toBe("first");
+  expect(initialModelChoice("grok", models)?.model).toBe("first");
 });
 
 it("falls back to the default when the remembered model or effort is no longer offered", () => {
@@ -43,9 +43,9 @@ it("ignores empty choices and malformed storage", () => {
   expect(localStorage.getItem(MODEL_PREFERENCES_KEY)).toBeNull();
   localStorage.setItem(MODEL_PREFERENCES_KEY, "{not json");
   expect(initialModelChoice("codex", models)?.model).toBe("first");
-  localStorage.setItem(MODEL_PREFERENCES_KEY, JSON.stringify({ codex: { model: 3 }, cursor: { model: "third" } }));
+  localStorage.setItem(MODEL_PREFERENCES_KEY, JSON.stringify({ codex: { model: 3 }, grok: { model: "third" } }));
   expect(readRememberedModel("codex")).toBeNull();
-  expect(readRememberedModel("cursor")).toEqual({ model: "third", thinking: null });
+  expect(readRememberedModel("grok")).toEqual({ model: "third", thinking: null });
 });
 
 it("keeps working when storage throws", () => {

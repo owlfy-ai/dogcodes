@@ -3641,7 +3641,7 @@ mod tests {
         );
         for (version, event_type, provider) in [
             (1, "turn.queued", "codex"),
-            (2, "turn.autonomous.started", "cursor"),
+            (2, "turn.autonomous.started", "grok"),
             (3, "task.preferred_executor_changed", "kimi"),
             (4, "review.started", "claude-code"),
         ] {
@@ -3657,7 +3657,7 @@ mod tests {
         ).unwrap();
         connection.progress_handler(1000, Some(|| true));
         let task = load_tasks(&connection, None).unwrap().remove(0);
-        assert_eq!(task.last_turn_executor, Some(executor("cursor")));
+        assert_eq!(task.last_turn_executor, Some(executor("grok")));
         assert_eq!(task.preferred_executor, executor("kimi"));
         assert!(task.active_primary_run.is_none());
         assert_eq!(
@@ -5206,7 +5206,7 @@ mod tests {
         let mut stale =
             CommandEnvelope::local(CoreCommand::SetPreferredExecutor(SetPreferredExecutor {
                 task_id,
-                executor: executor("cursor"),
+                executor: executor("grok"),
             }));
         stale.expected_stream_version = Some(0);
         assert!(matches!(
@@ -7680,15 +7680,15 @@ mod tests {
             Arc::new(FakeDriver::with_executor(executor("scripted"))),
         )
         .await;
-        let mut cursor = ScriptedDriver::new(
-            "cursor",
+        let mut grok = ScriptedDriver::new(
+            "grok",
             vec![DriverEvent::TurnCompleted {
                 summary: "done".into(),
             }],
         );
-        cursor.executor.installation_id = Some(InstallationId::new().to_string());
-        let target = cursor.executor.clone();
-        fixture_installations::register(&core, store.as_ref(), Arc::new(cursor)).await;
+        grok.executor.installation_id = Some(InstallationId::new().to_string());
+        let target = grok.executor.clone();
+        fixture_installations::register(&core, store.as_ref(), Arc::new(grok)).await;
         let task_id = scripted_task(&core).await;
         submit_turn(&core, &task_id, "first agent").await;
         wait_until_idle(&core).await;
@@ -7711,13 +7711,13 @@ mod tests {
             }));
         confirm.expected_stream_version = Some(snapshot.tasks[0].stream_version);
         core.execute(confirm).await.unwrap();
-        submit_turn(&core, &task_id, "first Cursor turn").await;
+        submit_turn(&core, &task_id, "first Grok turn").await;
         wait_until_idle(&core).await;
         assert_eq!(
             store.last_dispatched_executor(&task_id).await.unwrap(),
             Some(target.clone())
         );
-        submit_turn(&core, &task_id, "continue Cursor").await;
+        submit_turn(&core, &task_id, "continue Grok").await;
         wait_until_idle(&core).await;
         let events = core.sync_events(0, 10000).await.unwrap();
         assert!(!events.iter().any(|e| e.event_type == "turn.failed"));
@@ -7735,14 +7735,14 @@ mod tests {
             Some(target.clone())
         );
         let restarted = Arc::new(Core::new(store.clone()));
-        let mut cursor = ScriptedDriver::new(
-            "cursor",
+        let mut grok = ScriptedDriver::new(
+            "grok",
             vec![DriverEvent::TurnCompleted {
                 summary: "resumed".into(),
             }],
         );
-        cursor.executor = target.clone();
-        fixture_installations::register(&restarted, store.as_ref(), Arc::new(cursor)).await;
+        grok.executor = target.clone();
+        fixture_installations::register(&restarted, store.as_ref(), Arc::new(grok)).await;
         fixture_installations::register(
             &restarted,
             store.as_ref(),

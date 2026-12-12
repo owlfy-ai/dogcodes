@@ -79,44 +79,6 @@ fn claude_without_a_login_says_so_and_asks_nobody() {
 }
 
 #[test]
-fn cursor_usage_reads_the_stored_login_and_both_endpoints() {
-    let (home, bin) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-    for folder in [".cursor", ".config/cursor"] {
-        let folder = home.path().join(folder);
-        std::fs::create_dir_all(&folder).unwrap();
-        std::fs::write(
-            folder.join("auth.json"),
-            r#"{"accessToken":"server-token"}"#,
-        )
-        .unwrap();
-    }
-    recording_curl(bin.path(), "{\"seen\":true}\n200");
-    let reply = ask(
-        &json!({"type":"cursor_usage"}),
-        home.path(),
-        bin.path(),
-        &[("AGENT_CLI_CREDENTIAL_STORE", "file")],
-    );
-    assert_eq!(reply["Ok"]["usage"]["seen"], true);
-    assert_eq!(reply["Ok"]["plan"]["seen"], true);
-    let args = std::fs::read_to_string(bin.path().join("curl.args")).unwrap();
-    assert!(args.contains("GetCurrentPeriodUsage") && args.contains("GetPlanInfo"));
-    assert!(!args.contains("server-token"));
-}
-
-#[test]
-fn cursor_without_a_login_is_a_login_failure() {
-    let (home, bin) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-    let reply = ask(
-        &json!({"type":"cursor_usage"}),
-        home.path(),
-        bin.path(),
-        &[("AGENT_CLI_CREDENTIAL_STORE", "file")],
-    );
-    assert_eq!(reply["Err"]["kind"], "login");
-}
-
-#[test]
 fn kimi_usage_is_fetched_where_its_endpoint_listens() {
     let (home, bin) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     script(
@@ -285,7 +247,7 @@ fn detection_finds_an_agent_on_path_and_reports_its_version() {
 #[test]
 fn binaries_that_cannot_load_are_failed_probes_instead_of_successful_installations() {
     let (home, bin) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-    for name in ["kimi", "cursor-agent"] {
+    for name in ["kimi", "grok"] {
         script(
             &bin.path().join(name),
             "echo 'version GLIBC_2.28 not found' >&2; exit 1",
@@ -293,7 +255,7 @@ fn binaries_that_cannot_load_are_failed_probes_instead_of_successful_installatio
     }
     let reply = ask(&json!({"type":"detect"}), home.path(), bin.path(), &[]);
     let probes = reply["Ok"]["probes"].as_array().unwrap();
-    for provider in ["kimi", "cursor"] {
+    for provider in ["kimi", "grok"] {
         let probe = probes
             .iter()
             .find(|probe| probe["providerId"] == provider)

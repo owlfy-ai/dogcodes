@@ -262,34 +262,6 @@ async fn a_context_caller_cancelled_in_the_sdk_queue_never_dispatches_later() {
     driver.shutdown(a).await.unwrap();
     driver.shutdown(b).await.unwrap();
 }
-#[tokio::test]
-async fn cursor_task_callbacks_cannot_consume_another_active_sessions_tool() {
-    let (root, driver) = fixture("normal");
-    let a = driver.create_session(request(root.path())).await.unwrap();
-    let b = driver.create_session(request(root.path())).await.unwrap();
-    let events = driver
-        .prompt(&b, prompt(root.path(), "foreign-task"))
-        .await
-        .unwrap()
-        .finish_bounded()
-        .await;
-    assert!(
-        events
-            .iter()
-            .any(|e| matches!(e, Ok(DriverEvent::TurnCompleted { .. })))
-    );
-    let response = requests(root.path())
-        .into_iter()
-        .find(|r| r["id"] == "task-fixture" && r.get("method").is_none())
-        .unwrap();
-    assert_eq!(response["result"]["outcome"]["outcome"], "rejected");
-    assert_eq!(
-        response["result"]["outcome"]["reason"],
-        "Task session is not active"
-    );
-    driver.shutdown(a).await.unwrap();
-    driver.shutdown(b).await.unwrap();
-}
 
 #[tokio::test]
 async fn context_from_before_the_next_turn_cannot_overwrite_that_turns_live_context() {

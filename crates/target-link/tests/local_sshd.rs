@@ -999,6 +999,132 @@ mod workspace_operations {
         (core, task, store)
     }
 
+    // Delay both directions of the private test connection without changing the
+    // system network settings. A bounded queue keeps the link pipelined.
+    async fn delayed_test_link(server: &Sshd, delay: Duration) {
+        use tokio::{
+            io::{AsyncReadExt, AsyncWriteExt},
+            net::{
+                TcpListener, TcpStream,
+                tcp::{OwnedReadHalf, OwnedWriteHalf},
+            },
+        };
+        async fn forward(mut reader: OwnedReadHalf, mut writer: OwnedWriteHalf, delay: Duration) {
+            let (send, mut recv) =
+                tokio::sync::mpsc::channel::<(tokio::time::Instant, Vec<u8>)>(32);
+            let input = async move {
+                let mut buf = vec![0; 65536];
+                while let Ok(n) = reader.read(&mut buf).await {
+                    if n == 0
+                        || send
+                            .send((tokio::time::Instant::now() + delay, buf[..n].to_vec()))
+                            .await
+                            .is_err()
+                    {
+                        break;
+                    }
+                }
+            };
+            let output = async move {
+                while let Some((when, bytes)) = recv.recv().await {
+                    tokio::time::sleep_until(when).await;
+                    if writer.write_all(&bytes).await.is_err() {
+                        break;
+                    }
+                }
+            };
+            tokio::join!(input, output);
+        }
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let original = server.port;
+        for file in [&server.config, &server.known_hosts] {
+            let text = std::fs::read_to_string(file)
+                .unwrap()
+                .replace(&format!("Port {original}"), &format!("Port {port}"))
+                .replace(&format!("]:{original} "), &format!("]:{port} "));
+            std::fs::write(file, text).unwrap();
+        }
+        tokio::spawn(async move {
+            while let Ok((client, _)) = listener.accept().await {
+                let Ok(host) = TcpStream::connect(("127.0.0.1", original)).await else {
+                    break;
+                };
+                client.set_nodelay(true).unwrap();
+                host.set_nodelay(true).unwrap();
+                let (cr, cw) = client.into_split();
+                let (hr, hw) = host.into_split();
+                tokio::spawn(async move {
+                    tokio::join!(forward(cr, hw, delay), forward(hr, cw, delay));
+                });
+            }
+        });
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "needs an OpenSSH server binary and Chromium"]
+    async fn browser_preview_from_an_ssh_execution_host() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let server = Sshd::start("", "");
+        if let Ok(delay) = std::env::var("DOGCODES_TEST_SSH_ONE_WAY_MS") {
+            delayed_test_link(&server, Duration::from_millis(delay.parse().unwrap())).await;
+        }
+        let (link, _directory) = connected(&server).await;
+        let (core, task) = project(&server.root.path().join("browser-project")).await;
+        let id = core.bootstrap().await.unwrap().projects[0]
+            .target_id
+            .clone()
+            .unwrap();
+        core.register_browser_target(id, link.target());
+        let engine = core.browser_use(&task, json!({"type":"dependencies"})).await.unwrap();
+        assert_eq!(engine["remote"], true);
+        assert_eq!(engine["available"], true);
+        assert!(engine["version"].as_str().is_some_and(|s| !s.is_empty()));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let fixture = tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                tokio::spawn(async move {
+                    let mut buffer = [0; 2048];
+                    let _ = socket.read(&mut buffer).await;
+                    let _ = socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nConnection: close\r\n\r\n<title>preview</title><style>body{animation:a 1s infinite alternate linear}@keyframes a{to{background:red}}</style><body style='margin:0' onclick='document.title=\"clicked\"'>SSH fixture").await;
+                });
+            }
+        });
+        core.browser_use(&task, json!({"type":"navigate","url":url}))
+            .await
+            .unwrap();
+        let mut since = None;
+        let mut count = 0;
+        let start = std::time::Instant::now();
+        for i in 0..80 {
+            if i == 20 {
+                core.browser_use(&task, json!({"type":"click","x":0.2,"y":0.2}))
+                    .await
+                    .unwrap();
+            }
+            let frame = core
+                .browser_use(&task, json!({"type":"frame","since":since}))
+                .await
+                .unwrap();
+            if frame["sequence"].as_u64() != since {
+                assert!(frame["image"].as_str().unwrap().starts_with("/9j/"));
+                since = frame["sequence"].as_u64();
+                count += 1;
+            }
+            if i == 79 {
+                assert_eq!(frame["title"], "clicked");
+            }
+            tokio::time::sleep(Duration::from_millis(12)).await;
+        }
+        eprintln!("SSH browser frames {count} in {:?}", start.elapsed());
+        assert!(count > 5);
+        core.browser_use(&task, json!({"type":"close"}))
+            .await
+            .unwrap();
+        fixture.abort();
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     #[ignore = "requires local sshd, ffmpeg and an Android test emulator"]
     async fn phone_preview_from_an_ssh_execution_host() {
@@ -1016,6 +1142,16 @@ mod workspace_operations {
         core.phone_use(&task, json!({"type":"select","device":device}))
             .await
             .unwrap();
+        let mut video = core.phone_video(&task, device.clone()).await.unwrap();
+        for tag in [1, 2] {
+            let packet = tokio::time::timeout(Duration::from_secs(15), video.recv())
+                .await
+                .expect("remote description and key frame")
+                .unwrap()
+                .unwrap();
+            assert_eq!(packet[0], tag);
+        }
+        drop(video);
         tokio::time::timeout(Duration::from_secs(45), async {
             loop {
                 let frame = core

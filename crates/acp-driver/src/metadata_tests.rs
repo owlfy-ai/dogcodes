@@ -75,25 +75,6 @@ fn native_pid(record: &serde_json::Value) -> u32 {
 }
 
 #[tokio::test]
-async fn local_cursor_catalog_reaps_a_helper_that_stays_alive_after_eof_promptly() {
-    let (root, mut driver) = fixture("stubborn-exit");
-    Arc::get_mut(&mut driver).unwrap().executor.provider_id =
-        agent_domain::ProviderId::parse("cursor").unwrap();
-    let workspace = root.path().join("probe").to_string_lossy().into_owned();
-    let catalog = tokio::time::timeout(
-        Duration::from_secs(2),
-        driver.model_catalog_in_workspace(None, Some(&workspace)),
-    )
-    .await
-    .expect("Cursor metadata result waited for the five-second exit grace")
-    .unwrap();
-    assert_eq!(catalog.default_model.as_deref(), Some("base"));
-    let log = records(root.path());
-    assert!(!log.is_empty());
-    assert!(log.iter().all(|record| !present(native_pid(record))));
-}
-
-#[tokio::test]
 async fn cancelled_before_dispatch_does_not_start_any_native_process() {
     let (root, driver) = fixture("normal");
     let mut query = Box::pin(driver.model_catalog());

@@ -11,6 +11,11 @@ fi
 [ -n "$browser" ] && [ -x "$browser" ] || exit 127
 # `probe` only reports whether a browser is installed.
 [ "${1:-}" != probe ] || exit 0
+if [ "${1:-}" = details ]; then
+    printf '%s\n' "$browser"
+    "$browser" --version
+    exit
+fi
 profile=$(mktemp -d "${TMPDIR:-/tmp}/dogcodes-browser.XXXXXXXX")
 trap 'rm -rf -- "$profile"' EXIT
-"$browser" --headless --remote-debugging-pipe --no-first-run --no-default-browser-check     --disable-background-networking --disable-extensions --disable-dev-shm-usage     --password-store=basic --use-mock-keychain --user-data-dir="$profile" about:blank     3<&0 4>&1 </dev/null >/dev/null 2>/dev/null
+"$browser" --headless --site-per-process --remote-debugging-pipe --no-first-run --no-default-browser-check     --disable-background-networking --disable-extensions --disable-dev-shm-usage     --password-store=basic --use-mock-keychain --user-data-dir="$profile" about:blank     3<&0 4>&1 </dev/null >/dev/null 2>/dev/null

@@ -13,6 +13,7 @@ export function startPreviewRecording(
   currentImage: () => HTMLImageElement | HTMLCanvasElement | null,
   completed: (file: Blob | null) => void,
   maximumDimension = Infinity,
+  browserPointer?: () => {x: number; y: number; click: boolean} | undefined,
 ): () => void {
   const image = picture(currentImage());
   if (!image || typeof MediaRecorder === "undefined") {
@@ -24,6 +25,7 @@ export function startPreviewRecording(
   canvas.height = Math.max(2, Math.round(image.height * size));
   const context = canvas.getContext("2d");
   if (!context || !canvas.captureStream) throw new Error("Browser recording is unavailable on this device.");
+  const fps = browserPointer ? 30 : 10;
   const draw = () => {
     const frame = picture(currentImage());
     if (!frame) return;
@@ -33,14 +35,25 @@ export function startPreviewRecording(
       context.fillStyle = "#000";
       context.fillRect(0, 0, canvas.width, canvas.height);
     }
-    context.drawImage(frame.source, (canvas.width - width) / 2, (canvas.height - height) / 2, width, height);
+    const left = (canvas.width - width) / 2, top = (canvas.height - height) / 2;
+    context.drawImage(frame.source, left, top, width, height);
+    const pointer = browserPointer?.();
+    if (pointer) {
+      context.beginPath();
+      context.arc(left + pointer.x * width, top + pointer.y * height, pointer.click ? 9 : 5, 0, Math.PI * 2);
+      context.fillStyle = "#12946bda";
+      context.fill();
+      context.strokeStyle = "white";
+      context.lineWidth = 2;
+      context.stroke();
+    }
   };
   draw();
-  const stream = canvas.captureStream(10);
+  const stream = canvas.captureStream(fps);
   let recorder: MediaRecorder;
   try {
     const mimeType = ["video/webm;codecs=vp8", "video/mp4", "video/webm"].find(MediaRecorder.isTypeSupported.bind(MediaRecorder));
-    recorder = new MediaRecorder(stream, { ...(mimeType ? { mimeType } : {}), videoBitsPerSecond: 900_000 });
+    recorder = new MediaRecorder(stream, { ...(mimeType ? { mimeType } : {}), videoBitsPerSecond: browserPointer ? 1_500_000 : 900_000 });
     recorder.start(500);
   } catch (error) {
     stream.getTracks().forEach(track => track.stop());
@@ -53,12 +66,13 @@ export function startPreviewRecording(
   const stop = () => {
     if (recorder.state !== "inactive") recorder.stop();
   };
-  const frames = setInterval(draw, 100);
+  const frames = setInterval(draw, 1000 / fps);
   const timeout = setTimeout(stop, LIMIT_MS);
   recorder.ondataavailable = ({ data }) => {
-    if (data.size && bytes + data.size <= MAX_BYTES) {
+    if (data.size && bytes + data.size <= (browserPointer ? 24 * 1024 * 1024 : MAX_BYTES)) {
       bytes += data.size;
       chunks.push(data);
+      if (browserPointer && bytes >= 23 * 1024 * 1024) stop();
     } else if (data.size) {
       stop();
     }

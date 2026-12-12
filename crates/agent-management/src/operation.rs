@@ -28,7 +28,6 @@ pub enum Request {
     ClaudeUsage {
         version: Option<String>,
     },
-    CursorUsage,
     KimiUsage {
         executable: String,
     },
@@ -89,13 +88,11 @@ async fn upgrade(mut i: InstallationSummary) -> Result<Upgraded, Failure> {
     )
     .await
     .map_err(Failure::other)?;
-    i.version = Some(if i.provider_id == "cursor" {
-        actual.trim().to_owned()
-    } else {
+    i.version = Some(
         updates::version(&actual)
             .ok_or_else(|| Failure::other("backendText.updateVersionUnverified"))?
-            .to_string()
-    });
+            .to_string(),
+    );
     let update = updates::inspect(&i, &plan).await.map_err(Failure::other)?;
     if !update.can_upgrade {
         return Ok(Upgraded { update, goal: None });
@@ -150,7 +147,6 @@ async fn answer(request: Request) -> Result<Value, Failure> {
         Request::Upgrade { installation } => as_value(upgrade(*installation).await?),
         Request::Install { provider } => as_value(install::install(&provider).await?),
         Request::ClaudeUsage { version } => as_value(account::claude(version.as_deref()).await),
-        Request::CursorUsage => account::cursor().await,
         Request::KimiUsage { executable } => account::kimi(&executable).await,
         Request::ProviderAccount { agent, known } => {
             as_value(provider_account::read_through_curl(&agent, known.as_deref()).await?)

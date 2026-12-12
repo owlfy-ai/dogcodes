@@ -37,6 +37,7 @@ pub(super) struct Driver {
     pub ios: super::ios::Hid,
     pub android_input: super::android_input::Inputs,
     pub streams: super::stream::Streams,
+    pub link: super::quality::Link,
     pub videos: super::video::Videos,
     /// Where a touch began on a device without live input, replayed as one gesture on release.
     touch_starts: StdMutex<BTreeMap<DeviceRef, Point>>,
@@ -63,6 +64,7 @@ impl Driver {
             ios: super::ios::Hid::default(),
             android_input: super::android_input::Inputs::default(),
             streams: super::stream::Streams::default(),
+            link: super::quality::Link::default(),
             videos: super::video::Videos::default(),
             touch_starts: StdMutex::default(),
         }

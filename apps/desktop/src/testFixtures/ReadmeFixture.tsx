@@ -15,7 +15,7 @@ if ("__TAURI_INTERNALS__" in window) throw new Error("文档演示只能在隔�
 const instant = "2026-10-17T09:30:00.000Z";
 const projectId = "prj_01K00000000000000000000001" as const;
 const taskId = "tsk_01K00000000000000000000001" as const;
-const providers = ["codex", "claude-code", "cursor", "kimi", "grok", "zcode", "antigravity", "codebuddy", "pi", "opencode", "deepseek-harness", "kiro"];
+const providers = ["codex", "claude-code", "grok", "kimi", "zcode", "antigravity", "codebuddy", "pi", "opencode", "deepseek-harness", "kiro"];
 const executors: ExecutorRef[] = providers.map((providerId, index) => ({ providerId, installationId: `ins_${String(index + 1).padStart(26, "0")}` }));
 const catalog: ModelCatalog = { defaultModel: "gpt-5.4", models: [
   { id: "gpt-5.4", label: "GPT-5.4", thinkingOptions: [{ id: "high", label: "高" }, { id: "medium", label: "中" }], defaultThinking: "high" },
@@ -64,7 +64,7 @@ class DocumentationClient extends DemoCoreClient {
     const items = [user("question", "给笔记列表加上搜索：支持键盘快捷键、大小写不敏感，并补齐测试。", 1),
       response("implementation", "已完成搜索与键盘导航。\n\n- 支持 **⌘ K / Ctrl K** 聚焦、Escape 清空。\n- 搜索忽略大小写，保留原有标签和排序。\n- 空搜索、键盘操作与无结果状态测试通过。\n\n```tsx\nconst keyword = query.trim().toLocaleLowerCase();\nconst visible = notes.filter(note =>\n  note.title.toLocaleLowerCase().includes(keyword)\n);\n```", 2, "codex"),
       user("follow-up", "请让另一个 Agent 检查实现，重点看搜索边界和键盘可访问性。", 3),
-      response("review-reply", "已核对实现与测试。搜索框标签、键盘聚焦及空状态处理完整；建议补充输入法组合期间的快捷键测试。\n\n修改范围：`SearchBox.tsx`、`search.css` 和搜索测试。", 4, "cursor")];
+      response("review-reply", "已核对实现与测试。搜索框标签、键盘聚焦及空状态处理完整；建议补充输入法组合期间的快捷键测试。\n\n修改范围：`SearchBox.tsx`、`search.css` 和搜索测试。", 4, "grok")];
     return scenario === "switch-agent" ? items : items.slice(0, 2);
   }
   async availableModels(): Promise<ModelCatalog> { return catalog; }

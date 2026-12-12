@@ -75,7 +75,6 @@ pub(crate) fn method_access(method: &str) -> Option<MethodAccess> {
         | "register_project"
         | "review"
         | "review_repair"
-        | "set_running_permission_mode"
         | "start_turn_review"
         | "submission_intents"
         | "summarize_commit"

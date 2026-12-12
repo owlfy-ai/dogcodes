@@ -6,6 +6,7 @@ mod elements;
 mod ios;
 mod ios_input;
 mod mcp;
+mod quality;
 mod stream;
 mod video;
 
@@ -637,6 +638,9 @@ impl Session {
             .as_ref()
             .and_then(|attached| attached.access.owner());
         json!({
+            "previewReady":attached.as_ref().is_some_and(|a| {
+                a.device.platform == Platform::Ios && a.driver.upgrade().is_some_and(|d| d.ios.running(&a.device.id))
+            }),
             "testIme":state.test_ime,"selected":attached.as_ref().map(|attached| &attached.device),
             "agentEnabled":self.permission.allowed(),"manual":owner == Some(self.id),
             "controlBlocked":owner.is_some_and(|owner| owner != self.id),

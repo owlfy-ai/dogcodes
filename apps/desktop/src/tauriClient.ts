@@ -343,10 +343,6 @@ export class TauriCoreClient implements CoreClient {
     return invoke("core_permission_catalog", {executor, taskId: taskId ?? null, refresh});
   }
 
-  setRunningPermissionMode(taskId: TaskId, runId: import("@dogcodes/protocol").RunId, executor: ExecutorRef, mode: string): Promise<void> {
-    return invoke("core_set_running_permission_mode", {taskId, runId, executor, mode});
-  }
-
   async submitTurn(task: TaskSummary, prompt: string, model: string | null = null, thinking: string | null = null, permissionMode: string | null = null, attachments: import("@dogcodes/protocol").PromptAttachment[] = [], operationId?: string): Promise<void> {
     await this.execute(turnSubmissionCommand(task, { prompt, model, thinking, permissionMode, attachments }), task.streamVersion, operationId);
   }

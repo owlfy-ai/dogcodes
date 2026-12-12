@@ -15,12 +15,22 @@ it("opens for a page created by the agent and keeps the same frame through takeo
   document.body.append(host);
   const root = createRoot(host);
   const onAgentOpen = vi.fn();
+  const createObjectURL = vi.fn(() => "blob:fixture-frame");
+  const revokeObjectURL = vi.fn();
+  vi.stubGlobal("URL", class extends URL {
+    static createObjectURL = createObjectURL;
+    static revokeObjectURL = revokeObjectURL;
+  });
   let manual = false;
   vi.mocked(invoke).mockImplementation(async (_name, args) => {
+    if (_name === "core_browser_frame") {
+      const header = new TextEncoder().encode(JSON.stringify({ open: true, manual, title: "Fixture", sequence: 7 }) + "\n");
+      return new Uint8Array([...header, 255, 216, 255, 217]).buffer;
+    }
     const { call } = args as { call: { type: string } };
     if (call.type === "takeover") manual = true;
     if (call.type === "release") manual = false;
-    return { open: true, manual, url: "http://localhost:3000", title: "Fixture", image: "fixture-frame" };
+    return { open: true, manual, url: "http://localhost:3000", title: "Fixture" };
   });
   const render = (open: boolean) => act(async () => root.render(
     <I18nProvider language="en"><BrowserPanel taskId="task" open={open} running
@@ -36,6 +46,7 @@ it("opens for a page created by the agent and keeps the same frame through takeo
     expect(onAgentOpen).toHaveBeenCalledWith("task");
     await render(true);
     expect(host.querySelector("img")?.alt).toBe("Fixture");
+    expect(createObjectURL).toHaveBeenCalledWith(expect.objectContaining({ size: 4, type: "image/jpeg" }));
     expect(host.querySelector("textarea")).toBeNull();
 
     await click("Take control");
@@ -63,7 +74,7 @@ it("keeps the browser in the workspace tabs and attaches picked elements to the 
   const onAttach = vi.fn();
   const onWorkspaceTab = vi.fn();
   vi.mocked(invoke).mockImplementation(async (_name, args) => {
-    const { call } = args as { call: { type: string } };
+    const call = _name === "core_browser_frame" ? { type: "frame" } : (args as { call: { type: string } }).call;
     if (call.type === "profiles") return { profiles: [] };
     if (call.type === "annotate") {
       return { url: "https://example.invalid", title: "Fixture", selector: "#submit", html: "<button>Submit</button>", image: "YQ==" };
@@ -110,7 +121,7 @@ it("does not click the page when a region selection ends under user control", as
   const root = createRoot(host);
   vi.mocked(invoke).mockReset();
   vi.mocked(invoke).mockImplementation(async (_name, args) => {
-    const { call } = args as { call: { type: string } };
+    const call = _name === "core_browser_frame" ? { type: "frame" } : (args as { call: { type: string } }).call;
     if (call.type === "profiles") return { profiles: [] };
     if (call.type === "annotate") return { url: "https://example.invalid", title: "Fixture", region: { x: 0, y: 0, width: 50, height: 30 } };
     return { open: true, manual: true, url: "https://example.invalid", title: "Fixture", image: "YQ==" };
@@ -135,14 +146,28 @@ it("does not click the page when a region selection ends under user control", as
     await pointer("click", 120, 60);
     const calls = vi.mocked(invoke).mock.calls.map(([, args]) => (args as { call: { type: string } }).call);
     expect(calls).toContainEqual({ type: "annotate", start: { x: 0.1, y: 0.1 }, end: { x: 0.6, y: 0.6 } });
-    expect(calls.some(call => call.type === "click")).toBe(false);
+    expect(calls.some(call => call?.type === "click" || call?.type === "pointer")).toBe(false);
 
     // A later plain click under user control still reaches the page.
     await pointer("pointerdown", 40, 20);
-    await pointer("click", 40, 20);
+    await pointer("pointermove", 60, 40);
+    await pointer("pointerup", 60, 40);
+    await pointer("click", 60, 40);
+    await act(async () => {
+      for (let i = 0; i < 10; ++i) {
+        image.dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaX: -2, deltaY: 6 }));
+      }
+    });
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
-    expect(vi.mocked(invoke).mock.calls.map(([, args]) => (args as { call: { type: string } }).call))
-      .toContainEqual({ type: "click", x: 0.2, y: 0.2 });
+    const actions = vi.mocked(invoke).mock.calls.map(([, args]) => (args as { call?: { type: string } }).call);
+    expect(actions.filter(call => call?.type === "scroll")).toEqual([
+      expect.objectContaining({ deltaX: -20, delta: 60 }),
+    ]);
+    expect(actions.filter(call => call?.type === "pointer")).toEqual([
+      expect.objectContaining({ phase: "down", x: 0.2, y: 0.2 }),
+      expect.objectContaining({ phase: "move", x: 0.3, y: 0.4 }),
+      expect.objectContaining({ phase: "up", x: 0.3, y: 0.4 }),
+    ]);
   } finally {
     await act(async () => root.unmount());
     host.remove();
@@ -169,4 +194,73 @@ it("only suggests loopback origins from this conversation and drops paths and to
     { taskId: "task", text: "http://localhost:3000/private?token=abc http://localhost:3000/ http://localhost:3000.fake.net" },
     { taskId: "task", text: "http://0.0.0.0:5173/ http://localhost:99999/ https://example.org" },
   ], "task")).toEqual(["http://localhost:5173","http://localhost:3000"]);
+});
+
+it("scopes page search to the controlled tab and closes it without releasing control", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const visibility = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  vi.mocked(invoke).mockReset();
+  vi.mocked(invoke).mockImplementation(async (name, args) => {
+    if (name === "core_browser_frame") return { open: true, manual: true, tab: "active", image: "data:image/jpeg;base64,YQ==" };
+    const { call } = args as { call: { type: string } };
+    return call.type === "find" ? { found: true } : { profiles: [] };
+  });
+  try {
+    await act(async () => root.render(<I18nProvider language="en">
+      <BrowserPanel taskId="task" open running={false} onAgentOpen={() => {}} onHide={() => {}} />
+    </I18nProvider>));
+    await act(async () => {
+      host.querySelector("textarea")!.dispatchEvent(new KeyboardEvent("keydown", { key: "f", ctrlKey: true, bubbles: true }));
+    });
+    const field = host.querySelector<HTMLInputElement>('input[type="search"]')!;
+    expect(field).toBeTruthy();
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, "Sample");
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => {
+      field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", shiftKey: true, bubbles: true }));
+    });
+    expect(invoke).toHaveBeenCalledWith("core_browser_use", {
+      taskId: "task", call: { type: "find", expectedTab: "active", text: "Sample", backwards: true },
+    });
+    await act(async () => {
+      field.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    expect(host.querySelector('input[type="search"]')).toBeNull();
+    expect(host.querySelector("textarea")).not.toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    visibility.mockRestore();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("offers engine setup when missing and refreshes when preferences change", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  let available = false;
+  vi.mocked(invoke).mockClear().mockImplementation(async (name, args) => {
+    if (name === "core_browser_frame") return { open: false };
+    if ((args as { call: { type: string } }).call.type === "dependencies") return { available };
+    return { profiles: [] };
+  });
+  try {
+    await act(async () => root.render(<I18nProvider language="en">
+      <BrowserPanel taskId="task" open running={false} onAgentOpen={() => {}} onHide={() => {}} />
+    </I18nProvider>));
+    expect(host.querySelector(".review-empty-actions button")?.textContent).toBe("Browser engine");
+    expect(vi.mocked(invoke).mock.calls.some(([name]) => name === "core_browser_component")).toBe(false);
+    available = true;
+    await act(async () => { window.dispatchEvent(new Event("browser-component-changed")); });
+    expect(host.textContent).toContain("No page open");
+  } finally {
+    await act(async () => root.unmount());
+    vi.unstubAllGlobals();
+  }
 });

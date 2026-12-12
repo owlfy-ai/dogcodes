@@ -53,8 +53,10 @@ first and mark its current values.
   fallback for `screenrecord` needs `ffmpeg`.
 - When a physical phone lacks `screenrecord` or cannot start it, the desktop
   tries a bundled `MediaCodec` helper over authorized ADB. It mirrors the
-  default display onto a non-secure surface using Android's internal
-  `SurfaceControl` API. Availability depends on OS version and vendor.
+  default display onto an encoder surface through `DisplayManager`, with
+  `SurfaceControl` as a fallback for older Android versions. Hardware that
+  rejects the requested settings gets a second attempt at up to 1280 pixels,
+  30 fps and 3 Mbps. Availability depends on OS version and vendor.
   The longest encoded side is capped at 1920 pixels. The stream carries
   logical screen dimensions separately so touch coordinates stay accurate.
   A change of logical dimensions recreates the encoder. Protected content
@@ -136,7 +138,61 @@ iOS it prepares Settings, long-presses and pinches, fills the search field by
 element reference, waits until the field reads back the exact text, and checks
 that taking control and revoking agent access each end a pending wait.
 
-## H.264 desktop measurements
+## Remote H.264 quality
+
+Remote viewers share a bandwidth estimate per execution host. At startup
+and approximately every 12 seconds during playback, the service times a
+96 KiB sample over the same SSH target connection. The timer starts at the
+first byte. Two consistent lower readings reduce quality. Three higher ones
+raise it. A tier change restarts capture and can briefly interrupt video.
+Local viewers do not send these probes.
+
+| Transfer time | Target bitrate | Target fps | Long edge |
+| --- | ---: | ---: | ---: |
+| Up to 95 ms | 4 Mbps | 60 | 1600 px |
+| 96 to 240 ms | 1.6 Mbps | 30 | 1280 px |
+| Over 240 ms or 1.2 s probe timeout | 0.6 Mbps | 20 | 800 px |
+
+Remote Android starts with the bundled encoder. If it cannot run,
+`screenrecord` uses the selected bitrate at the device's own dimensions.
+The iOS helper takes the tier at launch. The desktop remains on the
+existing authenticated SSH transport. A loopback SSH test verifies
+configuration, key frame, and JPEG fallback delivery. Tier changes have
+unit coverage. The test does not model real WAN congestion or packet loss.
+
+## December 2026 WebKit comparison
+
+A DogCodes debug build mounted the real PhonePanel in an isolated WKWebView.
+The comparison loaded the stream client and canvas sink from t3code
+`ec00ae1758` in that same window. Both read from the same Expo 0.14.6 helper,
+using 738×1600 AVCC video on the iOS 27 simulator. During each paired run
+the same desktop touch commands performed eight alternating drags in Settings.
+Only runs where the window stayed visible were counted.
+
+| Viewer | Warm first video draw | Canvas draws/s during scrolling |
+| --- | ---: | ---: |
+| DogCodes | 247 ms, 67 ms | 51.2, 50.2 |
+| t3 stream client | 45 ms, 52 ms | 51.1, 50.5 |
+
+DogCodes times include mounting the panel and retrieving its session.
+The t3 measurements start at client creation and exclude the rest of the t3
+application. The rates count canvas draws including repeated pictures.
+A separate six-drag trial with each client's own input path detected changes
+in a downsampled screen region, but residual scroll motion could trigger the
+detector before an input took effect. This does not establish touch latency.
+
+Starting from a booted simulator with a cold helper, the updated panel drew
+video in 3.70–4.03 s in repeat runs. The pinned helper now starts directly
+in streaming mode, avoiding optional capability setup. This mode depends on
+the pinned package's internal worker flag. Recheck video, HID, launch and
+cleanup when upgrading. An already running helper can resume while the full
+simulator and Android device list is loading.
+
+The Android 12 USB phone and API 37 emulator both produced H.264 configuration
+and IDR samples with the high and low encoder settings. The phone test sent
+no inputs. Other manufacturers and OS variants remain unverified.
+
+## Earlier H.264 desktop measurements
 
 On macOS, a debug DogCodes build with an isolated profile mounted the real
 PhonePanel in WKWebView. Timings begin at panel mount after device selection,

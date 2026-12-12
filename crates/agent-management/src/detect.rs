@@ -213,8 +213,8 @@ mod tests {
     fn failed_commands_report_system_incompatibility_without_exposing_output() {
         for stderr in [
             "kimi: /lib64/libc.so.6: version `GLIBC_2.28' not found",
-            "cursor-agent: version `GLIBCXX_3.4.21' not found",
-            "cursor-agent: version `CXXABI_1.3.11' not found",
+            "grok: version `GLIBCXX_3.4.21' not found",
+            "grok: version `CXXABI_1.3.11' not found",
             "error while loading shared libraries: libstdc++.so.6: cannot open shared object file",
             "private-token: command failed",
         ] {

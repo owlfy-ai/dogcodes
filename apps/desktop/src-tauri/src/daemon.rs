@@ -980,26 +980,6 @@ impl CoreClient {
         }
         self.call("registered_executors", json!(())).await
     }
-    pub async fn set_running_permission_mode(
-        &self,
-        task_id: &TaskId,
-        run_id: &RunId,
-        executor: &ExecutorRef,
-        mode: &str,
-    ) -> Result<(), String> {
-        #[cfg(any(test, feature = "review-acceptance"))]
-        if let Self::Local(core, _) = self {
-            return core
-                .set_running_permission_mode(task_id, run_id, executor, mode)
-                .await
-                .map_err(|e| e.to_string());
-        }
-        self.call(
-            "set_running_permission_mode",
-            json!((task_id, run_id, executor, mode)),
-        )
-        .await
-    }
     pub async fn quota_snapshots_for(
         &self,
         task_id: Option<&TaskId>,
@@ -1494,14 +1474,6 @@ async fn dispatch(core: &Arc<Core>, method: &str, args: Value) -> Result<Value, 
             .computer_use_activity(args)
             .await
             .map_err(|e| e.to_string()),
-        "set_running_permission_mode" => {
-            let (task_id, run_id, executor, mode): (TaskId, RunId, ExecutorRef, String) =
-                serde_json::from_value(args).map_err(|e| e.to_string())?;
-            core.set_running_permission_mode(&task_id, &run_id, &executor, &mode)
-                .await
-                .map_err(|e| e.to_string())?;
-            Ok(Value::Null)
-        }
         "quota_snapshots_for" => {
             let (task_id, installation_id, force): (Option<TaskId>, Option<String>, bool) =
                 serde_json::from_value(args).map_err(|e| e.to_string())?;

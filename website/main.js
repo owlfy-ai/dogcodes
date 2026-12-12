@@ -11,7 +11,7 @@ const SITE = {
 let clientDownloads = null;
 
 const AGENTS = [
-  ['Claude Code', 'claude-code.svg'], ['Codex', 'chatgpt.svg'], ['Grok Build', 'grok.svg'], ['Cursor', 'cursor.svg'],
+  ['Claude Code', 'claude-code.svg'], ['Codex', 'chatgpt.svg'], ['Grok Build', 'grok.svg'],
   ['Antigravity', 'antigravity.svg'], ['OpenCode', 'opencode.png'], ['Pi', 'pi.svg'], ['Kiro', 'kiro.svg'],
   ['DeepSeek Harness', 'deepseek-harness.png'], ['ZCode', 'zcode.svg'], ['Kimi Code', 'kimi.svg'], ['CodeBuddy', 'codebuddy.svg'],
   ['MiniMax Code', 'minimax-code.png'], ['Qoder', 'qoder.png'],
@@ -21,7 +21,7 @@ const icon = name => `assets/agents/${AGENTS.find(a => a[0] === name)[1]}`;
 const OWN_TILE = new Set(['Kimi Code', 'CodeBuddy', 'OpenCode', 'Kiro', 'Qoder']);
 const tone = name => (OWN_TILE.has(name) ? 'own-tile' : 'on-light');
 // Optical size: thin or open marks are drawn larger so every logo reads at the same weight.
-const SCALE = { 'Claude Code': 1.06, Codex: 1.2, 'Grok Build': 1.2, Cursor: 1.16, Antigravity: 1.12, Pi: 1.06, 'DeepSeek Harness': 1.22, ZCode: 1.13 };
+const SCALE = { 'Claude Code': 1.06, Codex: 1.2, 'Grok Build': 1.2, Antigravity: 1.12, Pi: 1.06, 'DeepSeek Harness': 1.22, ZCode: 1.13 };
 const logo = name => `<img src="${icon(name)}" alt=""${SCALE[name] ? ` style="--s:${SCALE[name]}"` : ''}/>`;
 const mini = name => `<span class="mini ${tone(name)}">${logo(name)}</span>`;
 const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -351,7 +351,7 @@ function remScenes(p) {
     `<div class="sc-body"><div class="s5-term"><div><span class="p">$</span> git pull --rebase</div><div class="dim">Already up to date.</div><div><span class="p">$</span> pnpm test</div><div class="ok">✓ 42 tests passed</div><div><span class="p">$</span> pnpm build</div><div class="ok">✓ built in 1.8s</div></div><div class="s5-in">${t.in}<i>↑</i></div></div>`,
     `<div class="sc-body"><div class="s6-run"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M7 4.5v15l12-7.5z"/></svg><b>dev server · :5173</b><em>${r.running}</em></div>
       <div class="s6-browser"><div class="s6-url">localhost:5173</div><div class="s6-page"><h4>${r.h}</h4><div class="s6-field">${r.field}</div><div class="s6-pay">${r.pay}</div><div class="s6-paid">${r.paid}</div></div></div></div>`,
-    `<div class="sc-body"><div class="s7-screen"><div class="s7-menu"><i></i><span>Cursor</span><span>File</span><span>Edit</span></div>
+    `<div class="sc-body"><div class="s7-screen"><div class="s7-menu"><i></i><span>Code</span><span>File</span><span>Edit</span></div>
       <div class="s7-win"><div class="bar"><i></i><i></i><i></i></div><div class="code"><span class="b" style="width:46%"></span><span style="width:78%"></span><span class="l" style="width:62%"></span><span style="width:54%"></span><span class="o" style="width:70%"></span><span style="width:38%"></span><span class="l" style="width:58%"></span></div></div>
       <div class="s7-dock"><i></i><i></i><i></i><i></i></div><div class="s7-ripple"></div>
       <svg class="s7-cursor" viewBox="0 0 18 18"><path d="M2 1.5v13l3.5-3.2 2.4 5.2 2.2-1-2.4-5.1H13z" fill="#fff" stroke="#000" stroke-width="1.2" stroke-linejoin="round"/></svg></div>
@@ -386,11 +386,11 @@ $('#rem-rail').addEventListener('click', e => {
 });
 
 /* ---------------- Remote hosts ---------------- */
-// Cursor starts uninstalled so the first scene can install it; Codex has an update waiting.
+// Grok Build starts uninstalled so the first scene can install it; Codex has an update waiting.
 const HOST_AGENTS = [
   { a: 'Claude Code', v: '2.1.304', p: 62, w: 'h5', secs: 2 * 3600 + 14 * 60 },
   { a: 'Codex', v: '0.47.0', nv: '0.48.1', p: 76, w: 'week', wi: 0 },
-  { a: 'Cursor', v: '1.7.52', p: 86, w: 'month', wi: 1, absent: true },
+  { a: 'Grok Build', v: '1.0.92', p: 86, w: 'month', wi: 1, absent: true },
   { a: 'Kimi Code', v: '0.9.5', p: 91, w: 'h5', secs: 4 * 3600 + 2 * 60 },
 ];
 const HOST_START = HOST_AGENTS.map(h => ({ ...h }));
@@ -411,7 +411,7 @@ function hostScenes(d) {
     `<div class="hx-title">${x.browse}</div><div class="hx-path"><span>gpu-box</span>›<span>/home/dev</span></div>
       <div class="hx-dirs">${HOST_DIRS.map(([n, git], i) => `<div class="hx-dir${i === 0 ? ' sel' : ''}">${FOLDER}<b>${n}</b>${git ? `<small>${PH[lang].s4.repo}</small>` : ''}</div>`).join('')}</div>
       <div class="hx-foot"><span class="hx-done">${x.opened}</span><button type="button" class="hx-btn go" data-open>${x.open}</button></div>`,
-    `<div class="hx-chat-head"><span class="chip">${FOLDER}checkout-api · gpu-box</span><span class="chip">${mini('Cursor')}Cursor</span></div>
+    `<div class="hx-chat-head"><span class="chip">${FOLDER}checkout-api · gpu-box</span><span class="chip">${mini('Grok Build')}Grok Build</span></div>
       <div class="hx-feed" id="hx-feed"></div>`,
   ];
 }
@@ -453,7 +453,7 @@ async function playHostScene(i) {
     await sleep(500); if (!live()) return;
     feed.insertAdjacentHTML('beforeend', userMessage(d.u1));
     await sleep(1100); if (!live()) return;
-    feed.insertAdjacentHTML('beforeend', message('Cursor', '', d.c1t));
+    feed.insertAdjacentHTML('beforeend', message('Grok Build', '', d.c1t));
     const reply = feed.lastElementChild;
     reply.querySelector('.tool').insertAdjacentHTML('afterend', `<div class="tool">${d.x1t}</div>`);
     await typeInto(reply.querySelector('.text'), x.reply);
@@ -498,7 +498,7 @@ $('#host-screens').addEventListener('click', e => {
 const QUOTA = [
   { a: 'Claude Code', p: 62, w: 'h5', secs: 2 * 3600 + 14 * 60 + 8, v: '2.1.301', nv: '2.1.304' },
   { a: 'Codex', p: 76, w: 'week', wi: 0, v: '0.47.0', nv: '0.48.1' },
-  { a: 'Cursor', p: 86, w: 'month', wi: 1, v: '1.7.52' },
+  { a: 'Grok Build', p: 86, w: 'month', wi: 1, v: '1.0.92' },
   { a: 'Kimi Code', p: 91, w: 'h5', secs: 4 * 3600 + 2 * 60 + 41, v: '0.9.3', nv: '0.9.5' },
   { a: 'Antigravity', p: 99, w: 'week', wi: 2, v: '1.12.0' },
   { a: 'ZCode', p: 0, w: 'week', wi: 3, v: '0.6.2' },

@@ -1,6 +1,6 @@
 import type { InstallationSummary } from "@dogcodes/protocol";
 
-const cliOnlyAgents = new Set(["cursor", "antigravity", "codebuddy", "kimi", "grok", "pi", "kiro", "minimax-code"]);
+const cliOnlyAgents = new Set(["antigravity", "codebuddy", "kimi", "grok", "pi", "kiro", "minimax-code"]);
 // Agents whose runtime is only shipped inside their desktop app (no standalone CLI).
 const desktopOnlyAgents = new Set(["zcode"]);
 // Agents usable from either their desktop app's bundled runtime or a standalone CLI.

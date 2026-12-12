@@ -197,7 +197,7 @@ mod tests {
         for (provider, machine, status) in [
             ("kimi", Some(target.clone()), InstallationStatus::Broken),
             (
-                "cursor",
+                "grok",
                 Some(target.clone()),
                 InstallationStatus::NotConfigured,
             ),

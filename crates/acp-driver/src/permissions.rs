@@ -71,7 +71,7 @@ pub(super) async fn select(
         }
         return Ok(updated);
     }
-    // Cursor's agent/plan/ask are work modes, not approval policies.
+    // Some ACP agents report agent/plan/ask as work modes, not approval policies.
     if mode.is_none()
         && state["modes"]["availableModes"]
             .as_array()
@@ -274,58 +274,6 @@ pub(super) fn kimi_labels(catalog: &mut PermissionCatalog) {
         "auto" => 3,
         _ => 4,
     });
-}
-
-pub(super) fn cursor_catalog() -> PermissionCatalog {
-    PermissionCatalog::new(
-        "default",
-        &[
-            (
-                "default",
-                "permissionPicker.mode.ask",
-                "permissionPicker.description.cursorDefault",
-                false,
-            ),
-            (
-                "full-access",
-                "permissionPicker.mode.bypass",
-                "permissionPicker.description.cursorFullAccess",
-                true,
-            ),
-        ],
-    )
-}
-
-pub(super) fn cursor_launch_args(args: &mut Vec<String>, force: bool) {
-    args.retain(|arg| !matches!(arg.as_str(), "--force" | "-f" | "--yolo" | "--auto-review"));
-    if !args.iter().any(|arg| arg == "--disable-auto-update") {
-        args.insert(0, "--disable-auto-update".into());
-    }
-    if force {
-        args.insert(0, "--force".into());
-    }
-}
-
-#[cfg(test)]
-mod cursor_tests {
-    use super::*;
-    #[test]
-    fn switching_back_removes_all_approval_overrides_without_changing_acp() {
-        let mut args = vec!["--yolo".into(), "acp".into(), "--auto-review".into()];
-        cursor_launch_args(&mut args, true);
-        assert_eq!(args, vec!["--force", "--disable-auto-update", "acp"]);
-        cursor_launch_args(&mut args, false);
-        assert_eq!(args, vec!["--disable-auto-update", "acp"]);
-    }
-    #[test]
-    fn approval_catalog_does_not_offer_work_modes_or_unverified_auto_review() {
-        let catalog = cursor_catalog();
-        assert_eq!(catalog.default_mode_id.as_deref(), Some("default"));
-        assert!(catalog.validate(Some("full-access")).is_ok());
-        for mode in ["agent", "plan", "ask", "auto-review"] {
-            assert!(catalog.validate(Some(mode)).is_err());
-        }
-    }
 }
 
 /// The approval policy a session starts in when the user has not chosen one:

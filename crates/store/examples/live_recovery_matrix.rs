@@ -23,14 +23,13 @@ async fn driver(name: &str, installation: &str) -> Result<Arc<dyn AgentDriver>, 
                     .into(),
             )?)
         }
-        "kimi" | "grok" | "cursor" => {
+        "kimi" | "grok" => {
             let (path, args) = match name {
                 "kimi" => (".kimi-code/bin/kimi", vec!["acp"]),
-                "grok" => (
+                _ => (
                     ".local/bin/grok",
                     vec!["--permission-mode", "default", "agent", "stdio"],
                 ),
-                _ => (".local/bin/cursor-agent", vec!["acp"]),
             };
             let launch = acp_driver::AcpLaunch {
                 executable: (PathBuf::from(&home).join(path)).into(),

@@ -9,7 +9,6 @@ pub fn manifests() -> Result<Vec<ProviderManifest>, Error> {
         "codex",
         "claude-code",
         "deepseek-harness",
-        "cursor",
         "kimi",
         "grok",
         "codebuddy",

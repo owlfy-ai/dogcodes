@@ -55,7 +55,7 @@ async fn native_idle_close_releases_one_session_and_preserves_its_peer() {
 
 #[tokio::test]
 async fn native_close_ack_settles_a_missing_prompt_response_without_rebuilding_peers() {
-    for provider in ["cursor", "codebuddy"] {
+    for provider in ["grok", "codebuddy"] {
         let (root, driver) = fixture_as("native-close", provider);
         let a = driver.create_session(request(root.path())).await.unwrap();
         let b = driver.create_session(request(root.path())).await.unwrap();

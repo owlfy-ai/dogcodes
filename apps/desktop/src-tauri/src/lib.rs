@@ -8,6 +8,7 @@ mod attachment_service;
 mod attachments;
 mod attention;
 mod browser_cookies;
+mod browser_component;
 mod clipboard;
 mod computer_notice;
 mod computer_notice_layout;
@@ -721,6 +722,29 @@ async fn core_browser_use(
     state.core.browser_use(&task_id, call).await
 }
 
+// JSON metadata terminated by LF followed by raw JPEG bytes, if the frame changed.
+#[tauri::command]
+async fn core_browser_frame(
+    state: tauri::State<'_, DesktopState>,
+    task_id: agent_domain::TaskId,
+    since: Option<u64>,
+) -> Result<tauri::ipc::Response, String> {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    let mut page = state
+        .core
+        .browser_use(&task_id, serde_json::json!({"type":"frame","since":since}))
+        .await?;
+    let image = page.as_object_mut().and_then(|object| object.remove("image"));
+    let mut bytes = serde_json::to_vec(&page).map_err(|error| error.to_string())?;
+    bytes.push(b'\n');
+    if let Some(serde_json::Value::String(data)) = image {
+        STANDARD
+            .decode_vec(data, &mut bytes)
+            .map_err(|error| error.to_string())?;
+    }
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
 #[tauri::command]
 async fn core_browser_import(
     window: tauri::WebviewWindow,
@@ -832,24 +856,6 @@ async fn core_quota_snapshots(
             installation_id.as_deref(),
             force.unwrap_or(false),
         )
-        .await
-}
-
-#[tauri::command]
-async fn core_set_running_permission_mode(
-    window: tauri::WebviewWindow,
-    state: tauri::State<'_, DesktopState>,
-    task_id: agent_domain::TaskId,
-    run_id: agent_domain::RunId,
-    executor: agent_domain::ExecutorRef,
-    mode: String,
-) -> Result<(), String> {
-    if window.label() != "main" {
-        return Err("backendText.m29e2addc".into());
-    }
-    state
-        .core
-        .set_running_permission_mode(&task_id, &run_id, &executor, &mode)
         .await
 }
 
@@ -1619,6 +1625,8 @@ pub fn run() {
             core_history_preferences,
             core_computer_use,
             core_browser_use,
+            core_browser_frame,
+            browser_component::core_browser_component,
             core_browser_import,
             core_phone_use,
             core_phone_watch,
@@ -1645,7 +1653,6 @@ pub fn run() {
             agent_updates::core_open_agent_updater,
             core_scan_agent,
             core_permission_catalog,
-            core_set_running_permission_mode,
             core_timeline,
             core_timeline_snapshot,
             core_live_thought_preview,
@@ -2037,15 +2044,10 @@ async fn register_ready_acp_drivers(
         if let Some(script) = manifest.bundled_script_for(&executable) {
             args.insert(0, script.to_string_lossy().into_owned());
         }
-        let mut launch = acp_driver::AcpLaunch {
+        let launch = acp_driver::AcpLaunch {
             executable: executable.into(),
             args,
         };
-        // Trusted adapter option, not a manifest-supplied flag. Probing and
-        // sessions must not start background installers alongside manual updates.
-        if manifest.id.as_str() == "cursor" {
-            launch.args.insert(0, "--disable-auto-update".into());
-        }
         register_probed_acp_driver(&core, manifest, installation, launch).await;
         // Accounts sign in on their own, so they run even when the default login does not.
         agent_accounts::register_account_drivers(&core, installation, false).await;
@@ -3100,7 +3102,6 @@ esac
             include_str!("../../../../drivers/manifests/kimi.toml"),
             include_str!("../../../../drivers/manifests/grok.toml"),
             include_str!("../../../../drivers/manifests/zcode.toml"),
-            include_str!("../../../../drivers/manifests/cursor.toml"),
             include_str!("../../../../drivers/manifests/codebuddy.toml"),
             include_str!("../../../../drivers/manifests/antigravity.toml"),
             include_str!("../../../../drivers/manifests/pi.toml"),
@@ -3120,7 +3121,6 @@ esac
         for source in [
             include_str!("../../../../drivers/manifests/kimi.toml"),
             include_str!("../../../../drivers/manifests/grok.toml"),
-            include_str!("../../../../drivers/manifests/cursor.toml"),
             include_str!("../../../../drivers/manifests/codebuddy.toml"),
         ] {
             let manifest = ProviderManifest::parse_toml(source).unwrap();

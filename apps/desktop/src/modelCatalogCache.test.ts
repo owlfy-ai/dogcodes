@@ -5,9 +5,9 @@ const executor=(id:string)=>({providerId:id,installationId:`ins_${id}`} as Execu
 const catalog={models:[],defaultModel:null};
 it("shares pending and completed reads, invalidates on version or explicit refresh",async()=>{
  const read=vi.fn(async()=>catalog);const cache=new ModelCatalogCache(read);
- const first=cache.get(executor("cursor"),"1");expect(cache.get(executor("cursor"),"1")).toBe(first);await first;
- await cache.get(executor("cursor"),"1");expect(read).toHaveBeenCalledTimes(1);
- await cache.get(executor("cursor"),"2");await cache.get(executor("cursor"),"2",true);expect(read).toHaveBeenCalledTimes(3);
+ const first=cache.get(executor("grok"),"1");expect(cache.get(executor("grok"),"1")).toBe(first);await first;
+ await cache.get(executor("grok"),"1");expect(read).toHaveBeenCalledTimes(1);
+ await cache.get(executor("grok"),"2");await cache.get(executor("grok"),"2",true);expect(read).toHaveBeenCalledTimes(3);
 });
 it("bounds startup concurrency and continues after failure without automatic retries",async()=>{
  const finish:Array<()=>void>=[];let running=0,maximum=0;
@@ -26,12 +26,12 @@ it("automatically recovers a startup failure for an already waiting picker",asyn
  try {
   const read=vi.fn().mockRejectedValueOnce(Error("starting")).mockResolvedValue(catalog);
   const cache=new ModelCatalogCache(read);
-  const preload=cache.get(executor("cursor"),"1");
-  const picker=cache.get(executor("cursor"),"1");
+  const preload=cache.get(executor("grok"),"1");
+  const picker=cache.get(executor("grok"),"1");
   expect(picker).toBe(preload);
   await vi.advanceTimersByTimeAsync(1500);
   await expect(picker).resolves.toEqual(catalog);
-  expect(cache.peek(executor("cursor"),"1")).toEqual(catalog);
+  expect(cache.peek(executor("grok"),"1")).toEqual(catalog);
   expect(read).toHaveBeenCalledTimes(2);
  } finally {vi.useRealTimers();}
 });

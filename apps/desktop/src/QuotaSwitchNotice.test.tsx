@@ -31,7 +31,7 @@ it("offers the first usable agent in the person's order, never the current or an
     { executor: codex, quota: null },
     { executor: claude, quota: quota([100, 3600]) },
     { executor: kimi, quota: quota([20, 3600]) },
-    { executor: executor("cursor"), quota: null },
+    { executor: executor("grok"), quota: null },
   ];
   expect(quotaSwitchTarget(codex, options)).toEqual(kimi);
   expect(quotaSwitchTarget(codex, options.slice(0, 2))).toBeUndefined();

@@ -49,7 +49,7 @@ impl Drop for RunOwnership {
 
 fn provider_name(value: &str) -> String {
     match value {
-        "codex" | "claude-code" | "kimi" | "grok" | "cursor" | "antigravity" | "zcode" | "fake" => {
+        "codex" | "claude-code" | "kimi" | "grok" | "antigravity" | "zcode" | "fake" => {
             value.into()
         }
         _ => "other".into(),

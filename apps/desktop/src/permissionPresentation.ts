@@ -12,7 +12,6 @@ type Known = [PermissionKind, description: string];
 // IDs belong to each provider: notably Kimi's auto and yolo have different
 // meanings from similarly named modes in other agents.
 const providerModes: Record<string, Record<string, Known>> = {
-  cursor: { default: ["ask", "cursorDefault"], "full-access": ["bypass", "cursorFullAccess"] },
   codex: { "read-only": ["read", "codexReadOnly"], default: ["onRequest", "codexDefault"], "full-access": ["full", "codexFullAccess"] },
   "claude-code": {
     plan: ["plan", "claudePlan"], default: ["ask", "claudeDefault"], acceptEdits: ["edit", "claudeAcceptEdits"],

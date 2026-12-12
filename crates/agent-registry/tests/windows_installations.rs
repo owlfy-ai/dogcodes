@@ -124,7 +124,6 @@ async fn local_windows_agents_are_discovered_and_identified() {
     for source in [
         include_str!("../../../drivers/manifests/zcode.toml"),
         include_str!("../../../drivers/manifests/grok.toml"),
-        include_str!("../../../drivers/manifests/cursor.toml"),
         include_str!("../../../drivers/manifests/kimi.toml"),
     ] {
         let manifest = ProviderManifest::parse_toml(source).unwrap();
