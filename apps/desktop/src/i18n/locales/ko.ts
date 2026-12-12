@@ -75,7 +75,7 @@ export const ko: TranslationDict = {
     "usedPercent": "{percent}% 사용",
     "windowUsed": "{window} 사용",
     "quotaBarItemUsed": "{agent} · {window}: {percent} 사용",
-    "quotaBarItemPending": "{agent}: 사용량 새로 고치는 중…",
+    "quotaBarItemPending": "{agent}: 사용량 불러오는 중…",
     "listQuotaUsed": "사용한 할당량",
     "resetAt": "초기화: {time}",
     "periodEndsAt": "기간 종료: {time}",

@@ -43,24 +43,27 @@ export interface ReviewView {
 }
 
 /** Retain visited readers until their conversations are removed. Unopened docks do no work. */
-export function ConversationReviewDocks({ tasks, selectedTaskId, open, fileRequest, targetOf, ...props }: Omit<React.ComponentProps<typeof ReviewPanel>, "taskId" | "running" | "visible" | "requestedPath" | "fileRequestId"> & {
+export function ConversationReviewDocks({ tasks, selectedTaskId, open, sidePanelOpen = false, fileRequest, targetOf, ...props }: Omit<React.ComponentProps<typeof ReviewPanel>, "taskId" | "running" | "visible" | "requestedPath" | "fileRequestId"> & {
   tasks: Pick<TaskSummary, "taskId" | "activePrimaryRun">[];
   selectedTaskId: string | null;
   open: boolean;
+  /** The Browser or Device tab holds the sidebar, so showing the drawer is a tab switch. */
+  sidePanelOpen?: boolean;
   fileRequest?: { taskId: string; path: string; id: number } | null;
   /** The server holding a task's project, when it is not this machine. */
   targetOf?: (taskId: string) => string | null;
 }) {
-  const previousDrawer = useRef({ open: false, taskId: null as string | null });
+  const previousDrawer = useRef({ open: false, taskId: null as string | null, sidePanelOpen: false });
   const [enteringTaskId, setEnteringTaskId] = useState<string | null>(null);
   useLayoutEffect(() => {
-    // Only opening the shared drawer animates. Showing another cached reader
-    // (or mounting a new one) while it is already open must not slide it in.
+    // Only opening the sidebar animates. Showing another cached reader (or mounting
+    // a new one) while it is already open, or switching from the Browser or Device
+    // tab, must not slide it in.
     const previous = previousDrawer.current;
+    previousDrawer.current = { open, taskId: selectedTaskId, sidePanelOpen };
     if (previous.open === open && previous.taskId === selectedTaskId) return;
-    setEnteringTaskId(open && !previous.open ? selectedTaskId : null);
-    previousDrawer.current = { open, taskId: selectedTaskId };
-  }, [open, selectedTaskId]);
+    setEnteringTaskId(open && !previous.open && !previous.sidePanelOpen ? selectedTaskId : null);
+  }, [open, selectedTaskId, sidePanelOpen]);
   return <>{tasks.map(task => <ReviewDock {...props} key={task.taskId} taskId={task.taskId} targetId={targetOf?.(task.taskId)}
     animateEntrance={open && task.taskId === selectedTaskId && task.taskId === enteringTaskId}
     open={open && task.taskId === selectedTaskId} running={Boolean(task.activePrimaryRun)}

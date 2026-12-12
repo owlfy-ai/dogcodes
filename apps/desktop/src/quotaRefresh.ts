@@ -18,6 +18,8 @@ export function createQuotaRefresh(
   client: CoreClient, taskId: TaskId | null, update: (view: QuotaSnapshotView) => void,
   progress: (state: AgentRefreshProgress) => void = () => {},
   refreshDetails: (installation: InstallationSummary) => Promise<void> = async () => {},
+  /** Each read of an installation that has come back, with or without a reading. */
+  settled: (installationId: string) => void = () => {},
 ) {
   let active = true;
   let manual: Promise<void> | undefined;
@@ -35,6 +37,7 @@ export function createQuotaRefresh(
         if (active) for (const view of matching) update(withLastReading(view));
         return matching.some(view => (!!view.quota?.windows.length || !!view.quota?.balances?.length) && !view.diagnostic);
       } catch { return false; } // Preserve the last reading and its original timestamp.
+      finally { if (active) settled(id); }
     })();
     pending.set(id, request);
     void request.finally(() => { if (pending.get(id) === request) pending.delete(id); });

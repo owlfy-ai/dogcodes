@@ -80,7 +80,7 @@ function Fixture() {
   const [opened, setOpened] = useState(true), [width, setWidth] = useState(380);
   const docked = new URLSearchParams(window.location.search).has("docked");
   const controls = <><button id="background-action" onClick={() => setClicks(n => n + 1)}>背后操作次数：{clicks}</button><button onClick={() => { document.documentElement.dataset.theme = document.documentElement.dataset.theme === "light" ? "dark" : "light"; }}>切换主题</button></>;
-  const panel = <ReviewPanel taskId="visual" running={false} visible={!docked || opened} animateEntrance={docked && opened} onClose={() => setOpened(false)} api={api} analysisClient={analysisClient} workspaceNavigation={workspaces} workspaceApi={workspaceApi} onOpenConversation={taskId => window.alert(`打开会话：${taskId}`)} />;
+  const panel = <ReviewPanel taskId="visual" running={false} visible={!docked || opened} animateEntrance={docked && opened} onClose={() => setOpened(false)} api={api} analysisClient={analysisClient} workspaceNavigation={workspaces} workspaceApi={workspaceApi} onOpenConversation={taskId => window.alert(`打开会话：${taskId}`)} onOpenBrowser={() => {}} onOpenPhone={() => {}} />;
   if (docked) return <main className={`app-shell${opened ? " review-expanded" : ""}`} style={{ "--sidebar-width": "220px", "--review-width": `${width}px` } as CSSProperties}>
     <aside className="sidebar"><strong>Dogcodes</strong><p>完善变更面板</p></aside>
     <section className="global-content" style={{ padding: 28 }}><h2>会话</h2><p>工作区切换位于右侧边栏中。</p>{controls}<button onClick={() => setOpened(value => !value)}>切换右侧边栏</button></section>

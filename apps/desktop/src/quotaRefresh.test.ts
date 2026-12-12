@@ -34,6 +34,19 @@ describe("independent quota refresh", () => {
     expect(update.mock.calls.some(([v]) => v.installationId === "slow")).toBe(false);
   });
 
+  it("reports each installation whose read has come back, whether or not it gave a reading", async () => {
+    const read = vi.fn(async (_task: unknown, id: string) => {
+      if (id === "broken") throw new Error("down");
+      return [{ installationId: id, providerId: id, quota: null }];
+    });
+    const client = { bootstrap: async () => ({ installations: [{ installationId: "ok" }, { installationId: "broken" }] }), quotaSnapshots: read } as unknown as CoreClient;
+    const settled = vi.fn();
+    const reader = createQuotaRefresh(client, null, vi.fn(), undefined, undefined, settled);
+    await reader.refresh();
+    await vi.waitFor(() => expect(settled.mock.calls.map(([id]) => id).sort()).toEqual(["broken", "ok"]));
+    reader.dispose();
+  });
+
   it("picks up newly registered installations on notification refresh", async () => {
     const installations = [{ installationId: "first" }];
     const client = { bootstrap: async () => ({ installations }), quotaSnapshots: async (_task: unknown, id: string) => [{ installationId: id, providerId: id, quota: null }] } as unknown as CoreClient;

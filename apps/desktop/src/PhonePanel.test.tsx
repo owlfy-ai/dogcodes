@@ -46,12 +46,12 @@ it("previews the selected simulator and stops capturing when the panel closes", 
   let unmounted = false;
   try {
     await act(async () => root.render(<I18nProvider language="en"><PhonePanel taskId="task" onClose={onClose} onBrowser={onBrowser} onWorkspaceTab={onWorkspaceTab} /></I18nProvider>));
-    expect(host.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe("Device");
+    expect(host.querySelector('[role="tab"][aria-selected="true"]')?.getAttribute("aria-label")).toBe("Device");
     await act(async () => click("Browser"));
     expect(onBrowser).toHaveBeenCalledOnce();
     expect(host.querySelector("img")).toBeNull();
     // Devices are listed by platform with their release and state.
-    expect([...host.querySelectorAll(".phone-device-group h3")].map(heading => heading.textContent)).toEqual(["iOS Simulators", "Android Emulators"]);
+    expect([...host.querySelectorAll(".phone-device-group h3")].map(heading => heading.textContent)).toEqual(["iOS Simulators", "Android Devices"]);
     expect(host.querySelector(".phone-device-text")?.textContent).toBe("iPadiOS 27.0 · Stopped");
     await act(async () => click("Start iPad"));
     expect(mock).toHaveBeenCalledWith("core_phone_use", { taskId: "task", call: { type: "boot", device: { platform: "ios", id: "ipad" } } });
@@ -106,9 +106,9 @@ it("changes the text size and location from the device tools", async () => {
     button => (button.getAttribute("aria-label") ?? button.querySelector("span")?.textContent ?? button.textContent) === label,
   )!;
   const press = (label: string) => act(async () => item(label).click());
-  const acted = (action: object) => expect(mock).toHaveBeenCalledWith("core_phone_use", { taskId: "task", call: { type: "act", action, device: selected } });
+  const acted = (action: object) => expect(mock).toHaveBeenCalledWith("core_phone_use", { taskId: "tools-task", call: { type: "act", action, device: selected } });
   try {
-    await act(async () => root.render(<I18nProvider language="en"><PhonePanel taskId="task" onClose={() => {}} /><ContextMenuHost /></I18nProvider>));
+    await act(async () => root.render(<I18nProvider language="en"><PhonePanel taskId="tools-task" onClose={() => {}} /><ContextMenuHost /></I18nProvider>));
     await press("Device tools");
     await press("Text size");
     expect(item("Large").textContent).toBe("Large✓");
@@ -181,7 +181,7 @@ it("saves a screenshot through the raw attachment export", async () => {
     return { ...noDevice, selected };
   });
   try {
-    await act(async () => root.render(<I18nProvider language="en"><PhonePanel taskId="task" onClose={() => {}} /></I18nProvider>));
+    await act(async () => root.render(<I18nProvider language="en"><PhonePanel taskId="screenshot-task" onClose={() => {}} /></I18nProvider>));
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)); });
     await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Save screenshot"]')!.click());
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
@@ -190,5 +190,72 @@ it("saves a screenshot through the raw attachment export", async () => {
     await act(async () => root.unmount());
     host.remove();
     vi.unstubAllGlobals();
+  }
+});
+
+it("keeps its list while hidden behind another tab, without listing again", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.useFakeTimers();
+  vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+  const host = document.createElement("div");
+  document.body.append(host);
+  const devices = [{ platform: "android", id: "emulator-5554", name: "Pixel", ready: false }];
+  const mock = vi.mocked(invoke);
+  mock.mockImplementation(async () => ({ devices, available: true, session: noDevice }));
+  const root = createRoot(host);
+  const panel = (visible: boolean) => <I18nProvider language="en"><PhonePanel taskId="hidden-task" visible={visible} onClose={() => {}} /></I18nProvider>;
+  try {
+    await act(async () => root.render(panel(true)));
+    await act(async () => root.render(panel(false)));
+    const aside = host.querySelector("aside")!;
+    expect(aside.hidden).toBe(true);
+    const listings = mock.mock.calls.length;
+    await act(async () => vi.advanceTimersByTimeAsync(10000));
+    expect(mock.mock.calls.length).toBe(listings);
+    // The same page elements come back, so nothing is removed from the page and redrawn.
+    await act(async () => root.render(panel(true)));
+    expect(host.querySelector("aside")).toBe(aside);
+    expect(aside.hidden).toBe(false);
+    expect(host.querySelector(".loading-skeleton")).toBeNull();
+    expect(host.querySelector(".phone-device-text strong")?.textContent).toBe("Pixel");
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  }
+});
+
+it("lists a connected phone as a physical Android device that cannot be stopped", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+  const host = document.createElement("div");
+  document.body.append(host);
+  const phone = { platform: "android", id: "4GJBB24C19038725" } as const;
+  const devices = [{ ...phone, name: "HUAWEI BRE-AL80", ready: true, physical: true, version: "Android 12.0" }];
+  let session = noDevice;
+  vi.mocked(invoke).mockImplementation(async (_, payload) => {
+    const call = (payload as { call: { type: string; device?: DeviceRef } }).call;
+    if (call.type === "select") session = { ...noDevice, selected: call.device! };
+    if (call.type === "list") return { devices, available: true, session };
+    if (call.type === "screenshot") return { image: "YQ==", device: phone, version: "first", width: 200, height: 400 };
+    return session;
+  });
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<I18nProvider language="en"><ContextMenuHost /><PhonePanel taskId="phone-task" onClose={() => {}} /></I18nProvider>));
+    expect(host.querySelector(".phone-device-group h3")?.textContent).toBe("Android Devices");
+    expect(host.querySelector(".phone-device-text")?.textContent).toBe("HUAWEI BRE-AL80Android 12.0 · Physical · Running");
+    await act(async () => (host.querySelector(".phone-device-row button") as HTMLButtonElement).click());
+    await act(async () => (host.querySelector('[aria-label="Device actions"]') as HTMLButtonElement).click());
+    const items = [...document.querySelectorAll('[role="menuitem"]')].map(item => item.textContent);
+    expect(items).toContain("Lock screen");
+    expect(items.some(item => item?.startsWith("Power off"))).toBe(false);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
   }
 });

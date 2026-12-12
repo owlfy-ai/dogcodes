@@ -8,12 +8,12 @@ const tabs: { id: WorkspaceTab; label: string; path: string }[] = [
   { id: "run", label: "reviewPanel.tab.run", path: "M6 3l15 9-15 9Z" },
 ];
 
-export function WorkspaceTabs({ value, onChange, onBrowser, onPhone, compact = false }: {
+// Every tab shows only its icon, with its name in the tooltip, whichever tab is selected.
+export function WorkspaceTabs({ value, onChange, onBrowser, onPhone }: {
   value: WorkspaceTab | "browser" | "phone";
   onChange: (tab: WorkspaceTab) => void;
   onBrowser?: () => void;
   onPhone?: () => void;
-  compact?: boolean;
 }) {
   const extra = [
     { id: "browser", label: "browserUse.title", enabled: onBrowser,
@@ -21,11 +21,10 @@ export function WorkspaceTabs({ value, onChange, onBrowser, onPhone, compact = f
     { id: "phone", label: "phoneUse.title", enabled: onPhone,
       path: "M8 2.5h8a2 2 0 0 1 2 2v15a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2v-15a2 2 0 0 1 2-2ZM11 18.5h2" },
   ];
-  const showTitle = value === "browser" || value === "phone";
-  return <TabBar iconOnly={compact || !showTitle} className="workspace-tabs" label={t("workspaceTabs.label")} selected={value}
+  return <TabBar iconOnly className="workspace-tabs" label={t("workspaceTabs.label")} selected={value}
     onSelect={id => { if (id === "browser") onBrowser?.(); else if (id === "phone") onPhone?.(); else onChange(id as WorkspaceTab); }}
     items={[...tabs, ...extra.filter(item => item.enabled)].map(({ id, label, path }) => ({
-      id, label: t(label), iconOnly: showTitle && id !== value,
+      id, label: t(label),
       icon: <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={path} /></svg>,
     }))} />;
 }

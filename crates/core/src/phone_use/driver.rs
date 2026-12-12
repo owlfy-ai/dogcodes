@@ -206,7 +206,8 @@ impl Driver {
         let (mut devices, android_available, avds) = android;
         let ios_available = ios.is_ok();
         if let Ok(bytes) = ios {
-            devices.extend(ios_devices(&bytes));
+            let used = self.used_simulators(&bytes).await;
+            devices.extend(ios_devices(&bytes, used.as_ref()));
         }
         devices.sort_by_key(|device| {
             (
@@ -217,6 +218,25 @@ impl Driver {
         });
         json!({"devices":devices,"available":ios_available || android_available || avds,
             "iosAvailable":ios_available,"androidAvailable":android_available})
+    }
+
+    /// The stopped simulators that `CoreSimulator` has a use or boot time for, read on the
+    /// target in one command. None when that cannot be read, so every simulator is listed.
+    async fn used_simulators(&self, listing: &[u8]) -> Option<BTreeSet<String>> {
+        let plists = stopped_simulator_plists(listing);
+        if plists.is_empty() {
+            return Some(BTreeSet::new());
+        }
+        // Both XML and binary plists keep their keys as plain text. A missing
+        // file only means that simulator was never used.
+        let mut args = vec![
+            "-c",
+            "grep -l -a -s -E 'lastUsedAt|lastBootedAt' \"$@\"; exit 0",
+            "sh",
+        ];
+        args.extend(plists.iter().map(String::as_str));
+        let output = self.run("sh", &args).await.ok()?;
+        Some(used_simulator_ids(&output))
     }
 
     async fn android_inventory(&self) -> (Vec<Device>, bool, bool) {
@@ -231,6 +251,18 @@ impl Driver {
         let mut running_names = BTreeSet::new();
         for device in &mut devices {
             let id = &device.reference.id;
+            if device.physical {
+                // A shell joins its arguments, so one call reads all three properties.
+                if let Ok(answer) = self
+                    .adb(&["-s", id, "shell", "getprop ro.product.manufacturer; getprop ro.product.model; getprop ro.build.version.release"])
+                    .await
+                {
+                    let (name, version) = phone_identity(&answer);
+                    device.name = name.unwrap_or_else(|| device.name.clone());
+                    device.version = version;
+                }
+                continue;
+            }
             if let Ok(answer) = self.adb(&["-s", id, "emu", "avd", "name"]).await
                 && let Some(name) = String::from_utf8_lossy(&answer)
                     .lines()
@@ -262,6 +294,7 @@ impl Driver {
                             .get(name)
                             .is_some_and(|child| !child.worker.is_finished()),
                         avd: Some(name.into()),
+                        physical: false,
                         version: None,
                     }),
             );
@@ -331,6 +364,9 @@ impl Driver {
             Platform::Ios => {
                 self.ios.close(self, &device.id).await;
                 self.simctl(&["shutdown", device.ios_id()?]).await?;
+            }
+            Platform::Android if device.physical() => {
+                return Err("A connected phone cannot be stopped from here.".into());
             }
             Platform::Android => {
                 self.ios.close(self, device.android_id()?).await;
@@ -526,6 +562,9 @@ impl Driver {
             (Platform::Ios, None) => {
                 self.simctl(&["location", device.ios_id()?, "clear"])
                     .await?;
+            }
+            (Platform::Android, Some(_)) if device.physical() => {
+                return Err("Only the Android Emulator can set a location.".into());
             }
             // The emulator console takes longitude first.
             (Platform::Android, Some((latitude, longitude))) => {
@@ -800,6 +839,48 @@ pub(super) fn emulator_port(id: &str) -> Option<u16> {
         .flatten()
 }
 
+/// An adb serial of a connected phone: a USB serial, `host:port` over Wi-Fi, or an
+/// mDNS service name. Never an option or an AVD reference.
+pub(super) fn android_serial(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 128
+        && !id.starts_with('-')
+        && !id.starts_with("avd:")
+        && id
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"_-.:".contains(&c))
+}
+
+/// The "Manufacturer Model" name and "Android 12.0" release from three getprop lines.
+fn phone_identity(output: &[u8]) -> (Option<String>, Option<String>) {
+    let text = String::from_utf8_lossy(output);
+    let mut lines = text.lines().map(str::trim);
+    let (manufacturer, model, release) = (
+        lines.next().unwrap_or_default(),
+        lines.next().unwrap_or_default(),
+        lines.next().unwrap_or_default(),
+    );
+    let name = (!model.is_empty()).then(|| {
+        if manufacturer.is_empty()
+            || model
+                .to_lowercase()
+                .starts_with(&manufacturer.to_lowercase())
+        {
+            model.to_owned()
+        } else {
+            format!("{manufacturer} {model}")
+        }
+    });
+    let version = (!release.is_empty()).then(|| {
+        if release.bytes().all(|c| c.is_ascii_digit()) {
+            format!("Android {release}.0")
+        } else {
+            format!("Android {release}")
+        }
+    });
+    (name, version)
+}
+
 pub(super) fn avd_name(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= 128
@@ -809,7 +890,39 @@ pub(super) fn avd_name(name: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || b"_-.".contains(&c))
 }
 
-fn ios_devices(bytes: &[u8]) -> Vec<Device> {
+/// The device.plist of each stopped iOS simulator, beside its data folder.
+fn stopped_simulator_plists(bytes: &[u8]) -> Vec<String> {
+    let Ok(value) = serde_json::from_slice::<Value>(bytes) else {
+        return Vec::new();
+    };
+    value["devices"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(runtime, _)| runtime.starts_with("com.apple.CoreSimulator.SimRuntime.iOS-"))
+        .flat_map(|(_, devices)| devices.as_array().into_iter().flatten())
+        .filter(|device| device["state"].as_str() == Some("Shutdown"))
+        .filter_map(|device| {
+            let data = device["dataPath"].as_str()?;
+            let folder = data.strip_suffix("/data")?;
+            Some(format!("{folder}/device.plist"))
+        })
+        .collect()
+}
+
+/// The simulator ids named by the device.plist paths grep printed.
+fn used_simulator_ids(output: &[u8]) -> BTreeSet<String> {
+    String::from_utf8_lossy(output)
+        .lines()
+        .filter_map(|line| line.strip_suffix("/device.plist")?.rsplit('/').next())
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Lists the iOS simulators, leaving out stopped ones never used, as the device hub does,
+/// so Xcode's default set of simulators does not crowd the list. `used` is None when
+/// their use is unknown.
+fn ios_devices(bytes: &[u8], used: Option<&BTreeSet<String>>) -> Vec<Device> {
     let Ok(value) = serde_json::from_slice::<Value>(bytes) else {
         return vec![];
     };
@@ -829,6 +942,14 @@ fn ios_devices(bytes: &[u8]) -> Vec<Device> {
                 .map(move |device| (version.clone(), device))
         })
         .filter(|(_, device)| device["isAvailable"].as_bool() == Some(true))
+        .filter(|(_, device)| {
+            device["state"].as_str() != Some("Shutdown")
+                || used.is_none_or(|used| {
+                    device["udid"]
+                        .as_str()
+                        .is_some_and(|udid| used.contains(udid))
+                })
+        })
         .filter_map(|(version, device)| {
             Some(Device {
                 reference: DeviceRef {
@@ -839,6 +960,7 @@ fn ios_devices(bytes: &[u8]) -> Vec<Device> {
                 ready: device["state"].as_str()? == "Booted",
                 starting: device["state"].as_str()? == "Booting",
                 avd: None,
+                physical: false,
                 version: Some(version),
             })
         })
@@ -851,7 +973,8 @@ fn android_devices(bytes: &[u8]) -> Vec<Device> {
         .filter_map(|line| {
             let mut fields = line.split_whitespace();
             let id = fields.next()?;
-            if emulator_port(id).is_none() || fields.next()? != "device" {
+            let physical = emulator_port(id).is_none();
+            if (physical && !android_serial(id)) || fields.next()? != "device" {
                 return None;
             }
             let name = fields
@@ -867,6 +990,7 @@ fn android_devices(bytes: &[u8]) -> Vec<Device> {
                 ready: true,
                 starting: false,
                 avd: None,
+                physical,
                 version: None,
             })
         })
@@ -917,9 +1041,13 @@ mod tests {
 
     #[test]
     fn lists_only_ready_android_emulators() {
-        let devices = android_devices(b"List of devices attached\nemulator-5554 device model:Pixel_9\nemulator-5556 offline\nUSBserial device model:Phone\n");
-        assert_eq!(devices.len(), 1);
+        let devices = android_devices(b"List of devices attached\nemulator-5554 device model:Pixel_9\nemulator-5556 offline\nUSBserial device model:Phone\nOTHER unauthorized\n-bad device model:X\n");
+        assert_eq!(devices.len(), 2);
         assert_eq!(devices[0].name, "Pixel 9");
+        assert!(!devices[0].physical);
+        // A phone connected over USB is listed too, but not one awaiting authorization.
+        assert_eq!(devices[1].reference.id, "USBserial");
+        assert!(devices[1].physical);
         assert!(emulator_port("emulator-+5554").is_none());
         assert!(!avd_name("../Pixel"));
         assert_eq!(shell_arg("a'; echo b"), "'a'\"'\"'; echo b'");
@@ -930,7 +1058,7 @@ mod tests {
         let devices = ios_devices(br#"{"devices": {
             "com.apple.CoreSimulator.SimRuntime.iOS-27-0": [{"udid": "A", "name": "iPhone 17e", "state": "Booted", "isAvailable": true}],
             "com.apple.CoreSimulator.SimRuntime.watchOS-12-0": [{"udid": "B", "name": "Watch", "state": "Shutdown", "isAvailable": true}]
-        }}"#);
+        }}"#, None);
         assert_eq!(devices.len(), 1);
         assert_eq!(devices[0].version.as_deref(), Some("iOS 27.0"));
         assert!(devices[0].ready);
@@ -950,9 +1078,56 @@ mod tests {
 
     #[test]
     fn lists_only_available_ios_devices() {
-        let devices = ios_devices(br#"{"devices":{"com.apple.CoreSimulator.SimRuntime.iOS-27-0":[{"isAvailable":true,"udid":"a","name":"iPhone","state":"Booted"},{"isAvailable":false,"udid":"b","name":"Unavailable","state":"Shutdown"}],"com.apple.CoreSimulator.SimRuntime.tvOS-27-0":[{"isAvailable":true,"udid":"c","name":"TV","state":"Booted"}]}}"#);
+        let devices = ios_devices(br#"{"devices":{"com.apple.CoreSimulator.SimRuntime.iOS-27-0":[{"isAvailable":true,"udid":"a","name":"iPhone","state":"Booted"},{"isAvailable":false,"udid":"b","name":"Unavailable","state":"Shutdown"}],"com.apple.CoreSimulator.SimRuntime.tvOS-27-0":[{"isAvailable":true,"udid":"c","name":"TV","state":"Booted"}]}}"#, None);
         assert_eq!(devices.len(), 1);
         assert_eq!(devices[0].reference.id, "a");
         assert!(devices[0].ready);
+    }
+
+    #[test]
+    fn names_a_connected_phone_from_its_properties() {
+        assert_eq!(
+            phone_identity(b"HUAWEI\nBRE-AL80\n12\n"),
+            (Some("HUAWEI BRE-AL80".into()), Some("Android 12.0".into()))
+        );
+        assert_eq!(
+            phone_identity(b"Google\nGoogle Pixel 9\n15.1\n"),
+            (Some("Google Pixel 9".into()), Some("Android 15.1".into()))
+        );
+        assert_eq!(phone_identity(b""), (None, None));
+        assert!(android_serial("4GJBB24C19038725"));
+        assert!(android_serial("192.168.1.5:5555"));
+        assert!(!android_serial("avd:Pixel"));
+        assert!(!android_serial("-s"));
+        assert!(!android_serial("a b"));
+    }
+
+    #[test]
+    fn leaves_out_stopped_simulators_never_used() {
+        let root = "/Users/me/Library/Developer/CoreSimulator/Devices";
+        let listing = format!(
+            r#"{{"devices":{{"com.apple.CoreSimulator.SimRuntime.iOS-27-0":[
+            {{"isAvailable":true,"udid":"booted","name":"Running","state":"Booted","dataPath":"{root}/booted/data"}},
+            {{"isAvailable":true,"udid":"used","name":"Used","state":"Shutdown","dataPath":"{root}/used/data"}},
+            {{"isAvailable":true,"udid":"fresh","name":"Fresh","state":"Shutdown","dataPath":"{root}/fresh/data"}}
+            ]}}}}"#
+        );
+        assert_eq!(
+            stopped_simulator_plists(listing.as_bytes()),
+            [
+                format!("{root}/used/device.plist"),
+                format!("{root}/fresh/device.plist")
+            ]
+        );
+        let used = used_simulator_ids(format!("{root}/used/device.plist\n").as_bytes());
+        let names = |used| {
+            ios_devices(listing.as_bytes(), used)
+                .into_iter()
+                .map(|device| device.name)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(names(Some(&used)), ["Running", "Used"]);
+        // When use cannot be read, every simulator is still listed.
+        assert_eq!(names(None), ["Running", "Used", "Fresh"]);
     }
 }

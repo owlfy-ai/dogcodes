@@ -9,6 +9,7 @@ let root: Root;
 let container: HTMLDivElement;
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  localStorage.clear();
   container = document.createElement("div"); document.body.append(container); root = createRoot(container);
 });
 afterEach(async () => { await act(async () => root.unmount()); container.remove(); vi.unstubAllGlobals(); });
@@ -42,4 +43,27 @@ it("keeps every agent in its place while the quota refreshes, with a placeholder
   expect(row()).toEqual(["Codex=50%", "Claude=30%", "Kimi=80%"]);
   await render([{ ...codex, quota: quota(50) }, { ...claude, quota: quota(70) }, { ...kimi, quota: quota(20) }], false);
   expect(row()).toEqual(["Codex=50%", "Claude=30%", "Kimi=80%"]);
+});
+
+it("shows every enabled agent in order from launch, each with a placeholder until its reading comes back", async () => {
+  const render = (options: QuotaBarOption[]) => act(async () => root.render(<ComposerQuotaBar lang="en" disabled={false}
+    current={options[0].executor} options={options} onSelect={() => {}} onRefresh={() => {}} />));
+  const waiting = (providerId: string): QuotaBarOption => ({ ...agent(providerId, null), pending: true });
+  await render([waiting("codex"), waiting("claude-code"), waiting("kimi"), waiting("deepseek")]);
+  expect(row()).toEqual(["Codex=…", "Claude=…", "Kimi=…", "deepseek=…"]);
+  expect(container.querySelector(".composer-quota-missing")).toBeNull();
+
+  await render([waiting("codex"), agent("claude-code", 76), waiting("kimi"), waiting("deepseek")]);
+  expect(row()).toEqual(["Codex=…", "Claude=24%", "Kimi=…", "deepseek=…"]);
+  // Codex's read came back without a reading; DeepSeek reports only a balance.
+  const balance = { ...agent("deepseek", null), quota: { ...quota(0), windows: [], balances: [{ label: "CNY", amount: 1, currency: "CNY" }] } };
+  await render([agent("codex", null), agent("claude-code", 76), agent("kimi", 11), balance]);
+  expect(row()).toEqual(["Claude=24%", "Kimi=89%"]);
+  expect(container.querySelector(".composer-quota-missing")?.getAttribute("aria-label")).toContain("Codex");
+
+  // On the next launch the balance-only agent does not hold a placeholder it would give up.
+  await act(async () => root.unmount());
+  root = createRoot(container);
+  await render([waiting("codex"), waiting("claude-code"), waiting("kimi"), waiting("deepseek")]);
+  expect(row()).toEqual(["Codex=…", "Claude=…", "Kimi=…"]);
 });

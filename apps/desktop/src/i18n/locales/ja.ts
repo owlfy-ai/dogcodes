@@ -75,7 +75,7 @@ export const ja: TranslationDict = {
     "usedPercent": "{percent}% 使用済み",
     "windowUsed": "{window}使用済み",
     "quotaBarItemUsed": "{agent} · {window}：{percent} 使用済み",
-    "quotaBarItemPending": "{agent}：使用枠を更新中…",
+    "quotaBarItemPending": "{agent}：使用枠を取得中…",
     "listQuotaUsed": "使用済みクォータ",
     "resetAt": "リセット：{time}",
     "periodEndsAt": "期間終了：{time}",

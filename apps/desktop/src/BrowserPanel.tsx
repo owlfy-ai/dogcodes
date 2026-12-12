@@ -291,7 +291,7 @@ export function BrowserPanel({ taskId, open, running, onAgentOpen, onHide, onWor
     }
   }}>
     <header className="browser-panel-header">
-      {onWorkspaceTab ? <WorkspaceTabs value="browser" onChange={onWorkspaceTab} onBrowser={() => {}} onPhone={onPhone} compact={compactTabs} /> : <strong>{t("browserUse.title")}</strong>}
+      {onWorkspaceTab ? <WorkspaceTabs value="browser" onChange={onWorkspaceTab} onBrowser={() => {}} onPhone={onPhone} /> : <strong>{t("browserUse.title")}</strong>}
       <div className="browser-buttons">
         {page.open && <BrowserButton icon={page.manual ? "release" : "control"} label={controlLabel}
           className="browser-control" aria-pressed={page.manual} disabled={pending}

@@ -75,7 +75,7 @@ export const ptBR: TranslationDict = {
     "usedPercent": "{percent}% usado",
     "windowUsed": "{window} usado",
     "quotaBarItemUsed": "{agent} · {window}: {percent} usado",
-    "quotaBarItemPending": "{agent}: atualizando cota…",
+    "quotaBarItemPending": "{agent}: carregando cota…",
     "listQuotaUsed": "Cota usada",
     "resetAt": "Redefinição: {time}",
     "periodEndsAt": "O período termina: {time}",

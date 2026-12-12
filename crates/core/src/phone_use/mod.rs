@@ -46,9 +46,17 @@ impl DeviceRef {
         Ok(id)
     }
 
+    /// The adb serial of a running emulator or a connected phone.
     fn android_id(&self) -> Result<&str, String> {
-        driver::emulator_port(&self.id).ok_or("Select a running Android emulator.")?;
+        if driver::emulator_port(&self.id).is_none() && !driver::android_serial(&self.id) {
+            return Err("Select a running Android device.".into());
+        }
         Ok(&self.id)
+    }
+
+    /// A phone connected over USB or Wi-Fi rather than an emulator.
+    fn physical(&self) -> bool {
+        self.platform == Platform::Android && driver::emulator_port(&self.id).is_none()
     }
 
     fn validate(&self) -> Result<(), String> {
@@ -85,6 +93,9 @@ struct Device {
     ready: bool,
     starting: bool,
     avd: Option<String>,
+    /// A connected phone, which is always running and cannot be started or stopped here.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    physical: bool,
     /// The OS release, such as `iOS 27.0`, when the listing names it.
     #[serde(skip_serializing_if = "Option::is_none")]
     version: Option<String>,

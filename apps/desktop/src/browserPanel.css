@@ -36,11 +36,14 @@
   min-width: 0;
 }
 
+/* Matches the review panel's title bar, so the workspace tabs stay put when switching. */
 .browser-panel-header {
+  --browser-button-size: var(--titlebar-button-size);
+  --browser-icon-size: var(--titlebar-icon-size);
   flex: none;
   height: var(--window-titlebar-height, 52px);
-  gap: 8px;
-  padding-inline: 12px;
+  gap: 12px;
+  padding-inline: 14px;
   border-bottom: 1px solid var(--browser-stroke);
 }
 
@@ -406,7 +409,7 @@
   white-space: nowrap;
 }
 
-.browser-panel[data-compact] > :is(.browser-panel-header, .browser-toolbar) {
+.browser-panel[data-compact] > .browser-toolbar {
   --browser-button-size: clamp(28px, 10cqw, calc(28px * var(--ui-scale, 1)));
   --titlebar-button-size: var(--browser-button-size);
   --titlebar-icon-size: min(21px, calc(19px * var(--ui-scale, 1)));
@@ -421,11 +424,6 @@
 }
 
 @container browser-panel (max-width: 348px) {
-  .browser-panel-header {
-    padding-inline: 8px;
-    gap: 4px;
-  }
-
   .browser-control {
     padding-inline: calc((var(--browser-button-size) - var(--browser-icon-size)) / 2);
   }

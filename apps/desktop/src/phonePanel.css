@@ -21,7 +21,8 @@
   border-bottom: 1px solid color-mix(in srgb, currentColor 10%, transparent);
 }
 
-.phone-panel-header { height: var(--window-titlebar-height); }
+/* Matches the review panel's title bar, so the workspace tabs stay put when switching. */
+.phone-panel-header { height: var(--window-titlebar-height); gap: 12px; padding-inline: 14px; }
 .phone-panel-header > svg { width: 18px; height: 18px; color: var(--muted); }
 .phone-panel-header strong { flex: 1; font-weight: 500; }
 
@@ -245,10 +246,6 @@
 }
 
 .phone-panel-header .workspace-tabs { flex: 1; }
-.phone-panel[data-compact] .phone-panel-header {
-  --titlebar-button-size: min(30px, calc(30px * var(--ui-scale, 1)));
-  --titlebar-icon-size: min(21px, calc(19px * var(--ui-scale, 1)));
-}
 
 .phone-tool-row {
   display: flex;
@@ -262,7 +259,6 @@
 }
 
 /* Header and device-bar icon buttons, like the browser panel's. */
-.phone-panel .phone-panel-header .panel-toggle,
 .phone-panel .phone-device-bar .panel-toggle {
   display: inline-flex;
   flex: none;
@@ -277,8 +273,22 @@
   background: transparent;
   cursor: pointer;
 }
-.phone-panel .phone-panel-header .panel-toggle svg,
 .phone-panel .phone-device-bar .panel-toggle svg { width: 18px; height: 18px; }
+/* The close button is sized like the review panel's window controls. */
+.phone-panel .phone-panel-header .panel-toggle {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: var(--titlebar-button-size);
+  height: var(--titlebar-button-size);
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  color: var(--muted);
+  background: transparent;
+  cursor: pointer;
+}
+.phone-panel .phone-panel-header .panel-toggle svg { width: var(--titlebar-icon-size); height: var(--titlebar-icon-size); }
 .phone-panel :is(.phone-panel-header, .phone-device-bar) .panel-toggle:is(:hover:not(:disabled), [aria-expanded="true"]) {
   color: inherit;
   background: color-mix(in srgb, currentColor 9%, transparent);

@@ -400,8 +400,8 @@ it("animates only opening the shared sidebar, not switching cached or unvisited 
   const analysisClient = readyAnalysis();
   const tasks = ["task", "other", "unvisited"].map(taskId => ({ taskId: taskId as TaskId, activePrimaryRun: null }));
   api.query.mockImplementation(async ({ taskId }) => ({ ...snapshot, id: `${taskId}-snapshot`, taskId }));
-  const show = (selectedTaskId: string, open: boolean) => act(async () => root.render(
-    <StrictMode><ConversationReviewDocks tasks={tasks} selectedTaskId={selectedTaskId} open={open} api={api} analysisClient={analysisClient} onClose={() => {}} /></StrictMode>,
+  const show = (selectedTaskId: string, open: boolean, sidePanelOpen = false) => act(async () => root.render(
+    <StrictMode><ConversationReviewDocks tasks={tasks} selectedTaskId={selectedTaskId} open={open} sidePanelOpen={sidePanelOpen} api={api} analysisClient={analysisClient} onClose={() => {}} /></StrictMode>,
   ));
   const entering = () => container.querySelectorAll(".review-panel-entering");
   await show("task", false);
@@ -420,6 +420,10 @@ it("animates only opening the shared sidebar, not switching cached or unvisited 
   await show("task", true);
   expect(entering()).toHaveLength(1);
   // Even a switch before the opening animation finishes should not animate the new reader.
+  await show("other", true);
+  expect(entering()).toHaveLength(0);
+  // Coming back from the Browser or Device tab is a tab switch, not an opening.
+  await show("other", false, true);
   await show("other", true);
   expect(entering()).toHaveLength(0);
 });

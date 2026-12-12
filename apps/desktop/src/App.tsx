@@ -97,7 +97,7 @@ import { DemoCoreClient } from "./demoClient";
 import "./terminal.css";
 const TerminalDock = lazy(() => import("./TerminalDock").then(module => ({ default: module.TerminalDock })));
 import { ConversationReviewDocks } from "./ReviewPanel";
-import { PhoneIcon, PhonePanel } from "./PhonePanel";
+import { PhoneDocks } from "./PhonePanel";
 import { phoneCall, type DeviceState } from "./phoneUse";
 import { ApprovalCard } from "./ApprovalCard";
 import { TauriCoreClient } from "./tauriClient";
@@ -220,6 +220,8 @@ type ExecutorOption = {
   quota: QuotaSnapshotView["quota"];
   /** Which managed account this is, shown beside the agent's name. */
   detail?: string | null;
+  /** No reading yet, and the first read of its installation has not come back. */
+  pending?: boolean;
 };
 
 type UiTheme = "system" | "light" | "dark";
@@ -551,6 +553,8 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
   const [quotaState, setQuotaState] = useState<{ taskId: TaskId | null; views: QuotaSnapshotView[] }>({ taskId: null, views: [] });
   // Keep account readings visible on the first render after a switch, but never
   // display the previous conversation's context or token usage in the new one.
+  // Installations whose quota has been read at least once since launch, with or without a reading.
+  const [quotaSettled, setQuotaSettled] = useState<ReadonlySet<string>>(() => new Set());
   const quotaViews = useMemo(() => quotaState.taskId === selectedTaskId
     ? quotaState.views : quotaState.views.map(accountQuotaReading), [quotaState, selectedTaskId]);
   const agentUpdates = useAgentUpdates(client, installationsOnTarget(snapshot?.installations ?? [], null), setSnapshot);
@@ -779,7 +783,7 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
         status === "ready" && client.availableModels
           ? modelCache.get({ providerId, installationId }, version ?? null, true) : undefined,
       ]);
-    });
+    }, installationId => setQuotaSettled(previous => previous.has(installationId) ? previous : new Set(previous).add(installationId)));
     refreshAgentStatus.current = () => { void reader.refreshNow().then(() => { if (active) void refresh(); }); };
     refreshSessionUsage.current = (id, provider) => { void reader.refreshInstallation(id, provider); };
     recheckAgent.current = (id, provider) => reader.recheckInstallation(id, provider).then(() => { if (active) return refresh(); });
@@ -1056,15 +1060,13 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
         ?? t("agentUi.defaultAccount", undefined, resolvedLang) : null;
       if (ready.has(installation.installationId)) executors.push({ executor: { providerId: installation.providerId, installationId: installation.installationId }, detail: defaultDetail });
       for (const { account, executor } of accounts) executors.push({ executor, detail: accountName(account) ?? t("agentUi.unnamedAccount", undefined, resolvedLang) });
-      for (const { executor, detail } of executors) options.push({
-        key: executorKey(executor),
-        executor,
-        detail,
-        quota: quotaViews.find(view => quotaBelongsTo(view, executor))?.quota ?? null,
-      });
+      for (const { executor, detail } of executors) {
+        const quota = quotaViews.find(view => quotaBelongsTo(view, executor))?.quota ?? null;
+        options.push({ key: executorKey(executor), executor, detail, quota, pending: !quota && !quotaSettled.has(installation.installationId) });
+      }
     }
     return options;
-  }, [snapshot?.installations, selectedProjectTarget, quotaViews, agentPreferences, agentAccounts, resolvedLang]);
+  }, [snapshot?.installations, selectedProjectTarget, quotaViews, quotaSettled, agentPreferences, agentAccounts, resolvedLang]);
 
 
   const selectedMapping = snapshot?.sessionMaps.find(mapping => mapping.taskId === selectedTask?.taskId
@@ -1467,7 +1469,6 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
     if (taskId) { selectTask(taskId, false); setActiveView("conversation"); }
   };
   const customTitleBar = isWindowsPlatform() && isTauri();
-  const phoneLabel = t("phoneUse.title", undefined, resolvedLang);
   const windowControls = <>
     {customTitleBar && <WindowsBrand logo={appLogo} />}
     <SidebarWindowControls collapsed={sidebarCollapsed} onToggle={toggleSidebar} canBack={navigation.canBack} canForward={navigation.canForward} onBack={() => navigateConversation(-1)} onForward={() => navigateConversation(1)} />
@@ -1579,19 +1580,15 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
             : <div className="task-heading"><h1>{taskDisplayTitle(selectedTask.title)}</h1><span>{selectedProject ? projectDisplayName(selectedProject.displayName) : t("header.temporaryWorkspace", undefined, resolvedLang)}</span></div>}
           <div className="task-tools">
             {activeView === "conversation" && <>
-            {browserTask && <button className="panel-toggle" type="button" aria-label={t("browserUse.title", undefined, resolvedLang)} aria-expanded={browserOpen}
-              data-tooltip={t(browserOpen ? "browserUse.hide" : "browserUse.title", undefined, resolvedLang)}
-              onClick={() => { if (browserOpen) setBrowserPanelTask(null); else openBrowserPanel(browserTask); }}>
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3" /><path d="M3 9h18M7 6.5h.01m3 0h.01" strokeLinecap="round" /></svg>
-            </button>}
             <button className="panel-toggle" type="button" aria-label={t("header.toggleTerminal", undefined, resolvedLang)} aria-expanded={terminalOpen} data-tooltip={terminalOpen ? t("header.collapseTerminal", undefined, resolvedLang) : t("header.toggleTerminal", undefined, resolvedLang)} onClick={() => { setTerminalLoaded(true); setTerminalOpen(open => !open); }}>
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3" /><path d="m7 8 3 3-3 3m6 1h4" /></svg>
             </button>
-            {phoneAvailable && <button className="panel-toggle" type="button" aria-label={phoneLabel} aria-expanded={phoneOpen}
-              data-tooltip={phoneLabel} onClick={() => { if (phoneOpen) setPhoneTask(null); else if (selectedTaskId) openPhonePanel(selectedTaskId); }}>
-              <PhoneIcon />
-            </button>}
-            <button className="panel-toggle" type="button" aria-label={t("header.toggleReview", undefined, resolvedLang)} disabled={!selectedTaskId} aria-expanded={reviewOpen && !reviewWindow.detached && !phoneOpen} data-tooltip={reviewWindow.detached ? t("header.detachedReview", undefined, resolvedLang) : t("header.toggleReview", undefined, resolvedLang)} onClick={() => { setPhoneTask(null); setBrowserPanelTask(null); if (reviewWindow.detached) void reviewWindow.dock(); else setReviewOpen(open => phoneOpen || !open); }}>
+            <button className="panel-toggle" type="button" aria-label={t("header.toggleReview", undefined, resolvedLang)} disabled={!selectedTaskId} aria-expanded={phoneOpen || browserOpen || (reviewOpen && !reviewWindow.detached)} data-tooltip={reviewWindow.detached ? t("header.detachedReview", undefined, resolvedLang) : t("header.toggleReview", undefined, resolvedLang)} onClick={() => {
+              // The sidebar's tabs include Browser and Device, so this closes whichever tab is showing.
+              const sidePanel = phoneOpen || browserOpen;
+              setPhoneTask(null); setBrowserPanelTask(null);
+              if (reviewWindow.detached) void reviewWindow.dock(); else setReviewOpen(open => !sidePanel && !open);
+            }}>
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3" /><path d="M15 3v18m-7-12 3 3-3 3" /></svg>
             </button>
             </>}
@@ -1747,14 +1744,13 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
         }}
       />}
       {activeView === "conversation" && !phoneOpen && !browserOpen && !reviewOpen && timeline.some(i => i.itemId === subagentItemId && i.taskId === selectedTask.taskId && activityOf(i)) && <SubagentPanel client={client} key={subagentItemId} item={timeline.find(i => i.itemId === subagentItemId)!} items={timeline} activeTurnId={selectedTask.activePrimaryRun?.state === "disconnected" ? undefined : selectedTask.activePrimaryRun?.turnId} onClose={() => setSubagentItemId(null)} />}
-      {phoneOpen && selectedTaskId && <PhonePanel key={selectedTaskId} taskId={selectedTaskId} onClose={() => setPhoneTask(null)}
-        onBrowser={() => openBrowserPanel(selectedTaskId)} onWorkspaceTab={tab => openWorkspaceTab(selectedTaskId, tab)}
-        compactTabs={reviewWidth.width < 352 * uiScale / 100}
+      {isTauri() && <PhoneDocks tasks={snapshot.tasks.map(task => task.taskId)} selectedTaskId={selectedTaskId} open={phoneOpen}
+        onClose={() => setPhoneTask(null)} onBrowser={openBrowserPanel} onWorkspaceTab={openWorkspaceTab}
         onAttach={sending ? undefined : files => void attachments.add(files)} />}
       {reviewWindow.error && <p className="review-window-error" role="alert">{reviewWindow.error}</p>}
       {activeView === "conversation" && selectedTaskId && (phoneOpen || browserOpen || (reviewOpen && !reviewWindow.detached)) && <ReviewResizeHandle width={reviewWidth.width} max={reviewWidth.max} onResize={reviewWidth.setWidth} />}
       <PendingExecutorContext.Provider value={pendingExecutors}><AgentQuotaContext.Provider value={quotaViews}>
-        <ConversationReviewDocks workspaceNavigation requestedTab={workspaceTabRequest} onOpenBrowser={browserTask ? () => openBrowserPanel(browserTask) : undefined} onOpenPhone={phoneAvailable ? openPhonePanel : undefined} onOpenConversation={taskId => { selectTask(taskId as TaskId); setActiveView("conversation"); setSubagentItemId(null); }} tasks={snapshot.tasks} targetOf={taskId => projectTarget(snapshot, snapshot.tasks.find(task => task.taskId === taskId)?.projectId)} selectedTaskId={selectedTaskId} onDetach={reviewWindow.available && !reviewWindow.opening ? view => void reviewWindow.detach(view) : undefined} open={activeView === "conversation" && reviewOpen && !reviewWindow.detached && !phoneOpen} fileRequest={reviewFileRequest} onClose={() => setReviewOpen(false)}
+        <ConversationReviewDocks workspaceNavigation requestedTab={workspaceTabRequest} onOpenBrowser={browserTask ? () => openBrowserPanel(browserTask) : undefined} onOpenPhone={phoneAvailable ? openPhonePanel : undefined} onOpenConversation={taskId => { selectTask(taskId as TaskId); setActiveView("conversation"); setSubagentItemId(null); }} tasks={snapshot.tasks} targetOf={taskId => projectTarget(snapshot, snapshot.tasks.find(task => task.taskId === taskId)?.projectId)} selectedTaskId={selectedTaskId} onDetach={reviewWindow.available && !reviewWindow.opening ? view => void reviewWindow.detach(view) : undefined} open={activeView === "conversation" && reviewOpen && !reviewWindow.detached && !phoneOpen} sidePanelOpen={phoneOpen || browserOpen} fileRequest={reviewFileRequest} onClose={() => setReviewOpen(false)}
           onEditProject={selectedProject && client.updateProject ? () => setEditingProject(selectedProject) : undefined} />
       </AgentQuotaContext.Provider></PendingExecutorContext.Provider>
       {browserTask && <BrowserPanel key={browserTask} taskId={browserTask} open={browserOpen} remote={!!selectedProjectTarget}

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type PointerEvent } from "react";
+import { useEffect, useRef, useState, type ComponentProps, type PointerEvent } from "react";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { ulid } from "ulid";
 import { AppDialog, ConfirmDialog, DialogButton } from "./AppDialog";
@@ -58,9 +58,27 @@ const permissionLabels: Record<Permission, string> = {
 const settingOrder: DeviceSetting[] = ["reduceMotion", "increaseContrast", "reduceTransparency", "showBorders", "voiceOver", "network"];
 const sameDevice = (state: DeviceState, device: Device) => state.selected && deviceKey(state.selected) === deviceKey(device);
 
-export function PhonePanel({ taskId, onClose, onAttach, onBrowser, onWorkspaceTab, compactTabs }: {
+/**
+ * Each conversation's Device panel stays mounted after its first opening and is hidden when
+ * another tab is shown, as the review docks are. Removing its scrolling list from the page
+ * could leave the list painted over the next tab in the macOS web view.
+ */
+export function PhoneDocks({ tasks, selectedTaskId, open, onBrowser, onWorkspaceTab, ...props }: Omit<ComponentProps<typeof PhonePanel>, "taskId" | "visible" | "onBrowser" | "onWorkspaceTab"> & {
+  tasks: string[]; selectedTaskId: string | null; open: boolean;
+  onBrowser: (taskId: string) => void; onWorkspaceTab: (taskId: string, tab: WorkspaceTab) => void;
+}) {
+  const [opened, setOpened] = useState<string[]>([]);
+  const current = open && selectedTaskId && !opened.includes(selectedTaskId) ? selectedTaskId : null;
+  useEffect(() => { if (current) setOpened(list => list.includes(current) ? list : [...list, current]); }, [current]);
+  return <>{(current ? [...opened, current] : opened).filter(id => tasks.includes(id)).map(id => <PhonePanel {...props} key={id} taskId={id}
+    visible={open && id === selectedTaskId} onBrowser={() => onBrowser(id)} onWorkspaceTab={tab => onWorkspaceTab(id, tab)} />)}</>;
+}
+
+export function PhonePanel({ taskId, visible = true, onClose, onAttach, onBrowser, onWorkspaceTab }: {
   taskId: string; onClose: () => void; onAttach?: (files: File[]) => void;
-  onBrowser?: () => void; onWorkspaceTab?: (tab: WorkspaceTab) => void; compactTabs?: boolean;
+  /** A hidden panel stays mounted, like the other workspace tabs, but reads nothing. */
+  visible?: boolean;
+  onBrowser?: () => void; onWorkspaceTab?: (tab: WorkspaceTab) => void;
 }) {
   const { t } = useI18n();
   const [inventory, setInventory] = useState<DeviceInventory>();
@@ -107,22 +125,30 @@ export function PhonePanel({ taskId, onClose, onAttach, onBrowser, onWorkspaceTa
   const canInput = !session.controlBlocked && (!session.agentEnabled || session.manual);
   const failed = t("phoneUse.failed");
 
+  // Hiding the panel, like closing it, stops a recording and returns control to the Agent.
+  const release = useRef(() => {});
+  release.current = () => {
+    stopRecording.current?.();
+    const request = controlRequest.current;
+    if (manual.current || request) {
+      manual.current = false;
+      void (request ?? Promise.resolve())
+        .then(() => phoneCall(taskId, { type: "manual", enabled: false, owner: controlOwner }))
+        .catch(() => {});
+    }
+  };
   useEffect(() => {
     mounted.current = true;
     return () => {
       mounted.current = false;
       clearTimeout(typingTimer.current);
-      stopRecording.current?.();
-      const request = controlRequest.current;
-      if (manual.current || request) {
-        void (request ?? Promise.resolve())
-          .then(() => phoneCall(taskId, { type: "manual", enabled: false, owner: controlOwner }))
-          .catch(() => {});
-      }
+      release.current();
     };
   }, [taskId, controlOwner]);
+  useEffect(() => { if (!visible) release.current(); }, [visible]);
 
   useEffect(() => {
+    if (!visible) return;
     let disposed = false;
     let timer: ReturnType<typeof setTimeout>;
     async function list() {
@@ -141,14 +167,15 @@ export function PhonePanel({ taskId, onClose, onAttach, onBrowser, onWorkspaceTa
     }
     void list();
     return () => { disposed = true; clearTimeout(timer); };
-  }, [taskId, failed]);
+  }, [taskId, failed, visible]);
 
   useEffect(() => {
-    setFrame(undefined);
+    // Showing the panel again keeps this running device's last screen until a new frame replaces it.
+    setFrame(previous => ready && previous && deviceKey(previous.device) === selectedKey ? previous : undefined);
     setFrameError("");
     pointer.current = undefined;
     stopRecording.current?.();
-    if (!ready) return;
+    if (!ready || !visible) return;
     let disposed = false;
     let timer: ReturnType<typeof setTimeout>;
     let previous: string | undefined;
@@ -190,7 +217,7 @@ export function PhonePanel({ taskId, onClose, onAttach, onBrowser, onWorkspaceTa
     start();
     document.addEventListener("visibilitychange", visibility);
     return () => { disposed = true; clearTimeout(timer); stop(); document.removeEventListener("visibilitychange", visibility); };
-  }, [taskId, ready, selectedKey, failed]);
+  }, [taskId, ready, selectedKey, failed, visible]);
 
   // The appearance button shows the one it switches to, so read the current one.
   useEffect(() => {
@@ -386,7 +413,8 @@ export function PhonePanel({ taskId, onClose, onAttach, onBrowser, onWorkspaceTa
     { icon: "rotate", label: t("phoneUse.rotate"), action: { type: "rotate", orientation: landscape ? "portrait" : "landscape" } },
   ];
   const state = (device: Device) => t(device.ready ? "phoneUse.running" : device.starting ? "phoneUse.starting" : "phoneUse.stopped");
-  const describe = (device: Device) => `${device.version ?? (device.platform === "ios" ? "iOS" : "Android")} · ${state(device)}`;
+  const describe = (device: Device) => [device.version ?? (device.platform === "ios" ? "iOS" : "Android"), device.physical && t("phoneUse.physical"), state(device)]
+    .filter(Boolean).join(" · ");
   const screenLabel = selected?.name ?? t("phoneUse.simulator");
 
   const deviceView = <>
@@ -405,7 +433,7 @@ export function PhonePanel({ taskId, onClose, onAttach, onBrowser, onWorkspaceTa
           inventory?.iosAvailable && { label: t("phoneUse.setupIos"), disabled: busy, onSelect: () => void operation({ type: "setupIos" }) },
           clip && { label: t("phoneUse.saveRecording"), onSelect: () => void saveRecording() },
           ready && canInput && { label: t("phoneUse.lock"), onSelect: () => act({ type: "key", key: "lock" }) },
-          ready && canInput && { label: `${t("phoneUse.stop")}…`, onSelect: () => setConfirmStop(true) },
+          ready && canInput && !selected?.physical && { label: `${t("phoneUse.stop")}…`, onSelect: () => setConfirmStop(true) },
         ], event.currentTarget)}><Glyph icon="more" /></button>
     </div>
     {(session.agentEnabled || session.manual || session.controlBlocked) && <div className="phone-panel-access">
@@ -465,7 +493,8 @@ export function PhonePanel({ taskId, onClose, onAttach, onBrowser, onWorkspaceTa
             { label: t("phoneUse.textSize"), disabled: !canInput, onSelect: textSizeMenu },
             { label: t("phoneUse.accessibility"), disabled: !canInput, onSelect: accessibilityMenu },
             "separator",
-            { label: `${t("phoneUse.location")}…`, disabled: !canInput, onSelect: () => openTool("location") },
+            // Only the Android Emulator can set a location, not a connected phone.
+            !selected?.physical && { label: `${t("phoneUse.location")}…`, disabled: !canInput, onSelect: () => openTool("location") },
             ios && { label: t("phoneUse.clearLocation"), disabled: !canInput, onSelect: () => act({ type: "clearLocation" }) },
             { label: `${t("phoneUse.permission")}…`, disabled: !canInput, onSelect: () => openTool("permission") },
             ios && { label: `${t("phoneUse.push")}…`, disabled: !canInput, onSelect: () => openTool("push") },
@@ -506,7 +535,7 @@ export function PhonePanel({ taskId, onClose, onAttach, onBrowser, onWorkspaceTa
       <p>{t(inventory.available ? "phoneUse.empty" : "phoneUse.setup")}</p>
     </div>}
     {groups.map(({ platform, devices }) => <section key={platform} className="phone-device-group" aria-labelledby={`phone-group-${platform}`}>
-      <h3 id={`phone-group-${platform}`}>{t(platform === "ios" ? "phoneUse.iosSimulators" : "phoneUse.androidEmulators")}</h3>
+      <h3 id={`phone-group-${platform}`}>{t(platform === "ios" ? "phoneUse.iosSimulators" : "phoneUse.androidDevices")}</h3>
       <ul>
         {devices.map(device => {
           const label = t(device.ready ? "phoneUse.open" : "phoneUse.boot");
@@ -534,9 +563,10 @@ export function PhonePanel({ taskId, onClose, onAttach, onBrowser, onWorkspaceTa
     </div>}
   </div>;
 
-  return <aside className="phone-panel" data-compact={compactTabs || undefined} aria-label={t("phoneUse.title")}>
+  return <aside className="phone-panel" aria-label={t("phoneUse.title")}
+    hidden={!visible} style={visible ? undefined : { display: "none" }}>
     <header className="phone-panel-header">
-      {onWorkspaceTab ? <WorkspaceTabs value="phone" onChange={onWorkspaceTab} onBrowser={onBrowser} onPhone={() => {}} compact={compactTabs} />
+      {onWorkspaceTab ? <WorkspaceTabs value="phone" onChange={onWorkspaceTab} onBrowser={onBrowser} onPhone={() => {}} />
         : <><PhoneIcon /><strong>{t("phoneUse.title")}</strong></>}
       <button className="panel-toggle" type="button" aria-label={close} data-tooltip={close} onClick={onClose}><Glyph icon="close" /></button>
     </header>

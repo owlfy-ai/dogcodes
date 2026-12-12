@@ -81,7 +81,7 @@ it("keeps the browser in the workspace tabs and attaches picked elements to the 
         onAttach={onAttach} onWorkspaceTab={onWorkspaceTab} />
     </I18nProvider>));
     const browser = host.querySelector(".browser-panel");
-    expect(browser?.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe("Browser");
+    expect(browser?.querySelector('[role="tab"][aria-selected="true"]')?.getAttribute("aria-label")).toBe("Browser");
     const workspaceTab = browser?.querySelector('[role="tab"]:not([aria-selected="true"])') as HTMLButtonElement;
     await act(async () => workspaceTab.click());
     expect(onWorkspaceTab).toHaveBeenCalledWith("changes");

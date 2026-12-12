@@ -75,7 +75,7 @@ export const ru: TranslationDict = {
     "usedPercent": "Использовано {percent}%",
     "windowUsed": "{window}: использовано",
     "quotaBarItemUsed": "{agent} · {window}: использовано {percent}",
-    "quotaBarItemPending": "{agent}: обновление квоты…",
+    "quotaBarItemPending": "{agent}: загрузка квоты…",
     "listQuotaUsed": "Использованная квота",
     "resetAt": "Сброс: {time}",
     "periodEndsAt": "Период заканчивается: {time}",

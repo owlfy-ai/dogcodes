@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 // Isolated visual fixture for the Device panel: answers its native calls with sample devices and a drawn screen.
 import { createRoot } from "react-dom/client";
 import { ContextMenuHost } from "../ContextMenu";
@@ -18,6 +19,9 @@ const devices: Device[] = scenario === "empty" ? [] : [
   { platform: "android", id: "emulator-5554", name: "Pixel 9", ready: true, avd: "Pixel_9" },
   { platform: "android", id: "avd:Medium_Phone_API_37.0", name: "Medium Phone API 37.0", ready: false, avd: "Medium_Phone_API_37.0" },
 ];
+// "many": enough simulators that the list scrolls.
+if (params.get("many")) devices.splice(3, 0, ...Array.from({ length: 12 }, (_, index) =>
+  ({ platform: "ios" as const, id: `M${index}`, name: `iPad ${index + 1}`, ready: false, version: "iOS 27.0" })));
 let session: DeviceState = {
   ...noDevice,
   agentEnabled: scenario === "agent",
@@ -51,10 +55,17 @@ function screen(platform: DeviceRef["platform"], landscape: boolean) {
   return { image: canvas.toDataURL("image/png").split(",")[1]!, width, height };
 }
 
+let listings = 0;
 const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 async function respond(call: { type: string; device?: DeviceRef; enabled?: boolean }) {
   switch (call.type) {
-    case "list": return { devices, available: scenario !== "empty", iosAvailable: true, session };
+    case "list":
+      // "flaky": a slow first listing, then every other listing fails, as while the service restarts.
+      if (scenario === "flaky") {
+        await delay(listings++ ? 300 : 900);
+        if (listings % 2 === 0) throw new Error("service connection closed");
+      }
+      return { devices, available: scenario !== "empty", iosAvailable: true, session };
     case "select": session = { ...session, selected: call.device ?? null }; return session;
     case "boot": {
       const device = devices.find(item => item.id === call.device?.id)!;
@@ -83,11 +94,21 @@ async function respond(call: { type: string; device?: DeviceRef; enabled?: boole
 }
 Object.assign(window, { __TAURI_INTERNALS__: { invoke: (_: string, args: { call: { type: string } }) => respond(args.call) } });
 
+// "switch": hide the panel behind another one every 2 s, as switching workspace tabs does.
+function Switching() {
+  const [shown, setShown] = useState(true);
+  useEffect(() => { const timer = setInterval(() => setShown(value => !value), 2000); return () => clearInterval(timer); }, []);
+  return <>
+    <PhonePanel taskId="fixture" visible={shown} onClose={() => {}} onBrowser={() => {}} onWorkspaceTab={() => {}} />
+    {!shown && <aside className="phone-panel"><p style={{ padding: 16 }}>Other panel</p></aside>}
+  </>;
+}
+
 createRoot(document.getElementById("root")!).render(<I18nProvider language={params.get("lang") === "en" ? "en" : "zh-CN"}>
   <Tooltips />
   <div style={{ display: "grid", gridTemplateColumns: `minmax(0, 1fr) 0 ${params.get("width") ?? "400"}px`, height: "100vh" }}>
     <main className="conversation-column" style={{ gridArea: "1 / 1" }} />
-    <PhonePanel taskId="fixture" onClose={() => {}} />
+    {params.get("switch") ? <Switching /> : <PhonePanel taskId="fixture" onClose={() => {}} onBrowser={() => {}} onWorkspaceTab={() => {}} />}
   </div>
   <ContextMenuHost />
 </I18nProvider>);
