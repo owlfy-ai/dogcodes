@@ -15,7 +15,7 @@ import { startPreviewRecording } from "./previewRecording";
 import { useI18n } from "./i18n";
 import { userFacingError } from "./userFacingError";
 import { phoneVideoSupported, startPhoneVideo } from "./phoneVideo";
-import { deviceKey, devicePermissions, iosOnlyPermissions, noDevice, phoneCall, phoneScreenshot, type Device, type DeviceAction, type DeviceFrame, type DeviceInventory, type DeviceRef, type DeviceSetting, type DeviceSettings, type DeviceState, type Point } from "./phoneUse";
+import { deviceKey, devicePermissions, editingKeys, iosOnlyPermissions, noDevice, phoneCall, phoneScreenshot, type Device, type DeviceAction, type DeviceFrame, type DeviceInventory, type DeviceRef, type DeviceSetting, type DeviceSettings, type DeviceState, type Point } from "./phoneUse";
 import "./agentManagement.css";
 import "./phonePanel.css";
 
@@ -343,8 +343,19 @@ export function PhonePanel({ taskId, visible = true, onClose, onAttach, onBrowse
     void request.finally(() => { if (controlRequest.current === request) controlRequest.current = null; });
   }
 
+  // Input the device cannot take yet is dropped rather than queued behind it, and says so.
+  const skippedTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  function skipped() {
+    const message = t("phoneUse.inputSkipped");
+    setError(message);
+    clearTimeout(skippedTimer.current);
+    skippedTimer.current = setTimeout(() => setError(current => current === message ? "" : current), 4000);
+  }
+  useEffect(() => () => clearTimeout(skippedTimer.current), []);
+
   function act(action: DeviceAction) {
-    if (!canInput || !ready || busy || pending.current > 8) return;
+    if (!canInput || !ready) return;
+    if (busy || pending.current > 8) { skipped(); return; }
     const epoch = inputEpoch.current;
     ++pending.current;
     queue.current = queue.current.then(async () => {
@@ -718,11 +729,13 @@ export function PhonePanel({ taskId, visible = true, onClose, onAttach, onBrowse
           }
         }}
         onKeyDown={event => {
-          if (!composition.current && event.key === "Enter") {
-            event.preventDefault();
-            flushText();
-            act({ type: "key", key: "enter" });
-          }
+          if (composition.current || event.nativeEvent.isComposing || event.metaKey || event.ctrlKey || event.altKey) return;
+          const key = editingKeys[event.key];
+          // Shift+Tab leaves the screen for the panel's controls.
+          if (!key || (key === "tab" && event.shiftKey)) return;
+          event.preventDefault();
+          flushText();
+          act({ type: "key", key });
         }} />}
     </div>
   </>;

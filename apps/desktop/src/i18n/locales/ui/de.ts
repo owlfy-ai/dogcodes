@@ -118,6 +118,7 @@ export const uiDe: UiMessages = {
     voiceOver: "VoiceOver",
     network: "Netzwerk",
     clearLocation: "Standort löschen",
+    inputSkipped: "Das Gerät ist noch beschäftigt, daher wurde diese Eingabe nicht gesendet. Versuche es erneut.",
     permission: "App-Berechtigung ändern",
     push: "Mitteilung senden",
     appId: "App-ID",

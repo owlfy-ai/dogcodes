@@ -118,6 +118,7 @@ export const uiEn = {
     voiceOver: "VoiceOver",
     network: "Network",
     clearLocation: "Clear location",
+    inputSkipped: "The device is still busy, so that input wasn't sent. Try again.",
     permission: "Change app permission",
     push: "Send notification",
     appId: "App ID",

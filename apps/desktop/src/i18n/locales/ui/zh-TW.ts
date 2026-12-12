@@ -118,6 +118,7 @@ export const uiZhTW: UiMessages = {
     voiceOver: "旁白",
     network: "網路",
     clearLocation: "清除位置",
+    inputSkipped: "裝置仍在處理先前的操作，這次輸入沒有送出，請重試。",
     permission: "變更 App 權限",
     push: "傳送通知",
     appId: "App ID",

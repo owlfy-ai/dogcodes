@@ -118,6 +118,7 @@ export const uiIt: UiMessages = {
     voiceOver: "VoiceOver",
     network: "Rete",
     clearLocation: "Cancella posizione",
+    inputSkipped: "Il dispositivo è ancora occupato, quindi l’input non è stato inviato. Riprova.",
     permission: "Modifica permesso app",
     push: "Invia notifica",
     appId: "ID app",

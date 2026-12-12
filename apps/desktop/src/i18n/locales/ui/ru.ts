@@ -118,6 +118,7 @@ export const uiRu: UiMessages = {
     voiceOver: "VoiceOver",
     network: "Сеть",
     clearLocation: "Сбросить геопозицию",
+    inputSkipped: "Устройство ещё занято, поэтому этот ввод не отправлен. Повторите попытку.",
     permission: "Изменить разрешение",
     push: "Отправить уведомление",
     appId: "ID приложения",

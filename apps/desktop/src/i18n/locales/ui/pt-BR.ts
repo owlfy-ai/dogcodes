@@ -118,6 +118,7 @@ export const uiPtBR: UiMessages = {
     voiceOver: "VoiceOver",
     network: "Rede",
     clearLocation: "Limpar localização",
+    inputSkipped: "O dispositivo ainda está ocupado, então essa entrada não foi enviada. Tente novamente.",
     permission: "Alterar permissão do app",
     push: "Enviar notificação",
     appId: "ID do app",

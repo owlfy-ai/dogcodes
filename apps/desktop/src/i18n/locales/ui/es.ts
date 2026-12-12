@@ -118,6 +118,7 @@ export const uiEs: UiMessages = {
     voiceOver: "VoiceOver",
     network: "Red",
     clearLocation: "Borrar ubicación",
+    inputSkipped: "El dispositivo sigue ocupado, así que esa entrada no se envió. Inténtalo de nuevo.",
     permission: "Cambiar permiso de la app",
     push: "Enviar notificación",
     appId: "ID de la app",

@@ -118,6 +118,7 @@ export const uiFr: UiMessages = {
     voiceOver: "VoiceOver",
     network: "Réseau",
     clearLocation: "Effacer la position",
+    inputSkipped: "L’appareil est encore occupé : cette saisie n’a pas été envoyée. Réessayez.",
     permission: "Modifier une autorisation",
     push: "Envoyer une notification",
     appId: "ID de l’app",

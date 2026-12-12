@@ -711,7 +711,21 @@ impl Hid {
                 .await
             }
             Key::Enter => self.text(driver, id, "\n").await,
+            // HID keyboard usages. The helper's CLI has no key command, so these need its socket.
+            Key::Backspace => self.hid_key(driver, id, 42).await,
+            Key::Tab => self.hid_key(driver, id, 43).await,
+            Key::Delete => self.hid_key(driver, id, 76).await,
+            Key::Right => self.hid_key(driver, id, 79).await,
+            Key::Left => self.hid_key(driver, id, 80).await,
+            Key::Down => self.hid_key(driver, id, 81).await,
+            Key::Up => self.hid_key(driver, id, 82).await,
         }
+    }
+
+    async fn hid_key(&self, driver: &Driver, id: &str, usage: u8) -> Result<(), String> {
+        self.deliver(driver, id, Event::key(usage).into(), true)
+            .await
+            .unwrap_or_else(|| Err("This key needs a simulator on this computer.".into()))
     }
 
     async fn button(&self, driver: &Driver, id: &str, name: &str) -> Result<(), String> {

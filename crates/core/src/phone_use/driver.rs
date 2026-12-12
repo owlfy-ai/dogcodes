@@ -600,6 +600,13 @@ impl Driver {
             Key::Recents => (187, "KEYCODE_APP_SWITCH"),
             Key::Lock => (26, "KEYCODE_POWER"),
             Key::Enter => (66, "KEYCODE_ENTER"),
+            Key::Backspace => (67, "KEYCODE_DEL"),
+            Key::Delete => (112, "KEYCODE_FORWARD_DEL"),
+            Key::Tab => (61, "KEYCODE_TAB"),
+            Key::Left => (21, "KEYCODE_DPAD_LEFT"),
+            Key::Right => (22, "KEYCODE_DPAD_RIGHT"),
+            Key::Up => (19, "KEYCODE_DPAD_UP"),
+            Key::Down => (20, "KEYCODE_DPAD_DOWN"),
         };
         if let Some(result) = self
             .android_input

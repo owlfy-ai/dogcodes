@@ -455,3 +455,56 @@ it("resumes a warm iOS preview while device enumeration is pending", async () =>
     vi.unstubAllGlobals();
   }
 });
+
+it("sends editing keys to the device and says when input is skipped", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const selected: DeviceRef = { platform: "android", id: "emulator-5554" };
+  let hold = false;
+  const mock = vi.mocked(invoke);
+  mock.mockReset();
+  mock.mockImplementation(async (_, payload) => {
+    const call = (payload as { call: { type: string } }).call;
+    if (call.type === "list") return { devices: [{ ...selected, name: "Pixel", ready: true }], available: true, session: { ...noDevice, selected } };
+    if (call.type === "frame") return { image: "YQ==", device: selected, version: "v", width: 200, height: 400, mimeType: "image/jpeg" };
+    if (call.type === "act" && hold) await new Promise(() => {});
+    return { ...noDevice, selected };
+  });
+  const actions = () => mock.mock.calls
+    .map(([, payload]) => (payload as { call?: { type: string; action?: unknown } }).call)
+    .filter(call => call?.type === "act").map(call => call!.action);
+  const key = (init: KeyboardEventInit) => host.querySelector("textarea")!.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init }));
+  try {
+    await act(async () => root.render(<I18nProvider language="en"><PhonePanel taskId="keys-task" onClose={() => {}} /></I18nProvider>));
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)); });
+    const field = host.querySelector("textarea")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, "ab");
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+      // Typed text reaches the device before the key that follows it.
+      key({ key: "Backspace" });
+      key({ key: "ArrowLeft" });
+      key({ key: "Tab", shiftKey: true });
+      key({ key: "a", metaKey: true });
+      await new Promise(resolve => setTimeout(resolve, 0));
+    });
+    expect(actions()).toEqual([
+      { type: "text", text: "ab" },
+      { type: "key", key: "backspace" },
+      { type: "key", key: "left" },
+    ]);
+
+    hold = true;
+    await act(async () => {
+      for (let index = 0; index < 10; index++) key({ key: "Delete" });
+      await new Promise(resolve => setTimeout(resolve, 0));
+    });
+    expect(host.querySelector(".phone-panel-error")?.textContent).toContain("still busy");
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});

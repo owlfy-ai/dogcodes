@@ -8,11 +8,18 @@ export type DeviceState = { previewReady?: boolean; testIme?: boolean; selected:
 export type DeviceInventory = { devices: Device[]; available: boolean; session: DeviceState; iosAvailable?: boolean };
 export type DeviceFrame = { image: string | null; version: string; width: number; height: number; device: DeviceRef; mimeType: "image/png" | "image/jpeg" };
 export type Point = { x: number; y: number };
+export type DeviceKey = "home" | "back" | "recents" | "lock" | "enter" | "backspace" | "delete" | "tab" | "left" | "right" | "up" | "down";
+/** Keys typed into the panel's hidden field that go to the device as key presses. */
+export const editingKeys: Record<string, DeviceKey> = {
+  Enter: "enter", Backspace: "backspace", Delete: "delete", Tab: "tab",
+  ArrowLeft: "left", ArrowRight: "right", ArrowUp: "up", ArrowDown: "down",
+};
+
 export type DeviceAction =
   | { type: "gesture"; start: Point; end: Point }
   | { type: "touch"; phase: "begin" | "move" | "end"; point: Point }
   | { type: "text"; text: string }
-  | { type: "key"; key: "home" | "back" | "recents" | "lock" | "enter" }
+  | { type: "key"; key: DeviceKey }
   | { type: "rotate"; orientation: "portrait" | "landscape" }
   | { type: "appearance"; appearance: "light" | "dark" }
   | { type: "launch" | "terminate" | "prepareInspector"; app: string }

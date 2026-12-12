@@ -118,6 +118,7 @@ export const uiZhCN: UiMessages = {
     voiceOver: "旁白",
     network: "网络",
     clearLocation: "清除位置",
+    inputSkipped: "设备仍在处理之前的操作，这次输入没有发送，请重试。",
     permission: "更改应用权限",
     push: "发送通知",
     appId: "应用 ID",

@@ -118,6 +118,7 @@ export const uiJa: UiMessages = {
     voiceOver: "VoiceOver",
     network: "ネットワーク",
     clearLocation: "位置情報を消去",
+    inputSkipped: "デバイスが前の操作を処理中のため、この入力は送信されませんでした。もう一度お試しください。",
     permission: "アプリの権限を変更",
     push: "通知を送信",
     appId: "アプリ ID",

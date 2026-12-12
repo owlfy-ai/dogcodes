@@ -133,6 +133,14 @@ pub enum Key {
     Recents,
     Lock,
     Enter,
+    /// Editing keys for the focused field.
+    Backspace,
+    Delete,
+    Tab,
+    Left,
+    Right,
+    Up,
+    Down,
 }
 
 #[derive(Clone, Copy, Deserialize)]

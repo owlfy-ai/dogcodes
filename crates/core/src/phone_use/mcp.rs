@@ -476,7 +476,7 @@ fn catalog() -> Vec<Value> {
     let variant = |kind: &str, field: &str, definition: Value| json!({"type":"object","required":["type",field],"properties":{"type":{"const":kind},(field):definition}});
     let actions = json!({"oneOf":[
         {"type":"object","required":["type","start","end"],"properties":{"type":{"const":"gesture"},"start":point,"end":point}},
-        variant("key","key",json!({"enum":["home","back","recents","lock","enter"]})),
+        variant("key","key",json!({"enum":["home","back","recents","lock","enter","backspace","delete","tab","left","right","up","down"]})),
         variant("rotate","orientation",json!({"enum":["portrait","landscape"]})),
         variant("appearance","appearance",json!({"enum":["light","dark"]})),
         variant("text","text",json!({"type":"string","maxLength":1024})),

@@ -118,6 +118,7 @@ export const uiKo: UiMessages = {
     voiceOver: "VoiceOver",
     network: "네트워크",
     clearLocation: "위치 지우기",
+    inputSkipped: "기기가 아직 이전 작업을 처리 중이라 이 입력은 전송되지 않았습니다. 다시 시도하세요.",
     permission: "앱 권한 변경",
     push: "알림 보내기",
     appId: "앱 ID",

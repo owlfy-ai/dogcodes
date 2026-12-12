@@ -19,6 +19,7 @@ use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, tungstenite::Message};
 
 const TOUCH: u8 = 0x03;
 const BUTTON: u8 = 0x04;
+const KEY: u8 = 0x06;
 const FLUSH: u8 = 0x11;
 const ADMITTED: u8 = 0x83;
 const REPLY: u8 = 0x91;
@@ -45,6 +46,17 @@ impl Event {
 
     pub(super) fn button(name: &str) -> Self {
         Self::tagged(BUTTON, &serde_json::json!({"button":name}), Duration::ZERO)
+    }
+
+    /// A key press and release by its HID keyboard usage.
+    pub(super) fn key(usage: u8) -> [Self; 2] {
+        ["down", "up"].map(|phase| {
+            Self::tagged(
+                KEY,
+                &serde_json::json!({"type":phase,"usage":usage}),
+                Duration::ZERO,
+            )
+        })
     }
 
     fn tagged(tag: u8, payload: &Value, delay: Duration) -> Self {
