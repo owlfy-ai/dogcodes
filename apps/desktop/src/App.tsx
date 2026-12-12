@@ -551,6 +551,7 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
   const refreshModelCatalog = useRef<() => void>(() => {});
   const refreshAgentStatus = useRef<() => void>(() => {});
   const refreshSessionUsage = useRef<(id: string, provider: string) => void>(() => {});
+  const recheckAgent = useRef<(id: string, provider: string) => Promise<void>>(async () => {});
   const [agentRefreshProgress, setAgentRefreshProgress] = useState<AgentRefreshProgress | null>(null);
   const [timelineLoading, setTimelineLoading] = useState(false);
   const [loadedTaskId, setLoadedTaskId] = useState<TaskId | null>(null);
@@ -765,6 +766,7 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
     });
     refreshAgentStatus.current = () => { void reader.refreshNow().then(() => { if (active) void refresh(); }); };
     refreshSessionUsage.current = (id, provider) => { void reader.refreshInstallation(id, provider); };
+    recheckAgent.current = (id, provider) => reader.recheckInstallation(id, provider).then(() => { if (active) return refresh(); });
     const load = () => { void reader.refresh().catch(() => {}); };
     refreshQuotas.current = load;
     let unlisten: (() => void) | undefined;
@@ -780,6 +782,7 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
       refreshQuotas.current = () => {};
       refreshAgentStatus.current = () => {};
       refreshSessionUsage.current = () => {};
+      recheckAgent.current = async () => {};
       quotaEpoch.current.invalidate();
       clearInterval(timer);
     };
@@ -1551,7 +1554,7 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
       {selectedTaskId && <GitCredentialPrompt taskId={selectedTaskId} />}
       {isTauri() && <AppUpdateNotice running={Boolean(snapshot?.tasks.some(task => task.activePrimaryRun))} />}
       {activeView === "quota" ? (
-        <QuotaCenter views={quotaViews} installations={installationsOnTarget(snapshot.installations, null)} agentUpdates={agentUpdates} refreshProgress={agentRefreshProgress} onRefresh={() => refreshAgentStatus.current()} onDetect={detectAgents} lang={resolvedLang} client={client} />
+        <QuotaCenter views={quotaViews} installations={installationsOnTarget(snapshot.installations, null)} agentUpdates={agentUpdates} refreshProgress={agentRefreshProgress} onRefresh={() => refreshAgentStatus.current()} onRecheck={(id, provider) => recheckAgent.current(id, provider)} onDetect={detectAgents} lang={resolvedLang} client={client} />
       ) : activeView === "remote" ? <RemoteDevices lang={resolvedLang} /> : activeView === "targets" ? null : <section className={`workspace ${showConversation ? "has-history" : "empty-workspace"}`}
         onDragEnter={event => { if (event.dataTransfer.types.includes("Files")) { event.preventDefault(); dragDepth.current++; setDraggingFiles(true); } }}
         onDragOver={event => { if (event.dataTransfer.types.includes("Files")) { event.preventDefault(); event.dataTransfer.dropEffect = sending ? "none" : "copy"; } }}
@@ -1876,6 +1879,7 @@ export function QuotaCenter({
   agentUpdates,
   refreshProgress,
   onRefresh,
+  onRecheck,
   onDetect,
   lang: language,
   client,
@@ -1887,6 +1891,8 @@ export function QuotaCenter({
   /** Manages this computer's extra agent sign-ins when given. */
   client?: CoreClient;
   onRefresh: () => void;
+  /** Checks one agent's sign-in again, as after its login was opened. */
+  onRecheck?: (installationId: string, providerId: string) => Promise<void>;
   onDetect?: (providerIds: string[]) => Promise<void>;
   lang?: ResolvedLanguage;
 }) {
@@ -1900,7 +1906,7 @@ export function QuotaCenter({
           <p className="agent-management-description">{t("agentManagement.description", undefined, lang)}</p>
           <AgentRefreshControl progress={refreshProgress} onRefresh={onRefresh} lang={lang} />
         </div>
-        <QuotaPanel views={views} installations={installations} agentUpdates={agentUpdates} onDetect={onDetect} management
+        <QuotaPanel views={views} installations={installations} agentUpdates={agentUpdates} onDetect={onDetect} onRecheck={onRecheck} management
           summary={<>{t("agentManagement.quotaCalculation", undefined, lang)}<QuotaCollectedTime views={views} /></>}
           accounts={client ? (providerId, installationId) => <AgentAccountsSection client={client} providerId={providerId} installationId={installationId} views={views} lang={lang} /> : undefined} />
       </div>

@@ -42,6 +42,18 @@ export function createQuotaRefresh(
   };
   return {
     refreshInstallation(id: string, providerId: string) { return active ? read(id, false, providerId) : Promise.resolve(false); },
+    /** Detect one agent again and read its quota past any cache, as after signing in to it. */
+    async recheckInstallation(id: string, providerId: string): Promise<void> {
+      if (!active) return;
+      let current = id;
+      try {
+        const detected = installationsOnTarget((await bounded(client.scanAgent(providerId), 100_000)).installations, null)
+          .filter(i => i.providerId === providerId);
+        current = detected.find(i => i.installationId === id)?.installationId
+          ?? (detected.length === 1 ? detected[0].installationId : id);
+      } catch { /* A running conversation can prevent re-detection; its quota can still refresh. */ }
+      if (active) await read(current, true, providerId);
+    },
     async refresh() {
       if (manual || !active) return;
       const snapshot = await bounded(client.bootstrap());
