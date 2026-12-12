@@ -425,7 +425,7 @@ export function PhonePanel({ taskId, visible = true, onClose, onAttach, onBrowse
         <strong>{screenLabel}</strong>
         {selected && <span>{describe(selected)}</span>}
       </div>
-      {selected && !ready && !selected.starting && <DialogButton tone="primary" disabled={busy || !canInput}
+      {selected && !ready && !selected.starting && <DialogButton tone="primary" disabled={busy}
         onClick={() => openDevice(selected)}>{t("phoneUse.boot")}</DialogButton>}
       <button ref={stopButton} className="panel-toggle" type="button" aria-label={t("phoneUse.more")} data-tooltip={t("phoneUse.more")} aria-haspopup="menu"
         onClick={event => showContextMenu(event, [
@@ -545,7 +545,7 @@ export function PhonePanel({ taskId, visible = true, onClose, onAttach, onBrowse
             {device.starting || opening === deviceKey(device) && !device.ready
               ? <LoadingStatus>{t("phoneUse.starting")}</LoadingStatus>
               : <DialogButton tone={device.ready ? "primary" : "default"} aria-label={`${label} ${device.name}`}
-                disabled={busy || (!device.ready && !canInput)} onClick={() => openDevice(device)}>
+                disabled={busy} onClick={() => openDevice(device)}>
                 <Glyph icon={device.ready ? "open" : "play"} />{label}
               </DialogButton>}
           </li>;

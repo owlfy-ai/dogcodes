@@ -259,3 +259,31 @@ it("lists a connected phone as a physical Android device that cannot be stopped"
     vi.restoreAllMocks();
   }
 });
+
+it("starts a stopped device while the Agent may control devices", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+  const host = document.createElement("div");
+  document.body.append(host);
+  const devices = [{ platform: "ios", id: "53F097FD-9299-4B6A-AEE1-52F0EEF06B7B", name: "iPhone 17", ready: false, version: "iOS 27.0" }];
+  const calls: string[] = [];
+  vi.mocked(invoke).mockImplementation(async (_, payload) => {
+    const call = (payload as { call: { type: string } }).call;
+    calls.push(call.type);
+    if (call.type === "list") return { devices, available: true, session: { ...noDevice, agentEnabled: true } };
+    return { ...noDevice, agentEnabled: true };
+  });
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<I18nProvider language="en"><PhonePanel taskId="agent-task" onClose={() => {}} /></I18nProvider>));
+    const start = host.querySelector<HTMLButtonElement>('.phone-device-row button[aria-label="Start iPhone 17"]')!;
+    expect(start.disabled).toBe(false);
+    await act(async () => start.click());
+    expect(calls).toContain("boot");
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  }
+});
