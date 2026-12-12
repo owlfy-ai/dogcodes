@@ -4,5 +4,8 @@
   "compatibility_date": "2026-10-01",
   "assets": {
     "directory": "./website"
-  }
+  },
+  // Branch builds run `wrangler preview`, which refuses a configuration without this block.
+  // Empty is enough: assets and compatibility settings stay at the top level.
+  "previews": {}
 }
