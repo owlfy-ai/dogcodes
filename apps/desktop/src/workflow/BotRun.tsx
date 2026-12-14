@@ -12,6 +12,8 @@ import type { Item } from "./BotHome";
 import type { Plan, Workflow, WorkflowControl, WorkflowRequest } from "./types";
 import { analyzeWorkflow, pendingAction, type NodeInfo } from "./workflowGraph";
 import { RunLinks, routeWorkflow } from "./RunLinks";
+import { DeliveryPanel } from "./DeliveryPanel";
+import { deliveryIssue, deliveryLabel } from "../i18n/delivery";
 import "./BotRun.css";
 
 const paths = {
@@ -239,7 +241,7 @@ export function BotRun({
     c = runCopy(lang),
     d = pickCopy(lang),
     a = assistantCopy(lang);
-  const infos = useMemo(() => analyzeWorkflow({ plan, attempts: flow?.attempts ?? {} }), [plan, flow]);
+  const infos = useMemo(() => analyzeWorkflow({ plan, delivery: flow?.delivery, attempts: flow?.attempts ?? {} }), [plan, flow]);
   const stages: NodeInfo[][] = [];
   for (const info of infos) (stages[info.depth] ??= []).push(info);
   const output = infos.filter(
@@ -250,6 +252,7 @@ export function BotRun({
   const needsInput = infos.some((info) => pendingAction(info.latest, tasks));
   const status = needsInput
     ? d.statusLabel.needs_attention
+    : flow?.delivery?.ready ? deliveryLabel(lang,plan,flow.delivery.adopted)
     : flow
     ? d.statusLabel[flow.status]
     : events.length
@@ -491,6 +494,7 @@ export function BotRun({
           </span>
         </div>
       </div>
+      {plan.delivery && <DeliveryPanel plan={plan} flow={flow} request={request} />}
       {!!deliveries.length && (
         <div className="br-reports">{deliveries.map(({ info, excerpt }) => report(info, excerpt))}</div>
       )}
@@ -512,7 +516,7 @@ export function BotRun({
                     {label}
                     {data.attempt != null && " · " + d.attemptN.replace("{n}", String(data.attempt))}
                     {data.reason || data.instruction || data.text ? (
-                      <p>{data.reason ?? data.instruction ?? data.text}</p>
+                      <p>{key === "blocked" ? deliveryIssue(lang, data.reason) : data.reason ?? data.instruction ?? data.text}</p>
                     ) : null}
                   </span>
                 </div>

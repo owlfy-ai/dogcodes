@@ -8,12 +8,14 @@ import { useI18n } from "../i18n";
 import { useLoadingVisibility } from "../useLoadingVisibility";
 import type { Workflow, WorkflowControl } from "./types";
 import { analyzeWorkflow, pendingAction, stateOfPhase, type NodeInfo, type NodeState } from "./workflowGraph";
+import { DeliveryPanel } from "./DeliveryPanel";
 import "./WorkflowDetail.css";
 
 type WorkflowNode = Workflow["plan"]["nodes"][number];
 type WorkflowAttempt = Workflow["attempts"][string][number];
 
 export interface WorkflowDetailProps {
+  request?: import("./types").WorkflowRequest;
   workflow: Workflow;
   tasks?: TaskSummary[];
   projectName?: string;
@@ -81,6 +83,7 @@ function formatTime(ms: number, locale: string): string {
 }
 
 export function WorkflowDetail({
+  request,
   workflow,
   tasks,
   projectName,
@@ -528,7 +531,7 @@ export function WorkflowDetail({
 
       <section className="wf-final" aria-label={copy.final}>
         <h3>{copy.final}</h3>
-        {workflow.plan.nodes.some((n) => n.kind === "implement") && (
+        {workflow.plan.delivery ? <DeliveryPanel flow={workflow} plan={workflow.plan} request={request}/> : workflow.plan.nodes.some((n) => n.kind === "implement") && (
           <p className="wf-notice">{copy.unverified}</p>
         )}
         {leaves.length === 0 ? (

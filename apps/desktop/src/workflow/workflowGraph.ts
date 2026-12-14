@@ -39,11 +39,12 @@ export function stateOfPhase(phase: WorkflowPhase): NodeState {
 }
 
 /** Builds the dependency depth, per-node state and blocking facts from the workflow snapshot. */
-export function analyzeWorkflow(workflow: Pick<Workflow, "plan" | "attempts">): NodeInfo[] {
+export function analyzeWorkflow(workflow: Pick<Workflow, "plan" | "attempts" | "delivery">): NodeInfo[] {
   const nodes = workflow.plan.nodes;
   const byId = new Map<string, WorkflowNode>(nodes.map((node) => [node.id, node]));
   const attemptsOf = (id: string): WorkflowAttempt[] => workflow.attempts[id] ?? [];
   const latestOf = (id: string): WorkflowAttempt | undefined => {
+    if (workflow.delivery?.pending.includes(id)) return undefined;
     const list = attemptsOf(id);
     return list.length > 0 ? list[list.length - 1] : undefined;
   };

@@ -620,8 +620,9 @@ fn relevance(query: &str, note: &str) -> usize {
 fn feed_item(e: EventEnvelope) -> Value {
     let p = &e.payload;
     let data = if e.stream.stream_type == StreamType::Workflow {
-        json!({"workflowId":e.stream.stream_id,"version":e.stream_version,"node":p["node"],"attempt":p["number"],
-            "result":p["outcome"]["result"],"reason":p["outcome"]["reason"],"instruction":p["instruction"]})
+        json!({"workflowId":e.stream.stream_id,"version":e.stream_version,"node":p.get("node").unwrap_or(&p["step"]["revision"]["node"]),
+            "attempt":p.get("number").unwrap_or(&p["step"]["revision"]["attempt"]),
+            "result":p["outcome"]["result"],"reason":p["outcome"].get("reason").unwrap_or(&p["step"]["reason"]),"instruction":p["instruction"]})
     } else {
         e.payload
     };

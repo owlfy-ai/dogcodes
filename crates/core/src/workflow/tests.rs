@@ -49,6 +49,7 @@ fn plan() -> Plan {
         parent_task_id: None,
         goal: "钵钵虾订单统计".into(),
         deliverable: "judge".into(),
+        delivery: None,
         additional_deliverables: vec![],
         max_parallel: 3,
         max_attempts: 2,
@@ -308,4 +309,85 @@ fn independent_reports_finish_only_after_both_succeed_in_either_order() {
     reports.nodes[0].access = Access::Write;
     reports.nodes[0].permission_mode = "default".into();
     assert!(validate(&reports).is_err());
+}
+
+#[test]
+fn integration_rejects_stale_evidence_and_interrupted_checks_hold_review() {
+    use agent_protocol::workflow::{Check, DeliveryPolicy, Revision, Verification};
+    use delivery::Step;
+    let mut p = plan();
+    p.nodes.truncate(2);
+    p.nodes[0].access = Access::Write;
+    p.nodes[0].permission_mode = "default".into();
+    p.nodes[0].kind = NodeKind::Implement;
+    p.nodes[1].kind = NodeKind::Review;
+    p.nodes[1].inputs = vec!["a".into()];
+    p.deliverable = "b".into();
+    let base = "a".repeat(40);
+    let head = "b".repeat(40);
+    p.delivery = Some(DeliveryPolicy {
+        base: base.clone(),
+        candidates: false,
+        max_reworks: 1,
+        checks: vec![Check::Node],
+    });
+    let mut w = start(p);
+    let change = |step| Change::Delivery { step };
+    step(
+        &mut w,
+        change(Step::Prepared {
+            directory: std::env::temp_dir().to_string_lossy().into_owned(),
+        }),
+    );
+    launch(&mut w, "a");
+    let done = success(&w, "a");
+    step(&mut w, done);
+    assert_ne!(decide(&w, 1, 3)["b"], Decision::Claim);
+    step(
+        &mut w,
+        change(Step::Integrated {
+            revision: Revision {
+                node: "a".into(),
+                attempt: 1,
+                base: base.clone(),
+                source: head.clone(),
+                before: base.clone(),
+                result: head.clone(),
+                files: vec!["feature.js".into()],
+            },
+        }),
+    );
+    step(&mut w, change(Step::Checking));
+    assert_ne!(decide(&w, 1, 3)["b"], Decision::Claim);
+    for (round, revision) in [(1, base), (2, head.clone()), (1, head)] {
+        let evidence = Verification {
+            round,
+            head: revision,
+            check: Check::Node,
+            definition: "obsolete".into(),
+            command: "node --test".into(),
+            environment: "old".into(),
+            at: 1,
+            exit: Some(0),
+            output: "# pass 1".into(),
+        };
+        assert!(
+            apply(
+                Some(w.clone()),
+                w.id.clone(),
+                change(Step::Checked { evidence }),
+                1
+            )
+            .is_err()
+        );
+    }
+    step(
+        &mut w,
+        change(Step::Blocked {
+            reason: "test_interrupted".into(),
+        }),
+    );
+    assert_eq!(w.status, Status::NeedsAttention);
+    let d = w.delivery.unwrap();
+    assert!(!d.checking && !d.ready && d.checks.is_empty());
 }

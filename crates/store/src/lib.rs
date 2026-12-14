@@ -234,7 +234,7 @@ impl CoreRepository for SqliteStore {
             "stream_type='system' AND stream_id='global-bot-profile'"
         } else {
             "(stream_type='system' AND stream_id='global-bot-chat')
-            OR (stream_type='workflow' AND event_type IN ('workflow.started','workflow.settled','workflow.paused','workflow.resumed','workflow.cancel_requested','workflow.amended'))"
+            OR (stream_type='workflow' AND event_type IN ('workflow.started','workflow.settled','workflow.paused','workflow.resumed','workflow.cancel_requested','workflow.amended','workflow.prepared','workflow.integrated','workflow.checking','workflow.checked','workflow.rework','workflow.blocked','workflow.ready','workflow.adopted'))"
         };
         let order = if after.is_some() { "ASC" } else { "DESC" };
         let mut stmt=db.prepare(&format!("SELECT sequence,event_id,stream_type,stream_id,stream_version,

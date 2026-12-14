@@ -469,6 +469,7 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
   const [botName,setBotName] = useState("DogCodes");
   const [botTools,setBotTools] = useState<HTMLDivElement | null>(null);
   const [botPage, setBotPage] = useState(0);
+  const [deliveryFocus, setDeliveryFocus] = useState<{id:string}>();
   const [activeView, setActiveView] = useState<"conversation" | "quota" | "remote" | "targets" | "workflow">("conversation");
   const targetsOpened = useRef(false);
   if (activeView === "targets") targetsOpened.current = true;
@@ -825,7 +826,7 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
     };
   }, [selectedTaskId, loadConversation]);
 
-  const { attention, onEvent: onAttentionEvent, notifications, setNotifications } = useConversationAttention({ client, tasks: snapshot?.tasks, viewingTaskId: activeView === "conversation" ? selectedTaskId : null, onOpen: taskId => selectHistoryTask(taskId) });
+  const { attention, onEvent: onAttentionEvent, notifications, setNotifications } = useConversationAttention({ client, tasks: snapshot?.tasks, viewingTaskId: activeView === "conversation" ? selectedTaskId : null, onOpen: taskId => selectHistoryTask(taskId), onOpenWorkflow: id => { setDeliveryFocus({id}); setActiveView("workflow"); } });
   const conversationRun = useMemo(() => snapshot?.tasks.find(task => task.taskId === selectedTaskId)?.activePrimaryRun, [snapshot?.tasks, selectedTaskId]);
   const conversationStatus = `${conversationRun?.turnId ?? ""}:${conversationRun?.state ?? ""}:${pendingSubmission?.taskId === selectedTaskId ? pendingSubmission.providerId : ""}`;
 
@@ -1596,7 +1597,7 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
       {selectedTaskId && <GitCredentialPrompt taskId={selectedTaskId} />}
       {isTauri() && <AppUpdateNotice running={Boolean(snapshot?.tasks.some(task => task.activePrimaryRun))} />}
       {activeView === "workflow" && client.workflow ? (
-        <WorkflowAssistant client={client} page={botPage} tools={botTools} onName={setBotName} onOpenFolder={openProjectFolder} projects={snapshot.projects.filter(p=>p.displayName!==SCRATCH_PROJECT_NAME)}
+        <WorkflowAssistant client={client} focus={deliveryFocus} onFocused={() => setDeliveryFocus(undefined)} page={botPage} tools={botTools} onName={setBotName} onOpenFolder={openProjectFolder} projects={snapshot.projects.filter(p=>p.displayName!==SCRATCH_PROJECT_NAME)}
           tasks={snapshot.tasks}
           onOpenTask={taskId => { void refresh().then(() => selectHistoryTask(taskId as TaskId)); }} />
       ) : activeView === "quota" ? (

@@ -44,6 +44,7 @@ impl Core {
         if actor == ActorRef::SystemRecovery {
             return Err(invalid("workflow requires confirmation"));
         }
+        self.authorize_delivery(&plan, &actor).await?;
         let mut validated = std::collections::BTreeSet::new();
         for node in &plan.nodes {
             if !validated.insert((
@@ -190,6 +191,21 @@ impl Core {
         w: &Workflow,
         available: usize,
     ) -> Result<Option<bool>, CoreError> {
+        // Reserve every ready sibling on the same revision before a fast
+        // worker can settle and advance the integration head.
+        if w.plan.delivery.is_some() && available > 0 {
+            let decisions = scheduler::decide(w, Utc::now().timestamp_millis(), available);
+            if let Some(n) = w
+                .plan
+                .nodes
+                .iter()
+                .find(|n| n.access == Access::Write && decisions[&n.id] == Decision::Claim)
+            {
+                self.record_workflow(&w.id, w.version, claim(w, n, false)?, None)
+                    .await?;
+                return Ok(Some(true));
+            }
+        }
         for node in &w.plan.nodes {
             let Some(attempt) = w.current(&node.id).filter(|a| a.phase.active()) else {
                 continue;
@@ -199,6 +215,9 @@ impl Core {
                     .await?;
                 return Ok(Some(false));
             }
+        }
+        if self.advance_delivery(w).await? {
+            return Ok(Some(false));
         }
         let decisions = scheduler::decide(w, Utc::now().timestamp_millis(), available);
         if let Some(node) = w
@@ -445,7 +464,10 @@ fn creation(
 }
 
 fn claim(w: &Workflow, node: &Node, manual: bool) -> Result<Change, CoreError> {
-    let number = w.current(&node.id).map_or(1, |a| a.number + 1);
+    let number = w
+        .attempts
+        .get(&node.id)
+        .map_or(1, |h| h.last().map_or(1, |a| a.number.saturating_add(1)));
     let task_id = TaskId::new();
     let create_fingerprint = command_identity::fingerprint(&creation(w, node, number, &task_id))?;
     let inputs = scheduler::inputs(w, node)?;
@@ -472,6 +494,9 @@ impl Core {
                 .filter_map(|history| history.last())
                 .any(|a| &a.task_id == task && a.phase.active())
         {
+            return false;
+        }
+        if w.plan.delivery.is_some() && !super::delivery::valid_launch(&w, task).await {
             return false;
         }
         if !w.plan.memories.is_empty() {

@@ -24,7 +24,7 @@ END-OF-TURN TOOLS (Core handles authorization and shows the outcome, never claim
 {"tool":"control_workflow","arguments":{"workflow":"selected","control":{"action":"pause"}}} for pause, resume, cancel or retry (retry also needs nodeId in control).
 {"tool":"instruct_step","arguments":{"workflow":"selected","nodeId":"r1","text":"additional user requirement"}} for steering a running or pending step. Preserve the user's exact intent.
 {"tool":"dispatch","arguments":{"projectKey":"p1","goal":"shared goal","nodes":[{"id":"r1","agent":"a1","model":null,"kind":"research","instruction":"specific assignment","inputs":[]}]}}
-Use dispatch for requested work including informal requests to inspect a project. Use the user's language. Choose appropriate available agent keys, honoring named agents and order. Use null for default models. Preserve parallelism. Use 1 to 8 nodes in topological order with unique short ASCII IDs. Kinds: research, propose, plan, evaluate, implement, review. Inputs are direct predecessor IDs. Independent investigations/proposals each have empty inputs. Add synthesis only if requested. Other graphs must converge on the last node. Only implement may edit, at most once, only for explicit edit requests. Never infer edits from asking what is missing. Never put secrets, memory, prior reports or conversation in assignments.
+Use dispatch for requested work including informal requests to inspect a project. Use the user's language. Choose appropriate available agent keys, honoring named agents and order. Use null for default models. Preserve parallelism. Use 1 to 8 nodes in topological order with unique short ASCII IDs. Kinds: research, propose, plan, evaluate, implement, test, review. Inputs are direct predecessor IDs. Independent investigations/proposals each have empty inputs. Add synthesis only if requested. Other graphs must converge on the last node. Only implement and test may edit, only for explicit edit requests. For autonomous development set dispatch arguments delivery to {"maxReworks":2,"candidates":false}. Use 0 for no repairs, 1-3 when asked to fix problems until verified. For competing independent implementations use {"maxReworks":0,"candidates":true}, never combine those versions. For a shared feature assign one implement per owner, parallel unless dependent, with explicit paths, shared API contract and acceptance criteria in the assignments. Use kind test for a requested test author, after ALL implementations, then review after ALL test authors. Core collects separate Git worktrees, integrates contributions, runs independent project checks, and requests targeted corrections. Never include a command or path in delivery. Example node dependencies for backend + frontend + tests + review are backend [], frontend [], tests ["backend","frontend"], review ["tests"]. Never infer edits from asking what is missing. Never put secrets, memory, prior reports or conversation in assignments.
 "#;
 
 #[derive(Deserialize)]
@@ -61,7 +61,16 @@ enum Tool {
         project_key: String,
         goal: String,
         nodes: Vec<IntentNode>,
+        #[serde(default)]
+        delivery: Option<DeliveryRequest>,
     },
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase", deny_unknown_fields, default)]
+pub(super) struct DeliveryRequest {
+    pub candidates: bool,
+    pub max_reworks: u16,
 }
 
 fn parse(reply: &str) -> Result<Option<(Tool, Value)>, ()> {
@@ -127,7 +136,9 @@ pub(super) fn summary(w: &Workflow, key: &str) -> Value {
             "instruction":clip(&node.instruction,320),"state":state})
         })
         .collect::<Vec<_>>();
-    json!({"key":key,"goal":clip(&w.plan.goal,500),"status":w.status,"nodes":nodes})
+    let delivery=w.delivery.as_ref().map(|d|json!({"round":d.round,"issue":d.issue,"checking":d.checking,"ready":d.ready,"adopted":d.adopted.is_some(),
+        "checks":d.checks.iter().filter(|v|v.round==d.round).map(|v|json!({"check":v.check,"exit":v.exit})).collect::<Vec<_>>()}));
+    json!({"key":key,"goal":clip(&w.plan.goal,500),"status":w.status,"nodes":nodes,"delivery":delivery})
 }
 
 impl Core {
@@ -166,6 +177,7 @@ impl Core {
                     project_key,
                     goal,
                     nodes,
+                    delivery,
                 } => {
                     let Some(project) = turn.projects.iter().find(|p| p.key == project_key) else {
                         break json!({"error":"project_required"});
@@ -184,6 +196,7 @@ impl Core {
                             project,
                             &turn.agents,
                             intent,
+                            delivery,
                             read_project.is_some(),
                         )
                         .await;

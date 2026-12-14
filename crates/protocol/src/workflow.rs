@@ -9,6 +9,8 @@ use std::collections::BTreeMap;
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Plan {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delivery: Option<DeliveryPolicy>,
     pub revision: u32,
     pub project_id: ProjectId,
     pub project_version: u64,
@@ -52,6 +54,7 @@ pub enum NodeKind {
     Evaluate,
     Plan,
     Implement,
+    Test,
     Review,
 }
 
@@ -124,6 +127,8 @@ impl Phase {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Attempt {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<String>,
     pub number: u16,
     pub task_id: TaskId,
     pub inputs: Vec<Input>,
@@ -147,6 +152,8 @@ pub enum Status {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Workflow {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delivery: Option<Delivery>,
     pub id: WorkflowId,
     pub version: u64,
     pub plan: Plan,
@@ -159,6 +166,13 @@ pub struct Workflow {
 impl Workflow {
     #[must_use]
     pub fn current(&self, node: &str) -> Option<&Attempt> {
+        if self
+            .delivery
+            .as_ref()
+            .is_some_and(|d| d.pending.contains(node))
+        {
+            return None;
+        }
         self.attempts.get(node)?.last()
     }
 
@@ -215,4 +229,77 @@ pub enum MemoryKind {
 pub struct MemoryRef {
     pub id: agent_domain::MemoryId,
     pub version: u64,
+}
+
+/// Only Core can resolve these against the confirmed project. Neither the
+/// planner nor a worker report can supply executable text or a filesystem path.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Check {
+    NpmCi,
+    PnpmCi,
+    ElectronTsc,
+    NodeModules,
+    Npm,
+    Pnpm,
+    Yarn,
+    Bun,
+    Cargo,
+    Go,
+    Pytest,
+    Node,
+    Unittest,
+    Missing,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DeliveryPolicy {
+    pub base: String,
+    pub candidates: bool,
+    pub max_reworks: u16,
+    pub checks: Vec<Check>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Revision {
+    pub node: String,
+    pub attempt: u16,
+    pub base: String,
+    pub source: String,
+    pub before: String,
+    pub result: String,
+    pub files: Vec<String>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Verification {
+    pub round: u16,
+    pub head: String,
+    pub check: Check,
+    pub definition: String,
+    pub command: String,
+    pub environment: String,
+    pub at: i64,
+    pub exit: Option<i32>,
+    pub output: String,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Delivery {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub adopted: Option<String>,
+    pub directory: String,
+    pub head: String,
+    pub round: u16,
+    pub revisions: Vec<Revision>,
+    pub pending: std::collections::BTreeSet<String>,
+    pub checks: Vec<Verification>,
+    pub checking: bool,
+    pub feedback: Vec<String>,
+    pub issue: Option<String>,
+    pub ready: bool,
 }

@@ -756,6 +756,8 @@ pub struct Core {
     agent_admission: tokio::sync::RwLock<()>,
     bot_turn: Arc<tokio::sync::Mutex<()>>,
     workflow_launch: tokio::sync::Mutex<()>,
+    workflow_adoption: tokio::sync::Mutex<()>,
+    workflow_checks: tokio::sync::Mutex<std::collections::HashSet<agent_domain::WorkflowId>>,
     fork_gate: tokio::sync::Mutex<()>,
     active_forks: Arc<std::sync::Mutex<std::collections::BTreeMap<TaskId, TaskId>>>,
     owned_runs: recovery::OwnedRuns,
@@ -991,6 +993,8 @@ impl Core {
             agent_admission: tokio::sync::RwLock::default(),
             bot_turn: Arc::default(),
             workflow_launch: tokio::sync::Mutex::default(),
+            workflow_adoption: tokio::sync::Mutex::default(),
+            workflow_checks: tokio::sync::Mutex::default(),
             fork_gate: tokio::sync::Mutex::default(),
             active_forks: Arc::default(),
             owned_runs: Arc::default(),
@@ -1754,6 +1758,11 @@ impl Core {
             }
             _ => (vec![], vec![self.command_event(&envelope).await?]),
         };
+        if let (Some(id), CoreCommand::CreateTask(task)) = (&workflow_id, &envelope.payload)
+            && let Some(path) = self.workflow_directory(id, &task.task_id).await?
+        {
+            events[0].payload["workingDirectory"] = json!(path);
+        }
         // Resolve the exact queued executor before accepting, while availability
         // changes are excluded. A replacement registered later cannot own this run.
         let queued_driver = if matches!(&envelope.payload, CoreCommand::SubmitTurn(_)) {
@@ -4329,9 +4338,9 @@ impl Core {
         }
         // A workflow may be cancelled after its child was queued but
         // before native dispatch. Order the final check with that control.
-        let dispatch = if let Some(id) = workflow_id {
+        let dispatch = if let Some(id) = &workflow_id {
             let _order = self.workflow_launch.lock().await;
-            if !self.workflow_may_launch(&id, task_id).await {
+            if !self.workflow_may_launch(id, task_id).await {
                 control.request_stop();
             }
             control.begin_dispatch()
@@ -4655,6 +4664,17 @@ impl Core {
                 // The agent's own request history now holds this outcome; models marked
                 // from it (refused for this account, or working again) are re-read.
                 self.catalogs.touch();
+                let mut payload = payload;
+                // Only delivery flows replace per-child completion alerts with
+                // a single acceptance notification. Preserve report-only alerts.
+                if let Some(id) = &workflow_id
+                    && self
+                        .workflow(id)
+                        .await
+                        .is_ok_and(|w| w.plan.delivery.is_some())
+                {
+                    payload["workflowId"] = json!(id);
+                }
                 terminal_events.push((event_type.into(), payload, source));
             } else {
                 self.append_runtime_event(task_id, event_type, payload, source)

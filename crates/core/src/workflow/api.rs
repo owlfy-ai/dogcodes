@@ -77,6 +77,15 @@ pub enum WorkflowCall {
     Get {
         id: WorkflowId,
     },
+    AdoptDelivery {
+        id: WorkflowId,
+        version: u64,
+        head: String,
+    },
+    DeliveryDiff {
+        id: WorkflowId,
+        head: String,
+    },
     Report {
         id: WorkflowId,
         node_id: String,
@@ -271,6 +280,18 @@ impl Core {
                 json!({"cursor":cursor,"more":rows.len()==32,"rows":rows.into_iter().map(|(_,w)|w).collect::<Vec<_>>()})
             }
             WorkflowCall::Get { id } => json!(self.workflow(&id).await?),
+            WorkflowCall::AdoptDelivery { id, version, head } => {
+                if actor != ActorRef::LocalUser {
+                    return Err(invalid("desktop confirmation required"));
+                }
+                json!(self.adopt_delivery(&id, version, &head).await?)
+            }
+            WorkflowCall::DeliveryDiff { id, head } => {
+                if actor != ActorRef::LocalUser {
+                    return Err(invalid("local delivery access required"));
+                }
+                json!(self.delivery_diff(&id, &head).await?)
+            }
             WorkflowCall::Report {
                 id,
                 node_id,

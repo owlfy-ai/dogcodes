@@ -17,12 +17,13 @@ impl Core {
         project: &BotProject,
         agents: &[AgentEntry],
         intent: Intent,
+        delivery: Option<super::tools::DeliveryRequest>,
         read_private_context: bool,
     ) -> Value {
         let Ok(intent) = planner::validate(intent, text, true) else {
             return json!({"error":"invalid_dispatch"});
         };
-        let plan = match self.bind_dispatch(&intent, project, agents).await {
+        let plan = match self.bind_dispatch(&intent, project, agents, delivery).await {
             Ok(plan) => plan,
             Err(error) => return error,
         };
@@ -65,6 +66,7 @@ impl Core {
         intent: &Intent,
         selected: &BotProject,
         agents: &[AgentEntry],
+        delivery: Option<super::tools::DeliveryRequest>,
     ) -> Result<Plan, Value> {
         let project_id = &selected.id;
         let unavailable = || json!({"error":"unavailable"});
@@ -102,7 +104,7 @@ impl Core {
             {
                 return Err(problem());
             }
-            let write = step.kind == NodeKind::Implement;
+            let write = matches!(step.kind, NodeKind::Implement | NodeKind::Test);
             let permissions = self
                 .cached_permission_catalog(executor, None, false)
                 .await
@@ -174,6 +176,20 @@ impl Core {
             });
         }
         let independent = nodes.len() > 1 && nodes.iter().all(|n| n.inputs.is_empty());
+        let writers = nodes.iter().filter(|n| n.access == Access::Write).count();
+        let delivery = if writers > 1
+            || nodes.iter().any(|n| n.kind == NodeKind::Test)
+            || delivery.is_some()
+        {
+            let request = delivery.unwrap_or_default();
+            Some(
+                super::delivery::policy_for(&project, request.candidates, request.max_reworks)
+                    .await
+                    .map_err(|reason| json!({"error":"delivery_unavailable","reason":reason}))?,
+            )
+        } else {
+            None
+        };
         let plan = Plan {
             revision: 1,
             project_id: project.project_id,
@@ -182,6 +198,7 @@ impl Core {
             parent_task_id: None,
             goal: intent.goal.clone(),
             deliverable: nodes.last().ok_or_else(unavailable)?.id.clone(),
+            delivery,
             additional_deliverables: if independent {
                 nodes[..nodes.len() - 1]
                     .iter()
@@ -191,7 +208,7 @@ impl Core {
                 vec![]
             },
             max_parallel: 8,
-            max_attempts: 3,
+            max_attempts: 5,
             nodes,
             memories: vec![],
         };

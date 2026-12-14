@@ -11,7 +11,7 @@ use std::collections::BTreeSet;
 
 const CONTRACT: &str = r#"Translate one user request into a workflow proposal, without doing any of the work. Return ONLY compact JSON (no markdown), exactly:
 {"projectMention":null,"goal":"...","nodes":[{"id":"n1","kind":"research","agent":"claude","model":null,"instruction":"...","inputs":[]}]}
-Use the user's language. projectMention is the exact project name in the request, or null. Use 1 to 8 nodes, sorted topologically. id is unique ASCII. kind is research, propose, evaluate, plan, implement or review. The inputs array lists the direct prerequisite node IDs whose reports this step needs. For independent inspections or proposals, use one node per agent with empty inputs and no extra synthesis turn. In all other cases every branch must lead to the last node. Preserve explicit agents, parallelism, sequence, negative instructions and stopping points. Use claude for Claude, codex for GPT, gemini for Gemini, kimi for Kimi, otherwise the requested provider name or "choose". Copy any explicitly requested model string verbatim into model. Do not pick a model otherwise. Only implement edits code, at most one such step, only if explicitly authorized. Never invent authorization, host, project, external commands or permission settings. If unclear or not a workflow, return {}. The following is a JSON string containing the request.
+Use the user's language. projectMention is the exact project name in the request, or null. Use 1 to 8 nodes, sorted topologically. id is unique ASCII. kind is research, propose, evaluate, plan, implement, test or review. The inputs array lists the direct prerequisite node IDs whose reports this step needs. For independent inspections or proposals, use one node per agent with empty inputs and no extra synthesis turn. In all other cases every branch must lead to the last node. Preserve explicit agents, parallelism, sequence, negative instructions and stopping points. Use claude for Claude, codex for GPT, gemini for Gemini, kimi for Kimi, otherwise the requested provider name or "choose". Copy any explicitly requested model string verbatim into model. Do not pick a model otherwise. Only implement and test edit code, only if explicitly authorized. Split parallel feature development by owner. Test nodes consume all implementation results, then review the integrated result. Never invent authorization, host, project, external commands or permission settings. If unclear or not a workflow, return {}. The following is a JSON string containing the request.
 "#;
 
 impl Core {
@@ -83,7 +83,7 @@ pub(super) fn validate(draft: Intent, text: &str, allow_write: bool) -> Result<I
     }
     let mut seen = BTreeSet::new();
     let mut leaves = BTreeSet::new();
-    let mut writer = false;
+
     for node in &draft.nodes {
         if node.id.is_empty()
             || node.id.len() > 64
@@ -104,26 +104,25 @@ pub(super) fn validate(draft: Intent, text: &str, allow_write: bool) -> Result<I
         {
             return Err(bad());
         }
-        if node.kind == NodeKind::Implement {
-            if writer
-                || !allow_write
+        if matches!(node.kind, NodeKind::Implement | NodeKind::Test)
+            && (!allow_write
                 || [
                     "不要改",
                     "不改",
                     "只出方案",
                     "不写",
-                    "禁止",
+                    "禁止修改",
+                    "禁止改",
+                    "禁止写",
                     "不要写",
                     "只读",
                     "do not edit",
                     "read-only",
                 ]
                 .iter()
-                .any(|w| text.to_lowercase().contains(w))
-            {
-                return Err(bad());
-            }
-            writer = true;
+                .any(|w| text.to_lowercase().contains(w)))
+        {
+            return Err(bad());
         }
         for id in &node.inputs {
             leaves.remove(id);
@@ -131,7 +130,11 @@ pub(super) fn validate(draft: Intent, text: &str, allow_write: bool) -> Result<I
         leaves.insert(&node.id);
     }
     let independent = draft.nodes.iter().all(|node| {
-        node.inputs.is_empty() && matches!(node.kind, NodeKind::Research | NodeKind::Propose)
+        node.inputs.is_empty()
+            && matches!(
+                node.kind,
+                NodeKind::Research | NodeKind::Propose | NodeKind::Implement
+            )
     });
     if leaves.len() != 1 && !independent {
         return Err(bad());

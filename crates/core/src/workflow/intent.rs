@@ -547,6 +547,7 @@ fn kind_prefix(kind: NodeKind) -> &'static str {
         NodeKind::Evaluate => "e",
         NodeKind::Plan => "plan",
         NodeKind::Implement => "impl",
+        NodeKind::Test => "test",
         NodeKind::Review => "review",
     }
 }
@@ -558,6 +559,7 @@ fn instruction(kind: NodeKind) -> String {
         NodeKind::Evaluate => "综合评选并推荐",
         NodeKind::Plan => "汇总并写方案",
         NodeKind::Implement => "修改代码",
+        NodeKind::Test => "编写和验证测试",
         NodeKind::Review => "审查结果",
     };
     label.to_string()

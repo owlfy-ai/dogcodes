@@ -1,6 +1,6 @@
 import type { ExecutorRef } from "@dogcodes/protocol";
 
-export type NodeKind = "research" | "propose" | "evaluate" | "plan" | "implement" | "review";
+export type NodeKind = "research" | "propose" | "evaluate" | "plan" | "implement" | "test" | "review";
 export type WorkflowAccess = "read_only" | "supervised" | "write";
 export interface WorkflowNode {
   id: string;
@@ -14,6 +14,7 @@ export interface WorkflowNode {
   inputs: string[];
 }
 export interface Plan {
+  delivery?: {base:string; maxReworks:number; candidates:boolean; checks:string[]};
   revision: number;
   projectId: string;
   projectVersion: number;
@@ -56,6 +57,19 @@ export interface Attempt {
 }
 export type WorkflowStatus = "active" | "paused" | "needs_attention" | "cancelling" | "cancelled" | "completed";
 export interface Workflow {
+  delivery?: {
+    head: string;
+    directory: string;
+    round: number;
+    pending: string[];
+    ready: boolean;
+    adopted?: string;
+    checking: boolean;
+    feedback: string[];
+    issue: string | null;
+    revisions: {node:string; attempt:number; base:string; source:string; before:string; result:string; files:string[]}[];
+    checks: {round:number; check:string; head:string; at:number; command:string; environment:string; definition:string; exit:number|null; output:string}[];
+  };
   id: string;
   version: number;
   plan: Plan;

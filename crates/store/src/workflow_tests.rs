@@ -59,6 +59,7 @@ async fn test_plan(core: &Arc<Core>, path: &str) -> Plan {
         parent_task_id: None,
         goal: "订单统计".into(),
         deliverable: "judge".into(),
+        delivery: None,
         additional_deliverables: vec![],
         max_parallel: 3,
         max_attempts: 2,
@@ -1700,5 +1701,6 @@ async fn bot_runtime_switch_preserves_context_and_rejects_stale_or_unavailable_s
     assert_eq!(wait_bot(&reopened).await["items"], inbox["items"]);
 }
 
+mod delivery;
 #[cfg(unix)]
 mod orchestrators;

@@ -3,6 +3,7 @@ mod api;
 mod bot;
 pub use api::WorkflowCall;
 pub use bot::{BotCall, BotProfile};
+pub mod delivery;
 mod directory;
 mod engine;
 mod handoff;
@@ -36,6 +37,12 @@ fn invalid(message: &str) -> CoreError {
     deny_unknown_fields
 )]
 pub enum Change {
+    Adopted {
+        head: String,
+    },
+    Delivery {
+        step: delivery::Step,
+    },
     Started {
         plan: Plan,
         actor: ActorRef,
@@ -102,6 +109,8 @@ impl Change {
     #[must_use]
     pub fn event_type(&self) -> &'static str {
         match self {
+            Self::Adopted { .. } => "workflow.adopted",
+            Self::Delivery { step } => step.event_type(),
             Self::Started { .. } => "workflow.started",
             Self::Claimed { .. } => "workflow.claimed",
             Self::Created { .. } => "workflow.created",
@@ -132,6 +141,7 @@ pub fn apply(
             return Err(invalid("workflow requires a user"));
         }
         return Ok(Workflow {
+            delivery: None,
             id,
             version: 1,
             plan,
@@ -141,12 +151,29 @@ pub fn apply(
             updated_at: at,
         });
     };
+    if let Change::Adopted { head } = &change {
+        if state.id != id || state.status != Status::Completed || !delivery::adoptable(&state, head)
+        {
+            return Err(invalid("invalid delivery acceptance"));
+        }
+        state
+            .delivery
+            .as_mut()
+            .ok_or_else(|| invalid("missing delivery"))?
+            .adopted = Some(head.clone());
+        state.updated_at = at;
+        state.version += 1;
+        return Ok(state);
+    }
     if state.id != id || state.finished() {
         return Err(invalid("inactive workflow"));
     }
     let cancelling = state.status == Status::Cancelling;
     match change {
-        Change::Started { .. } => return Err(invalid("duplicate workflow start")),
+        Change::Delivery { step } => delivery::apply(&mut state, step)?,
+        Change::Adopted { .. } | Change::Started { .. } => {
+            return Err(invalid("unexpected workflow change"));
+        }
         Change::Amended { node, instruction } => {
             if cancelling
                 || state.current(&node).is_some()
@@ -202,7 +229,11 @@ pub fn apply(
             if !eligible
                 || cancelling
                 || state.status == Status::Paused
-                || number != current.map_or(1, |a| a.number + 1)
+                || number
+                    != state
+                        .attempts
+                        .get(&node)
+                        .map_or(1, |h| h.last().map_or(1, |a| a.number.saturating_add(1)))
                 || number > state.plan.max_attempts
                 || state.occupied() >= usize::from(state.plan.max_parallel)
                 || create_fingerprint.is_empty()
@@ -216,7 +247,11 @@ pub fn apply(
             {
                 return Err(invalid("invalid workflow claim"));
             }
+            if let Some(delivery) = state.delivery.as_mut() {
+                delivery.pending.remove(&node);
+            }
             state.attempts.entry(node).or_default().push(Attempt {
+                base: state.delivery.as_ref().map(|d| d.head.clone()),
                 number,
                 task_id,
                 inputs,
@@ -319,18 +354,20 @@ fn refresh(w: &mut Workflow) {
         }
         return;
     }
-    if std::iter::once(&w.plan.deliverable)
-        .chain(&w.plan.additional_deliverables)
-        .all(|id| {
-            matches!(
-                w.current(id).map(|a| &a.phase),
-                Some(Phase::Succeeded { .. })
-            )
-        })
+    if (w.plan.delivery.is_none() || w.delivery.as_ref().is_some_and(|d| d.ready))
+        && std::iter::once(&w.plan.deliverable)
+            .chain(&w.plan.additional_deliverables)
+            .all(|id| {
+                matches!(
+                    w.current(id).map(|a| &a.phase),
+                    Some(Phase::Succeeded { .. })
+                )
+            })
     {
         w.status = Status::Completed;
     } else if w.status != Status::Paused {
         w.status = if unknown
+            || w.delivery.as_ref().is_some_and(|d| d.issue.is_some())
             || w.attempts
                 .values()
                 .filter_map(|h| h.last())

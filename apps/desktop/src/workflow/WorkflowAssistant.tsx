@@ -14,6 +14,7 @@ import { BotHome } from "./BotHome";
 import { botCopy } from "../i18n/bot";
 
 export function WorkflowAssistant({
+  focus, onFocused,
   client,
   projects,
   tasks,
@@ -24,6 +25,8 @@ export function WorkflowAssistant({
   onOpenFolder,
 }: {
   page?: number;
+  focus?: {id:string};
+  onFocused?: () => void;
   tools?: HTMLElement | null;
   onName?: (name: string) => void;
   onOpenFolder?: () => void;
@@ -143,6 +146,11 @@ export function WorkflowAssistant({
   }, [request, merge, id, home]);
   const previousPage = useRef(page);
   useEffect(() => {
+    if (!focus) return;
+    openWorkflow(focus.id);
+    onFocused?.();
+  }, [focus, onFocused]);
+  useEffect(() => {
     if (page !== previousPage.current) {
       previousPage.current = page;
       chat(linked);
@@ -219,6 +227,7 @@ export function WorkflowAssistant({
             {error && <p role="alert">{error}</p>}
             {selected ? (
               <WorkflowDetail
+                request={request}
                 key={selected.id}
                 workflow={selected}
                 tasks={tasks}

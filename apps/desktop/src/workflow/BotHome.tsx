@@ -19,6 +19,7 @@ import { BotModelPicker } from "./BotModelPicker";
 import { BotSettings, type Settings } from "./BotSettings";
 import type { Plan, Workflow, WorkflowControl, WorkflowRequest } from "./types";
 import "./bot.css";
+import { deliveryIssue } from "../i18n/delivery";
 import { BotRun } from "./BotRun";
 
 export type Item = {
@@ -48,6 +49,7 @@ export type Item = {
       agent?: string;
       model?: string;
       error?: string;
+      reason?: string;
       saved?: { id: string; projectId: string | null };
       recalled?: { id: string; version: number }[];
     };
@@ -492,6 +494,7 @@ export function BotHome({
                 ? c.changed
                 : reply.error === "tool_limit"
                 ? c.toolLimit
+                : reply.error === "delivery_unavailable" ? deliveryIssue(resolvedLanguage, reply.reason)
                 : reply.error === "invalid_dispatch"
                 ? c.invalidDispatch
                 : c.unavailable}

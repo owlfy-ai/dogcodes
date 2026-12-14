@@ -769,3 +769,44 @@ it("only offers matching approvals and shows a blocked handoff and retry without
   expect(document.body.textContent).toContain("旧进程");
   expect(api.mock.calls.some(([c]) => c.type === "control")).toBe(false);
 });
+
+it("shows integration evidence in chat and discards stale node states when work is reassigned", async () => {
+  const { flow, add, render, step } = inlineRun(true);
+  flow.plan.delivery = {base:"0".repeat(40),maxReworks:2,candidates:false,checks:["node"]};
+  flow.plan.nodes[0].kind = "implement";
+  flow.plan.nodes[1].kind = "test";
+  flow.plan.nodes[2].kind = "review";
+  flow.delivery = {
+    head:"1".repeat(40),directory:"/private/tests",round:2,pending:["n0","n1","n2"],checking:false,
+    ready:false,issue:null,revisions:[],feedback:["积分不正确"],
+    checks:[{command:"node --test",round:1,at:10,head:"1".repeat(40),exit:1,check:"node",definition:"v1",environment:"CI",output:"expected 42"}]
+  };
+  step("n0",{state:"succeeded"});
+  add("workflow.started",{workflowId:flow.id});
+  await render();
+  expect(host.querySelector(".br-gate")?.textContent).toContain("返工 1 / 2");
+  expect(host.querySelector(".br-gate")?.textContent).toContain("积分不正确");
+  expect(host.querySelector(".br-gate")?.textContent).toContain("expected 42");
+  expect(host.querySelector(".br-progress progress")?.getAttribute("value")).toBe("0");
+  expect(host.querySelector(".br-gate")?.textContent).not.toContain("待验收");
+});
+
+it("requires explicit confirmation before applying a verified revision from the chat card", async () => {
+  const { flow, add, render, api } = inlineRun(true);
+  flow.plan.delivery = { base: "0".repeat(40), maxReworks: 2, candidates: false, checks: ["node"] };
+  const head = "a".repeat(40);
+  flow.status = "completed";
+  flow.delivery = {
+    head, directory: "/tmp/isolated", round: 1, pending: [], checking: false, ready: true,
+    issue: null, revisions: [], feedback: [], checks: [],
+  };
+  add("workflow.started", { workflowId: flow.id });
+  await render();
+  await click(host.querySelector<HTMLButtonElement>(".br-adopt button")!);
+  expect(api.mock.calls.some(([call]) => call.type === "adopt_delivery")).toBe(false);
+  expect(document.body.textContent).toContain("不会提交或推送");
+  const action = Array.from(document.querySelectorAll<HTMLButtonElement>("dialog button"))
+    .find((b) => b.textContent?.includes("采纳到原项目"));
+  await click(action!);
+  expect(api).toHaveBeenCalledWith({ type:"adopt_delivery", id:flow.id, version:flow.version, head });
+});

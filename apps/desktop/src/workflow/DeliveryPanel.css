@@ -1,0 +1,68 @@
+.br-adopt button {
+  border: 1px solid var(--line);
+  color: var(--text);
+  padding: 5px 10px;
+  border-radius: 7px;
+  background: var(--panel);
+  cursor: pointer;
+}
+.br-gate {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  padding: 14px 20px;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.br-gate p {
+  margin: 0;
+}
+.br-gate strong,
+.br-gate summary {
+  color: var(--text);
+}
+.br-gate-heading,
+.br-gate-commands {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.br-gate-heading span {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+.br-gate code {
+  font:
+    11px/1.6 ui-monospace,
+    monospace;
+  user-select: text;
+}
+.br-gate-commands code,
+.br-gate-heading code {
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: color-mix(in srgb, currentColor 6%, transparent);
+}
+.br-gate summary {
+  cursor: pointer;
+}
+.br-gate details > div {
+  padding: 5px 12px;
+  border-left: 2px solid var(--line);
+}
+.br-gate pre {
+  max-height: 300px;
+  overflow: auto;
+  white-space: pre-wrap;
+  margin: 5px 0;
+  user-select: text;
+}
+.br-gate .br-gate-ok {
+  color: light-dark(#467014, #b5df74);
+}
+.br-gate .br-gate-issue {
+  color: light-dark(#995817, #ffc478);
+}

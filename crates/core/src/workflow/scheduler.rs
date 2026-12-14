@@ -48,9 +48,11 @@ pub fn validate(plan: &Plan) -> Result<(), CoreError> {
         {
             return Err(invalid("invalid workflow node or executor"));
         }
-        if (node.access == Access::Write) != (node.kind == NodeKind::Implement)
+        if (node.access == Access::Write)
+            != matches!(node.kind, NodeKind::Implement | NodeKind::Test)
             || (node.access == Access::Write
-                && (has_writer || matches!(node.permission_mode.as_str(), "read-only" | "plan")))
+                && ((plan.delivery.is_none() && (has_writer || node.kind == NodeKind::Test))
+                    || matches!(node.permission_mode.as_str(), "read-only" | "plan")))
             || (node.access != Access::Write
                 && driver_api::permissions::is_dangerous_mode_id(&node.permission_mode))
             || (node.access == Access::ReadOnly && node.permission_mode != "read-only")
@@ -65,13 +67,14 @@ pub fn validate(plan: &Plan) -> Result<(), CoreError> {
             return Err(invalid("duplicate workflow edge or node"));
         }
     }
-    // Explicit independent deliveries are only valid for a single round
-    // of non-writing research or proposals. Other graphs still need a sink.
+    // Independent reports and isolated implementations can have multiple
+    // sinks. Mixed dependency graphs must converge on one result.
     let mut pending = vec![plan.deliverable.as_str()];
     if !plan.additional_deliverables.is_empty() {
         if plan.additional_deliverables.len() + 1 != plan.nodes.len()
             || plan.nodes.iter().any(|node| {
-                !matches!(node.kind, NodeKind::Research | NodeKind::Propose)
+                !(matches!(node.kind, NodeKind::Research | NodeKind::Propose)
+                    || (plan.delivery.is_some() && node.kind == NodeKind::Implement))
                     || !node.inputs.is_empty()
                     || !node.after.is_empty()
             })
@@ -107,7 +110,7 @@ pub fn validate(plan: &Plan) -> Result<(), CoreError> {
             deps.retain(|id| remaining.contains(id));
         }
     }
-    Ok(())
+    super::delivery::validate(plan)
 }
 
 fn dependencies(node: &Node) -> impl Iterator<Item = &str> {
@@ -168,6 +171,9 @@ fn candidate(workflow: &Workflow, node: &Node, now: i64) -> Decision {
     }
     if workflow.status == Status::Paused {
         return Decision::Paused;
+    }
+    if super::delivery::held(workflow, node) {
+        return Decision::WaitingFor(vec!["integration".into()]);
     }
     let waiting: Vec<_> = dependencies(node)
         .filter(|id| {

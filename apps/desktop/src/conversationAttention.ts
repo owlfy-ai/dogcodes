@@ -1,9 +1,10 @@
+import { deliveryCopy } from "./i18n/delivery";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { CoreClient, EventEnvelope, TaskId, TaskSummary } from "@dogcodes/protocol";
 import { taskDisplayTitle } from "./displayNames";
-import { translate as t } from "./i18n";
+import { getGlobalResolvedLanguage, translate as t } from "./i18n";
 
 export type WaitingKind = "approval" | "question";
 export type UnreadKind = "failed" | "completed";
@@ -44,14 +45,14 @@ function without<T>(record: Record<string, T>, key: string) {
 /** What each conversation needs from the person, from one source for the sidebar, the
  * Dock badge and system notifications. What's waiting comes from the core, so it survives
  * a restart; a finished turn nobody has looked at yet is remembered here. */
-export function useConversationAttention({ client, tasks, viewingTaskId, onOpen }: { client: CoreClient; tasks: TaskSummary[] | undefined; viewingTaskId: TaskId | null; onOpen: (taskId: TaskId) => void }) {
+export function useConversationAttention({ client, tasks, viewingTaskId, onOpen, onOpenWorkflow }: { onOpenWorkflow?: (id:string) => void; client: CoreClient; tasks: TaskSummary[] | undefined; viewingTaskId: TaskId | null; onOpen: (taskId: TaskId) => void }) {
   const [waiting, setWaiting] = useState<Record<string, WaitingKind>>({});
   const [unread, setUnread] = useState(readUnread);
   const [notifications, setNotificationsState] = useState(() => {
     try { return localStorage.getItem(NOTIFICATIONS_KEY) !== "false"; } catch { return true; }
   });
-  const latest = useRef({ tasks, viewingTaskId, notifications, onOpen });
-  latest.current = { tasks, viewingTaskId, notifications, onOpen };
+  const latest = useRef({ tasks, viewingTaskId, notifications, onOpen, onOpenWorkflow });
+  latest.current = { tasks, viewingTaskId, notifications, onOpen, onOpenWorkflow };
   const requests = useRef(new Map<string, number>());
 
   const setNotifications = useCallback((enabled: boolean) => {
@@ -94,6 +95,20 @@ export function useConversationAttention({ client, tasks, viewingTaskId, onOpen 
   const handleEvent = useRef((_: EventEnvelope) => {});
   const onEvent = useCallback((event: EventEnvelope) => handleEvent.current(event), []);
   handleEvent.current = (event: EventEnvelope) => {
+    if (event.stream.streamType === "workflow" && (event.eventType === "workflow.ready" || event.eventType === "workflow.blocked")) {
+      if (!latest.current.notifications || !isTauri()) return;
+      const id = event.stream.streamId;
+      const key = "dogcodes.workflow.notification." + id;
+      try {
+        if (localStorage.getItem(key) === event.eventType) return;
+        localStorage.setItem(key, event.eventType);
+      } catch { /* The event cursor still deduplicates this session. */ }
+      const copy = deliveryCopy(getGlobalResolvedLanguage());
+      const candidates = (event.payload as {step?:{candidates?:boolean}})?.step?.candidates;
+      const body = event.eventType === "workflow.blocked" ? copy.blocked : candidates ? copy.candidates : copy.ready;
+      void invoke("notify_attention", { taskId:id, title:"dog.codes", body }).catch(() => {});
+      return;
+    }
     if (event.stream.streamType !== "task") return;
     const taskId = event.stream.streamId;
     if (event.eventType === "approval.requested") {
@@ -107,6 +122,7 @@ export function useConversationAttention({ client, tasks, viewingTaskId, onOpen 
       clearUnread(taskId);
     } else if (event.eventType === "turn.completed" || event.eventType === "turn.failed") {
       if (seeing(taskId)) return;
+      if (event.eventType === "turn.completed" && (event.payload as {workflowId?:string})?.workflowId) return;
       const kind = event.eventType === "turn.failed" ? "failed" : "completed";
       markUnread(taskId, kind);
       notify(taskId, kind);
@@ -119,6 +135,11 @@ export function useConversationAttention({ client, tasks, viewingTaskId, onOpen 
   const openClicked = useCallback(() => {
     const { tasks: known, onOpen: open } = latest.current;
     if (!clicked.current || !known) return;
+    if (clicked.current.startsWith("wfl_")) {
+      latest.current.onOpenWorkflow?.(clicked.current);
+      clicked.current = null;
+      return;
+    }
     const task = known.find(item => item.taskId === clicked.current);
     clicked.current = null;
     if (task) open(task.taskId);
