@@ -3,13 +3,14 @@ import type { CoreClient, ExecutorRef, ProjectSummary, TaskSummary } from "@dogc
 import { useI18n } from "../i18n";
 import { assistantCopy } from "../i18n/workflowAssistant";
 import { pickCopy } from "../i18n/workflowDetail";
+import { ComposerInput } from "../ComposerInput";
 import { ComposerVoiceInput } from "../ComposerVoiceInput";
 import { LoadingStatus } from "../LoadingStatus";
 import { useLoadingVisibility } from "../useLoadingVisibility";
 import { WorkflowDetail } from "./WorkflowDetail";
 import { ulid } from "ulid";
 import { Planner } from "./Planner";
-import { providerLabel } from "../agentPresentation";
+import { AgentIcon, providerLabel } from "../agentPresentation";
 import { NodeEditor } from "./NodeEditor";
 import { MemoryPanel } from "./MemoryPanel";
 import type {
@@ -23,6 +24,10 @@ import type {
   WorkflowRequest,
 } from "./types";
 import "./assistant.css";
+import { ProjectPicker } from "../ProjectPicker";
+import { ProjectIcon } from "../ProjectHoverCard";
+import { BotTools, BotHistory, BotIcon } from "./BotNavigation";
+import { useProjectHint, type ProjectHint } from "./useProjectHint";
 import { BotHome } from "./BotHome";
 import { botCopy } from "../i18n/bot";
 
@@ -32,7 +37,15 @@ export function WorkflowAssistant({
   current,
   tasks,
   onOpenTask,
+  page,
+  tools,
+  onName,
+  onOpenFolder,
 }: {
+  page?: { plan: boolean } | null;
+  tools?: HTMLElement | null;
+  onName?: (name: string) => void;
+  onOpenFolder?: () => void;
   client: CoreClient;
   projects: ProjectSummary[];
   tasks?: TaskSummary[];
@@ -41,7 +54,7 @@ export function WorkflowAssistant({
 }) {
   const { resolvedLanguage } = useI18n();
   const c = assistantCopy(resolvedLanguage);
-  const labels = pickCopy(resolvedLanguage);
+  const b = botCopy(resolvedLanguage);
   const request: WorkflowRequest = useCallback(
     <T,>(call: Record<string, unknown>) => client.workflow!<T>(call),
     [client]
@@ -55,7 +68,7 @@ export function WorkflowAssistant({
       return null;
     }
   });
-  const [home, setHome] = useState(!id);
+  const [home, setHome] = useState(!id && !page?.plan);
   useEffect(() => {
     try {
       sessionStorage.removeItem("dogcodes.workflow.return");
@@ -90,7 +103,12 @@ export function WorkflowAssistant({
   const [notes, setNotes] = useState<MemoryEntry[]>([]);
   const [loadingNotes, setLoadingNotes] = useState(false);
   const loading = useLoadingVisibility(loadingNotes);
-  const project = projects.find((p) => p.projectId === projectId);
+  const [override, setOverride] = useState<string | null>(null);
+  useEffect(() => setOverride(null), [text]);
+  const manualSelection = override === text.trim() && !!projectId;
+  const hint = useProjectHint(home || memory || id || preview || manualSelection ? "" : text, request);
+  const displayedId = hint ? (hint.project.match === "unique" ? hint.project.ids[0] : undefined) : projectId;
+  const project = projects.find((p) => p.projectId === displayedId);
   const selected = history.find((w) => w.id === id);
   const scroll = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -159,18 +177,40 @@ export function WorkflowAssistant({
     setPreview(null);
     setError("");
     setText("");
+    setOverride(null);
   }
-  function manual() {
+  const previousPage = useRef(page);
+  const [chatDraft, setChatDraft] = useState("");
+  useEffect(() => {
+    if (page === previousPage.current || busy) return;
+    previousPage.current = page;
+    if (page?.plan) {
+      newFlow();
+      if (home) setText(chatDraft);
+      selectProject(scope || current?.projectId || "");
+    } else chat(null);
+  }, [page, busy]);
+  async function manual() {
     setError("");
-    setPreview({
-      id: "wfl_" + ulid(),
-      project: { match: "missing", ids: [] },
-      intent: {
-        projectMention: null,
-        goal: text.trim(),
-        nodes: [{ id: "n1", kind: "research", agent: "choose", instruction: "", inputs: [] }],
-      },
-    });
+    setBusy(true);
+    try {
+      const match =
+        !manualSelection && text.trim() ? await request<ProjectHint | null>({ type: "resolve_project", text }) : null;
+      if (match?.mention) selectProject(match.project.match === "unique" ? match.project.ids[0] ?? "" : "");
+      setPreview({
+        id: "wfl_" + ulid(),
+        project: match?.project ?? { match: "missing", ids: [] },
+        intent: {
+          projectMention: match?.mention ?? null,
+          goal: text.trim(),
+          nodes: [{ id: "n1", kind: "research", agent: "choose", instruction: "", inputs: [] }],
+        },
+      });
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy(false);
+    }
   }
   async function parse(executor?: ExecutorRef, model?: string | null, allowWrite = false) {
     setError("");
@@ -181,6 +221,17 @@ export function WorkflowAssistant({
           ? { type: "propose", text, executor, model, allowWrite }
           : { type: "preview", text, projectId: projectId || null }
       );
+      if (executor) {
+        const match = await request<ProjectHint | null>({
+          type: "resolve_project",
+          text,
+        });
+        if (match?.mention) {
+          draft.project = match.project;
+          draft.intent.projectMention = match.mention;
+        }
+      }
+      if (manualSelection) draft.project = { match: "unique", ids: [projectId] };
       selectProject(draft.project.match === "unique" ? draft.project.ids[0] ?? "" : "");
       setPreview(draft);
     } catch (e) {
@@ -189,44 +240,70 @@ export function WorkflowAssistant({
       setBusy(false);
     }
   }
-  const candidates =
-    preview && ["ambiguous", "unique"].includes(preview.project.match)
-      ? projects.filter((p) => preview.project.ids.includes(p.projectId))
-      : projects;
+  const mention = preview?.intent.projectMention ?? hint?.mention;
+  const matches =
+    preview?.project.ids
+      .map((id) => projects.find((p) => p.projectId === id))
+      .filter((p): p is ProjectSummary => !!p) ?? [];
   return (
     <section className="wf-assistant">
-      <aside className="wf-history">
-        <button className="bot-nav" aria-pressed={home} disabled={busy} onClick={() => chat(id ?? linked)}>
-          {botCopy(resolvedLanguage).chat}
-        </button>
-        <button className="wf-new" disabled={busy} onClick={newFlow}>
-          ＋ {c.newFlow}
-        </button>
+      <BotTools target={tools}>
+        {!home && (
+          <button
+            type="button"
+            className="bot-plain bot-nav"
+            aria-label={b.chat}
+            data-tooltip={b.chat}
+            disabled={busy}
+            onClick={() => chat(id ?? linked)}
+          >
+            <BotIcon name="back" />
+          </button>
+        )}
         <button
+          type="button"
+          className="bot-plain wf-new"
+          aria-label={c.newFlow}
+          data-tooltip={c.newFlow}
+          disabled={busy}
+          onClick={() => {
+            newFlow();
+            if (home) setText(chatDraft);
+            selectProject(scope || current?.projectId || "");
+          }}
+        >
+          <BotIcon name="plan" />
+        </button>
+        <BotHistory rows={history} projects={projects} select={openWorkflow} disabled={busy} />
+        <button
+          type="button"
+          className="bot-plain"
           disabled={busy}
           aria-pressed={memory}
+          data-tooltip={c.memory}
+          aria-label={c.memory}
           onClick={() => {
+            if (memory) {
+              chat(linked);
+              return;
+            }
             if (home) selectProject(history.find((w) => w.id === linked)?.plan.projectId ?? scope);
             else if (selected) selectProject(selected.plan.projectId);
             newFlow();
             setMemory(true);
           }}
         >
-          {c.memory}
+          <BotIcon name="memory" />
         </button>
-        <h3>{c.history}</h3>
-        {!history.length && <p>{c.empty}</p>}
-        {history.map((w) => (
-          <button key={w.id} disabled={busy} aria-pressed={w.id === id} onClick={() => openWorkflow(w.id)}>
-            <strong>{w.plan.goal}</strong>
-            <small>
-              {projects.find((p) => p.projectId === w.plan.projectId)?.displayName} · {labels.statusLabel[w.status]}
-            </small>
-          </button>
-        ))}
-      </aside>
+      </BotTools>
       {home ? (
         <BotHome
+          tools={tools}
+          onName={onName}
+          onOpenFolder={onOpenFolder}
+          page={page}
+          text={chatDraft}
+          setText={setChatDraft}
           client={client}
           request={request}
           workflows={history}
@@ -242,6 +319,7 @@ export function WorkflowAssistant({
           plan={(message, scope, draft) => {
             newFlow();
             setText(message);
+            setChatDraft("");
             selectProject(draft ? (draft.project.match === "unique" ? draft.project.ids[0] ?? "" : "") : scope);
             setPreview(draft ?? null);
           }}
@@ -281,26 +359,72 @@ export function WorkflowAssistant({
               />
             ) : (
               <>
-                <h2>{memory ? c.memory : preview ? c.preview : c.prompt}</h2>
+                <div className="wf-page-title">
+                  <h2>{memory ? c.memory : preview ? c.preview : c.newFlow}</h2>
+                  {preview && (
+                    <button
+                      className="wf-link"
+                      disabled={busy}
+                      onClick={() => {
+                        setPreview(null);
+                        setError("");
+                      }}
+                    >
+                      <BotIcon name="edit" />
+                      {c.back}
+                    </button>
+                  )}
+                </div>
                 {!preview && !memory && <p>{c.intro}</p>}
-                <label>
-                  {c.project}
-                  <select
-                    value={projectId}
+                <div className="wf-project-line">
+                  {mention && <strong>{mention} →</strong>}
+                  <ProjectPicker
+                    projects={projects}
+                    selectedProject={project ?? null}
                     disabled={busy}
-                    onChange={(e) => {
-                      selectProject(e.target.value);
+                    onSelect={(id) => {
+                      selectProject(id);
+                      if (!preview && !memory) setOverride(text.trim());
                       setError("");
                     }}
-                  >
-                    <option value="">{c.choose}</option>
-                    {candidates.map((p) => (
-                      <option key={p.projectId} value={p.projectId}>
-                        {p.displayName} · {p.targetId ?? c.dev} · {p.path}
-                      </option>
+                    onOpenFolder={onOpenFolder}
+                    onClear={() => {
+                      selectProject("");
+                      setOverride(null);
+                    }}
+                    emptyLabel={memory ? b.noProject : preview ? c.choose : b.autoProject}
+                  />
+                  {project && (
+                    <small data-tooltip={project.path} data-tooltip-overflow="">
+                      {project.targetId ?? c.dev} · {project.path}
+                    </small>
+                  )}
+                </div>
+                {preview && !project && (
+                  <div className="wf-choices">
+                    <strong>
+                      {!mention
+                        ? c.chooseProject
+                        : preview.project.match === "ambiguous"
+                        ? b.ambiguous
+                        : preview.project.match === "suggestions"
+                        ? b.suggestions
+                        : b.missing}
+                    </strong>
+                    {(matches.length ? matches : projects.slice(0, 5)).map((p) => (
+                      <button key={p.projectId} disabled={busy} onClick={() => selectProject(p.projectId)}>
+                        <ProjectIcon project={p} />
+                        <span>
+                          {p.displayName}
+                          <small>
+                            {p.targetId ?? c.dev} · {p.path}
+                          </small>
+                        </span>
+                        <BotIcon name="next" />
+                      </button>
                     ))}
-                  </select>
-                </label>
+                  </div>
+                )}
                 {memory ? (
                   loading.pending ? (
                     loading.visible && <LoadingStatus layout="panel">{c.loading}</LoadingStatus>
@@ -315,17 +439,9 @@ export function WorkflowAssistant({
                   )
                 ) : preview ? (
                   <>
-                    <blockquote>{text}</blockquote>
-                    {!project && <p className="wf-notice">{c.chooseProject}</p>}
-                    <button
-                      disabled={busy}
-                      onClick={() => {
-                        setPreview(null);
-                        setError("");
-                      }}
-                    >
-                      ← {c.back}
-                    </button>
+                    <div className="wf-source" data-tooltip={text} data-tooltip-overflow="">
+                      {text}
+                    </div>
                     {project && (
                       <PlanEditor
                         key={preview.id + project.projectId + project.streamVersion}
@@ -353,36 +469,36 @@ export function WorkflowAssistant({
                       if (text.trim() && !busy) void parse();
                     }}
                   >
-                    <textarea
-                      aria-label={c.prompt}
-                      placeholder={c.inputPlaceholder}
-                      rows={5}
-                      value={text}
-                      disabled={busy}
-                      onChange={(e) => setText(e.target.value)}
-                    />
-                    <div className="wf-actions">
-                      <button
-                        type="button"
+                    <div className="composer wf-compose">
+                      <ComposerInput
+                        draft={text}
+                        setDraft={setText}
+                        label={c.prompt}
+                        placeholder={c.inputPlaceholder}
                         disabled={busy}
-                        aria-pressed={planner}
-                        onClick={() => setPlanner(!planner)}
-                      >
-                        {c.planner}
-                      </button>
-                      <button type="button" disabled={busy} onClick={manual}>
-                        {c.manual}
-                      </button>
-                      <span className="composer-controls">
+                      />
+                      <footer className="composer-controls">
+                        <button
+                          type="button"
+                          disabled={busy}
+                          aria-pressed={planner}
+                          onClick={() => setPlanner(!planner)}
+                        >
+                          {c.planner}
+                        </button>
+                        <button type="button" disabled={busy} onClick={manual}>
+                          {c.manual}
+                        </button>
+                        <span className="spacer" />
                         <ComposerVoiceInput
                           lang={resolvedLanguage}
                           disabled={busy}
                           onTranscript={(s) => setText((t) => (t ? t + " " + s : s))}
                         />
-                      </span>
-                      <button className="wf-primary" disabled={busy || !text.trim()}>
-                        {busy ? <LoadingStatus>{c.loading}</LoadingStatus> : c.preview + " →"}
-                      </button>
+                        <button className="wf-primary" disabled={busy || !text.trim()}>
+                          {busy ? <LoadingStatus>{c.loading}</LoadingStatus> : c.preview + " →"}
+                        </button>
+                      </footer>
                     </div>
                     {planner && (
                       <Planner
@@ -431,10 +547,12 @@ function PlanEditor({
   const { resolvedLanguage } = useI18n();
   const c = assistantCopy(resolvedLanguage);
   const labels = pickCopy(resolvedLanguage);
+  const b = botCopy(resolvedLanguage);
   const [goal, setGoal] = useState(draft.intent.goal);
   const [steps, setSteps] = useState(draft.intent.nodes);
   function edit(next: IntentNode[]) {
     setConsent(false);
+    setExpanded({});
     setSteps(next);
   }
   function addStep() {
@@ -461,6 +579,7 @@ function PlanEditor({
   const [parallel, setParallel] = useState(3);
   const [attempts, setAttempts] = useState(3);
   const [error, setError] = useState("");
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [retry, setRetry] = useState(0);
   useEffect(() => {
     let alive = true;
@@ -490,11 +609,10 @@ function PlanEditor({
     .map((n) => (Object.hasOwn(nodes, n.id) ? nodes[n.id] : null))
     .filter((n): n is WorkflowNode => !!n);
   const depth = new Map<string, number>();
-  const stages: IntentNode[][] = [];
+
   for (const step of steps) {
     const level = step.inputs.reduce((max, id) => Math.max(max, (depth.get(id) ?? 0) + 1), 0);
     depth.set(step.id, level);
-    (stages[level] ??= []).push(step);
   }
   const risk = configured.some((n) => n.access !== "read_only");
   const memories = notes.filter((m) => checked.includes(m.id)).map(({ id, version }) => ({ id, version }));
@@ -546,25 +664,18 @@ function PlanEditor({
           }}
         />
       </label>
-      <ol className="wf-overview">
-        {stages.map((group, i) => (
-          <li key={i}>
-            {group.map((step) => {
-              const binding = configured.find((n) => n.id === step.id);
-              const label = binding
-                ? providerLabel(binding.executor.providerId)
-                : step.agent === "choose"
-                ? c.chooseExecutor
-                : step.agent;
-              return (
-                <span key={step.id}>
-                  {label} · {labels.kind[step.kind]}
-                </span>
-              );
-            })}
-          </li>
-        ))}
-      </ol>
+      <div className="wf-section-title">
+        <strong>
+          {b.stages}{" "}
+          <small>
+            {Math.max(0, ...Array.from(depth.values())) + 1} {b.rounds} · {steps.length} {b.steps}
+          </small>
+        </strong>
+        <button className="wf-link" disabled={busy || steps.length >= 8} onClick={addStep}>
+          <BotIcon name="plus" />
+          {c.addStep}
+        </button>
+      </div>
       {options === null ? (
         <LoadingStatus>{c.loading}</LoadingStatus>
       ) : !options.length ? (
@@ -574,78 +685,102 @@ function PlanEditor({
       ) : (
         steps.map((n, index) => (
           <section className="wf-config" key={n.id}>
-            <div className="wf-structure">
-              <strong>{n.id}</strong>
-              <select
-                disabled={busy}
-                aria-label={n.id}
-                value={n.kind}
-                onChange={(e) => {
-                  const kind = e.target.value as NodeKind;
-                  change(n.id, null);
-                  edit(steps.map((s) => (s === n ? { ...s, kind, instruction: "" } : s)));
-                }}
-              >
-                {(Object.keys(labels.kind) as NodeKind[]).map((kind) => (
-                  <option
-                    key={kind}
-                    value={kind}
-                    disabled={kind === "implement" && steps.some((s) => s !== n && s.kind === kind)}
-                  >
-                    {labels.kind[kind]}
-                  </option>
-                ))}
-              </select>
-              {index > 0 && (
-                <details>
-                  <summary>{c.dependencies}</summary>
-                  {steps.slice(0, index).map((prior) => (
-                    <label key={prior.id}>
-                      <input
-                        type="checkbox"
-                        disabled={busy}
-                        checked={n.inputs.includes(prior.id)}
-                        onChange={(e) => {
-                          const inputs = e.target.checked
-                            ? [...n.inputs, prior.id]
-                            : n.inputs.filter((id) => id !== prior.id);
-                          change(n.id, null);
-                          edit(steps.map((s) => (s === n ? { ...s, inputs } : s)));
-                        }}
-                      />
-                      {prior.id} · {labels.kind[prior.kind]}
-                    </label>
-                  ))}
-                </details>
+            <button
+              className="wf-step-summary"
+              type="button"
+              aria-expanded={expanded[n.id] ?? !nodes[n.id]}
+              onClick={() => setExpanded({ ...expanded, [n.id]: !(expanded[n.id] ?? !nodes[n.id]) })}
+            >
+              <span className="wf-depth">{n.id}</span>
+              {nodes[n.id] && <AgentIcon providerId={nodes[n.id]!.executor.providerId} size="small" />}
+              <strong>
+                {nodes[n.id]
+                  ? providerLabel(nodes[n.id]!.executor.providerId)
+                  : n.agent === "choose"
+                  ? c.chooseExecutor
+                  : n.agent}
+              </strong>
+              <span>{labels.kind[n.kind]}</span>
+              {nodes[n.id] && (
+                <span className="wf-access" data-access={nodes[n.id]!.access}>
+                  {labels.accessLabel[nodes[n.id]!.access]}
+                </span>
               )}
-              {steps.length > 1 && (
-                <button
+              <small>
+                {[nodes[n.id]?.model, !n.inputs.length ? c.first : c.after + " " + n.inputs.join(" + ")]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </small>
+              <BotIcon name="next" />
+            </button>
+            <div hidden={!(expanded[n.id] ?? !nodes[n.id])} className="wf-step-body">
+              <div className="wf-structure">
+                <strong>{n.id}</strong>
+                <select
                   disabled={busy}
-                  onClick={() => {
+                  aria-label={n.id}
+                  value={n.kind}
+                  onChange={(e) => {
+                    const kind = e.target.value as NodeKind;
                     change(n.id, null);
-                    edit(
-                      steps
-                        .filter((s) => s !== n)
-                        .map((s) =>
-                          s.inputs.includes(n.id) ? { ...s, inputs: s.inputs.filter((id) => id !== n.id) } : s
-                        )
-                    );
+                    edit(steps.map((s) => (s === n ? { ...s, kind, instruction: "" } : s)));
                   }}
                 >
-                  {c.removeStep}
-                </button>
-              )}
+                  {(Object.keys(labels.kind) as NodeKind[]).map((kind) => (
+                    <option
+                      key={kind}
+                      value={kind}
+                      disabled={kind === "implement" && steps.some((s) => s !== n && s.kind === kind)}
+                    >
+                      {labels.kind[kind]}
+                    </option>
+                  ))}
+                </select>
+                {index > 0 && (
+                  <details>
+                    <summary>{c.dependencies}</summary>
+                    {steps.slice(0, index).map((prior) => (
+                      <label key={prior.id}>
+                        <input
+                          type="checkbox"
+                          disabled={busy}
+                          checked={n.inputs.includes(prior.id)}
+                          onChange={(e) => {
+                            const inputs = e.target.checked
+                              ? [...n.inputs, prior.id]
+                              : n.inputs.filter((id) => id !== prior.id);
+                            change(n.id, null);
+                            edit(steps.map((s) => (s === n ? { ...s, inputs } : s)));
+                          }}
+                        />
+                        {prior.id} · {labels.kind[prior.kind]}
+                      </label>
+                    ))}
+                  </details>
+                )}
+                {steps.length > 1 && (
+                  <button
+                    disabled={busy}
+                    onClick={() => {
+                      change(n.id, null);
+                      edit(
+                        steps
+                          .filter((s) => s !== n)
+                          .map((s) =>
+                            s.inputs.includes(n.id) ? { ...s, inputs: s.inputs.filter((id) => id !== n.id) } : s
+                          )
+                      );
+                    }}
+                  >
+                    {c.removeStep}
+                  </button>
+                )}
+              </div>
+              <NodeEditor key={n.kind} options={options} spec={n} client={client} onChange={change} disabled={busy} />
             </div>
-            <NodeEditor key={n.kind} options={options} spec={n} client={client} onChange={change} disabled={busy} />
           </section>
         ))
       )}
-      <div>
-        <button disabled={busy || steps.length >= 8} onClick={addStep}>
-          ＋ {c.addStep}
-        </button>{" "}
-        <small>{c.lastStep}</small>
-      </div>
       {!connected && <p role="alert">{c.unconnected}</p>}
       <details>
         <summary>
@@ -663,38 +798,48 @@ function PlanEditor({
           }}
         />
       </details>
-      <div className="wf-limits">
-        <label>
-          {c.parallel}
-          <select value={parallel} disabled={busy} onChange={(e) => setParallel(Number(e.target.value))}>
-            {[1, 2, 3, 4, 5, 6, 7, 8].map((n) => (
-              <option key={n}>{n}</option>
-            ))}
-          </select>
-        </label>
-        <label>
-          {c.attempts}
-          <select value={attempts} disabled={busy} onChange={(e) => setAttempts(Number(e.target.value))}>
-            {[1, 2, 3, 4, 5].map((n) => (
-              <option key={n}>{n}</option>
-            ))}
-          </select>
-        </label>
-      </div>
-      {risk && (
-        <div className="wf-notice">
-          <p>{c.privacy}</p>
+      <details>
+        <summary>{b.advanced}</summary>
+        <div className="wf-limits">
           <label>
-            <input type="checkbox" disabled={busy} checked={consent} onChange={(e) => setConsent(e.target.checked)} />
-            {c.confirmRisk}
+            {c.parallel}
+            <select value={parallel} disabled={busy} onChange={(e) => setParallel(Number(e.target.value))}>
+              {[1, 2, 3, 4, 5, 6, 7, 8].map((n) => (
+                <option key={n}>{n}</option>
+              ))}
+            </select>
+          </label>
+          <label>
+            {c.attempts}
+            <select value={attempts} disabled={busy} onChange={(e) => setAttempts(Number(e.target.value))}>
+              {[1, 2, 3, 4, 5].map((n) => (
+                <option key={n}>{n}</option>
+              ))}
+            </select>
           </label>
         </div>
-      )}
-      {error && <p role="alert">{error}</p>}
-      <div className="wf-actions">
-        <button className="wf-primary" disabled={!ready} onClick={() => void run()}>
-          {busy ? <LoadingStatus>{c.loading}</LoadingStatus> : c.run}
-        </button>
+      </details>
+      <div className="wf-submit">
+        {risk && (
+          <div className="wf-notice">
+            <p>{c.privacy}</p>
+            <label>
+              <input
+                type="checkbox"
+                disabled={busy}
+                checked={consent}
+                onChange={(e) => setConsent(e.target.checked)}
+              />
+              {c.confirmRisk}
+            </label>
+          </div>
+        )}
+        {error && <p role="alert">{error}</p>}
+        <div className="wf-actions">
+          <button className="wf-primary" disabled={!ready} onClick={() => void run()}>
+            {busy ? <LoadingStatus>{c.loading}</LoadingStatus> : c.run}
+          </button>
+        </div>
       </div>
     </div>
   );

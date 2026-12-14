@@ -22,6 +22,101 @@ pub enum ProjectResolution {
     Missing,
 }
 
+/// Only registered, local roots are inspected. Each read is bounded and
+/// optional. A prompt can supply a name, never a file to open.
+fn local_names(root: &std::path::Path) -> BTreeSet<String> {
+    use std::io::Read;
+    let read = |file: &str, limit: u64| -> Option<Vec<u8>> {
+        let path = root.join(file);
+        if !path.symlink_metadata().ok()?.is_file() {
+            return None;
+        }
+        let mut bytes = Vec::new();
+        std::fs::File::open(path)
+            .ok()?
+            .take(limit)
+            .read_to_end(&mut bytes)
+            .ok()?;
+        Some(bytes)
+    };
+    let mut names = BTreeSet::new();
+    let mut add = |name: &str| {
+        let value = name.trim();
+        if !value.is_empty()
+            && value.len() <= 128
+            && !value.contains(is_separator)
+            && !value.chars().any(char::is_control)
+        {
+            names.insert(value.to_owned());
+        }
+    };
+    for (file, fields) in [
+        (
+            "package.json",
+            &["/build/productName", "/productName", "/name"][..],
+        ),
+        ("src-tauri/tauri.conf.json", &["/productName"][..]),
+        ("app.json", &["/expo/name", "/displayName"][..]),
+    ] {
+        if file.contains('/')
+            && !root
+                .join("src-tauri")
+                .symlink_metadata()
+                .is_ok_and(|m| m.is_dir())
+        {
+            continue;
+        }
+        if let Some(value) = read(file, 262_144)
+            .and_then(|raw| serde_json::from_slice::<serde_json::Value>(&raw).ok())
+        {
+            for field in fields {
+                if let Some(name) = value.pointer(field).and_then(serde_json::Value::as_str) {
+                    add(name);
+                }
+            }
+        }
+    }
+    if let Some(bytes) = read("README.md", 4096) {
+        let header = String::from_utf8_lossy(&bytes);
+        if let Some(title) = header
+            .trim_start_matches('\u{feff}')
+            .trim_start()
+            .lines()
+            .next()
+            .and_then(|s| s.strip_prefix("# "))
+        {
+            add(title);
+        }
+    }
+    names
+}
+
+pub(super) fn resolve_local_product(
+    mention: &str,
+    projects: &[ProjectSummary],
+    aliases: &mut BTreeMap<ProjectId, Vec<String>>,
+) -> ProjectResolution {
+    let primary = resolve_project(mention, projects, aliases);
+    if matches!(
+        primary,
+        ProjectResolution::Unique(_) | ProjectResolution::Ambiguous(_)
+    ) || mention.contains(is_separator)
+        || mention.trim().is_empty()
+    {
+        return primary;
+    }
+    for project in projects.iter().filter(|p| p.target_id.is_none()) {
+        let root = std::path::Path::new(&project.path);
+        if root.is_absolute() && root.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+            aliases
+                .entry(project.project_id.clone())
+                .or_default()
+                .extend(local_names(root));
+        }
+    }
+    resolve_project(mention, projects, aliases)
+}
+
 /// Resolves a single extracted project mention.
 ///
 /// Matching order: explicit project ID, then a path (when the mention contains
@@ -226,6 +321,44 @@ mod tests {
     fn sorted(mut ids: Vec<ProjectId>) -> Vec<ProjectId> {
         ids.sort();
         ids
+    }
+
+    #[test]
+    fn local_product_names_match_without_guessing_a_host_or_overriding_an_alias() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().to_str().unwrap();
+        std::fs::write(
+            root.path().join("package.json"),
+            r#"{"build":{"productName":"钵钵虾"}}"#,
+        )
+        .unwrap();
+        std::fs::write(root.path().join("README.md"), "# Shop Desk\n").unwrap();
+        let first = ProjectId::new();
+        let second = ProjectId::new();
+        let mut projects = vec![
+            summary(&first, "client", path, None),
+            summary(&second, "other", path, Some(&TargetId::new())),
+        ];
+        for name in ["钵钵虾", "shop desk"] {
+            assert_eq!(
+                resolve_local_product(name, &projects, &mut no_aliases()),
+                ProjectResolution::Unique(first.clone())
+            );
+        }
+        projects[1].target_id = None;
+        assert!(matches!(
+            resolve_local_product("钵钵虾", &projects, &mut no_aliases()),
+            ProjectResolution::Ambiguous(_)
+        ));
+        let mut aliases = BTreeMap::from([(second.clone(), vec!["钵钵虾".into()])]);
+        assert_eq!(
+            resolve_local_product("钵钵虾", &projects, &mut aliases),
+            ProjectResolution::Unique(second)
+        );
+        assert!(!matches!(
+            resolve_local_product("拨拨虾", &projects, &mut no_aliases()),
+            ProjectResolution::Unique(_)
+        ));
     }
 
     #[test]

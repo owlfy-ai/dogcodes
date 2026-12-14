@@ -165,25 +165,67 @@ pub fn parse_intent(text: &str) -> Result<Intent, String> {
 }
 
 /// 「在 X 项目中」「在 X 中」形式的项目指定；「当前项目」等视为未指定。
-fn split_project(text: &str) -> (Option<String>, &str) {
-    let Some(after) = text.trim_start().strip_prefix('在') else {
+pub(super) fn split_project(text: &str) -> (Option<String>, &str) {
+    let trimmed = text.trim_start();
+    let prefix = [
+        "能不能帮我在",
+        "能帮我在",
+        "请帮我在",
+        "帮我在",
+        "请在",
+        "在",
+        "请帮我给",
+        "帮我给",
+        "请给",
+        "给",
+        "请帮我为",
+        "帮我为",
+        "请为",
+        "为",
+    ]
+    .iter()
+    .find_map(|p| trimmed.strip_prefix(p));
+    // Keep action-first clauses intact. A later occurrence of 项目 can
+    // be the object of a task, e.g. 让 Claude 调研这个项目.
+    if prefix.is_none()
+        && [
+            "请", "帮我", "让", "如何", "怎么", "查看", "分析", "调研", "创建", "新建",
+        ]
+        .iter()
+        .any(|verb| trimmed.starts_with(verb))
+    {
         return (None, text);
-    };
-    let marker = ["项目中", "项目里", "项目内", "中", "里", "内"]
+    }
+    let after = prefix.unwrap_or(trimmed);
+    let marker = ["项目中", "项目里", "项目内", "项目下", "项目"]
         .into_iter()
         .filter_map(|m| after.find(m).map(|at| (at, m.len())))
-        .min_by_key(|&(at, len)| (at, std::cmp::Reverse(len)));
+        .min_by_key(|&(at, len)| (at, std::cmp::Reverse(len)))
+        .or_else(|| {
+            if !trimmed[..trimmed.len() - after.len()].ends_with('在') {
+                return None;
+            }
+            ["中", "里", "内"]
+                .iter()
+                .filter_map(|m| after.find(m).filter(|&i| i > 0).map(|at| (at, m.len())))
+                .min()
+        });
     let Some((at, len)) = marker else {
         return (None, text);
     };
-    let name = after[..at].trim();
-    let rest = &after[at + len..];
+    let name = after[..at]
+        .trim()
+        .trim_matches(['「', '」', '“', '”', '《', '》']);
+    let rest = after[at + len..].trim_start_matches(['：', ':', ' ']);
     if name.is_empty() || name.chars().count() > MAX_PROJECT_CHARS || name.chars().any(is_delimiter)
     {
         return (None, text);
     }
     if PRONOUN_PROJECTS.contains(&name) {
         return (None, rest);
+    }
+    if name.ends_with("这个") || name.ends_with("当前") {
+        return (None, text);
     }
     (Some(name.to_string()), rest)
 }

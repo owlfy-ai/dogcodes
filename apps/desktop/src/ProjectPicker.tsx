@@ -15,15 +15,17 @@ const NO_HOSTS: TargetHosts = new Map();
 export function projectOptions(projects: ProjectSummary[], query: string, home: string | null = null, hosts: TargetHosts = NO_HOSTS) {
   const search = query.trim().toLocaleLowerCase();
   return projects.filter(project => project.displayName !== SCRATCH_PROJECT_NAME
-    && `${project.displayName} ${project.targetId ? hosts.get(project.targetId) ?? "" : ""} ${[project.path, ...project.additionalDirectories].flatMap(path => [path, homeRelativePath(path, home)]).join(" ")}`.toLocaleLowerCase().includes(search));
+    && `${project.displayName} ${project.targetId ? hosts.get(project.targetId) ?? "" : ""} ${[project.path, ...(project.additionalDirectories??[])].flatMap(path => [path, homeRelativePath(path, home)]).join(" ")}`.toLocaleLowerCase().includes(search));
 }
 
-export function ProjectPicker({ projects, selectedProject, disabled, onSelect, onOpenFolder, onChooseHost, onNewHost, targetApi = tauriTargetApi }: {
+export function ProjectPicker({ emptyLabel, onClear, projects, selectedProject, disabled, onSelect, onOpenFolder, onChooseHost, onNewHost, targetApi = tauriTargetApi }: {
   projects: ProjectSummary[];
   selectedProject: ProjectSummary | null;
   disabled: boolean;
   onSelect: (id: ProjectId) => void;
-  onOpenFolder: () => void;
+  onOpenFolder?: () => void;
+  emptyLabel?: string;
+  onClear?: () => void;
   /** Both or neither: they make up the remote hosts menu. */
   onChooseHost?: (host: TargetEntry) => void;
   onNewHost?: () => void;
@@ -92,9 +94,9 @@ export function ProjectPicker({ projects, selectedProject, disabled, onSelect, o
       if (event.key === "Escape") { event.preventDefault(); setOpen(false); trigger.current?.focus(); }
     }}>
     <button className="project-picker-trigger" type="button" ref={trigger} disabled={disabled}
-      data-tooltip={selectedProject ? [selectedProject.path, ...selectedProject.additionalDirectories].join("\n") : undefined} aria-label={t("projectPicker.selectDirectory")} aria-expanded={open} aria-haspopup="dialog"
+      data-tooltip={selectedProject ? [selectedProject.path, ...(selectedProject.additionalDirectories??[])].join("\n") : undefined} aria-label={t("projectPicker.selectDirectory")} aria-expanded={open} aria-haspopup="dialog"
       onClick={() => { setQuery(""); setOpen(!open); }}>
-      {noProject ? <FolderIcon /> : <ProjectIcon project={selectedProject} />}<b>{noProject ? t("app.noProject") : selectedProject.displayName}</b>{!!selectedProject?.additionalDirectories?.length && <small>{t("projectPicker.directoryCount", { count: selectedProject.additionalDirectories.length + 1 })}</small>}<DropdownChevron />
+      {noProject ? <FolderIcon /> : <ProjectIcon project={selectedProject} />}<b>{noProject ? emptyLabel ?? t("app.noProject") : selectedProject.displayName}</b>{!!selectedProject?.additionalDirectories?.length && <small>{t("projectPicker.directoryCount", { count: selectedProject.additionalDirectories.length + 1 })}</small>}<DropdownChevron />
     </button>
     {open && <FloatingPopover align="start" className="project-picker-menu" role="dialog" aria-label={t("projectPicker.selectWorkspace")}
       onMouseOver={event => { if (hostsOpen && !hostsMenu.current?.contains(event.target as Node)) setHostsOpen(false); }}>
@@ -114,7 +116,7 @@ export function ProjectPicker({ projects, selectedProject, disabled, onSelect, o
               {targetId ? <><SidebarNavIcon kind="server" /><span>{host?.target.displayName ?? t(hostsLoaded ? "projectPicker.unknownHost" : "executionTargets.title")}</span>{host && host.target.displayName !== host.target.connection.destination && <small>{host.target.connection.destination}</small>}</> : <span>{t("projectPicker.thisComputer")}</span>}
             </p>}
             {members.map(project => <button type="button" key={project.projectId}
-              data-tooltip={[project.path, ...project.additionalDirectories].join("\n")} aria-pressed={project.projectId === selectedProject?.projectId} onClick={() => choose(project.projectId)}>
+              data-tooltip={[project.path, ...(project.additionalDirectories??[])].join("\n")} aria-pressed={project.projectId === selectedProject?.projectId} onClick={() => choose(project.projectId)}>
               <ProjectIcon project={project} /><span className="project-picker-copy">{project.displayName}</span>
               {project.projectId === selectedProject?.projectId && <span className="project-picker-check" aria-hidden="true">✓</span>}
             </button>)}
@@ -123,7 +125,7 @@ export function ProjectPicker({ projects, selectedProject, disabled, onSelect, o
         {options.length === 0 && <p className="project-picker-empty">{t(query ? "projectPicker.noMatches" : "projectPicker.noProjects")}</p>}
       </div>
       <div className="project-picker-actions">
-        <button type="button" onClick={() => { setOpen(false); onOpenFolder(); }}><svg className="workspace-folder" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M10 4v12M4 10h12" /></svg>{t("projectPicker.createProject")}</button>
+        {onOpenFolder && <button type="button" onClick={() => { setOpen(false); onOpenFolder(); }}><svg className="workspace-folder" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M10 4v12M4 10h12" /></svg>{t("projectPicker.createProject")}</button>}
         {onChooseHost && onNewHost && <div className="project-picker-hosts" ref={hostsMenu}>
           <button type="button" aria-haspopup="menu" aria-expanded={hostsOpen} onMouseEnter={() => setHostsOpen(true)} onClick={() => setHostsOpen(true)} onKeyDown={event => {
             if (event.key !== "ArrowRight") return;
@@ -141,7 +143,7 @@ export function ProjectPicker({ projects, selectedProject, disabled, onSelect, o
             </div>
           </FloatingPopover>}
         </div>}
-        <button type="button" disabled={!scratch} aria-pressed={noProject} onClick={() => scratch && choose(scratch.projectId)}><svg className="workspace-folder" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M17 9.5a7 7 0 0 1-7 7H3l1-3A7 7 0 1 1 17 9.5Z" /></svg><span className="project-picker-copy">{t("projectPicker.withoutProject")}</span>{noProject && <span className="project-picker-check" aria-hidden="true">✓</span>}</button>
+        {onClear ? <button type="button" aria-pressed={noProject} onClick={()=>{setOpen(false); onClear(); trigger.current?.focus();}}><FolderIcon/>{emptyLabel??t("projectPicker.withoutProject")}</button> : <button type="button" disabled={!scratch} aria-pressed={noProject} onClick={() => scratch && choose(scratch.projectId)}><svg className="workspace-folder" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M17 9.5a7 7 0 0 1-7 7H3l1-3A7 7 0 1 1 17 9.5Z" /></svg><span className="project-picker-copy">{t("projectPicker.withoutProject")}</span>{noProject && <span className="project-picker-check" aria-hidden="true">✓</span>}</button>}
       </div>
     </FloatingPopover>}
   </div>;

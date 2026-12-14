@@ -219,3 +219,34 @@ fn missing_goal_is_left_empty_not_invented() {
     assert_eq!(intent.goal, "");
     assert_eq!(intent.nodes[0].instruction, "提出方案");
 }
+
+#[test]
+fn recognizes_product_in_spoken_project_prefixes() {
+    for prefix in [
+        "请帮我在钵钵虾项目里",
+        "给钵钵虾项目",
+        "钵钵虾项目：",
+        "在「钵钵虾」项目中",
+    ] {
+        let text =
+            format!("{prefix}新增订单统计，让 Claude 和 Gemini 各自出方案，然后让 GPT 综合评选");
+        assert_eq!(
+            parse_intent(&text).unwrap().project_mention.as_deref(),
+            Some("钵钵虾")
+        );
+    }
+}
+
+#[test]
+fn action_first_project_references_preserve_the_agent_and_instruction() {
+    for phrase in [
+        "让 Claude 调研这个项目",
+        "Claude 调研当前项目",
+        "帮我新建一个项目",
+    ] {
+        assert_eq!(split_project(phrase), (None, phrase));
+    }
+    let intent = parse("让 Claude 调研这个项目");
+    assert!(intent.project_mention.is_none());
+    assert_eq!(intent.nodes.len(), 1);
+}

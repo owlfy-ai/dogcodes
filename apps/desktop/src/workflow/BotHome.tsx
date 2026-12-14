@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import type { CoreClient, ProjectSummary, TaskSummary } from "@dogcodes/protocol";
 import { ulid } from "ulid";
+import { BotTools, BotIcon, botLogo } from "./BotNavigation";
+import { ProjectPicker } from "../ProjectPicker";
+import { ComposerInput } from "../ComposerInput";
 import { ComposerVoiceInput } from "../ComposerVoiceInput";
 import { ConfirmDialog } from "../AppDialog";
 import { LoadingStatus } from "../LoadingStatus";
@@ -13,6 +16,7 @@ import { pickCopy } from "../i18n/workflowDetail";
 import { providerLabel } from "../agentPresentation";
 import { BotSettings, type Settings } from "./BotSettings";
 import type { Preview, Workflow, WorkflowControl, WorkflowRequest } from "./types";
+import { useProjectHint, type ProjectHint } from "./useProjectHint";
 import "./bot.css";
 
 type Item = {
@@ -70,7 +74,19 @@ export function BotHome({
   merge,
   editMemory,
   historyError,
+  tools,
+  onName,
+  onOpenFolder,
+  page,
+  text,
+  setText,
 }: {
+  tools?: HTMLElement | null;
+  onName?: (name: string) => void;
+  onOpenFolder?: () => void;
+  page?: { plan: boolean } | null;
+  text: string;
+  setText: React.Dispatch<React.SetStateAction<string>>;
   historyError: string;
   request: WorkflowRequest;
   client: CoreClient;
@@ -96,7 +112,20 @@ export function BotHome({
   const [more, setMore] = useState(false);
   const [pending, setPending] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [text, setText] = useState("");
+  const input = useRef<HTMLTextAreaElement>(null);
+  const [unresolved, setUnresolved] = useState<{
+    message: string;
+    mention: string;
+    project: Preview["project"];
+  } | null>(null);
+  const [override, setOverride] = useState<string | null>(null);
+  useEffect(() => {
+    setEditing(false);
+  }, [page]);
+  useEffect(() => {
+    setOverride(null);
+    setUnresolved(null);
+  }, [text]);
   const [error, setError] = useState("");
   const [node, setNode] = useState("");
   const [refresh, reload] = useState(0);
@@ -110,7 +139,25 @@ export function BotHome({
   const cursor = useRef(0);
   const workflow = workflows.find((w) => w.id === linked);
   const projectId = workflow?.plan.projectId ?? scope;
+  const detected = useProjectHint(adjust || override === text.trim() ? "" : text, request);
+  const resolved =
+    detected?.project.match === "unique" ? projects.find((p) => p.projectId === detected.project.ids[0]) : undefined;
+  const shownProject = detected || unresolved ? resolved : projects.find((p) => p.projectId === projectId);
   const profile = settings?.profile;
+  useEffect(() => {
+    if (profile?.name) onName?.(profile.name);
+  }, [profile?.name, onName]);
+  const choose = (id: string) => {
+    connect(null);
+    setScope(id);
+    setUnresolved(null);
+    setOverride(id ? text.trim() : null);
+    input.current?.focus();
+  };
+  const fill = (message: string) => {
+    setText(message);
+    input.current?.focus();
+  };
   const sending = useRef<{ key: string; id: string } | null>(null);
   const canEdit = workflow && !["completed", "cancelled", "cancelling"].includes(workflow.status);
   const steps = canEdit
@@ -305,6 +352,7 @@ export function BotHome({
         try {
           const draft = await request<Preview>({ type: "preview", text: message, projectId: projectId || null });
           if (draft.intent?.nodes?.length) {
+            if (override === message && projectId) draft.project = { match: "unique", ids: [projectId] };
             plan(message, projectId, draft);
             return;
           }
@@ -315,12 +363,35 @@ export function BotHome({
           }
         }
       }
+      let destination = projectId;
+      if (
+        override !== message &&
+        !/^(?:请?记住|remember )/i.test(message) &&
+        /项目|^(?:请)?(?:帮我)?(?:在|给|为)/.test(message)
+      ) {
+        const found = await request<ProjectHint | null>({
+          type: "resolve_project",
+          text: message,
+        });
+        if (found?.mention) {
+          const match = found.project.ids[0];
+          if (found.project.match !== "unique" || !match || !projects.some((p) => p.projectId === match)) {
+            setUnresolved({ ...found, message });
+            return;
+          }
+          destination = match;
+          if (match !== projectId) {
+            connect(null);
+            setScope(match);
+          }
+        }
+      }
       const body = {
         action: "send",
         text: message,
         version: settings.version,
-        projectId: projectId || null,
-        workflowId: workflow?.id ?? null,
+        projectId: destination || null,
+        workflowId: workflow?.plan.projectId === destination ? workflow.id : null,
       };
       const key = JSON.stringify(body);
       if (sending.current?.key !== key) sending.current = { key, id: commandId() };
@@ -434,22 +505,29 @@ export function BotHome({
       />
     );
   return (
-    <section className="bot-home">
-      <header>
-        <div>
-          <h2>{profile?.name ?? c.chat}</h2>
-          <small>
-            {profile?.executor ? providerLabel(profile.executor.providerId) : c.automatic} ·{" "}
-            {profile?.model ?? a.defaultModel}
-          </small>
-        </div>
-        <button disabled={busy || pending} onClick={() => setReset(true)}>
-          {c.reset}
+    <section className={"bot-home" + (!items.length && !spinner.pending && !pending ? " bot-start" : "")}>
+      <BotTools target={tools}>
+        <button
+          className="bot-plain"
+          type="button"
+          data-tooltip={c.settings}
+          aria-label={c.settings}
+          disabled={!profile || busy || pending}
+          onClick={() => setEditing(true)}
+        >
+          <BotIcon name="settings" />
         </button>
-        <button disabled={!profile || busy || pending} onClick={() => setEditing(true)}>
-          {c.settings}
+        <button
+          className="bot-plain"
+          type="button"
+          data-tooltip={c.reset}
+          aria-label={c.reset}
+          disabled={busy || pending}
+          onClick={() => setReset(true)}
+        >
+          <BotIcon name="edit" />
         </button>
-      </header>
+      </BotTools>
       <div
         role="log"
         aria-label={c.chat}
@@ -466,14 +544,11 @@ export function BotHome({
           </button>
         )}
         {spinner.visible && <LoadingStatus layout="panel">{a.loading}</LoadingStatus>}
-        {!spinner.pending && !items.length && (
-          <div className="bot-empty">
-            <h3>{c.welcome}</h3>
-            <p>{c.scope}</p>
-            <p>{c.privacy}</p>
-            <button disabled={busy} onClick={() => setText(a.example)}>
-              {a.example}
-            </button>
+        {!spinner.pending && !items.length && !pending && (
+          <div className="bot-empty welcome-stage">
+            <img className="welcome-logo" src={botLogo} alt="" />
+            <h2>{c.welcome}</h2>
+            <p>{c.hint}</p>
           </div>
         )}
         {items.map(render)}
@@ -497,118 +572,181 @@ export function BotHome({
           </button>
         </div>
       )}
-      <form
-        className="bot-composer"
-        onSubmit={(e) => {
-          e.preventDefault();
-          void send();
-        }}
-      >
-        <div className="bot-selects">
-          <select
-            disabled={busy}
-            aria-label={a.project}
-            value={projectId}
-            onChange={(e) => {
-              connect(null);
-              setScope(e.target.value);
-            }}
-          >
-            <option value="">{c.noProject}</option>
-            {projects.map((p) => (
-              <option value={p.projectId} key={p.projectId}>
-                {p.displayName} · {p.path}
-              </option>
-            ))}
-          </select>
-          <select
-            disabled={busy}
-            aria-label={c.topic}
-            value={workflow?.id ?? ""}
-            onChange={(e) => connect(e.target.value || null)}
-          >
-            <option value="">{c.noFlow}</option>
-            {workflows
-              .filter((w) => !projectId || w.plan.projectId === projectId)
-              .map((w) => (
-                <option key={w.id} value={w.id}>
-                  {w.plan.goal} · {detail.statusLabel[w.status]}
-                </option>
+      <div className="bot-dock">
+        {unresolved && (
+          <div role="status" className="bot-uncertain">
+            <strong>{unresolved.mention}</strong> ·{" "}
+            {unresolved.project.match === "missing"
+              ? c.missing
+              : unresolved.project.match === "ambiguous"
+              ? c.ambiguous
+              : c.suggestions}
+            {projects
+              .filter((p) => unresolved.project.ids.includes(p.projectId))
+              .map((p) => (
+                <button type="button" key={p.projectId} onClick={() => choose(p.projectId)}>
+                  {p.displayName} · {p.targetId ?? a.dev} · {p.path}
+                </button>
               ))}
-          </select>
-        </div>
-        {workflow && (
-          <div className="bot-tools">
-            <button type="button" onClick={() => open(workflow.id)}>
-              {c.open}
-            </button>
-            {canEdit && (
-              <>
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => decide({ action: workflow.status === "paused" ? "resume" : "pause" })}
-                >
-                  {workflow.status === "paused" ? detail.resume : detail.pause}
-                </button>
-                <button type="button" disabled={busy} onClick={() => decide({ action: "cancel" })}>
-                  {detail.cancel}
-                </button>
-                <button type="button" disabled={busy} aria-pressed={adjust} onClick={() => setAdjust(!adjust)}>
-                  {c.adjust}
-                </button>
-              </>
-            )}
           </div>
         )}
-        {adjust ? (
-          <label>
-            {c.step}
-            <select aria-label={c.step} value={node} onChange={(e) => setNode(e.target.value)}>
-              <option value="">{c.chooseStep}</option>
-              {steps.map((n) => (
-                <option key={n.id} value={n.id}>
-                  {n.id} · {detail.kind[n.kind]} · {providerLabel(n.executor.providerId)}
-                </option>
-              ))}
-            </select>
-          </label>
-        ) : (
-          canEdit && <small>{c.shortcut}</small>
-        )}
-        <textarea
-          rows={3}
-          placeholder={c.placeholder}
-          value={text}
-          aria-label={c.chat}
-          disabled={busy}
-          onChange={(e) => setText(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+        <div className="welcome-composer">
+          <div className="welcome-project-bar bot-selects">
+            <ProjectPicker
+              projects={projects}
+              selectedProject={shownProject ?? null}
+              onSelect={choose}
+              onClear={() => choose("")}
+              onOpenFolder={onOpenFolder}
+              emptyLabel={c.autoProject}
+              disabled={busy}
+            />
+            {resolved && (
+              <small className="bot-recognized" role="status">
+                {c.matched} · {detected?.mention}
+              </small>
+            )}
+            {!!workflows.length && (!detected || resolved?.projectId === projectId) && (
+              <label className="bot-topic" data-tooltip={workflow?.plan.goal ?? c.topic}>
+                <BotIcon name="plan" />
+                <span>{workflow?.plan.goal ?? c.topic}</span>
+                <select
+                  disabled={busy}
+                  aria-label={c.topic}
+                  value={workflow?.id ?? ""}
+                  onChange={(e) => connect(e.target.value || null)}
+                >
+                  <option value="">{c.noFlow}</option>
+                  {workflows
+                    .filter((w) => !projectId || w.plan.projectId === projectId)
+                    .map((w) => (
+                      <option key={w.id} value={w.id}>
+                        {w.plan.goal} · {detail.statusLabel[w.status]}
+                      </option>
+                    ))}
+                </select>
+              </label>
+            )}
+          </div>
+          <form
+            className="bot-composer composer"
+            onSubmit={(e) => {
               e.preventDefault();
               void send();
-            }
-          }}
-        />
-        <div className="wf-actions">
-          <button type="button" disabled={busy} onClick={() => plan(text, projectId)}>
-            {c.plan}
-          </button>
-          <span className="composer-controls">
-            <ComposerVoiceInput
-              disabled={busy}
-              lang={resolvedLanguage}
-              onTranscript={(s) => setText((t) => (t ? t + " " + s : s))}
-            />
-          </span>
-          <button
-            className="wf-primary"
-            disabled={busy || pending || !settings || !text.trim() || (adjust && !target)}
+            }}
           >
-            {adjust ? c.adjust : c.send}
-          </button>
+            {workflow && (
+              <div className="bot-tools">
+                <button type="button" onClick={() => open(workflow.id)}>
+                  {c.open}
+                </button>
+                {canEdit && (
+                  <>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => decide({ action: workflow.status === "paused" ? "resume" : "pause" })}
+                    >
+                      {workflow.status === "paused" ? detail.resume : detail.pause}
+                    </button>
+                    <button type="button" disabled={busy} onClick={() => decide({ action: "cancel" })}>
+                      {detail.cancel}
+                    </button>
+                    <button type="button" disabled={busy} aria-pressed={adjust} onClick={() => setAdjust(!adjust)}>
+                      {c.adjust}
+                    </button>
+                  </>
+                )}
+              </div>
+            )}
+            {adjust ? (
+              <label>
+                {c.step}
+                <select aria-label={c.step} value={node} onChange={(e) => setNode(e.target.value)}>
+                  <option value="">{c.chooseStep}</option>
+                  {steps.map((n) => (
+                    <option key={n.id} value={n.id}>
+                      {n.id} · {detail.kind[n.kind]} · {providerLabel(n.executor.providerId)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ) : null}
+            <ComposerInput
+              inputRef={input}
+              draft={text}
+              setDraft={setText}
+              label={c.chat}
+              placeholder={c.placeholder}
+              disabled={busy}
+            />
+            <footer className="composer-controls">
+              <button
+                type="button"
+                className="bot-mode"
+                data-tooltip={c.plan}
+                disabled={busy}
+                onClick={() => plan(text, shownProject?.projectId ?? "")}
+              >
+                <BotIcon name="plan" />
+                {c.plan}
+              </button>
+              <button
+                className="bot-mode bot-model"
+                type="button"
+                disabled={!profile || busy || pending}
+                data-tooltip={c.settings}
+                onClick={() => setEditing(true)}
+              >
+                {profile?.model ?? (profile?.executor ? providerLabel(profile.executor.providerId) : a.defaultModel)}
+              </button>
+              <span className="spacer" />
+              <button
+                type="button"
+                className="bot-info"
+                aria-label={c.help}
+                data-tooltip={c.scope + " " + c.privacy}
+                onClick={() => setEditing(true)}
+                disabled={!profile || busy || pending}
+              >
+                ⓘ
+              </button>
+              <ComposerVoiceInput
+                disabled={busy}
+                lang={resolvedLanguage}
+                onTranscript={(s) => setText((t) => (t ? t + " " + s : s))}
+              />
+              <button
+                className="send composer-submit"
+                type="submit"
+                aria-label={adjust ? c.adjust : c.send}
+                data-tooltip={adjust ? c.adjust : c.send}
+                disabled={busy || pending || !settings || !text.trim() || (adjust && !target)}
+              >
+                <svg viewBox="0 0 20 20" aria-hidden="true">
+                  <path d="M10 16V4m-5 5 5-5 5 5" />
+                </svg>
+              </button>
+            </footer>
+          </form>
         </div>
-      </form>
+        {!items.length && !pending && !spinner.pending && (
+          <div className="bot-examples">
+            <button type="button" disabled={busy} onClick={() => fill(a.example)}>
+              <BotIcon name="plan" />
+              {c.tryPlan}
+            </button>
+            <button type="button" disabled={busy} onClick={() => fill(c.research)}>
+              <BotIcon name="edit" />
+              {c.tryResearch}
+            </button>
+            <button type="button" disabled={busy} onClick={() => fill(c.preference)}>
+              <BotIcon name="memory" />
+              {c.tryMemory}
+            </button>
+          </div>
+        )}
+      </div>
       {confirm && selected && (
         <ConfirmDialog
           title={title}

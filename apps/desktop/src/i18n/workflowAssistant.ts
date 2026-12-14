@@ -1,7 +1,7 @@
 const zh = {
   planner: "用模型规划",
   planHint:
-    "仅发送上面的指令，占用所选 Agent 的额度。规划器不能使用工具或读取项目文件。生成后请重新选择项目并核对每一步。",
+    "仅发送上面的指令，占用所选 Agent 的额度。规划器不能使用工具或读取项目文件。项目名由本机匹配，执行前请核对项目和步骤。",
   plannerEdit: "允许草稿包含一个修改代码的步骤",
   propose: "生成草稿",
   noPlanner: "没有可用的无工具规划器。可以使用本地模板或手动编排。",
@@ -78,7 +78,7 @@ const zh = {
 const en: typeof zh = {
   planner: "Plan with a model",
   planHint:
-    "Only your request is sent. This uses the selected agent’s quota. The planner has no tools or project files. Choose the project again and verify each step.",
+    "Only your request is sent. This uses the selected agent’s quota. The planner has no tools or project files. Project names are matched locally. Verify the project and steps before starting.",
   plannerEdit: "Allow the draft to propose one edit step",
   propose: "Generate draft",
   noPlanner: "No tool-free planner available. Use a local template or build a plan manually.",

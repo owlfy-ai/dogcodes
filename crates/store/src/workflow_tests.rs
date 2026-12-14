@@ -864,3 +864,60 @@ async fn bot_scopes_automatic_learning_to_explicit_user_preferences() {
             .any(|n| n["text"] == "我偏好分两次提交")
     );
 }
+
+#[tokio::test]
+async fn product_name_resolves_identically_for_chat_and_preview_without_dispatch() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("client");
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::write(
+        dir.join("package.json"),
+        r#"{"build":{"productName":"钵钵虾"}}"#,
+    )
+    .unwrap();
+    let store = Arc::new(SqliteStore::open_in_memory().unwrap());
+    let core = Arc::new(Core::new(store));
+    let project_id = ProjectId::new();
+    core.execute(CommandEnvelope::local(CoreCommand::RegisterProject(
+        RegisterProject {
+            target_id: None,
+            additional_directories: vec![],
+            project_id: project_id.clone(),
+            display_name: "client".into(),
+            path: dir.to_str().unwrap().into(),
+        },
+    )))
+    .await
+    .unwrap();
+    let text = "在钵钵虾项目中新增一个订单统计功能，让 Claude、GPT、Gemini 各自出一个方案，然后让 Claude 综合评选。";
+    let resolution = core
+        .workflow_call(
+            ActorRef::LocalUser,
+            WorkflowCall::ResolveProject { text: text.into() },
+        )
+        .await
+        .unwrap();
+    let preview = core
+        .workflow_call(
+            ActorRef::LocalUser,
+            WorkflowCall::Preview {
+                text: text.into(),
+                project_id: Some(ProjectId::new()),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        resolution["project"],
+        serde_json::json!({"match":"unique","ids":[project_id]})
+    );
+    assert_eq!(preview["project"], resolution["project"]);
+    assert_eq!(
+        preview["intent"]["nodes"][3]["inputs"]
+            .as_array()
+            .unwrap()
+            .len(),
+        3
+    );
+    assert!(core.bootstrap().await.unwrap().tasks.is_empty());
+}

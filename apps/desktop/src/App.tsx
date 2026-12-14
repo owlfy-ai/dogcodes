@@ -44,6 +44,9 @@ import { AgentQuotaContext, AgentQuotaRing } from "./AgentQuotaRing";
 import { AgentIcon, providerLabel } from "./agentPresentation";
 import { SidebarWindowControls } from "./SidebarWindowControls";
 import { isWindowsPlatform, WindowsBrand, WindowsCaptionButtons } from "./WindowsTitleBar";
+import { ComposerInput } from "./ComposerInput";
+export { ComposerInput } from "./ComposerInput";
+import { BotEntry } from "./workflow/BotNavigation";
 import { WorkflowAssistant } from "./workflow/WorkflowAssistant";
 import { assistantCopy } from "./i18n/workflowAssistant";
 import { SidebarNavIcon } from "./SidebarNavIcon";
@@ -463,6 +466,9 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
     await refresh();
     refreshQuotas.current();
   };
+  const [botName,setBotName] = useState("DogCodes");
+  const [botTools,setBotTools] = useState<HTMLDivElement | null>(null);
+  const [botPage,setBotPage] = useState<{plan:boolean}|null>(null);
   const [activeView, setActiveView] = useState<"conversation" | "quota" | "remote" | "targets" | "workflow">("conversation");
   const targetsOpened = useRef(false);
   if (activeView === "targets") targetsOpened.current = true;
@@ -1493,7 +1499,6 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
         <nav className="sidebar-rail" aria-label={t("nav.mainNav", undefined, resolvedLang)}>
           {([
             ["conversation", "chat", t("nav.conversations", undefined, resolvedLang), null],
-            ...(client.workflow ? [["workflow", "agent", assistantCopy(resolvedLang).assistant, null] as const] : []),
             ["quota", "quota", t("nav.agentManagement", undefined, resolvedLang), "U"],
             ["remote", "phone", t("remoteDevices.title", undefined, resolvedLang), null],
             ...(isTauri() ? [["targets", "server", t("executionTargets.title", undefined, resolvedLang), null] as const] : []),
@@ -1546,6 +1551,8 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
             data-tooltip={`${t("nav.newConversation", undefined, resolvedLang)} ${shortcutLabel("N")}`} disabled={sending || creatingTask || snapshot.projects.length === 0} onClick={startConversation}>
             <SidebarNavIcon kind="compose" />
           </button></>}>
+        {client.workflow && <BotEntry client={client} active={activeView === "workflow"} name={botName} onName={setBotName}
+          open={plan => {setBotPage({plan});setActiveView("workflow");}} />}
         <MemoConversationHistory onRevealProject={revealLocalProject} onCreateProjectConversation={createProjectConversation} createConversationDisabled={sending || creatingTask}
           onEditProject={client.updateProject ? setEditingProject : undefined} projects={snapshot.projects} tasks={snapshot.tasks} projectFilter={filteredProject?.projectId ?? null} selectedTaskId={selectedTaskId}
           activeReviewTasks={activeReviewTasks} selectionVisible={activeView === "conversation"} onDelete={client.deleteTask ? deleteHistoryTask : undefined}
@@ -1561,7 +1568,7 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
         <header className="task-header" data-tauri-drag-region="deep">
           {sidebarCollapsed && <div className="collapsed-sidebar-controls">{windowControls}</div>}
           {activeView === "workflow"
-            ? <div className="task-heading"><h1>{assistantCopy(resolvedLang).assistant}</h1></div>
+            ? <div className="task-heading"><h1>{botName}</h1><span>{assistantCopy(resolvedLang).assistant}</span></div>
             : activeView === "quota"
             ? <div className="task-heading"><h1>{t("agentManagement.title", undefined, resolvedLang)}</h1></div>
             : activeView === "remote"
@@ -1570,6 +1577,7 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
             ? <div className="task-heading"><h1>{t("executionTargets.title", undefined, resolvedLang)}</h1></div>
             : <div className="task-heading"><h1>{taskDisplayTitle(selectedTask.title)}</h1><span>{selectedProject ? projectDisplayName(selectedProject.displayName) : t("header.temporaryWorkspace", undefined, resolvedLang)}</span></div>}
           <div className="task-tools">
+            {activeView === "workflow" && <div className="bot-tools-slot" ref={setBotTools} />}
             {activeView === "conversation" && <>
             <button className="panel-toggle" type="button" aria-label={t("header.toggleTerminal", undefined, resolvedLang)} aria-expanded={terminalOpen} data-tooltip={terminalOpen ? t("header.collapseTerminal", undefined, resolvedLang) : t("header.toggleTerminal", undefined, resolvedLang)} onClick={() => { setTerminalLoaded(true); setTerminalOpen(open => !open); }}>
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3" /><path d="m7 8 3 3-3 3m6 1h4" /></svg>
@@ -1588,7 +1596,7 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
       {selectedTaskId && <GitCredentialPrompt taskId={selectedTaskId} />}
       {isTauri() && <AppUpdateNotice running={Boolean(snapshot?.tasks.some(task => task.activePrimaryRun))} />}
       {activeView === "workflow" && client.workflow ? (
-        <WorkflowAssistant client={client} projects={snapshot.projects.filter(p=>p.displayName!==SCRATCH_PROJECT_NAME)}
+        <WorkflowAssistant client={client} page={botPage} tools={botTools} onName={setBotName} onOpenFolder={openProjectFolder} projects={snapshot.projects.filter(p=>p.displayName!==SCRATCH_PROJECT_NAME)}
           tasks={snapshot.tasks} current={selectedProject?.displayName===SCRATCH_PROJECT_NAME ? null : selectedProject}
           onOpenTask={taskId => { void refresh().then(() => selectHistoryTask(taskId as TaskId)); }} />
       ) : activeView === "quota" ? (
@@ -1772,34 +1780,6 @@ function ComposerProject({ projectName, projectPath }: { projectName?: string; p
     </div>
   );
 }
-
-export function ComposerInput({ draft, setDraft }: { draft: string; setDraft: (value: string) => void }) {
-  return (
-    <textarea
-      value={draft}
-      onChange={(event) => setDraft(event.target.value)}
-      onKeyDown={(event) => {
-        if (event.key !== "Enter" || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
-        if (event.ctrlKey) {
-          event.preventDefault();
-          const input = event.currentTarget;
-          const start = input.selectionStart;
-          const end = input.selectionEnd;
-          setDraft(input.value.slice(0, start) + "\n" + input.value.slice(end));
-          requestAnimationFrame(() => input.setSelectionRange(start + 1, start + 1));
-        } else if (!event.shiftKey && !event.altKey && !event.metaKey) {
-          event.preventDefault();
-          if (!event.repeat) event.currentTarget.form?.requestSubmit();
-        }
-      }}
-      placeholder={t("composer.placeholder")}
-      rows={4}
-      autoFocus
-    />
-  );
-}
-
-
 
 /// Small radial indicator for the selected agent's most restrictive quota
 /// window; hover reveals every window plus context usage and cache hit rate.

@@ -90,10 +90,9 @@ it("waits for explicit project, Gemini model and supervised permission consent",
   await click(host.querySelector(".wf-new")!);
   await click(host.querySelector(".wf-example")!);
   await click(host.querySelector("form .wf-primary")!);
-  const project = host.querySelector<HTMLSelectElement>(".wf-content select")!;
-  expect(project.value).toBe("");
+  expect(host.querySelector(".wf-choices")?.textContent).toContain("/two");
   expect(host.querySelector(".wf-plan")).toBeNull();
-  await change(project, "two");
+  await click(host.querySelectorAll<HTMLButtonElement>(".wf-choices button")[1]!);
   const model = host.querySelector<HTMLSelectElement>(".wf-pickers select")!;
   expect(Array.from(model.options, (o) => o.value)).toEqual(["", "gemini-a", "gemini-b"]);
   const run = host.querySelector<HTMLButtonElement>(".wf-plan .wf-primary")!;
@@ -117,7 +116,7 @@ it("waits for explicit project, Gemini model and supervised permission consent",
       }),
     ],
   ]);
-  expect(host.querySelectorAll<HTMLSelectElement>(".bot-selects select")[1]?.value).toBe("draft");
+  expect(host.querySelectorAll<HTMLSelectElement>(".bot-selects select")[0]?.value).toBe("draft");
   await click(buttonNamed("查看进度"));
   expect(host.querySelector(".workflow-detail")).toBeTruthy();
 });
@@ -189,7 +188,7 @@ it("sends only a one-shot planning request and requires a fresh project selectio
   expect(proposed).toEqual([
     [{ type: "propose", text: expect.any(String), model: null, executor: planner, allowWrite: false }],
   ]);
-  expect(host.querySelector<HTMLSelectElement>(".wf-content select")!.value).toBe("");
+  expect(host.querySelector(".wf-choices")).toBeTruthy();
   expect(workflow.mock.calls.some(([call]) => call.type === "start")).toBe(false);
 });
 it("presents only an approval for the currently bound run", async () => {
@@ -269,9 +268,11 @@ const enterText = async (value: string, selector = ".bot-composer textarea") =>
     field.dispatchEvent(new Event("input", { bubbles: true }));
   });
 const buttonNamed = (text: string) =>
-  Array.from(document.querySelectorAll("button")).find((b) => b.textContent?.trim() === text)!;
+  Array.from(document.querySelectorAll("button")).find(
+    (b) => b.textContent?.trim() === text || b.getAttribute("aria-label") === text
+  )!;
 
-function homeClient() {
+function homeClient(resolution = preview.project) {
   let settings = mockProfile;
   const flow = state({
     goal: "订单统计",
@@ -283,6 +284,7 @@ function homeClient() {
   const items: unknown[] = [];
   const workflow = vi.fn(async (call: Record<string, unknown>) => {
     if (call.type === "changes") return { cursor: 1, rows: [flow], more: false };
+    if (call.type === "resolve_project") return { mention: "钵钵虾", project: resolution };
     if (call.type === "preview") return preview;
     if (call.type === "control") return { ...flow, version: 2, status: "paused" };
     if (call.type !== "bot") return [];
@@ -324,12 +326,13 @@ it("starts globally, asks about a linked workflow, and renders a report without 
   await act(async () =>
     root.render(<WorkflowAssistant client={client} projects={projects} current={projects[1]} onOpenTask={vi.fn()} />)
   );
-  const [project, topic] = host.querySelectorAll<HTMLSelectElement>(".bot-selects select");
-  expect(project!.value).toBe("");
+  const project = host.querySelector(".bot-selects .project-picker-trigger")!;
+  const topic = host.querySelector<HTMLSelectElement>(".bot-selects select");
+  expect(project.textContent).toContain("自动识别项目");
   await change(topic!, "draft");
-  expect(project!.value).toBe("one");
+  expect(project.getAttribute("data-tooltip")).toBe("/one");
   await enterText("现在进度怎么样？");
-  await click(host.querySelector(".bot-composer .wf-primary")!);
+  await click(host.querySelector(".bot-composer .composer-submit")!);
   expect(workflow).toHaveBeenCalledWith({
     type: "bot",
     request: expect.objectContaining({
@@ -346,15 +349,69 @@ it("starts globally, asks about a linked workflow, and renders a report without 
   expect(workflow.mock.calls.some(([c]) => c.type === "control")).toBe(false);
 });
 
+it("routes a pasted product name to the resolved project and detaches an unrelated workflow", async () => {
+  const { client, workflow } = homeClient({ match: "unique", ids: ["two"] });
+  await act(async () =>
+    root.render(<WorkflowAssistant client={client} projects={projects} current={projects[0]} onOpenTask={vi.fn()} />)
+  );
+  await change(host.querySelector<HTMLSelectElement>(".bot-selects select")!, "draft");
+  await enterText("在钵钵虾项目中，订单统计在哪里？");
+  await click(host.querySelector(".bot-composer .composer-submit")!);
+  expect(workflow).toHaveBeenCalledWith({
+    type: "bot",
+    request: expect.objectContaining({ action: "send", projectId: "two", workflowId: null }),
+  });
+});
+
+it("waits for a choice when the mentioned project is ambiguous, even with a linked workflow", async () => {
+  const { client, workflow } = homeClient();
+  await act(async () =>
+    root.render(<WorkflowAssistant client={client} projects={projects} current={projects[0]} onOpenTask={vi.fn()} />)
+  );
+  await change(host.querySelector<HTMLSelectElement>(".bot-selects select")!, "draft");
+  await enterText("在钵钵虾项目中，订单统计在哪里？");
+  await click(host.querySelector(".bot-composer .composer-submit")!);
+  const choices = host.querySelectorAll<HTMLButtonElement>(".bot-uncertain button");
+  expect(choices).toHaveLength(2);
+  expect(workflow).not.toHaveBeenCalledWith({ type: "bot", request: expect.objectContaining({ action: "send" }) });
+  await click(choices[1]!);
+  await click(host.querySelector(".bot-composer .composer-submit")!);
+  expect(workflow).toHaveBeenCalledWith({
+    type: "bot",
+    request: expect.objectContaining({ action: "send", projectId: "two", workflowId: null }),
+  });
+});
+
+it("shows the product match while composing in chat and carries it over to the workflow editor", async () => {
+  const { client } = homeClient({ match: "unique", ids: ["two"] });
+  await act(async () =>
+    root.render(<WorkflowAssistant client={client} projects={projects} current={projects[0]} onOpenTask={vi.fn()} />)
+  );
+  vi.useFakeTimers();
+  try {
+    const text = "在钵钵虾项目中调研订单统计";
+    await enterText(text);
+    await act(async () => vi.advanceTimersByTimeAsync(350));
+    expect(host.querySelector(".bot-recognized")?.textContent).toContain("钵钵虾");
+    expect(host.querySelector(".bot-selects .project-picker-trigger")?.getAttribute("data-tooltip")).toBe("/two");
+    await click(host.querySelector(".wf-new")!);
+    await act(async () => vi.advanceTimersByTimeAsync(350));
+    expect(host.querySelector<HTMLTextAreaElement>(".wf-compose textarea")?.value).toBe(text);
+    expect(host.querySelector(".wf-project-line .project-picker-trigger")?.getAttribute("data-tooltip")).toBe("/two");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it("routes delegation to an editable preview without sending to the chat model", async () => {
   const { client, workflow } = homeClient();
   await act(async () =>
     root.render(<WorkflowAssistant client={client} projects={projects} current={projects[0]} onOpenTask={vi.fn()} />)
   );
-  await click(host.querySelector(".bot-empty button")!);
-  await click(host.querySelector(".bot-composer .wf-primary")!);
+  await click(host.querySelector(".bot-examples button")!);
+  await click(host.querySelector(".bot-composer .composer-submit")!);
   expect(workflow).toHaveBeenCalledWith(expect.objectContaining({ type: "preview", projectId: null }));
-  expect(host.querySelector<HTMLSelectElement>(".wf-content select")!.value).toBe("");
+  expect(host.querySelector(".wf-choices")).toBeTruthy();
   expect(
     workflow.mock.calls.some(([c]) => c.type === "start" || (c.request as { action: string })?.action === "send")
   ).toBe(false);
@@ -365,9 +422,9 @@ it("confirms a natural language amendment against the exact step and workflow ve
   await act(async () =>
     root.render(<WorkflowAssistant client={client} projects={projects} current={null} onOpenTask={vi.fn()} />)
   );
-  await change(host.querySelectorAll<HTMLSelectElement>(".bot-selects select")[1]!, "draft");
+  await change(host.querySelectorAll<HTMLSelectElement>(".bot-selects select")[0]!, "draft");
   await enterText("给 proposal 补充：核对退款口径");
-  await click(host.querySelector(".bot-composer .wf-primary")!);
+  await click(host.querySelector(".bot-composer .composer-submit")!);
   const payload = {
     type: "bot",
     request: expect.objectContaining({
@@ -385,9 +442,12 @@ it("confirms a natural language amendment against the exact step and workflow ve
 });
 
 it("saves Bot identity, system prompt and automatic recall preference", async () => {
+  const onName = vi.fn();
   const { client, workflow } = homeClient();
   await act(async () =>
-    root.render(<WorkflowAssistant client={client} projects={projects} current={null} onOpenTask={vi.fn()} />)
+    root.render(
+      <WorkflowAssistant onName={onName} client={client} projects={projects} current={null} onOpenTask={vi.fn()} />
+    )
   );
   await click(buttonNamed("Bot 设置"));
   await enterText("Milo", ".bot-settings input");
@@ -408,7 +468,7 @@ it("saves Bot identity, system prompt and automatic recall preference", async ()
       }),
     },
   });
-  expect(host.querySelector(".bot-home h2")?.textContent).toBe("Milo");
+  expect(onName).toHaveBeenLastCalledWith("Milo");
 });
 
 it("confirms pause for the linked workflow and returns to global scope on a new topic", async () => {
@@ -416,10 +476,11 @@ it("confirms pause for the linked workflow and returns to global scope on a new 
   await act(async () =>
     root.render(<WorkflowAssistant client={client} projects={projects} current={projects[1]} onOpenTask={vi.fn()} />)
   );
-  const [project, topic] = host.querySelectorAll<HTMLSelectElement>(".bot-selects select");
+  const project = host.querySelector(".bot-selects .project-picker-trigger")!;
+  const topic = host.querySelector<HTMLSelectElement>(".bot-selects select");
   await change(topic!, "draft");
   await enterText("暂停");
-  await click(host.querySelector(".bot-composer .wf-primary")!);
+  await click(host.querySelector(".bot-composer .composer-submit")!);
   const expected = { type: "control", id: "draft", version: 1, control: { action: "pause" } };
   expect(workflow).not.toHaveBeenCalledWith(expected);
   await click(buttonNamed("确认"));
@@ -427,7 +488,7 @@ it("confirms pause for the linked workflow and returns to global scope on a new 
   await click(buttonNamed("新话题"));
   await click(buttonNamed("确认"));
   expect(workflow).toHaveBeenCalledWith({ type: "bot", request: expect.objectContaining({ action: "reset" }) });
-  expect(project!.value).toBe("");
+  expect(project.textContent).toContain("自动识别项目");
   expect(topic!.value).toBe("");
 });
 
@@ -436,9 +497,10 @@ it("keeps chat scope in the memory view and treats an explicit memory as local e
   await act(async () =>
     root.render(<WorkflowAssistant client={client} projects={projects} current={projects[1]} onOpenTask={vi.fn()} />)
   );
-  await change(host.querySelector<HTMLSelectElement>(".bot-selects select")!, "one");
+  await click(host.querySelector(".bot-selects .project-picker-trigger")!);
+  await click(host.querySelector(".project-picker-list button")!);
   await enterText("记住：我喜欢让 Claude 和 Gemini 各自出方案");
-  await click(host.querySelector(".bot-composer .wf-primary")!);
+  await click(host.querySelector(".bot-composer .composer-submit")!);
   expect(workflow).toHaveBeenCalledWith({
     type: "bot",
     request: expect.objectContaining({ action: "send", projectId: "one" }),
@@ -447,5 +509,5 @@ it("keeps chat scope in the memory view and treats an explicit memory as local e
   await click(buttonNamed("记忆"));
   expect(workflow).toHaveBeenCalledWith({ type: "memories", projectId: "one" });
   await click(host.querySelector(".bot-nav")!);
-  expect(host.querySelector<HTMLSelectElement>(".bot-selects select")?.value).toBe("one");
+  expect(host.querySelector(".bot-selects .project-picker-trigger")?.getAttribute("data-tooltip")).toBe("/one");
 });

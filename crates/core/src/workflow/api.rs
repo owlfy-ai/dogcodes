@@ -3,7 +3,7 @@
 use super::{
     intent::parse_intent,
     invalid,
-    project::{ProjectResolution, resolve_project},
+    project::{ProjectResolution, resolve_local_product, resolve_project},
 };
 use crate::{Core, CoreError};
 use agent_domain::{ProjectId, WorkflowId};
@@ -49,6 +49,9 @@ pub enum WorkflowCall {
         model: Option<String>,
         allow_write: bool,
     },
+    ResolveProject {
+        text: String,
+    },
     Preview {
         text: String,
         project_id: Option<ProjectId>,
@@ -82,6 +85,22 @@ pub enum WorkflowCall {
 }
 
 impl Core {
+    async fn resolve_mention(
+        &self,
+        actor: &ActorRef,
+        name: String,
+    ) -> Result<ProjectResolution, CoreError> {
+        let mut projects = self.repository.bootstrap().await?.projects;
+        projects.retain(|p| p.display_name != agent_domain::SCRATCH_PROJECT_NAME);
+        let mut aliases = self.repository.workflow_aliases().await?;
+        if actor != &ActorRef::LocalUser {
+            return Ok(resolve_project(&name, &projects, &aliases));
+        }
+        tokio::task::spawn_blocking(move || resolve_local_product(&name, &projects, &mut aliases))
+            .await
+            .map_err(|_| invalid("project lookup failed"))
+    }
+
     pub async fn workflow_call(
         self: &Arc<Self>,
         actor: ActorRef,
@@ -174,26 +193,32 @@ impl Core {
                 // Always require project selection again for model-produced drafts.
                 json!({"id":WorkflowId::new(),"intent":intent,"project":{"match":"missing","ids":[]}})
             }
+            WorkflowCall::ResolveProject { text } => {
+                if actor != ActorRef::LocalUser || text.len() > 16384 {
+                    return Err(invalid("invalid project lookup"));
+                }
+                let Some(name) = super::intent::split_project(&text).0 else {
+                    return Ok(Value::Null);
+                };
+                let selection = self.resolve_mention(&actor, name.clone()).await?;
+                json!({"mention":name,"project":project_selection(selection)})
+            }
             WorkflowCall::Preview { text, project_id } => {
                 let intent = parse_intent(&text).map_err(CoreError::InvalidArgument)?;
-                let mut projects = self.repository.bootstrap().await?.projects;
-                projects.retain(|p| p.display_name != agent_domain::SCRATCH_PROJECT_NAME);
-                let selection = match intent.project_mention.as_deref() {
-                    Some(mention) => {
-                        let aliases = self.repository.workflow_aliases().await?;
-                        resolve_project(mention, &projects, &aliases)
-                    }
-                    None => project_id
-                        .filter(|id| projects.iter().any(|p| &p.project_id == id))
-                        .map_or(ProjectResolution::Missing, ProjectResolution::Unique),
+                let selection = if let Some(name) = intent.project_mention.clone() {
+                    self.resolve_mention(&actor, name).await?
+                } else {
+                    let projects = self.repository.bootstrap().await?.projects;
+                    project_id
+                        .filter(|id| {
+                            projects.iter().any(|p| {
+                                &p.project_id == id
+                                    && p.display_name != agent_domain::SCRATCH_PROJECT_NAME
+                            })
+                        })
+                        .map_or(ProjectResolution::Missing, ProjectResolution::Unique)
                 };
-                let (kind, ids) = match selection {
-                    ProjectResolution::Unique(id) => ("unique", vec![id]),
-                    ProjectResolution::Ambiguous(ids) => ("ambiguous", ids),
-                    ProjectResolution::Suggestions(ids) => ("suggestions", ids),
-                    ProjectResolution::Missing => ("missing", vec![]),
-                };
-                json!({"id":WorkflowId::new(),"intent":intent,"project":{"match":kind,"ids":ids}})
+                json!({"id":WorkflowId::new(),"intent":intent,"project":project_selection(selection)})
             }
             WorkflowCall::Candidates { project_id } => {
                 let mut options = vec![];
@@ -234,4 +259,14 @@ impl Core {
             } => json!(self.workflow_report(&id, &node_id, attempt).await?),
         })
     }
+}
+
+fn project_selection(selection: ProjectResolution) -> Value {
+    let (kind, ids) = match selection {
+        ProjectResolution::Unique(id) => ("unique", vec![id]),
+        ProjectResolution::Ambiguous(ids) => ("ambiguous", ids),
+        ProjectResolution::Suggestions(ids) => ("suggestions", ids),
+        ProjectResolution::Missing => ("missing", vec![]),
+    };
+    json!({"match":kind,"ids":ids})
 }
