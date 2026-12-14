@@ -10,6 +10,7 @@ import { LoadingStatus } from "../LoadingStatus";
 import { MarkdownMessage } from "../MarkdownMessage";
 import { useLoadingVisibility } from "../useLoadingVisibility";
 import { useI18n } from "../i18n";
+import { runCopy } from "../i18n/botRun";
 import { botCopy } from "../i18n/bot";
 import { assistantCopy } from "../i18n/workflowAssistant";
 import { pickCopy } from "../i18n/workflowDetail";
@@ -18,8 +19,9 @@ import { BotModelPicker } from "./BotModelPicker";
 import { BotSettings, type Settings } from "./BotSettings";
 import type { Plan, Workflow, WorkflowControl, WorkflowRequest } from "./types";
 import "./bot.css";
+import { BotRun } from "./BotRun";
 
-type Item = {
+export type Item = {
   sequence: number;
   at: number;
   event: string;
@@ -72,6 +74,8 @@ export function BotHome({
   merge,
   editMemory,
   historyError,
+  historyReady,
+  onOpenTask,
   tools,
   onName,
   onOpenFolder,
@@ -86,6 +90,8 @@ export function BotHome({
   text: string;
   setText: React.Dispatch<React.SetStateAction<string>>;
   historyError: string;
+  historyReady: boolean;
+  onOpenTask: (taskId: string) => void;
   request: WorkflowRequest;
   client: CoreClient;
   workflows: Workflow[];
@@ -100,6 +106,7 @@ export function BotHome({
   editMemory: (project: string) => void;
 }) {
   const { resolvedLanguage } = useI18n();
+  const run = runCopy(resolvedLanguage);
   const c = botCopy(resolvedLanguage),
     a = assistantCopy(resolvedLanguage),
     detail = pickCopy(resolvedLanguage);
@@ -196,7 +203,10 @@ export function BotHome({
     async function poll() {
       let delay = 2400;
       try {
-        const page = await request<Page>({ type: "bot", request: { action: "inbox", after: cursor.current } });
+        const page = await request<Page>({
+          type: "bot",
+          request: { action: "inbox", after: cursor.current },
+        });
         if (!alive) return;
         if (!cursor.current) setMore(page.more);
         else if (page.more) delay = 0;
@@ -220,13 +230,16 @@ export function BotHome({
   }, [request, refresh]);
   useEffect(() => {
     if (follow.current && list.current) list.current.scrollTop = list.current.scrollHeight;
-  }, [items, pending, editing]);
+  }, [items, pending, editing, workflows]);
   async function older() {
     const panel = list.current;
     const height = panel?.scrollHeight ?? 0;
     setBusy(true);
     try {
-      const page = await request<Page>({ type: "bot", request: { action: "inbox", before: items[0]?.sequence } });
+      const page = await request<Page>({
+        type: "bot",
+        request: { action: "inbox", before: items[0]?.sequence },
+      });
       follow.current = false;
       add(page.items);
       setMore(page.more);
@@ -274,8 +287,6 @@ export function BotHome({
           : { type: "control", id: flow.id, version: flow.version, control }
       );
       merge([next]);
-      setText("");
-      follow.current = true;
     } catch (e) {
       setError(String(e));
     } finally {
@@ -362,56 +373,81 @@ export function BotHome({
       setBusy(false);
     }
   }
-  function renderDispatch(item: Item, dispatch: { id: string; plan: Plan }) {
-    const { id, plan } = dispatch;
-    const started = workflows.some((w) => w.id === id);
+  // Automatic starts can precede the Bot reply. Prefer the reply as the
+  // anchor even when an earlier page arrives after the run's results.
+  const anchors = new Map<string, Item>();
+  const events = new Map<string, Item[]>();
+  for (const item of items) {
+    const { workflowId, response } = item.data;
+    const id = response?.dispatch?.id ?? response?.started;
+    if (id) anchors.set(id, item);
+    if (workflowId && (item.event.startsWith("workflow.") || item.event === "bot.steered")) {
+      if (!anchors.has(workflowId)) anchors.set(workflowId, item);
+      if (!events.has(workflowId)) events.set(workflowId, []);
+      events.get(workflowId)!.push(item);
+    }
+  }
+  const byId = new Map(workflows.map((row) => [row.id, row]));
+  function locate(id: string) {
+    const card = Array.from(list.current?.querySelectorAll<HTMLElement>("[data-bot-run]") ?? []).find(
+      (el) => el.dataset.botRun === id
+    );
+    if (!card) return open(id);
+    follow.current = false;
+    card.scrollIntoView({
+      block: "start",
+      behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth",
+    });
+    card.focus({ preventScroll: true });
+  }
+  function renderRun(item: Item, id: string) {
+    const flow = byId.get(id);
+    const reply = item.data.response;
+    const dispatch = reply?.dispatch;
+    const plan = flow?.plan ?? dispatch?.plan;
+    const timeline = events.get(id) ?? [];
+    if (!plan) {
+      if (historyError) return null;
+      return historyReady ? <p>{reply?.started ? c.started : c.changed}</p> : <LoadingStatus>{a.loading}</LoadingStatus>;
+    }
     const target = projects.find((p) => p.projectId === plan.projectId);
-    const active = item === lastTurn && !started;
-    const write = plan.nodes.some((n) => n.access === "write");
-    const supervised = plan.nodes.some((n) => n.access === "supervised");
     return (
-      <div className="bot-dispatch">
-        <strong>{plan.goal}</strong>
-        <small>
-          {target?.displayName} · {target?.targetId ?? a.dev} · {target?.path}
-          {!!plan.additionalDeliverables?.length && " · " + c.independent}
-        </small>
-        {plan.nodes.map((step) => (
-          <div className="bot-assignment" key={step.id}>
-            <AgentIcon providerId={step.executor.providerId} size="small" />
-            <span>
-              <b>{providerLabel(step.executor.providerId)}</b> {step.model} · {detail.accessLabel[step.access]}
-              <br />
-              {step.instruction}
-            </span>
-          </div>
-        ))}
-        {started ? (
-          <button type="button" onClick={() => open(id)}>
-            {c.open}
-          </button>
-        ) : active ? (
-          <>
-            {write && <p>{c.editPermission}</p>}
-            {supervised && <p>{a.privacy}</p>}
-            <button
-              className="wf-primary"
-              type="button"
-              disabled={busy || pending || !target}
-              onClick={() => void authorize(dispatch)}
-            >
-              {write ? c.allowEdit : c.allow}
-            </button>
-          </>
-        ) : (
-          <small>{c.expired}</small>
-        )}
-      </div>
+      <BotRun
+        key={id}
+        id={id}
+        plan={plan}
+        flow={flow}
+        project={target}
+        planner={reply?.orchestrator}
+        events={timeline}
+        tasks={tasks}
+        request={request}
+        linked={linked === id}
+        busy={busy || pending}
+        authorize={
+          dispatch && !flow && !timeline.length && item === lastTurn
+            ? () => void authorize(dispatch)
+            : undefined
+        }
+        ready={historyReady && !historyError}
+        onAsk={(summarize) => {
+          connect(id);
+          if (summarize)
+            setText((value) =>
+              value.endsWith(run.summarize) ? value : [value, run.summarize].filter(Boolean).join("\n")
+            );
+          input.current?.focus();
+        }}
+        onOpen={() => open(id)}
+        onOpenTask={onOpenTask}
+        onRetry={(nodeId) => flow && setConfirm({ flow, control: { action: "retry", nodeId } })}
+      />
     );
   }
   function render(item: Item) {
     const { event, data, sequence } = item;
-    const flow = workflows.find((w) => w.id === data.workflowId);
+    const flow = data.workflowId ? byId.get(data.workflowId) : undefined;
+    const runId = data.response?.dispatch?.id ?? data.response?.started;
     const targetId =
       data.response?.dispatch?.plan.projectId ??
       data.response?.readProjectId ??
@@ -420,7 +456,10 @@ export function BotHome({
       data.projectId ??
       flow?.plan.projectId;
     const project = projects.find((p) => p.projectId === targetId);
-    const time = new Date(item.at).toLocaleTimeString(resolvedLanguage, { hour: "2-digit", minute: "2-digit" });
+    const time = new Date(item.at).toLocaleTimeString(resolvedLanguage, {
+      hour: "2-digit",
+      minute: "2-digit",
+    });
     const reply = data.response;
     const toolNames: Record<string, string> = {
       list_models: c.modelsRead,
@@ -428,14 +467,6 @@ export function BotHome({
       read_report: c.reportRead,
     };
     const toolLabels = [...new Set(reply?.tools?.map((t) => toolNames[t]).filter(Boolean))];
-    const info = flow?.plan.nodes.find((n) => n.id === data.node);
-    const label = event === "workflow.settled" ? data.result : event.split(".")[1];
-    const notice = label && Object.hasOwn(c, label) ? c[label as keyof typeof c] : label;
-    const done =
-      data.node &&
-      flow?.status === "completed" &&
-      (data.node === flow.plan.deliverable || flow.plan.additionalDeliverables?.includes(data.node)) &&
-      data.result === "succeeded";
     if (event === "bot.reset")
       return (
         <div key={sequence} className="bot-separator">
@@ -447,8 +478,8 @@ export function BotHome({
         <article key={sequence} className={event === "bot.user" ? "bot-user" : "bot-reply"}>
           <small>
             {event === "bot.user" ? c.you : data.name}
-            {reply?.orchestrator && " · " + providerLabel(reply.orchestrator)} · {project?.displayName ?? c.noProject}{" "}
-            · {time}
+            {reply?.orchestrator && " · " + providerLabel(reply.orchestrator)} ·{" "}
+            {project?.displayName ?? c.noProject} · {time}
           </small>
           {data.text && <p>{data.text}</p>}
           {!!toolLabels.length && <small>{toolLabels.join(" · ")}</small>}
@@ -462,12 +493,7 @@ export function BotHome({
             </button>
           )}
           {reply?.text && <MarkdownMessage text={reply.text} />}
-          {reply?.dispatch && renderDispatch(item, reply.dispatch)}
-          {reply?.started && (
-            <button onClick={() => open(reply.started!)}>
-              {c.started} · {c.open}
-            </button>
-          )}
+          {runId && renderRun(item, runId)}
           {reply?.error && (
             <p role="alert">
               {reply.error === "not_saved"
@@ -512,32 +538,13 @@ export function BotHome({
           )}
         </article>
       );
+    if (!data.workflowId || anchors.get(data.workflowId) !== item) return null;
     return (
-      <article className="bot-event" key={sequence}>
+      <article className="bot-event" key={data.workflowId}>
         <small>
-          {project?.displayName} · {flow?.plan.goal ?? data.workflowId} · {time}
+          {project?.displayName} · {time}
         </small>
-        <strong>
-          {done ? c.final : notice}
-          {data.node && " · " + data.node}
-          {info && " · " + providerLabel(info.executor.providerId)}
-        </strong>
-        {data.reason && <p>{data.reason}</p>}
-        {(data.instruction || data.text) && <p>{data.instruction ?? data.text}</p>}
-        {data.excerpt && (
-          <>
-            <p>{data.excerpt}</p>
-            {data.excerpt.endsWith("…") && <small>{c.limit}</small>}
-          </>
-        )}
-        {flow && (
-          <div>
-            <button onClick={() => open(flow.id)}>{c.open}</button>
-            <button aria-pressed={linked === flow.id} onClick={() => connect(flow.id)}>
-              {c.ask}
-            </button>
-          </div>
-        )}
+        {renderRun(item, data.workflowId)}
       </article>
     );
   }
@@ -596,6 +603,12 @@ export function BotHome({
         aria-label={c.chat}
         className="bot-log"
         ref={list}
+        onClickCapture={(e) => {
+          // The next background change must not scroll past a report the user just opened.
+          if (e.target instanceof Element && e.target.closest(".bot-dispatch summary, .br-report-trigger")) {
+            follow.current = false;
+          }
+        }}
         onScroll={(e) => {
           const el = e.currentTarget;
           follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
@@ -616,7 +629,10 @@ export function BotHome({
         )}
         {items.map(render)}
         {pending ? (
-          <LoadingStatus>{c.sending}</LoadingStatus>
+          <div className="bot-thinking">
+            {profile?.executor && <AgentIcon providerId={profile.executor.providerId} size="small" />}
+            <LoadingStatus>{run.thinking}</LoadingStatus>
+          </div>
         ) : (
           items.at(-1)?.event === "bot.user" && <p>{c.interrupted}</p>
         )}
@@ -678,8 +694,8 @@ export function BotHome({
           >
             {workflow && (
               <div className="bot-tools">
-                <button type="button" onClick={() => open(workflow.id)}>
-                  {c.open}
+                <button type="button" onClick={() => locate(workflow.id)}>
+                  {anchors.has(workflow.id) ? run.locate : run.details}
                 </button>
                 {canEdit && (
                   <>

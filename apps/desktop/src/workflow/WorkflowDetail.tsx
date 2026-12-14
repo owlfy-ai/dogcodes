@@ -7,11 +7,11 @@ import { LoadingStatus } from "../LoadingStatus";
 import { useI18n } from "../i18n";
 import { useLoadingVisibility } from "../useLoadingVisibility";
 import type { Workflow, WorkflowControl } from "./types";
+import { analyzeWorkflow, pendingAction, stateOfPhase, type NodeInfo, type NodeState } from "./workflowGraph";
 import "./WorkflowDetail.css";
 
 type WorkflowNode = Workflow["plan"]["nodes"][number];
 type WorkflowAttempt = Workflow["attempts"][string][number];
-type WorkflowPhase = WorkflowAttempt["phase"];
 
 export interface WorkflowDetailProps {
   workflow: Workflow;
@@ -20,23 +20,6 @@ export interface WorkflowDetailProps {
   onControl: (action: WorkflowControl) => Promise<void>;
   onOpenTask: (taskId: string) => void;
   readReport: (nodeId: string, attempt: number) => Promise<string>;
-}
-
-/** Display state of one node, derived from its latest attempt (or from its dependencies when it has none). */
-type NodeState = "waiting" | "blocked" | "running" | "succeeded" | "failed" | "unknown" | "cancelled";
-
-interface NodeInfo {
-  node: WorkflowNode;
-  attempts: WorkflowAttempt[];
-  latest: WorkflowAttempt | undefined;
-  state: NodeState;
-  /** Dependencies (after + inputs) that have not succeeded yet, still in progress or not started. */
-  waitingOn: string[];
-  /** Dependencies that ended without success, so this node cannot start. */
-  blockedBy: string[];
-  dependencies: string[];
-  dependents: string[];
-  depth: number;
 }
 
 interface ReportTarget {
@@ -49,7 +32,6 @@ type ReportState =
   | { target: ReportTarget; status: "ready"; text: string }
   | { target: ReportTarget; status: "error"; message: string };
 
-const TERMINAL_FAILURE: readonly NodeState[] = ["failed", "unknown", "cancelled"];
 const ATTENTION: readonly NodeState[] = ["failed", "unknown", "blocked", "running"];
 
 function fill(template: string, params: Record<string, string | number>): string {
@@ -58,21 +40,6 @@ function fill(template: string, params: Record<string, string | number>): string
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
-}
-
-function stateOfPhase(phase: WorkflowPhase): NodeState {
-  switch (phase.state) {
-    case "succeeded":
-      return "succeeded";
-    case "failed":
-      return "failed";
-    case "unknown":
-      return "unknown";
-    case "cancelled":
-      return "cancelled";
-    default:
-      return "running";
-  }
 }
 
 const STATE_GLYPH: Record<NodeState, string> = {
@@ -84,70 +51,6 @@ const STATE_GLYPH: Record<NodeState, string> = {
   unknown: "?",
   cancelled: "⊘",
 };
-
-/** Builds the dependency depth, per-node state and blocking facts from the workflow snapshot. */
-function analyzeWorkflow(workflow: Workflow): NodeInfo[] {
-  const nodes = workflow.plan.nodes;
-  const byId = new Map<string, WorkflowNode>(nodes.map((node) => [node.id, node]));
-  const attemptsOf = (id: string): WorkflowAttempt[] => workflow.attempts[id] ?? [];
-  const latestOf = (id: string): WorkflowAttempt | undefined => {
-    const list = attemptsOf(id);
-    return list.length > 0 ? list[list.length - 1] : undefined;
-  };
-  const stateOfNode = (id: string): NodeState | undefined => {
-    const latest = latestOf(id);
-    return latest ? stateOfPhase(latest.phase) : undefined;
-  };
-  const dependenciesOf = (node: WorkflowNode): string[] =>
-    [...new Set([...node.after, ...node.inputs])].filter((id) => byId.has(id));
-
-  const dependents = new Map<string, string[]>();
-  for (const node of nodes) {
-    for (const dep of dependenciesOf(node)) {
-      dependents.set(dep, [...(dependents.get(dep) ?? []), node.id]);
-    }
-  }
-
-  // The visiting set guards against a malformed cyclic plan; a cycle never recurses forever.
-  const depthMemo = new Map<string, number>();
-  const depthOf = (id: string, visiting = new Set<string>()): number => {
-    const cached = depthMemo.get(id);
-    if (cached !== undefined) return cached;
-    const node = byId.get(id);
-    if (!node || visiting.has(id)) return 0;
-    visiting.add(id);
-    const depth = dependenciesOf(node).reduce((max, dep) => Math.max(max, depthOf(dep, visiting) + 1), 0);
-    visiting.delete(id);
-    depthMemo.set(id, depth);
-    return depth;
-  };
-
-  return nodes.map((node) => {
-    const dependencies = dependenciesOf(node);
-    const attempts = attemptsOf(node.id);
-    const latest = latestOf(node.id);
-    const waitingOn: string[] = [];
-    const blockedBy: string[] = [];
-    for (const dep of dependencies) {
-      const depState = stateOfNode(dep);
-      if (depState === "succeeded") continue;
-      if (depState && TERMINAL_FAILURE.includes(depState)) blockedBy.push(dep);
-      else waitingOn.push(dep);
-    }
-    const state: NodeState = latest ? stateOfPhase(latest.phase) : blockedBy.length > 0 ? "blocked" : "waiting";
-    return {
-      node,
-      attempts,
-      latest,
-      state,
-      waitingOn,
-      blockedBy,
-      dependencies,
-      dependents: dependents.get(node.id) ?? [],
-      depth: depthOf(node.id),
-    };
-  });
-}
 
 function reasonOf(attempt: WorkflowAttempt): string | null {
   const phase = attempt.phase;
@@ -327,13 +230,8 @@ export function WorkflowDetail({
       : null;
 
   const waiting = infos.flatMap(({ latest, node }) => {
-    if (!latest?.binding || latest.phase.state !== "running") return [];
-    const run = tasks?.find((t) => t.taskId === latest.taskId)?.activePrimaryRun;
-    if (!run || run.runId !== latest.binding.runId || run.turnId !== latest.binding.turnId) return [];
-    if (run.state !== "waiting_for_input" && run.state !== "waiting_for_approval") return [];
-    return [
-      { node, taskId: latest.taskId, label: run.state === "waiting_for_input" ? copy.question : copy.approval },
-    ];
+    const action = pendingAction(latest, tasks);
+    return action && latest ? [{ node, taskId: latest.taskId, label: copy[action] }] : [];
   });
   const hasControls = canPause || canResume || canCancel;
 
@@ -630,7 +528,9 @@ export function WorkflowDetail({
 
       <section className="wf-final" aria-label={copy.final}>
         <h3>{copy.final}</h3>
-        {workflow.plan.nodes.some((n) => n.kind === "implement") && <p className="wf-notice">{copy.unverified}</p>}
+        {workflow.plan.nodes.some((n) => n.kind === "implement") && (
+          <p className="wf-notice">{copy.unverified}</p>
+        )}
         {leaves.length === 0 ? (
           <p className="wf-muted">{copy.finalNone}</p>
         ) : (

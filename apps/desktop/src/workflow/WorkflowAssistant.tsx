@@ -73,6 +73,7 @@ export function WorkflowAssistant({
   const [chatDraft, setChatDraft] = useState("");
   const [projectId, selectProject] = useState("");
   const [error, setError] = useState("");
+  const [historyReady, setHistoryReady] = useState(false);
   const [historyError, setHistoryError] = useState("");
   const [memory, setMemory] = useState(false);
   const [notes, setNotes] = useState<MemoryEntry[]>([]);
@@ -128,6 +129,7 @@ export function WorkflowAssistant({
           timer = setTimeout(() => void read(), 0);
           return;
         }
+        setHistoryReady(true);
       } catch (e) {
         if (!stopped) setHistoryError(String(e));
       }
@@ -205,6 +207,8 @@ export function WorkflowAssistant({
           link={setLinked}
           open={openWorkflow}
           merge={merge}
+          historyReady={historyReady}
+          onOpenTask={onOpenTask}
           historyError={historyError}
           editMemory={showMemory}
         />
@@ -232,7 +236,12 @@ export function WorkflowAssistant({
                 }
                 onControl={async (control) =>
                   merge([
-                    await request<Workflow>({ type: "control", id: selected.id, version: selected.version, control }),
+                    await request<Workflow>({
+                      type: "control",
+                      id: selected.id,
+                      version: selected.version,
+                      control,
+                    }),
                   ])
                 }
               />

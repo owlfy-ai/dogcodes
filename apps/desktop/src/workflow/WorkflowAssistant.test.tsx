@@ -477,3 +477,159 @@ it("resets the model and effort together when restoring automatic orchestration"
     request: { action: "save", version: 0, profile: { ...mockProfile.profile, thinking: null } },
   });
 });
+
+function inlineRun(join: boolean) {
+  const nodes = ["claude-code", "kimi", "codex"].slice(0, join ? 3 : 2).map((providerId, i) => ({
+    id: "n" + i,
+    kind: i === 2 ? "evaluate" : "research",
+    access: "supervised",
+    executor: { providerId, installationId: providerId },
+    instruction: "检查功能 " + i,
+    inputs: i === 2 ? ["n0", "n1"] : [],
+    after: [],
+  }));
+  const plan = {
+    projectId: "one",
+    goal: "功能核查",
+    nodes,
+    maxParallel: 2,
+    maxAttempts: 3,
+    deliverable: join ? "n2" : "n1",
+    additionalDeliverables: join ? [] : ["n0"],
+  } as unknown as Plan;
+  const flow = state(plan);
+  const items: unknown[] = [];
+  function add(event: string, data: Record<string, unknown>) {
+    items.push({ sequence: items.length + 1, at: 10, event, data });
+  }
+  function step(node: string, phase: Record<string, unknown>, number = 1) {
+    flow.attempts[node] = [
+      { number, taskId: node, phase, binding: { runId: "run", turnId: "turn" } },
+    ] as unknown as Workflow["attempts"][string];
+    flow.version++;
+  }
+  const api = vi.fn(async (call: Record<string, unknown>) => {
+    if (call.type === "changes") return { cursor: flow.version, rows: [structuredClone(flow)], more: false };
+    if (call.type === "report") return "## 完整核查\n\n**完成**";
+    if (call.type !== "bot") throw Error(String(call.type));
+    const req = call.request as { action: string };
+    if (req.action === "profile") return mockProfile;
+    if (req.action === "runtimes") return { choices: [executor], automatic: executor };
+    return { items, cursor: items.length, more: false, pending: false };
+  });
+  const open = vi.fn();
+  const render = async (tasks: unknown[] = []) =>
+    act(async () => {
+      root.render(
+        <WorkflowAssistant
+          client={{ workflow: api } as unknown as CoreClient}
+          projects={projects}
+          onOpenTask={open}
+          tasks={tasks as import("@dogcodes/protocol").TaskSummary[]}
+        />
+      );
+    });
+  return { api, step, add, render, open, flow };
+}
+
+it("updates an auto-start in place from fork to join and reads only the selected attempt as Markdown", async () => {
+  const { flow, api, step, add, render } = inlineRun(true);
+  add("workflow.started", { workflowId: flow.id });
+  add("bot.reply", { name: "Milo", response: { started: flow.id, orchestrator: "codex" } });
+  step("n0", { state: "succeeded" });
+  step("n1", { state: "running" });
+  add("workflow.settled", {
+    workflowId: flow.id,
+    node: "n0",
+    attempt: 1,
+    result: "succeeded",
+    excerpt: "## 已交付",
+  });
+  await render();
+  const card = host.querySelector(".bot-dispatch")!;
+  expect(host.querySelectorAll(".bot-dispatch")).toHaveLength(1);
+  expect(host.querySelector(".bot-event")).toBeNull();
+  expect(card.querySelectorAll(".br-stage")).toHaveLength(2);
+  expect(card.querySelector(".br-stage")!.querySelectorAll(".bot-assignment")).toHaveLength(2);
+  expect(card.textContent).toContain("等待 Kimi");
+  expect(card.textContent).toContain("已接收 1 / 2");
+  expect(card.querySelector(".br-current")).toBeTruthy();
+  expect(card.querySelector(".br-reports")).toBeNull();
+  step("n1", { state: "succeeded" });
+  step("n2", { state: "succeeded" }, 2);
+  flow.status = "completed";
+  add("workflow.settled", {
+    workflowId: flow.id,
+    node: "n2",
+    attempt: 1,
+    result: "succeeded",
+    excerpt: "旧版",
+  });
+  add("workflow.settled", {
+    workflowId: flow.id,
+    node: "n2",
+    attempt: 2,
+    result: "succeeded",
+    excerpt: "## 评估结果",
+  });
+  await render();
+  expect(host.querySelector(".bot-dispatch")).toBe(card);
+  expect(card.querySelector("progress")?.value).toBe(3);
+  expect(card.querySelector(".br-current")).toBeNull();
+  expect(card.querySelector(".br-reports h2")?.textContent).toBe("评估结果");
+  expect(card.textContent).not.toContain("旧版");
+  expect(api.mock.calls.some(([c]) => c.type === "report")).toBe(false);
+  await click(card.querySelector<HTMLElement>(".br-reports button")!);
+  expect(api).toHaveBeenCalledWith({ type: "report", id: flow.id, nodeId: "n2", attempt: 2 });
+  expect(card.querySelector(".br-full strong")?.textContent).toBe("完成");
+  expect(host.querySelector(".bot-composer")).toBeTruthy();
+});
+
+it("keeps independent results together and only drafts a request for synthesis", async () => {
+  const { flow, api, add, step, render } = inlineRun(false);
+  add("bot.reply", { name: "Milo", response: { dispatch: { id: flow.id, plan: flow.plan } } });
+  add("workflow.started", { workflowId: flow.id });
+  for (const node of ["n0", "n1"]) {
+    step(node, { state: "succeeded" });
+    add("workflow.settled", {
+      workflowId: flow.id,
+      node,
+      attempt: 1,
+      result: "succeeded",
+      excerpt: "**发现** " + node,
+    });
+  }
+  flow.status = "completed";
+  await render();
+  expect(host.querySelectorAll(".br-reports .br-report")).toHaveLength(2);
+  expect(host.querySelectorAll(".bot-dispatch")).toHaveLength(1);
+  expect(host.querySelector(".bot-dispatch .wf-primary")).toBeNull();
+  await click(buttonNamed("请助手汇总"));
+  expect(host.querySelector<HTMLTextAreaElement>(".bot-composer textarea")?.value).toContain("所有最终报告");
+  expect(host.querySelector<HTMLSelectElement>(".bot-topic select")?.value).toBe(flow.id);
+  expect(
+    api.mock.calls.some(([c]) => c.type === "start" || (c.request as { action?: string })?.action === "send")
+  ).toBe(false);
+});
+
+it("only offers matching approvals and shows a blocked handoff and retry without navigating", async () => {
+  const { flow, api, step, add, render, open } = inlineRun(true);
+  add("workflow.started", { workflowId: flow.id });
+  step("n0", { state: "running" });
+  const task = (runId: string) => [
+    { taskId: "n0", activePrimaryRun: { runId, turnId: "turn", state: "waiting_for_approval" } },
+  ];
+  await render(task("old"));
+  expect(buttonNamed("处理审批")).toBeUndefined();
+  await render(task("run"));
+  await click(buttonNamed("处理审批"));
+  expect(open).toHaveBeenCalledWith("n0");
+  flow.status = "needs_attention";
+  step("n0", { state: "failed", reason: "网络中断" });
+  await render();
+  expect(host.querySelector(".br-error")?.textContent).toContain("网络中断");
+  expect(host.querySelector('[data-state="blocked"]')?.textContent).toContain("Claude Code");
+  await click(buttonNamed("重试"));
+  expect(document.body.textContent).toContain("旧进程");
+  expect(api.mock.calls.some(([c]) => c.type === "control")).toBe(false);
+});
