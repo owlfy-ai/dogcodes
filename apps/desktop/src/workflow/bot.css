@@ -235,13 +235,7 @@
 .bot-info {
   font-size: 1.2em;
 }
-.bot-tools {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  flex-wrap: wrap;
-}
-.bot-tools button,
+.bot-locate,
 .bot-log article > button,
 .bot-log > button,
 .bot-home > [role="alert"] button {
@@ -258,12 +252,13 @@
   border-radius: 8px;
   cursor: pointer;
 }
-.bot-tools button:hover,
+.bot-locate:hover,
 .bot-log button:not(.bot-dispatch *):hover {
   color: inherit;
   background: color-mix(in srgb, currentColor 6%, transparent);
 }
-.bot-tools button {
+.bot-locate {
+  flex: none;
   padding: 3px 8px;
 }
 .bot-log article {
@@ -319,6 +314,12 @@
   margin-inline-end: 8px;
 }
 @container assistant (max-width:530px) {
+  .bot-selects:has(.bot-locate) {
+    gap: 6px;
+  }
+  .bot-selects:has(.bot-locate) .bot-topic {
+    max-width: 40%;
+  }
   .bot-composer .bot-model,
   .bot-info {
     display: none;

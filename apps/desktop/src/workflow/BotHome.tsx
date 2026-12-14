@@ -170,7 +170,6 @@ export function BotHome({
     submitted.current = null;
     setConfirm({ flow: decisionFlow, control: activeDecision.control });
   }, [activeDecision, decisionFlow, lastTurn]);
-  const canEdit = workflow && !["completed", "cancelled", "cancelling"].includes(workflow.status);
   function connect(id: string | null) {
     setError("");
     setScope(workflows.find((w) => w.id === id)?.plan.projectId ?? workflow?.plan.projectId ?? scope);
@@ -252,34 +251,16 @@ export function BotHome({
       setBusy(false);
     }
   }
-  function decide(control: Decision["control"]) {
-    if (!workflow) {
-      setError(c.selectFlow);
-      return;
-    }
-    if (control.action === "retry") {
-      const attempt = workflow.attempts[control.nodeId]?.at(-1);
-      if (
-        !attempt ||
-        !["unknown", "failed"].includes(attempt.phase.state) ||
-        attempt.number >= workflow.plan.maxAttempts ||
-        !["active", "needs_attention"].includes(workflow.status)
-      ) {
-        setError(c.changed);
-        return;
-      }
-    }
-    setConfirm({ flow: workflow, control });
-  }
-  async function apply() {
-    if (!confirm) return;
-    const { flow, control } = confirm;
-    if (!confirmationValid) {
+  async function apply(decision: Decision) {
+    if (busy) return;
+    const { flow, control } = decision;
+    if (byId.get(flow.id)?.version !== flow.version) {
       setError(c.changed);
       setConfirm(null);
       return;
     }
     setBusy(true);
+    setError("");
     try {
       const next = await request<Workflow>(
         control.action === "instruct"
@@ -440,6 +421,7 @@ export function BotHome({
         }}
         onOpen={() => open(id)}
         onOpenTask={onOpenTask}
+        onControl={(action) => flow && void apply({ flow, control: { action } })}
         onRetry={(nodeId) => flow && setConfirm({ flow, control: { action: "retry", nodeId } })}
       />
     );
@@ -550,7 +532,7 @@ export function BotHome({
   }
   const selected = confirm?.control;
   const confirmationValid =
-    !!confirm && workflows.some((w) => w.id === confirm.flow.id && w.version === confirm.flow.version);
+    !!confirm && byId.get(confirm.flow.id)?.version === confirm.flow.version;
   const liveStep = selected?.action === "instruct" && confirm?.flow.attempts[selected.nodeId]?.at(-1);
   const activeRun = liveStep && tasks?.find((t) => t.taskId === liveStep.taskId)?.activePrimaryRun;
   const canSteer =
@@ -684,6 +666,11 @@ export function BotHome({
                 </select>
               </label>
             )}
+            {workflow && (
+              <button className="bot-locate" type="button" onClick={() => locate(workflow.id)}>
+                {anchors.has(workflow.id) ? run.locate : run.details}
+              </button>
+            )}
           </div>
           <form
             className="bot-composer composer"
@@ -692,27 +679,6 @@ export function BotHome({
               void send();
             }}
           >
-            {workflow && (
-              <div className="bot-tools">
-                <button type="button" onClick={() => locate(workflow.id)}>
-                  {anchors.has(workflow.id) ? run.locate : run.details}
-                </button>
-                {canEdit && (
-                  <>
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => decide({ action: workflow.status === "paused" ? "resume" : "pause" })}
-                    >
-                      {workflow.status === "paused" ? detail.resume : detail.pause}
-                    </button>
-                    <button type="button" disabled={busy} onClick={() => decide({ action: "cancel" })}>
-                      {detail.cancel}
-                    </button>
-                  </>
-                )}
-              </div>
-            )}
             <ComposerInput
               inputRef={input}
               draft={text}
@@ -770,7 +736,7 @@ export function BotHome({
           busy={busy}
           disabled={!confirmationValid || !canSteer}
           onCancel={() => setConfirm(null)}
-          onConfirm={() => void apply()}
+          onConfirm={() => void apply(confirm)}
           tone={selected.action === "cancel" ? "danger" : "primary"}
         >
           <p>

@@ -1,5 +1,9 @@
 const zh = {
   locate: "定位流程",
+  stop: "停止",
+  confirmStop: "确认停止",
+  confirmPause: "确认暂停",
+  confirmResume: "确认恢复",
   thinking: "正在理解需求…",
   proposed: "等待确认",
   planned: "已规划",
@@ -27,6 +31,10 @@ const zh = {
 };
 const en: typeof zh = {
   locate: "Show in chat",
+  stop: "Stop",
+  confirmStop: "Confirm stop",
+  confirmPause: "Confirm pause",
+  confirmResume: "Confirm resume",
   thinking: "Understanding your request…",
   proposed: "Awaiting approval",
   planned: "Plan",

@@ -1,4 +1,4 @@
-import { Fragment, useMemo, useState } from "react";
+import { Fragment, useMemo, useRef, useState } from "react";
 import type { ProjectSummary, TaskSummary } from "@dogcodes/protocol";
 import { AgentIcon, providerLabel } from "../agentPresentation";
 import { useI18n } from "../i18n";
@@ -9,7 +9,7 @@ import { pickCopy } from "../i18n/workflowDetail";
 import { LoadingStatus } from "../LoadingStatus";
 import { MarkdownMessage } from "../MarkdownMessage";
 import type { Item } from "./BotHome";
-import type { Plan, Workflow, WorkflowRequest } from "./types";
+import type { Plan, Workflow, WorkflowControl, WorkflowRequest } from "./types";
 import { analyzeWorkflow, pendingAction, type NodeInfo } from "./workflowGraph";
 import { RunLinks, routeWorkflow } from "./RunLinks";
 import "./BotRun.css";
@@ -22,6 +22,9 @@ const paths = {
   down: "m6 9 6 6 6-6",
   next: "m9 6 6 6-6 6",
   alert: "M12 6v7m0 4v.5",
+  pause: "M8 5v14M16 5v14",
+  resume: "M6 4l13 8-13 8Z",
+  cancel: "M6 5h12a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1Z",
   chat: "M20 14a3 3 0 0 1-3 3H10l-6 4V6a3 3 0 0 1 3-3h10a3 3 0 0 1 3 3Z",
 };
 function Icon({ name }: { name: keyof typeof paths }) {
@@ -119,6 +122,80 @@ function Report({
   );
 }
 
+type RunAction = Exclude<WorkflowControl["action"], "retry">;
+
+function RunControls({
+  status,
+  busy,
+  onControl,
+}: {
+  status: Workflow["status"];
+  busy: boolean;
+  onControl: (action: RunAction) => void;
+}) {
+  const { resolvedLanguage: lang } = useI18n();
+  const c = runCopy(lang);
+  const d = pickCopy(lang);
+  const [action, setAction] = useState<RunAction | null>(null);
+  const trigger = useRef<HTMLButtonElement | null>(null);
+  const toggle = status === "active" ? "pause" : status === "paused" ? "resume" : null;
+  if (!toggle && status !== "needs_attention") return null;
+  const dismiss = () => {
+    setAction(null);
+    trigger.current?.focus({ preventScroll: true });
+  };
+  const button = (kind: RunAction) => (
+    <button
+      type="button"
+      className={"br-" + kind}
+      disabled={busy}
+      aria-expanded={action === kind}
+      onClick={(event) => {
+        trigger.current = event.currentTarget;
+        setAction(action === kind ? null : kind);
+      }}
+    >
+      <Icon name={kind} />
+      {kind === "cancel" ? c.stop : d[kind]}
+    </button>
+  );
+  return (
+    <>
+      <div className="br-controls" role="group" aria-label={botCopy(lang).control}>
+        {toggle && button(toggle)}
+        {button("cancel")}
+      </div>
+      {action && (
+        <div
+          className="br-confirm"
+          onKeyDown={(event) => {
+            if (event.key === "Escape") {
+              event.stopPropagation();
+              dismiss();
+            }
+          }}
+        >
+          <span role="status">{d[`${action}Body`]}</span>
+          <button type="button" autoFocus disabled={busy} onClick={dismiss}>
+            {assistantCopy(lang).dismiss}
+          </button>
+          <button
+            type="button"
+            className={"br-" + action}
+            disabled={busy}
+            onClick={() => {
+              setAction(null);
+              onControl(action);
+            }}
+          >
+            {action === "cancel" ? c.confirmStop : action === "pause" ? c.confirmPause : c.confirmResume}
+          </button>
+        </div>
+      )}
+    </>
+  );
+}
+
 interface RunProps {
   id: string;
   plan: Plan;
@@ -135,6 +212,7 @@ interface RunProps {
   onAsk: (summarize?: boolean) => void;
   onOpen: () => void;
   onOpenTask: (id: string) => void;
+  onControl: (action: RunAction) => void;
   onRetry: (id: string) => void;
 }
 export function BotRun({
@@ -153,6 +231,7 @@ export function BotRun({
   onAsk,
   onOpen,
   onOpenTask,
+  onControl,
   onRetry,
 }: RunProps) {
   const { resolvedLanguage: lang } = useI18n();
@@ -444,6 +523,8 @@ export function BotRun({
               <Icon name="next" />
             </button>
           </details>
+          {/* Discard an open confirmation if a newer snapshot arrives. */}
+          <RunControls key={flow.version} status={flow.status} busy={busy || !ready} onControl={onControl} />
           {flow.status === "completed" && output.length > 1 && (
             <button type="button" onClick={() => onAsk(true)}>
               {c.summary}

@@ -420,6 +420,55 @@
   padding: 10px 14px;
   flex-wrap: wrap;
 }
+.br-footer:has(.br-controls) {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+}
+.br-footer:has(.br-controls) > button {
+  justify-self: end;
+}
+.br-history[open], .br-confirm {
+  grid-column: 1 / -1;
+}
+.br-controls {
+  grid-column: 2;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.br-controls button {
+  padding: 5px 10px;
+}
+.br-controls .br-icon {
+  stroke-width: 2.2;
+}
+.br-controls .br-pause .br-icon {
+  stroke-width: 3.4;
+}
+.br-footer .br-cancel {
+  color: light-dark(#b43229, #ff9288);
+}
+.br-footer .br-resume {
+  color: var(--br-ok);
+}
+.br-controls [aria-expanded="true"], .br-confirm button:last-child {
+  background: color-mix(in srgb, currentColor 9%, transparent);
+}
+.br-confirm {
+  order: 1;
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  border-top: 1px solid var(--line);
+  padding: 9px 4px 0;
+}
+.br-confirm span {
+  flex: 1 1 240px;
+  color: var(--br-ink);
+  font-size: 0.9em;
+}
 .br-history {
   margin-inline-end: auto;
   font-size: 0.9em;
@@ -654,6 +703,9 @@
     padding: 9px;
     gap: 3px;
   }
+  .br-confirm span {
+    flex-basis: 100%;
+  }
   .br-footer button {
     padding-inline: 5px;
   }
@@ -662,5 +714,16 @@
   }
   .br-hub {
     flex-wrap: wrap;
+  }
+}
+
+@container run (max-width: 24em) {
+  .br-footer:has(.br-controls) {
+    grid-template-columns: 1fr auto;
+  }
+  .br-controls {
+    grid-column: 1 / -1;
+    grid-row: 1;
+    justify-content: center;
   }
 }

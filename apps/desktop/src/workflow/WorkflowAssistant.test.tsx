@@ -478,7 +478,7 @@ it("resets the model and effort together when restoring automatic orchestration"
   });
 });
 
-function inlineRun(join: boolean) {
+function inlineRun(join: boolean, otherIds: string[] = []) {
   const nodes = ["claude-code", "kimi", "codex"].slice(0, join ? 3 : 2).map((providerId, i) => ({
     id: "n" + i,
     kind: i === 2 ? "evaluate" : "research",
@@ -498,6 +498,7 @@ function inlineRun(join: boolean) {
     additionalDeliverables: join ? [] : ["n0"],
   } as unknown as Plan;
   const flow = state(plan);
+  const others = otherIds.map((id) => ({ ...state(plan), id }));
   const items: unknown[] = [];
   function add(event: string, data: Record<string, unknown>) {
     items.push({ sequence: items.length + 1, at: 10, event, data });
@@ -509,7 +510,15 @@ function inlineRun(join: boolean) {
     flow.version++;
   }
   const api = vi.fn(async (call: Record<string, unknown>) => {
-    if (call.type === "changes") return { cursor: flow.version, rows: [structuredClone(flow)], more: false };
+    if (call.type === "changes")
+      return { cursor: flow.version, rows: structuredClone([flow, ...others]), more: false };
+    if (call.type === "control") {
+      const { action } = call.control as { action: "pause" | "resume" | "cancel" };
+      const status = { pause: "paused", resume: "active", cancel: "cancelling" } as const;
+      flow.version++;
+      flow.status = status[action];
+      return structuredClone(flow);
+    }
     if (call.type === "report") return "## 完整核查\n\n**完成**";
     if (call.type !== "bot") throw Error(String(call.type));
     const req = call.request as { action: string };
@@ -531,6 +540,58 @@ function inlineRun(join: boolean) {
     });
   return { api, step, add, render, open, flow };
 }
+
+it("controls only the card that was clicked, independently of the linked conversation", async () => {
+  const { flow, api, add, render } = inlineRun(true, ["other"]);
+  add("workflow.started", { workflowId: "other" });
+  add("workflow.started", { workflowId: flow.id });
+  await render();
+  const topic = host.querySelector<HTMLSelectElement>(".bot-topic select")!;
+  await change(topic, "other");
+  const footer = host.querySelector('[data-bot-run="draft"] .br-footer')!;
+  const button = (text: string) => Array.from(footer.querySelectorAll("button")).find((b) => b.textContent === text)!;
+  expect(host.querySelector(".bot-composer")?.textContent).not.toMatch(/暂停|恢复|停止|取消运行|定位流程/);
+  expect(host.querySelector(".bot-locate")?.textContent).toBe("定位流程");
+  await click(button("暂停"));
+  expect(document.querySelector("dialog")).toBeNull();
+  expect(footer.querySelector(".br-confirm")?.textContent).toContain("正在执行的节点不受影响");
+  expect(api.mock.calls.some(([call]) => call.type === "control")).toBe(false);
+  await click(button("确认暂停"));
+  expect(api).toHaveBeenCalledWith({ type: "control", id: flow.id, version: 1, control: { action: "pause" } });
+  expect(host.querySelector('[data-bot-run="other"] .br-controls')?.textContent).toContain("暂停");
+  expect(topic.value).toBe("other");
+  await click(button("恢复"));
+  await click(button("确认恢复"));
+  expect(api).toHaveBeenCalledWith({ type: "control", id: flow.id, version: 2, control: { action: "resume" } });
+  await click(button("停止"));
+  await click(button("取消"));
+  expect(footer.querySelector(".br-confirm")).toBeNull();
+  await click(button("停止"));
+  await click(button("确认停止"));
+  expect(api).toHaveBeenCalledWith({ type: "control", id: flow.id, version: 3, control: { action: "cancel" } });
+  expect(footer.querySelector(".br-controls")).toBeNull();
+  expect(api.mock.calls.filter(([call]) => call.type === "control")).toHaveLength(3);
+});
+
+it("drops a stale footer confirmation and removes controls after completion", async () => {
+  const { flow, api, step, add, render } = inlineRun(false);
+  add("workflow.started", { workflowId: flow.id });
+  await render();
+  await click(buttonNamed("停止"));
+  expect(buttonNamed("确认停止")).toBeTruthy();
+  flow.status = "needs_attention";
+  step("n0", { state: "failed", reason: "中断" });
+  await render();
+  expect(buttonNamed("确认停止")).toBeUndefined();
+  expect(buttonNamed("暂停")).toBeUndefined();
+  expect(buttonNamed("停止")).toBeTruthy();
+  flow.status = "completed";
+  step("n0", { state: "succeeded" }, 2);
+  step("n1", { state: "succeeded" });
+  await render();
+  expect(host.querySelector(".br-controls")).toBeNull();
+  expect(api.mock.calls.some(([call]) => call.type === "control")).toBe(false);
+});
 
 it("keeps both forks when the plan feeds reviewers across the implementation stage", async () => {
   const { flow, api, add, render } = inlineRun(true);
