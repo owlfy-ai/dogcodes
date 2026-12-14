@@ -417,6 +417,8 @@ Kimi `kimi web`/Server API 的稳定性与认证复用 · CodeBuddy HTTP ACP · 
 
 ## 11. 多 Agent 协作模型（细则）
 
+2026-12-14 补充设计见 [自然语言多 Agent 任务编排](agent-orchestration.md)。用户可在文字或语音指令中指定项目、主机、Agent 与依赖，按一项交付查看进度、处理待决事项并在手机上接续。该方案保留现有普通会话的共享目录并发行为，实施状态仍以 [当前工作清单](CURRENT_WORK.md) 为准。
+
 ### 11.0 Canonical History 与上下文构建
 
 Hub 保存 Canonical History，但不假设不同供应商能迁移原生 Session。结构化上下文由 Hub 确定性构建，包括原始需求、用户约束、Turn/Artifact 引用、参与 Agent、文件清单、Git diff/stat、依赖变化、测试结果和待办。Hub 不自行调用隐藏模型。

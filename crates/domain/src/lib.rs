@@ -91,6 +91,7 @@ pub enum IdError {
 }
 
 prefixed_id!(ProjectId, "prj");
+prefixed_id!(WorkflowId, "wfl");
 prefixed_id!(TaskId, "tsk");
 prefixed_id!(TurnId, "trn");
 prefixed_id!(RunId, "run");

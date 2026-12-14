@@ -15,6 +15,7 @@ pub mod history_preferences;
 mod turn_usage;
 pub use turn_usage::summarize_recorded_requests;
 mod background_events;
+pub mod workflow;
 mod catalog_cache;
 pub mod command_identity;
 pub mod command_invalidation;
@@ -231,6 +232,12 @@ pub struct TaskWorkspace {
 
 #[async_trait]
 pub trait CoreRepository: Send + Sync {
+    async fn workflows(&self, _active_only: bool) -> Result<Vec<agent_protocol::workflow::Workflow>, RepositoryError> {
+        Err(RepositoryError::Unavailable("workflows unavailable".into()))
+    }
+    async fn workflow(&self, id: &agent_domain::WorkflowId) -> Result<Option<agent_protocol::workflow::Workflow>, RepositoryError> {
+        Ok(self.workflows(false).await?.into_iter().find(|w| &w.id == id))
+    }
     async fn deleted_task_ack(
         &self,
         _task_id: &TaskId,

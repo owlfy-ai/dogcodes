@@ -908,6 +908,8 @@ ContextPackage v1
 
 ## 12. 多 Agent 协作编排
 
+2026-12-14 扩展方案见 [多 Agent 任务编排设计](agent-orchestration.md)，涵盖任务图、成果交接、验收条件、并行写入隔离与中断恢复，并附 Loom、Symphony、Agent Orchestrator 和 Orca 的源码对照。下文已有的单轮审查行为保持不变。
+
 ### 12.1 统一 Run 抽象
 
 普通 Turn、Delegation、Review、Candidate 和语义摘要都复用：

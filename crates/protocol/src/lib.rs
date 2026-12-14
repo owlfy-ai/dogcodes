@@ -3,6 +3,7 @@ pub mod workspace_content;
 pub mod workspace_context;
 
 pub mod submission;
+pub mod workflow;
 
 use agent_domain::{
     ArtifactId, CommandId, CorrelationId, DeviceId, EventId, ExecutorRef, InstallationId,
@@ -118,6 +119,7 @@ pub struct CommandAck {
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum StreamType {
+    Workflow,
     Project,
     Task,
     Installation,
@@ -129,6 +131,7 @@ impl StreamType {
     #[must_use]
     pub const fn as_str(&self) -> &'static str {
         match self {
+            Self::Workflow => "workflow",
             Self::Project => "project",
             Self::Task => "task",
             Self::Installation => "installation",
