@@ -291,6 +291,16 @@ fn supervised_default(config: &Value) -> Option<&'static str> {
     match config["id"].as_str()? {
         "autopilot" => Some("off"),
         "permissionMode" => Some("default"),
+        // Muse exposes the approval policy as its ACP mode. Choose supervised
+        // for a fresh request even if the CLI remembers a more permissive mode.
+        "mode"
+            if config["options"]
+                .as_array()?
+                .iter()
+                .any(|o| o["value"] == "promptUnmatched") =>
+        {
+            Some("promptUnmatched")
+        }
         _ => None,
     }
 }

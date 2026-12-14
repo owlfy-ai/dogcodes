@@ -113,7 +113,7 @@ fn conversation_permissions(
     provider: &ProviderId,
     catalog: driver_api::PermissionCatalog,
 ) -> driver_api::PermissionCatalog {
-    if provider.as_str() == "minimax-code" {
+    if matches!(provider.as_str(), "minimax-code" | "muse") {
         catalog
     } else {
         catalog.preferring_most_permissive()

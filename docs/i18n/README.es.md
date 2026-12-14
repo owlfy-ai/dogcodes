@@ -17,7 +17,7 @@ dog.codes reúne agentes de programación, conversaciones, cambios de código y 
 
 ## Agentes compatibles
 
-Conecta los agentes que ya utilizas. Las 14 integraciones siguientes están implementadas; los modelos, las aprobaciones, las métricas y la recuperación dependen del agente y de su versión. Instala cada agente e inicia sesión con sus herramientas oficiales.
+Conecta los agentes que ya utilizas. Las 15 integraciones siguientes están implementadas; los modelos, las aprobaciones, las métricas y la recuperación dependen del agente y de su versión. Instala cada agente e inicia sesión con sus herramientas oficiales.
 
 <p align="center">
   <a href="https://developers.openai.com/codex/"><img src="../../docs/images/readme/agents/codex.png" alt="Codex" height="36" /></a>
@@ -35,6 +35,7 @@ Conecta los agentes que ya utilizas. Las 14 integraciones siguientes están impl
   <a href="https://github.com/deepseek-ai/deepseek-harness"><img src="../../docs/images/readme/agents/deepseek-harness.png" alt="DeepSeek Harness" height="36" /></a>
   <a href="https://kiro.dev/"><img src="../../docs/images/readme/agents/kiro.png" alt="Kiro" height="36" /></a>
   <a href="https://code.minimax.cn/"><img src="../../docs/images/readme/agents/minimax-code.png" alt="MiniMax Code" height="36" /></a>
+  <a href="https://dev.meta.ai/docs/muse-code"><img src="../../apps/desktop/src/assets/muse.svg" alt="Muse Code" height="36" /></a>
   <a href="https://qoder.com/"><img src="../../docs/images/readme/agents/qoder.png" alt="Qoder" height="36" /></a>
 </p>
 
@@ -58,7 +59,7 @@ Conecta los agentes que ya utilizas. Las 14 integraciones siguientes están impl
 
 ### Cuotas y uso de un vistazo
 
-**Controla cuotas, uso, horas de reinicio y versiones de los 14 agentes de programación compatibles en un solo lugar.**
+**Controla cuotas, uso, horas de reinicio y versiones de los 15 agentes de programación compatibles en un solo lugar.**
 
 - Ve la cuota restante y la hora de reinicio de cada agente, planifica tu trabajo y aprovecha cada token.
 - Gestiona las versiones de los agentes en un solo lugar y actualízalos con un clic.
@@ -246,6 +247,7 @@ dog.codes se conecta a cada agente mediante su interfaz de proceso local. ACP si
 | DeepSeek Harness | ACP (`dsh --profile acp`) | Cliente de escritorio + CLI |
 | Kiro | ACP (`kiro-cli acp`) | CLI |
 | MiniMax Code | ACP (`mcode acp`) | CLI |
+| Muse Code | ACP (`muse acp`) | CLI |
 | Qoder / [Qoder CN](https://qoder.com.cn/) | ACP (`qodercli --acp` / `qoderclicn --acp`) | Cliente de escritorio + CLI |
 
 «Cliente de escritorio» significa reutilizar la CLI o el entorno sin interfaz gráfica que ese cliente incluye o instala, no automatizar su GUI. Debe estar instalado el entorno correspondiente; las rutas de detección y la disponibilidad varían según el sistema operativo y la versión. La detección automática del entorno incluido en OpenCode Desktop está implementada actualmente en Windows.

@@ -21,6 +21,7 @@ mod lifecycle;
 mod metadata;
 #[cfg(all(test, unix))]
 mod metadata_tests;
+mod muse_quota;
 mod opencode_models;
 mod orchestrator;
 #[cfg(test)]
@@ -28,6 +29,7 @@ mod recovery_tests;
 mod request_usage;
 #[cfg(test)]
 mod retained_readiness_tests;
+mod usage_cli;
 
 mod session_usage;
 mod sessions;
@@ -339,7 +341,7 @@ fn map_session_error(
     stderr: Option<&RequestStderr<'_>>,
 ) -> DriverError {
     let message = error.message.to_ascii_lowercase();
-    if message.contains("auth") || message.contains("login") || message.contains("unauthorized") {
+    if message.contains("auth") || message.contains("login") || message.contains("log in to muse") {
         DriverError::NotConfigured("agent requires login before sessions can be created".into())
     } else if explicitly_reports_quota_exhaustion(&error.message) {
         DriverError::QuotaExhausted {
@@ -1254,7 +1256,7 @@ impl AcpDriver {
             codebuddy_cwd.as_deref(),
             Some(self.shared.quota.stderr_tail.clone()),
             std::time::Duration::from_secs(5),
-            antigravity,
+            provider,
             self.shared.orchestrator && provider == "opencode",
         )?;
         child.control.observe_owner(self.stopping.subscribe());
@@ -1404,7 +1406,7 @@ fn spawn_agent(launch: &AcpLaunch) -> Result<(lifecycle::Process, AgentTransport
         None,
         None,
         std::time::Duration::from_secs(5),
-        false,
+        "",
         false,
     )
 }
@@ -1413,7 +1415,7 @@ fn spawn_agent_in(
     cwd: Option<&std::path::Path>,
     stderr_tail: Option<StderrTail>,
     exit_grace: std::time::Duration,
-    antigravity: bool,
+    provider: &str,
     isolated_opencode: bool,
 ) -> Result<(lifecycle::Process, AgentTransport), DriverError> {
     let mut command = if electron_node_script(launch) {
@@ -1430,7 +1432,10 @@ fn spawn_agent_in(
     for variable in ENV_ALLOWLIST {
         command.inherit(variable);
     }
-    if antigravity {
+    if provider == "muse" {
+        command.env("MUSE_NO_AUTO_UPDATE", "1");
+    }
+    if provider == "antigravity" {
         command.env("AGY_CLI_NONINTERACTIVE_HEADLESS", "1");
         command.env("AGY_CLI_DISABLE_AUTO_UPDATE", "true");
     }
@@ -3730,7 +3735,7 @@ impl QuotaProvider for AcpDriver {
     ) -> Result<QuotaSnapshot, DriverError> {
         if !matches!(
             self.executor.provider_id.as_str(),
-            "kimi" | "grok" | "kiro" | "qoder-cn" | "qoder"
+            "kimi" | "grok" | "kiro" | "muse" | "qoder-cn" | "qoder"
         ) {
             return self.context_only_quota(native_session_id);
         }
@@ -3754,6 +3759,9 @@ impl QuotaProvider for AcpDriver {
                 .map_err(|_| error);
         }
         let result = tokio::time::timeout(std::time::Duration::from_secs(27), async {
+            if self.executor.provider_id.as_str() == "muse" {
+                return muse_quota::read(&self.shared.launch).await;
+            }
             if self.executor.provider_id.as_str() == "kiro" {
                 let payload = self
                     .isolated_query("backendText.m3c8ac36b", None, |reply| {

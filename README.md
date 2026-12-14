@@ -17,7 +17,7 @@ dog.codes brings your coding agents, conversations, code changes, and project co
 
 ## Supported agents
 
-Connect the agents you already use. The 14 integrations below are implemented; available models, approvals, usage data, and recovery behavior vary by agent and installed version. Install and sign in to your chosen agent through its own tools first.
+Connect the agents you already use. The 15 integrations below are implemented; available models, approvals, usage data, and recovery behavior vary by agent and installed version. Install and sign in to your chosen agent through its own tools first.
 
 <p align="center">
   <a href="https://developers.openai.com/codex/"><img src="docs/images/readme/agents/codex.png" alt="Codex" height="36" /></a>
@@ -35,6 +35,7 @@ Connect the agents you already use. The 14 integrations below are implemented; a
   <a href="https://github.com/deepseek-ai/deepseek-harness"><img src="docs/images/readme/agents/deepseek-harness.png" alt="DeepSeek Harness" height="36" /></a>
   <a href="https://kiro.dev/"><img src="docs/images/readme/agents/kiro.png" alt="Kiro" height="36" /></a>
   <a href="https://code.minimax.cn/"><img src="docs/images/readme/agents/minimax-code.png" alt="MiniMax Code" height="36" /></a>
+  <a href="https://dev.meta.ai/docs/muse-code"><img src="apps/desktop/src/assets/muse.svg" alt="Muse Code" height="36" /></a>
   <a href="https://qoder.com/"><img src="docs/images/readme/agents/qoder.png" alt="Qoder" height="36" /></a>
 </p>
 
@@ -58,7 +59,7 @@ Connect the agents you already use. The 14 integrations below are implemented; a
 
 ### Know your quota and usage at a glance
 
-**Track quotas, usage, reset times, and versions for all 14 supported coding agents in one place.**
+**Track quotas, usage, reset times, and versions for all 15 supported coding agents in one place.**
 
 - See every agent's remaining quota and reset time, plan your work around them, and make every token count.
 - Manage agent versions in one place and upgrade with a single click.
@@ -256,6 +257,7 @@ dog.codes connects to each agent through its local process interface. ACP means 
 | DeepSeek Harness | ACP (`dsh --profile acp`) | Desktop client + CLI |
 | Kiro | ACP (`kiro-cli acp`) | CLI |
 | MiniMax Code | ACP (`mcode acp`) | CLI |
+| Muse Code | ACP (`muse acp`) | CLI |
 | Qoder / [Qoder CN](https://qoder.com.cn/) | ACP (`qodercli --acp` / `qoderclicn --acp`) | Desktop client + CLI |
 
 “Desktop client” means reusing the CLI or headless runtime shipped or installed by that client, rather than automating its graphical interface. Client support requires that runtime to be present; discovery paths and availability vary by operating system and installed version. OpenCode desktop-runtime discovery is currently implemented on Windows.

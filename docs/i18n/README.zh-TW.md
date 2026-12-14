@@ -17,7 +17,7 @@ dog.codes 將程式開發 Agent、對話、程式碼變更與專案執行指令�
 
 ## 支援的 Agent
 
-連接你已經使用的程式開發助手。以下 14 個 Agent 均已整合；可用模型、核准流程、用量資料與恢復能力會依 Agent 及安裝版本而異。請先透過各 Agent 的官方工具完成安裝與登入。
+連接你已經使用的程式開發助手。以下 15 個 Agent 均已整合；可用模型、核准流程、用量資料與恢復能力會依 Agent 及安裝版本而異。請先透過各 Agent 的官方工具完成安裝與登入。
 
 <p align="center">
   <a href="https://developers.openai.com/codex/"><img src="../../docs/images/readme/agents/codex.png" alt="Codex" height="36" /></a>
@@ -35,6 +35,7 @@ dog.codes 將程式開發 Agent、對話、程式碼變更與專案執行指令�
   <a href="https://github.com/deepseek-ai/deepseek-harness"><img src="../../docs/images/readme/agents/deepseek-harness.png" alt="DeepSeek Harness" height="36" /></a>
   <a href="https://kiro.dev/"><img src="../../docs/images/readme/agents/kiro.png" alt="Kiro" height="36" /></a>
   <a href="https://code.minimax.cn/"><img src="../../docs/images/readme/agents/minimax-code.png" alt="MiniMax Code" height="36" /></a>
+  <a href="https://dev.meta.ai/docs/muse-code"><img src="../../apps/desktop/src/assets/muse.svg" alt="Muse Code" height="36" /></a>
   <a href="https://qoder.com/"><img src="../../docs/images/readme/agents/qoder.png" alt="Qoder" height="36" /></a>
 </p>
 
@@ -58,7 +59,7 @@ dog.codes 將程式開發 Agent、對話、程式碼變更與專案執行指令�
 
 ### 隨時掌握額度與用量
 
-**集中管理 14 種 Coding Agent 的額度、用量、重置時間與版本。**
+**集中管理 15 種 Coding Agent 的額度、用量、重置時間與版本。**
 
 - 每個 Agent 的剩餘額度和重置時間一目了然，方便安排工作，把每一份 token 都用足。
 - 統一管理各 Agent 的版本，一鍵升級。
@@ -246,6 +247,7 @@ dog.codes 透過本機程序介面連接各個 Agent。ACP 指 Agent Client Prot
 | DeepSeek Harness | ACP（`dsh --profile acp`） | 用戶端 + CLI |
 | Kiro | ACP（`kiro-cli acp`） | CLI |
 | MiniMax Code | ACP（`mcode acp`） | CLI |
+| Muse Code | ACP（`muse acp`） | CLI |
 | Qoder / [Qoder CN](https://qoder.com.cn/) | ACP（`qodercli --acp` / `qoderclicn --acp`） | 用戶端 + CLI |
 
 「用戶端」指沿用用戶端隨附或安裝的 CLI／無介面執行環境，並非操作原用戶端的圖形介面。用戶端支援以實際安裝對應執行環境為前提，探索路徑與可用性依作業系統及版本而異。OpenCode 用戶端內建執行環境目前已接入 Windows 自動探索。

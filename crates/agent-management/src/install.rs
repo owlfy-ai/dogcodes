@@ -44,6 +44,7 @@ fn script(provider: &str) -> Option<String> {
         "kiro" => official("bash", "https://cli.kiro.dev/install", "--force"),
         "opencode" => official("bash", "https://opencode.ai/install", ""),
         "pi" => official("sh", "https://pi.dev/install.sh", ""),
+        "muse" => official("bash", "https://dev.meta.ai/install.sh", ""),
         "qoder" => official("bash", "https://qoder.com/install", ""),
         "qoder-cn" => official(
             "bash",

@@ -17,7 +17,7 @@ dog.codes은 코딩 에이전트, 대화, 코드 변경 사항, 프로젝트 실
 
 ## 지원 에이전트
 
-이미 사용 중인 에이전트를 연결하세요. 아래 14개 연동이 구현되어 있습니다. 모델, 승인, 사용량 정보, 복구 기능은 에이전트와 설치 버전에 따라 다릅니다. 먼저 각 에이전트의 공식 도구로 설치하고 로그인하세요.
+이미 사용 중인 에이전트를 연결하세요. 아래 15개 연동이 구현되어 있습니다. 모델, 승인, 사용량 정보, 복구 기능은 에이전트와 설치 버전에 따라 다릅니다. 먼저 각 에이전트의 공식 도구로 설치하고 로그인하세요.
 
 <p align="center">
   <a href="https://developers.openai.com/codex/"><img src="../../docs/images/readme/agents/codex.png" alt="Codex" height="36" /></a>
@@ -35,6 +35,7 @@ dog.codes은 코딩 에이전트, 대화, 코드 변경 사항, 프로젝트 실
   <a href="https://github.com/deepseek-ai/deepseek-harness"><img src="../../docs/images/readme/agents/deepseek-harness.png" alt="DeepSeek Harness" height="36" /></a>
   <a href="https://kiro.dev/"><img src="../../docs/images/readme/agents/kiro.png" alt="Kiro" height="36" /></a>
   <a href="https://code.minimax.cn/"><img src="../../docs/images/readme/agents/minimax-code.png" alt="MiniMax Code" height="36" /></a>
+  <a href="https://dev.meta.ai/docs/muse-code"><img src="../../apps/desktop/src/assets/muse.svg" alt="Muse Code" height="36" /></a>
   <a href="https://qoder.com/"><img src="../../docs/images/readme/agents/qoder.png" alt="Qoder" height="36" /></a>
 </p>
 
@@ -58,7 +59,7 @@ dog.codes은 코딩 에이전트, 대화, 코드 변경 사항, 프로젝트 실
 
 ### 할당량과 사용량을 한눈에
 
-**지원하는 14가지 코딩 에이전트의 할당량, 사용량, 초기화 시각, 버전을 한곳에서 관리합니다.**
+**지원하는 15가지 코딩 에이전트의 할당량, 사용량, 초기화 시각, 버전을 한곳에서 관리합니다.**
 
 - 에이전트별 남은 할당량과 초기화 시각을 한눈에 보고 작업을 계획해 토큰을 알뜰하게 쓰세요.
 - 에이전트 버전을 한곳에서 관리하고 클릭 한 번으로 업그레이드합니다.
@@ -246,6 +247,7 @@ dog.codes는 각 에이전트의 로컬 프로세스 인터페이스에 연결�
 | DeepSeek Harness | ACP(`dsh --profile acp`) | 데스크톱 클라이언트 + CLI |
 | Kiro | ACP(`kiro-cli acp`) | CLI |
 | MiniMax Code | ACP(`mcode acp`) | CLI |
+| Muse Code | ACP(`muse acp`) | CLI |
 | Qoder / [Qoder CN](https://qoder.com.cn/) | ACP(`qodercli --acp` / `qoderclicn --acp`) | 데스크톱 클라이언트 + CLI |
 
 ‘데스크톱 클라이언트’는 해당 클라이언트가 포함하거나 설치한 CLI 또는 헤드리스 런타임을 재사용한다는 뜻으로, 원래 GUI를 자동 조작하는 방식이 아닙니다. 해당 런타임이 설치되어 있어야 하며, 검색 경로와 사용 가능 여부는 운영체제와 버전에 따라 달라집니다. OpenCode 데스크톱 내장 런타임의 자동 검색은 현재 Windows에 구현되어 있습니다.

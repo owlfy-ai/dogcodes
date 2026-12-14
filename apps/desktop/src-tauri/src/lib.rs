@@ -3282,6 +3282,7 @@ esac
             include_str!("../../../../drivers/manifests/codebuddy.toml"),
             include_str!("../../../../drivers/manifests/antigravity.toml"),
             include_str!("../../../../drivers/manifests/pi.toml"),
+            include_str!("../../../../drivers/manifests/muse.toml"),
             include_str!("../../../../drivers/manifests/opencode.toml"),
             include_str!("../../../../drivers/manifests/deepseek-harness.toml"),
             include_str!("../../../../drivers/manifests/kiro.toml"),

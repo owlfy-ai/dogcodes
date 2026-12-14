@@ -108,15 +108,22 @@ impl Core {
                 .await
                 .map_err(|_| problem())?;
             let mode = if write {
-                ["default", "ask", "desktop-approvals", "configured", "build"]
-                    .into_iter()
-                    .find(|id| {
-                        permissions
-                            .modes
-                            .iter()
-                            .any(|m| m.id == *id && !m.dangerous)
-                    })
-                    .map(String::from)
+                [
+                    "default",
+                    "ask",
+                    "desktop-approvals",
+                    "promptUnmatched",
+                    "configured",
+                    "build",
+                ]
+                .into_iter()
+                .find(|id| {
+                    permissions
+                        .modes
+                        .iter()
+                        .any(|m| m.id == *id && !m.dangerous)
+                })
+                .map(String::from)
             } else {
                 permissions.analysis_mode().ok().flatten()
             }

@@ -77,7 +77,7 @@ async fn real_new_agent_metadata() {
     let binary = std::env::var("DOGCODES_ACP_BINARY").unwrap();
     let args: Vec<String> = match provider.as_str() {
         "qoder-cn" | "qoder" => qoder_args(&provider, &binary),
-        "opencode" => vec!["acp".into()],
+        "opencode" | "muse" => vec!["acp".into()],
         "kiro" => ["acp", "--agent-engine", "v3", "--auth-method", "cli"]
             .map(Into::into)
             .into(),
@@ -156,7 +156,7 @@ async fn real_new_agent_turn() {
             .map(Into::into)
             .into(),
         "deepseek-harness" => vec!["--profile".into(), "acp".into()],
-        "opencode" => vec!["acp".into()],
+        "opencode" | "muse" => vec!["acp".into()],
         _ => panic!("unknown provider"),
     };
     let driver = AcpDriver::connect_ready(
@@ -354,4 +354,98 @@ async fn real_active_turn_steering() {
         sent && answer.contains(&marker),
         "{provider} final response: {answer}"
     );
+}
+
+#[test]
+fn muse_auth_and_approval_modes() {
+    let error = AcpError::new(-32000, "log in to Muse before opening a session");
+    assert!(matches!(
+        map_session_error(&error, "session/new", None),
+        DriverError::NotConfigured(_)
+    ));
+    let modes = permissions::catalog(&json!({"configOptions":[{
+        "category":"mode","id":"mode","type":"select","currentValue":"allowAll",
+        "options":[
+            {"value":"allowAll"},{"value":"onRequest"},{"value":"promptUnmatched"},{"value":"denyUnmatched"}
+        ]
+    }]}));
+    assert_eq!(modes.default_mode_id.as_deref(), Some("promptUnmatched"));
+    assert_eq!(
+        modes.analysis_mode().unwrap().as_deref(),
+        Some("promptUnmatched")
+    );
+    assert_eq!(modes.most_permissive_mode().as_deref(), Some("allowAll"));
+    assert!(modes.modes[0].dangerous);
+}
+
+#[tokio::test]
+#[ignore = "requires DOGCODES_MUSE_BINARY; runs the native offline echo provider only"]
+async fn muse_echo_sessions_and_isolated_bot() {
+    let binary = std::env::var("DOGCODES_MUSE_BINARY").unwrap();
+    let driver = AcpDriver::connect_ready(
+        "muse",
+        &agent_domain::InstallationId::new().to_string(),
+        AcpLaunch {
+            executable: binary.into(),
+            args: ["acp", "--provider", "echo"].map(String::from).into(),
+        },
+        None,
+    )
+    .await
+    .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let cwd = dir.path().to_string_lossy().into_owned();
+    let workspace = SessionRequest {
+        working_directory: cwd.clone(),
+        additional_directories: vec![],
+        app_mcps: vec![],
+        permission_mode: Some("promptUnmatched".into()),
+    };
+    let run = async |agent: &dyn AgentDriver, handle: &SessionHandle| {
+        let mut stream = agent
+            .prompt(
+                handle,
+                HubPromptRequest {
+                    attachments: vec![],
+                    permission_mode: None,
+                    additional_directories: vec![],
+                    working_directory: cwd.clone(),
+                    context: vec![],
+                    prompt: "MUSE_ECHO".into(),
+                },
+            )
+            .await
+            .unwrap();
+        let mut reply = String::new();
+        while let Some(result) = stream.next().await {
+            match result.unwrap() {
+                DriverEvent::TextDelta { text, .. } => reply.push_str(&text),
+                DriverEvent::Presentation { data, .. } if data["type"] == "message" => {
+                    reply.push_str(data["textDelta"].as_str().unwrap_or_default())
+                }
+                DriverEvent::TurnCompleted { .. } => return reply,
+                DriverEvent::TurnFailed { reason } => panic!("echo failed: {reason}"),
+                _ => {}
+            }
+        }
+        panic!("missing end_turn");
+    };
+    let handle = driver.create_session(workspace.clone()).await.unwrap();
+    let id = handle.native_session_id.clone();
+    assert!(run(&driver, &handle).await.contains("MUSE_ECHO"));
+    driver.shutdown(handle).await.unwrap();
+    let handle = driver
+        .resume_selected_session(&id, workspace, None, None)
+        .await
+        .unwrap();
+    assert!(run(&driver, &handle).await.contains("MUSE_ECHO"));
+    driver.shutdown(handle).await.unwrap();
+    let bot = driver.orchestrator_driver().unwrap().unwrap();
+    let handle = bot
+        .create_orchestrator_session(&cwd, None, None, "MUSE_PERSONA")
+        .await
+        .unwrap();
+    let text = run(bot.as_ref(), &handle).await;
+    assert!(text.contains("MUSE_PERSONA") && text.contains("MUSE_ECHO"));
+    bot.shutdown(handle).await.unwrap();
 }

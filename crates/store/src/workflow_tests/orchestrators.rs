@@ -24,10 +24,16 @@ mode=name if ('--agent' in args and agent=='kiro') or os.getenv('OPENCODE_CONFIG
 def catalog():
  opts=[option('model',model,['first','chosen']),option('thought_level',effort,['low','high'])]
  if agent=='minimax-code':opts.append(option('permissionMode',permission,['auto','default']))
+ if agent=='muse':opts.append(option('mode',permission,['onRequest','denyUnmatched','promptUnmatched','allowAll']))
  return dict(configOptions=opts,modes=dict(currentModeId=mode,availableModes=[dict(id=mode,name=mode)]))
 def answer(text):
  assert not any('SECRET_PERSONA' in s for s in args)
- if agent.startswith('qoder'):
+ if agent=='muse':
+  assert args[0]=='acp' and arg('--preset')=='empty' and '--trust-workspace' not in args
+  assert all(k in args for k in ['--disable-shell','--disable-write','--no-session-log','--disable-request-user-input'])
+  assert permission=='denyUnmatched' and 'SECRET_PERSONA' in text and os.getenv('MUSE_NO_AUTO_UPDATE')=='1'
+  text=text.split('DogCodes request JSON:\n',1)[1]
+ elif agent.startswith('qoder'):
   assert arg('--tools')=='' and '--strict-mcp-config' in args
   assert json.loads(arg('--settings'))['disableAllHooks']
   assert 'SECRET_PERSONA' in text
@@ -79,7 +85,7 @@ for line in sys.stdin:
   assert not p.get('mcpServers')
   result(dict(sessionId='isolated',**catalog()))
  elif m=='session/set_config_option':
-  if p['configId']=='permissionMode':permission=p['value']
+  if p['configId'] in ('permissionMode','mode'):permission=p['value']
   if p['configId']=='model':model=p['value']
   if p['configId']=='thought_level':effort=p['value']
   result(catalog())

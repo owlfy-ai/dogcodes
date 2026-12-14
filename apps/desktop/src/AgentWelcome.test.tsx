@@ -19,7 +19,12 @@ let container: HTMLDivElement;
 afterEach(async () => { if (root) await act(async () => root?.unmount()); root = undefined; container?.remove(); vi.useRealTimers(); vi.mocked(isTauri).mockReturnValue(false); vi.mocked(invoke).mockReset(); vi.unstubAllGlobals(); });
 
 describe("welcome account states", () => {
-  it("lists the fourteen supported products", () => expect(supportedAgents).toHaveLength(14));
+  it("lists Muse Code once with its official installation guide", () => {
+    expect(supportedAgents).toHaveLength(15);
+    expect(supportedAgents.filter(agent => agent.id === "muse")).toEqual([
+      { id: "muse", name: "Muse Code", installUrl: "https://dev.meta.ai/docs/muse-code" },
+    ]);
+  });
   it("does not mistake network failure, stale quota or a ready handshake for valid credentials", () => {
     expect(welcomeStatus({ installation, failed: true }).label).toBe("检测失败");
     expect(welcomeStatus({ installation }).label).toBe("授权待确认");

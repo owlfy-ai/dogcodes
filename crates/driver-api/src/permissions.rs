@@ -14,6 +14,7 @@ pub const DANGEROUS_MODE_IDS: &[&str] = &[
     "dangerously-skip-permissions",
     "auto-approve",
     "allow-all",
+    "allowAll",
 ];
 
 #[must_use]
@@ -46,6 +47,7 @@ impl PermissionCatalog {
             "default",
             "build",
             "desktop-approvals",
+            "promptUnmatched",
             "configured",
         ] {
             if let Some(mode) = safe(id) {

@@ -22,6 +22,7 @@ export const supportedAgents = [
   { id: "kimi", installUrl: "https://moonshotai.github.io/kimi-code/", name: "Kimi Code" },
   { id: "codebuddy", installUrl: "https://www.codebuddy.cn/docs/cli/installation", name: "CodeBuddy" },
   { id: "pi", installUrl: "https://pi.dev/docs/latest/quickstart", name: "Pi" },
+  { id: "muse", installUrl: "https://dev.meta.ai/docs/muse-code", name: "Muse Code" },
   { id: "opencode", installUrl: "https://opencode.ai/docs/", name: "OpenCode" },
   { id: "deepseek-harness", installUrl: "https://github.com/deepseek-ai/deepseek-harness#run", name: "DeepSeek Harness" },
   { id: "kiro", installUrl: "https://kiro.dev/downloads/", name: "Kiro" },

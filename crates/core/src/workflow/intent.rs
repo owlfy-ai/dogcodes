@@ -34,6 +34,8 @@ pub struct IntentNode {
 const AGENT_ALIASES: &[(&str, &str)] = &[
     ("claude", "claude"),
     ("kimi", "kimi"),
+    ("muse code", "muse"),
+    ("muse", "muse"),
     ("grok", "grok"),
     ("opencode", "opencode"),
     ("zcode", "zcode"),

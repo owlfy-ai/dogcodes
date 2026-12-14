@@ -43,6 +43,7 @@ const providerModes: Record<string, Record<string, Known>> = {
 
 // Kinds for modes other ACP agents report natively; their own text is kept.
 const nativeKinds: Record<string, PermissionKind> = {
+  promptUnmatched: "ask", onRequest: "onRequest", denyUnmatched: "deny", allowAll: "bypass",
   default: "ask", ask: "ask", acceptEdits: "edit", edit: "edit", plan: "plan", "read-only": "read", readOnly: "read",
   auto: "auto", dontAsk: "deny", build: "configured", configured: "configured",
   bypassPermissions: "bypass", "always-approve": "bypass", "auto-approve": "bypass", "allow-all": "bypass",

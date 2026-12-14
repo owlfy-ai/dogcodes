@@ -45,6 +45,7 @@ fn names(provider: &str) -> Vec<String> {
         "grok" => &["Grok"],
         "deepseek-harness" => &["DeepSeek"],
         "minimax-code" => &["MiniMax"],
+        "muse" => &["Muse", "Meta Muse"],
         _ => &[],
     };
     terms.extend(aliases.iter().map(|s| (*s).to_owned()));

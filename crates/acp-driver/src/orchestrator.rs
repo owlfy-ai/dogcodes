@@ -14,7 +14,7 @@ pub(super) fn supported(provider: &str, version: Option<&str>) -> bool {
         // These profiles use explicit CLI options. Incompatible releases
         // reject the launch rather than opening an ordinary coding session.
         "codebuddy" | "kiro" | "deepseek-harness" | "qoder" | "qoder-cn" | "minimax-code"
-        | "grok" => return true,
+        | "grok" | "muse" => return true,
         _ => return false,
     };
     version.is_some_and(|v| agent_management::updates::newer(v, minimum) == Ok(false))
@@ -37,6 +37,7 @@ pub(super) fn prepare(
         additional_directories: vec![],
         permission_mode: match provider {
             "opencode" | "kiro" => Some(NAME.into()),
+            "muse" => Some("denyUnmatched".into()),
             "minimax-code" | "codebuddy" | "qoder" | "qoder-cn" => Some("default".into()),
             _ => None,
         },
@@ -55,7 +56,7 @@ pub(super) fn prepare(
             driver_api::orchestrator_instructions(directory, system)?;
             return Ok(request);
         }
-        "qoder" | "qoder-cn" => return Ok(request),
+        "qoder" | "qoder-cn" | "muse" => return Ok(request),
         "antigravity" => (
             ".agents/agents/dogcodes-orchestrator.md",
             format!(
@@ -158,6 +159,22 @@ impl Launch {
         };
         match provider {
             "antigravity" => args.extend(["--agent".into(), NAME.into(), "--sandbox".into()]),
+            "muse" => {
+                // Use a fresh memory-only ACP host with no coding tools. Never
+                // inherit workspace trust, a project MCP or the worker profile.
+                args.extend(
+                    [
+                        "--preset",
+                        "empty",
+                        "--disable-shell",
+                        "--disable-write",
+                        "--disable-request-user-input",
+                        "--no-session-log",
+                    ]
+                    .map(String::from),
+                );
+                preamble = Some(system.to_owned());
+            }
             "kiro" => {
                 // Only the v2 ACP engine accepts a named main agent. Keep v3
                 // for normal Kiro sessions, including their permission controls.

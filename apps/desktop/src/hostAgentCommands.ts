@@ -5,7 +5,7 @@ const NOT_ON_SERVERS = new Set(["zcode"]);
 export const runsOnServers = (providerId: string) => !NOT_ON_SERVERS.has(providerId);
 
 const LOGIN: Record<string, string[]> = {
-  codex: ["login"], cursor: ["login"], grok: ["login"], kimi: ["login"], kiro: ["login"],
+  codex: ["login"], cursor: ["login"], grok: ["login"], muse: ["login"], kimi: ["login"], kiro: ["login"],
   "claude-code": ["auth", "login"], opencode: ["auth", "login"],
   qoder: ["login"], "qoder-cn": ["login"], "minimax-code": ["login"],
 };

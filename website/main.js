@@ -14,7 +14,7 @@ const AGENTS = [
   ['Claude Code', 'claude-code.svg'], ['Codex', 'chatgpt.svg'], ['Grok Build', 'grok.svg'],
   ['Antigravity', 'antigravity.svg'], ['OpenCode', 'opencode.png'], ['Pi', 'pi.svg'], ['Kiro', 'kiro.svg'],
   ['DeepSeek Harness', 'deepseek-harness.png'], ['ZCode', 'zcode.svg'], ['Kimi Code', 'kimi.svg'], ['CodeBuddy', 'codebuddy.svg'],
-  ['MiniMax Code', 'minimax-code.png'], ['Qoder', 'qoder.png'],
+  ['MiniMax Code', 'minimax-code.png'], ['Qoder', 'qoder.png'], ['Muse Code', 'muse.svg'],
 ];
 const icon = name => `assets/agents/${AGENTS.find(a => a[0] === name)[1]}`;
 // Logos that are already a filled tile are shown as they are; the rest sit on a white tile.
