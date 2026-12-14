@@ -246,7 +246,6 @@
 .bot-event button,
 .bot-log article > button,
 .bot-log > button,
-.bot-uncertain button,
 .bot-home > [role="alert"] button {
   display: inline-flex;
   align-items: center;
@@ -263,8 +262,7 @@
 }
 .bot-tools button:hover,
 .bot-event button:hover,
-.bot-log button:hover,
-.bot-uncertain button:hover {
+.bot-log button:hover {
   color: inherit;
   background: color-mix(in srgb, currentColor 6%, transparent);
 }
@@ -307,15 +305,10 @@
   color: var(--muted);
   margin-bottom: 16px;
 }
-.bot-home > [role="alert"],
-.bot-uncertain {
+.bot-home > [role="alert"] {
   padding: 8px 20px;
   max-height: 22%;
   overflow: auto;
-}
-.bot-uncertain button {
-  display: flex;
-  margin: 5px 0;
 }
 .bot-settings {
   padding: 24px clamp(12px, 4cqw, 44px);
@@ -365,21 +358,6 @@
     margin-top: 12px;
     max-height: none;
   }
-}
-.bot-selects .bot-recognized {
-  font-size: 0.88em;
-  max-width: 45%;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  overflow: hidden;
-}
-.bot-selects:has(.bot-recognized) .project-picker {
-  flex: 0 1 auto;
-  width: max-content;
-  min-width: min(112px, 42%);
-}
-.bot-selects:has(.bot-recognized) {
-  justify-content: start;
 }
 .bot-selects .bot-topic {
   margin-left: auto;

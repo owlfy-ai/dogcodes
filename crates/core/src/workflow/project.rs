@@ -1,9 +1,5 @@
-//! Resolves one mentioned project name against known project summaries.
-//!
-//! Only exact matches (after folding case, full-width forms, and whitespace)
-//! select a project. Near matches are returned as suggestions and are never
-//! selected automatically. Every returned `ProjectId` comes from `projects`,
-//! so an unknown name or path can never produce a project.
+//! Build a per-turn project directory for the Bot. The model selects a key.
+//! The separate legacy lookup API still distinguishes exact matches from suggestions.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -91,6 +87,78 @@ fn local_names(root: &std::path::Path) -> BTreeSet<String> {
     names
 }
 
+/// A reference is valid only in the directory used to produce this reply.
+/// Project identities, versions, paths and host identifiers never enter the prompt.
+#[derive(serde::Serialize)]
+pub(super) struct BotProject {
+    #[serde(skip)]
+    pub id: ProjectId,
+    #[serde(skip)]
+    pub version: u64,
+    pub key: String,
+    pub names: BTreeSet<String>,
+    pub remote: bool,
+    pub selected: bool,
+}
+
+fn product_names(project: &ProjectSummary) -> BTreeSet<String> {
+    let root = std::path::Path::new(&project.path);
+    if project.target_id.is_none()
+        && root.is_absolute()
+        && root.symlink_metadata().is_ok_and(|m| m.is_dir())
+    {
+        return local_names(root);
+    }
+    BTreeSet::new()
+}
+
+impl crate::Core {
+    pub(super) async fn bot_projects(
+        &self,
+        scope: Option<&ProjectId>,
+    ) -> Result<Vec<BotProject>, crate::CoreError> {
+        let mut projects = self.repository.bootstrap().await?.projects;
+        projects.retain(|p| p.display_name != agent_domain::SCRATCH_PROJECT_NAME);
+        projects.sort_by(|a, b| a.project_id.cmp(&b.project_id));
+        let mut aliases = self.repository.workflow_aliases().await?;
+        let mut directory = tokio::task::spawn_blocking(move || {
+            projects
+                .into_iter()
+                .enumerate()
+                .map(|(index, p)| {
+                    let mut names = product_names(&p);
+                    names.extend(aliases.remove(&p.project_id).unwrap_or_default());
+                    if let Some(name) = basename(&p.path) {
+                        names.insert(name.to_owned());
+                    }
+                    names.insert(p.display_name);
+                    BotProject {
+                        id: p.project_id,
+                        version: p.stream_version,
+                        key: format!("p{}", index + 1),
+                        names,
+                        remote: p.target_id.is_some(),
+                        selected: false,
+                    }
+                })
+                .collect::<Vec<_>>()
+        })
+        .await
+        .map_err(|_| super::invalid("project directory unavailable"))?;
+        for entry in &mut directory {
+            entry.selected = Some(&entry.id) == scope;
+            entry.names.retain(|name| {
+                !name.trim().is_empty()
+                    && !name.contains(is_separator)
+                    && !name.chars().any(char::is_control)
+                    && self.redactor.redact(name).finding_count() == 0
+            });
+        }
+        directory.retain(|p| !p.names.is_empty() || p.selected);
+        Ok(directory)
+    }
+}
+
 pub(super) fn resolve_local_product(
     mention: &str,
     projects: &[ProjectSummary],
@@ -105,14 +173,11 @@ pub(super) fn resolve_local_product(
     {
         return primary;
     }
-    for project in projects.iter().filter(|p| p.target_id.is_none()) {
-        let root = std::path::Path::new(&project.path);
-        if root.is_absolute() && root.symlink_metadata().is_ok_and(|m| m.is_dir()) {
-            aliases
-                .entry(project.project_id.clone())
-                .or_default()
-                .extend(local_names(root));
-        }
+    for project in projects {
+        aliases
+            .entry(project.project_id.clone())
+            .or_default()
+            .extend(product_names(project));
     }
     resolve_project(mention, projects, aliases)
 }

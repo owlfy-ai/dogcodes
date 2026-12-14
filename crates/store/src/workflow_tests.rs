@@ -867,7 +867,7 @@ async fn bot_scopes_automatic_learning_to_explicit_user_preferences() {
 }
 
 #[tokio::test]
-async fn product_name_resolves_identically_for_chat_and_preview_without_dispatch() {
+async fn legacy_name_lookup_and_preview_do_not_dispatch() {
     let root = tempfile::tempdir().unwrap();
     let dir = root.path().join("client");
     std::fs::create_dir(&dir).unwrap();
@@ -948,6 +948,73 @@ async fn workflow_two_independent_reports_complete_without_a_synthesis_turn() {
     assert_eq!(core.bootstrap().await.unwrap().tasks.len(), 2);
 }
 
+async fn directory_fixture(core: &Arc<Core>, root: &std::path::Path) -> ProjectId {
+    let mut shop = None;
+    for (directory, display, product) in [
+        ("library", "图书管理", "小书房"),
+        ("client", "client", "钵钵虾"),
+        ("calendar", "日历", "小日历"),
+    ] {
+        let dir = root.join(directory);
+        std::fs::create_dir(&dir).unwrap();
+        let manifest = serde_json::json!({
+            "build": {"productName": product},
+            "description": "private-file-contents"
+        });
+        std::fs::write(dir.join("package.json"), manifest.to_string()).unwrap();
+        let project_id = ProjectId::new();
+        core.execute(CommandEnvelope::local(CoreCommand::RegisterProject(
+            RegisterProject {
+                target_id: None,
+                additional_directories: vec![],
+                project_id: project_id.clone(),
+                display_name: display.into(),
+                path: dir.to_str().unwrap().into(),
+            },
+        )))
+        .await
+        .unwrap();
+        if directory == "client" {
+            core.workflow_call(
+                ActorRef::LocalUser,
+                WorkflowCall::SaveMemory {
+                    id: agent_domain::MemoryId::new(),
+                    project_id: Some(project_id.clone()),
+                    kind: agent_protocol::workflow::MemoryKind::Alias,
+                    text: "虾店".into(),
+                    version: 0,
+                },
+            )
+            .await
+            .unwrap();
+            shop = Some(project_id);
+        }
+    }
+    shop.unwrap()
+}
+
+const SPOKEN_REQUEST: &str = "波波虾的功能还有什么不完善的？让ChatGPT看一下。";
+
+#[tokio::test]
+#[ignore = "one tool-free Claude Code turn, synthetic project names, no worker execution"]
+async fn bot_live_selects_registered_product_from_speech_without_dispatching() {
+    let store = Arc::new(SqliteStore::open_in_memory().unwrap());
+    let core = Arc::new(Core::new(store.clone()));
+    register_live_claude(&core, &store).await;
+    let worker = Arc::new(FakeDriver::with_executor(executor("codex")));
+    register(&core, store.as_ref(), worker.clone()).await;
+    let dir = tempfile::tempdir().unwrap();
+    let shop = directory_fixture(&core, dir.path()).await;
+    bot(&core,serde_json::json!({"action":"send","requestId":agent_domain::CommandId::new(),"version":0,"text":SPOKEN_REQUEST})).await.unwrap();
+    let inbox = wait_bot(&core).await;
+    let response = &inbox["items"][0]["data"]["response"];
+    let plan = &response["dispatch"]["plan"];
+    assert_eq!(plan["projectId"], shop.as_str(), "{response}");
+    assert_eq!(plan["nodes"][0]["executor"]["providerId"], "codex");
+    assert!(worker.received_requests().await.is_empty());
+    assert!(core.workflows(false).await.unwrap().is_empty());
+}
+
 #[tokio::test]
 async fn bot_message_routes_through_one_model_turn_to_two_real_scheduler_claims() {
     use driver_api::{
@@ -985,21 +1052,46 @@ async fn bot_message_routes_through_one_model_turn_to_two_real_scheduler_claims(
             request: PromptRequest,
         ) -> Result<DriverEventStream, DriverError> {
             let input: serde_json::Value = serde_json::from_str(&request.prompt).unwrap();
-            assert_eq!(
-                input["user"],
-                "钵钵虾的功能还有什么不完善的，claude和kimi都看一下"
-            );
-            let reply = json!({"dispatch":{"projectMention":"钵钵虾","goal":"检查功能缺口","nodes":[
+            let projects = input["projects"].as_array().unwrap();
+            assert_eq!(projects.len(), 3);
+            assert!(!request.prompt.contains("private-file-contents"));
+            let directory = input["projects"].to_string();
+            assert!(!directory.contains("prj_") && !directory.contains('/'));
+            let entry = projects
+                .iter()
+                .find(|p| p["names"].as_array().unwrap().contains(&json!("钵钵虾")))
+                .unwrap();
+            assert!(entry["names"].as_array().unwrap().contains(&json!("虾店")));
+            let selected = projects.iter().find(|p| p["selected"] == true);
+            if input["user"] == "切换到波波虾" {
+                assert_ne!(selected.unwrap()["key"], entry["key"]);
+            }
+            if input["user"] == "就是虾店" {
+                let history = input["conversation"].as_array().unwrap();
+                let last = history.last().unwrap();
+                assert_eq!(last["user"], "帮我看一下那个应用");
+                assert_eq!(last["assistant"], "你指的是哪一个项目？");
+            }
+            let key = if input["user"] == "bad key" {
+                json!("p999")
+            } else {
+                entry["key"].clone()
+            };
+            let reply = if input["user"] == "帮我看一下那个应用" {
+                "你指的是哪一个项目？".to_owned()
+            } else {
+                json!({"dispatch":{"projectKey":key,"goal":"检查功能缺口","nodes":[
                 {"id":"a","agent":"claude","kind":"research","instruction":"核查现有功能","inputs":[]},
                 {"id":"b","agent":"kimi","kind":"research","instruction":"独立核查功能","inputs":[]}
-            ]}});
+                ]}}).to_string()
+            };
             Ok(Box::pin(futures::stream::iter(vec![
                 Ok(DriverEvent::TurnStarted {
                     native_turn_id: None,
                 }),
                 Ok(DriverEvent::TextDelta {
                     item_id: "answer".into(),
-                    text: reply.to_string(),
+                    text: reply,
                 }),
                 Ok(DriverEvent::TurnCompleted {
                     summary: "ok".into(),
@@ -1021,8 +1113,51 @@ async fn bot_message_routes_through_one_model_turn_to_two_real_scheduler_claims(
     register(&core, store.as_ref(), claude.clone()).await;
     register(&core, store.as_ref(), kimi.clone()).await;
     let dir = tempfile::tempdir().unwrap();
-    let plan = test_plan(&core, dir.path().to_str().unwrap()).await;
-    let payload = json!({"action":"send","requestId":agent_domain::CommandId::new(),"version":0,"projectId":plan.project_id,"text":"钵钵虾的功能还有什么不完善的，claude和kimi都看一下"});
+    let shop = directory_fixture(&core, dir.path()).await;
+    let other = core
+        .bootstrap()
+        .await
+        .unwrap()
+        .projects
+        .into_iter()
+        .find(|p| p.display_name == "日历")
+        .unwrap()
+        .project_id;
+    for text in [
+        SPOKEN_REQUEST,
+        "帮我检查一下波波侠",
+        "bad key",
+        "帮我看一下那个应用",
+        "就是虾店",
+        "切换到波波虾",
+    ] {
+        let scope = (text == "切换到波波虾").then_some(&other);
+        bot(
+            &core,
+            json!({
+                "action":"send","requestId":agent_domain::CommandId::new(),
+                "version":0,"text":text,"projectId":scope
+            }),
+        )
+        .await
+        .unwrap();
+        let inbox = wait_bot(&core).await;
+        let response = &inbox["items"][0]["data"]["response"];
+        if text == "bad key" {
+            assert_eq!(response["error"], "project_required");
+        } else if text == "帮我看一下那个应用" {
+            assert_eq!(response["text"], "你指的是哪一个项目？");
+            assert!(response["dispatch"].is_null());
+        } else {
+            assert_eq!(
+                response["dispatch"]["plan"]["projectId"],
+                shop.as_str(),
+                "{response}"
+            );
+        }
+        assert!(core.workflows(false).await.unwrap().is_empty());
+    }
+    let payload = json!({"action":"send","requestId":agent_domain::CommandId::new(),"version":0,"projectId":shop,"text":"钵钵虾的功能还有什么不完善的，claude和kimi都看一下"});
     bot(&core, payload.clone()).await.unwrap();
     let inbox = wait_bot(&core).await;
     let response = &inbox["items"]

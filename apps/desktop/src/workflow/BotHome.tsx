@@ -16,7 +16,6 @@ import { pickCopy } from "../i18n/workflowDetail";
 import { AgentIcon, providerLabel } from "../agentPresentation";
 import { BotSettings, type Settings } from "./BotSettings";
 import type { Plan, Workflow, WorkflowControl, WorkflowRequest } from "./types";
-import { useProjectHint, type ProjectHint } from "./useProjectHint";
 import "./bot.css";
 
 type Item = {
@@ -41,7 +40,6 @@ type Item = {
       started?: string;
       agent?: string;
       model?: string;
-      mention?: string;
       error?: string;
       saved?: { id: string; projectId: string | null };
       recalled?: { id: string; version: number }[];
@@ -116,19 +114,9 @@ export function BotHome({
   const [pending, setPending] = useState(false);
   const [busy, setBusy] = useState(false);
   const input = useRef<HTMLTextAreaElement>(null);
-  const [unresolved, setUnresolved] = useState<{
-    message: string;
-    mention: string;
-    project: ProjectHint["project"];
-  } | null>(null);
-  const [override, setOverride] = useState<string | null>(null);
   useEffect(() => {
     setEditing(false);
   }, [page]);
-  useEffect(() => {
-    setOverride(null);
-    setUnresolved(null);
-  }, [text]);
   const [error, setError] = useState("");
   const [refresh, reload] = useState(0);
   const [confirm, setConfirm] = useState<Decision | null>(null);
@@ -140,10 +128,7 @@ export function BotHome({
   const cursor = useRef(0);
   const workflow = workflows.find((w) => w.id === linked);
   const projectId = workflow?.plan.projectId ?? scope;
-  const detected = useProjectHint(override === text.trim() ? "" : text, request);
-  const resolved =
-    detected?.project.match === "unique" ? projects.find((p) => p.projectId === detected.project.ids[0]) : undefined;
-  const shownProject = detected || unresolved ? resolved : projects.find((p) => p.projectId === projectId);
+  const shownProject = projects.find((p) => p.projectId === projectId);
   const profile = settings?.profile;
   useEffect(() => {
     if (profile?.name) onName?.(profile.name);
@@ -151,8 +136,6 @@ export function BotHome({
   const choose = (id: string) => {
     connect(null);
     setScope(id);
-    setUnresolved(null);
-    setOverride(id ? text.trim() : null);
     input.current?.focus();
   };
   const fill = (message: string) => {
@@ -334,40 +317,12 @@ export function BotHome({
     }
     setBusy(true);
     try {
-      // The Bot interprets the message in one turn. Local hints only scope
-      // context. No browser keyword gate or separate planning request.
-      let destination = projectId;
-      if (
-        override !== message &&
-        !/^(?:请?记住|remember )/i.test(message) &&
-        /项目|的|^(?:请)?(?:帮我)?(?:在|给|为)/.test(message)
-      ) {
-        const found = await request<ProjectHint | null>({
-          type: "resolve_project",
-          text: message,
-        });
-        if (found?.mention) {
-          const match = found.project.ids[0];
-          if (found.project.match === "missing") {
-            // A free-form clause can look like a name. Let the model
-            // extract it, without attaching an unrelated prior scope.
-            destination = "";
-          } else if (found.project.match !== "unique" || !match || !projects.some((p) => p.projectId === match)) {
-            setUnresolved({ ...found, message });
-            return;
-          } else destination = match;
-          if (destination !== projectId) {
-            connect(null);
-            setScope(destination);
-          }
-        }
-      }
       const body = {
         action: "send",
         text: message,
         version: settings.version,
-        projectId: destination || null,
-        workflowId: workflow?.plan.projectId === destination ? workflow.id : null,
+        projectId: projectId || null,
+        workflowId: workflow?.id ?? null,
       };
       const key = JSON.stringify(body);
       if (sending.current?.key !== key) sending.current = { key, id: commandId() };
@@ -467,7 +422,12 @@ export function BotHome({
   function render(item: Item) {
     const { event, data, sequence } = item;
     const flow = workflows.find((w) => w.id === data.workflowId);
-    const project = projects.find((p) => p.projectId === (data.projectId ?? flow?.plan.projectId));
+    const targetId =
+      data.response?.dispatch?.plan.projectId ??
+      (data.response?.started && workflows.find((w) => w.id === data.response?.started)?.plan.projectId) ??
+      data.projectId ??
+      flow?.plan.projectId;
+    const project = projects.find((p) => p.projectId === targetId);
     const time = new Date(item.at).toLocaleTimeString(resolvedLanguage, { hour: "2-digit", minute: "2-digit" });
     const reply = data.response;
     const info = flow?.plan.nodes.find((n) => n.id === data.node);
@@ -503,7 +463,7 @@ export function BotHome({
               {reply.error === "not_saved"
                 ? c.notSaved
                 : reply.error === "project_required"
-                ? [reply.mention, c.projectRequired].filter(Boolean).join(" · ")
+                ? c.projectRequired
                 : reply.error === "agent_required"
                 ? [reply.agent, reply.model, c.agentRequired].filter(Boolean).join(" · ")
                 : reply.error === "invalid_dispatch"
@@ -647,23 +607,6 @@ export function BotHome({
         </div>
       )}
       <div className="bot-dock">
-        {unresolved && (
-          <div role="status" className="bot-uncertain">
-            <strong>{unresolved.mention}</strong> ·{" "}
-            {unresolved.project.match === "missing"
-              ? c.missing
-              : unresolved.project.match === "ambiguous"
-              ? c.ambiguous
-              : c.suggestions}
-            {projects
-              .filter((p) => unresolved.project.ids.includes(p.projectId))
-              .map((p) => (
-                <button type="button" key={p.projectId} onClick={() => choose(p.projectId)}>
-                  {p.displayName} · {p.targetId ?? a.dev} · {p.path}
-                </button>
-              ))}
-          </div>
-        )}
         <div className="welcome-composer">
           <div className="welcome-project-bar bot-selects">
             <ProjectPicker
@@ -675,12 +618,7 @@ export function BotHome({
               emptyLabel={c.autoProject}
               disabled={busy}
             />
-            {resolved && (
-              <small className="bot-recognized" role="status">
-                {c.matched} · {detected?.mention}
-              </small>
-            )}
-            {!!workflows.length && (!detected || resolved?.projectId === projectId) && (
+            {!!workflows.length && (
               <label className="bot-topic" data-tooltip={workflow?.plan.goal ?? c.topic}>
                 <BotIcon name="plan" />
                 <span>{workflow?.plan.goal ?? c.topic}</span>
