@@ -232,6 +232,17 @@ pub struct TaskWorkspace {
 
 #[async_trait]
 pub trait CoreRepository: Send + Sync {
+    async fn bot_events(
+        &self,
+        _profile: bool,
+        _before: Option<u64>,
+        _after: Option<u64>,
+        _limit: usize,
+    ) -> Result<Vec<EventEnvelope>, RepositoryError> {
+        Err(RepositoryError::Unavailable(
+            "bot history unavailable".into(),
+        ))
+    }
     async fn workflow_aliases(
         &self,
     ) -> Result<std::collections::BTreeMap<agent_domain::ProjectId, Vec<String>>, RepositoryError>
@@ -743,6 +754,7 @@ pub struct Core {
     active_reviews: tokio::sync::Mutex<turn_review::ActiveReviews>,
     // Orders availability changes with new work admission, not live execution.
     agent_admission: tokio::sync::RwLock<()>,
+    bot_turn: Arc<tokio::sync::Mutex<()>>,
     workflow_launch: tokio::sync::Mutex<()>,
     fork_gate: tokio::sync::Mutex<()>,
     active_forks: Arc<std::sync::Mutex<std::collections::BTreeMap<TaskId, TaskId>>>,
@@ -977,6 +989,7 @@ impl Core {
             catalogs: Arc::default(),
             active_reviews: tokio::sync::Mutex::default(),
             agent_admission: tokio::sync::RwLock::default(),
+            bot_turn: Arc::default(),
             workflow_launch: tokio::sync::Mutex::default(),
             fork_gate: tokio::sync::Mutex::default(),
             active_forks: Arc::default(),
@@ -1134,7 +1147,8 @@ impl Core {
         envelope: CommandEnvelope<CoreCommand>,
         followup_id: Option<&str>,
     ) -> Result<CommandAck, CoreError> {
-        if envelope.idempotency_key.starts_with("workflow:")
+        if envelope.idempotency_key.starts_with("bot:")
+            || envelope.idempotency_key.starts_with("workflow:")
             || envelope.idempotency_key.starts_with("workflow-event:")
         {
             return Err(CoreError::InvalidArgument(

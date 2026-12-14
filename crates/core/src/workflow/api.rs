@@ -23,6 +23,9 @@ use std::sync::Arc;
     deny_unknown_fields
 )]
 pub enum WorkflowCall {
+    Bot {
+        request: super::BotCall,
+    },
     Memories {
         project_id: Option<ProjectId>,
     },
@@ -88,6 +91,12 @@ impl Core {
             return Err(invalid("workflow requires an authenticated user"));
         }
         Ok(match call {
+            WorkflowCall::Bot { request } => {
+                if actor != ActorRef::LocalUser {
+                    return Err(invalid("desktop bot access required"));
+                }
+                self.bot_call(request).await?
+            }
             WorkflowCall::Memories { project_id } => json!(
                 self.repository
                     .workflow_memories(project_id.as_ref())

@@ -1965,6 +1965,13 @@ fn project_scoped(
     project: &agent_domain::ProjectId,
     tasks: &mut std::collections::HashSet<String>,
 ) -> bool {
+    // The desktop assistant spans projects. Neither its profile nor its
+    // messages belong to any project subscription, even for linked work.
+    if event.stream.stream_type == agent_protocol::StreamType::System
+        && event.event_type.starts_with("bot.")
+    {
+        return false;
+    }
     match event.stream.stream_type {
         agent_protocol::StreamType::Project => event.stream.stream_id == project.as_str(),
         agent_protocol::StreamType::Task => {

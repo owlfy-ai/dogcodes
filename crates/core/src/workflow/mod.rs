@@ -1,6 +1,8 @@
 //! Scheduling and replay for project-scoped workflows.
 mod api;
+mod bot;
 pub use api::WorkflowCall;
+pub use bot::{BotCall, BotProfile};
 mod engine;
 mod handoff;
 pub mod intent;
@@ -59,6 +61,10 @@ pub enum Change {
         source_sequence: Option<u64>,
         outcome: Outcome,
     },
+    Amended {
+        node: String,
+        instruction: String,
+    },
     Paused,
     Resumed,
     CancelRequested,
@@ -97,6 +103,7 @@ impl Change {
             Self::Created { .. } => "workflow.created",
             Self::Bound { .. } => "workflow.bound",
             Self::Settled { .. } => "workflow.settled",
+            Self::Amended { .. } => "workflow.amended",
             Self::Paused => "workflow.paused",
             Self::Resumed => "workflow.resumed",
             Self::CancelRequested => "workflow.cancel_requested",
@@ -136,6 +143,26 @@ pub fn apply(
     let cancelling = state.status == Status::Cancelling;
     match change {
         Change::Started { .. } => return Err(invalid("duplicate workflow start")),
+        Change::Amended { node, instruction } => {
+            if cancelling
+                || state.current(&node).is_some()
+                || instruction.trim().is_empty()
+                || instruction.len() > 4096
+            {
+                return Err(invalid("step already dispatched or invalid instruction"));
+            }
+            // Keep the revision used by existing dispatch identities. The workflow
+            // stream version protects the editable suffix against a concurrent claim.
+            let spec = state
+                .plan
+                .nodes
+                .iter_mut()
+                .find(|n| n.id == node)
+                .ok_or_else(|| invalid("unknown step"))?;
+            spec.instruction.push('\n');
+            spec.instruction.push_str(instruction.trim());
+            scheduler::validate(&state.plan)?;
+        }
         Change::Paused if matches!(state.status, Status::Active | Status::NeedsAttention) => {
             state.status = Status::Paused;
         }

@@ -23,6 +23,8 @@ import type {
   WorkflowRequest,
 } from "./types";
 import "./assistant.css";
+import { BotHome } from "./BotHome";
+import { botCopy } from "../i18n/bot";
 
 export function WorkflowAssistant({
   client,
@@ -48,24 +50,42 @@ export function WorkflowAssistant({
   const [planner, setPlanner] = useState(false);
   const [id, setId] = useState<string | null>(() => {
     try {
-      return sessionStorage.getItem("dogcodes.workflow.selection");
+      return sessionStorage.getItem("dogcodes.workflow.return");
     } catch {
       return null;
     }
   });
+  const [home, setHome] = useState(!id);
   useEffect(() => {
     try {
-      if (id) sessionStorage.setItem("dogcodes.workflow.selection", id);
-      else sessionStorage.removeItem("dogcodes.workflow.selection");
+      sessionStorage.removeItem("dogcodes.workflow.return");
     } catch {
-      /* storage unavailable */
+      /* No tab storage. */
     }
-  }, [id]);
+  }, []);
+  const [scope, setScope] = useState("");
+  const [linked, setLinked] = useState<string | null>(null);
+  function openWorkflow(id: string) {
+    setId(id);
+    setHome(false);
+    setMemory(false);
+    setError("");
+    setPreview(null);
+  }
+  function chat(link: string | null) {
+    setLinked(link);
+    setId(null);
+    setHome(true);
+    setMemory(false);
+    setError("");
+    setPreview(null);
+  }
   const [text, setText] = useState("");
   const [preview, setPreview] = useState<Preview | null>(null);
   const [projectId, selectProject] = useState<string>(current?.projectId ?? "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [historyError, setHistoryError] = useState("");
   const [memory, setMemory] = useState(false);
   const [notes, setNotes] = useState<MemoryEntry[]>([]);
   const [loadingNotes, setLoadingNotes] = useState(false);
@@ -89,12 +109,13 @@ export function WorkflowAssistant({
     }
   }, [request, projectId]);
   useEffect(() => {
+    if (home) return;
     setNotes([]);
     void refreshNotes().catch((e) => setError(String(e)));
     return () => {
       noteRead.current++;
     };
-  }, [refreshNotes]);
+  }, [refreshNotes, home]);
   const merge = useCallback((rows: Workflow[]) => {
     setHistory((prev) => {
       const byId = new Map(prev.map((w) => [w.id, w]));
@@ -112,6 +133,7 @@ export function WorkflowAssistant({
           after: cursor.current,
         });
         if (stopped) return;
+        setHistoryError("");
         if (page.rows.length) merge(page.rows);
         cursor.current = page.cursor;
         if (page.more) {
@@ -119,17 +141,18 @@ export function WorkflowAssistant({
           return;
         }
       } catch (e) {
-        if (!stopped) setError(String(e));
+        if (!stopped) setHistoryError(String(e));
       }
-      if (!stopped) timer = setTimeout(() => void read(), id ? 1800 : 6000);
+      if (!stopped) timer = setTimeout(() => void read(), id || home ? 1800 : 6000);
     }
     void read();
     return () => {
       stopped = true;
       clearTimeout(timer);
     };
-  }, [request, merge, id]);
+  }, [request, merge, id, home]);
   function newFlow() {
+    setHome(false);
     setPlanner(false);
     setMemory(false);
     setId(null);
@@ -173,13 +196,18 @@ export function WorkflowAssistant({
   return (
     <section className="wf-assistant">
       <aside className="wf-history">
-        <button className="wf-primary" disabled={busy} onClick={newFlow}>
+        <button className="bot-nav" aria-pressed={home} disabled={busy} onClick={() => chat(id ?? linked)}>
+          {botCopy(resolvedLanguage).chat}
+        </button>
+        <button className="wf-new" disabled={busy} onClick={newFlow}>
           ＋ {c.newFlow}
         </button>
         <button
           disabled={busy}
           aria-pressed={memory}
           onClick={() => {
+            if (home) selectProject(history.find((w) => w.id === linked)?.plan.projectId ?? scope);
+            else if (selected) selectProject(selected.plan.projectId);
             newFlow();
             setMemory(true);
           }}
@@ -189,17 +217,7 @@ export function WorkflowAssistant({
         <h3>{c.history}</h3>
         {!history.length && <p>{c.empty}</p>}
         {history.map((w) => (
-          <button
-            key={w.id}
-            disabled={busy}
-            aria-pressed={w.id === id}
-            onClick={() => {
-              setId(w.id);
-              setError("");
-              setMemory(false);
-              setPreview(null);
-            }}
-          >
+          <button key={w.id} disabled={busy} aria-pressed={w.id === id} onClick={() => openWorkflow(w.id)}>
             <strong>{w.plan.goal}</strong>
             <small>
               {projects.find((p) => p.projectId === w.plan.projectId)?.displayName} · {labels.statusLabel[w.status]}
@@ -207,141 +225,184 @@ export function WorkflowAssistant({
           </button>
         ))}
       </aside>
-      <div className="wf-main" ref={scroll}>
-        <div className="wf-content">
-          {error && <p role="alert">{error}</p>}
-          {selected ? (
-            <WorkflowDetail
-              key={selected.id}
-              workflow={selected}
-              tasks={tasks}
-              projectName={projects.find((p) => p.projectId === selected.plan.projectId)?.displayName}
-              onOpenTask={onOpenTask}
-              readReport={(nodeId, attempt) => request<string>({ type: "report", id: selected.id, nodeId, attempt })}
-              onControl={async (control) =>
-                merge([
-                  await request<Workflow>({ type: "control", id: selected.id, version: selected.version, control }),
-                ])
-              }
-            />
-          ) : (
-            <>
-              <h2>{memory ? c.memory : preview ? c.preview : c.prompt}</h2>
-              {!preview && !memory && <p>{c.intro}</p>}
-              <label>
-                {c.project}
-                <select
-                  value={projectId}
-                  disabled={busy}
-                  onChange={(e) => {
-                    selectProject(e.target.value);
-                    setError("");
-                  }}
-                >
-                  <option value="">{c.choose}</option>
-                  {candidates.map((p) => (
-                    <option key={p.projectId} value={p.projectId}>
-                      {p.displayName} · {p.targetId ?? c.dev} · {p.path}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              {memory ? (
-                loading.pending ? (
-                  loading.visible && <LoadingStatus layout="panel">{c.loading}</LoadingStatus>
-                ) : (
-                  <MemoryPanel
-                    key={projectId}
-                    items={notes}
-                    projectId={projectId || null}
-                    request={request}
-                    refresh={refreshNotes}
-                  />
-                )
-              ) : preview ? (
-                <>
-                  <blockquote>{text}</blockquote>
-                  {!project && <p className="wf-notice">{c.chooseProject}</p>}
-                  <button
+      {home ? (
+        <BotHome
+          client={client}
+          request={request}
+          workflows={history}
+          projects={projects}
+          tasks={tasks}
+          linked={linked}
+          scope={scope}
+          setScope={setScope}
+          link={setLinked}
+          open={openWorkflow}
+          merge={merge}
+          historyError={historyError}
+          plan={(message, scope, draft) => {
+            newFlow();
+            setText(message);
+            selectProject(draft ? (draft.project.match === "unique" ? draft.project.ids[0] ?? "" : "") : scope);
+            setPreview(draft ?? null);
+          }}
+          editMemory={(scope) => {
+            newFlow();
+            selectProject(scope);
+            setMemory(true);
+          }}
+        />
+      ) : (
+        <div className="wf-main" ref={scroll}>
+          <div className="wf-content">
+            {historyError && <p role="alert">{historyError}</p>}
+            {error && <p role="alert">{error}</p>}
+            {selected ? (
+              <WorkflowDetail
+                key={selected.id}
+                workflow={selected}
+                tasks={tasks}
+                projectName={projects.find((p) => p.projectId === selected.plan.projectId)?.displayName}
+                onOpenTask={(taskId) => {
+                  try {
+                    sessionStorage.setItem("dogcodes.workflow.return", selected.id);
+                  } catch {
+                    /* History stays available. */
+                  }
+                  onOpenTask(taskId);
+                }}
+                readReport={(nodeId, attempt) =>
+                  request<string>({ type: "report", id: selected.id, nodeId, attempt })
+                }
+                onControl={async (control) =>
+                  merge([
+                    await request<Workflow>({ type: "control", id: selected.id, version: selected.version, control }),
+                  ])
+                }
+              />
+            ) : (
+              <>
+                <h2>{memory ? c.memory : preview ? c.preview : c.prompt}</h2>
+                {!preview && !memory && <p>{c.intro}</p>}
+                <label>
+                  {c.project}
+                  <select
+                    value={projectId}
                     disabled={busy}
-                    onClick={() => {
-                      setPreview(null);
+                    onChange={(e) => {
+                      selectProject(e.target.value);
                       setError("");
                     }}
                   >
-                    ← {c.back}
-                  </button>
-                  {project && (
-                    <PlanEditor
-                      key={preview.id + project.projectId + project.streamVersion}
-                      client={client}
-                      project={project}
-                      draft={preview}
-                      notes={notes}
+                    <option value="">{c.choose}</option>
+                    {candidates.map((p) => (
+                      <option key={p.projectId} value={p.projectId}>
+                        {p.displayName} · {p.targetId ?? c.dev} · {p.path}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                {memory ? (
+                  loading.pending ? (
+                    loading.visible && <LoadingStatus layout="panel">{c.loading}</LoadingStatus>
+                  ) : (
+                    <MemoryPanel
+                      key={projectId}
+                      items={notes}
+                      projectId={projectId || null}
                       request={request}
-                      refreshNotes={refreshNotes}
-                      busy={busy}
-                      setBusy={setBusy}
-                      onStart={(w) => {
-                        merge([w]);
-                        setId(w.id);
+                      refresh={refreshNotes}
+                    />
+                  )
+                ) : preview ? (
+                  <>
+                    <blockquote>{text}</blockquote>
+                    {!project && <p className="wf-notice">{c.chooseProject}</p>}
+                    <button
+                      disabled={busy}
+                      onClick={() => {
                         setPreview(null);
-                        setText("");
+                        setError("");
                       }}
-                    />
-                  )}
-                </>
-              ) : (
-                <form
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    if (text.trim() && !busy) void parse();
-                  }}
-                >
-                  <textarea
-                    aria-label={c.prompt}
-                    placeholder={c.inputPlaceholder}
-                    rows={5}
-                    value={text}
-                    disabled={busy}
-                    onChange={(e) => setText(e.target.value)}
-                  />
-                  <div className="wf-actions">
-                    <button type="button" disabled={busy} aria-pressed={planner} onClick={() => setPlanner(!planner)}>
-                      {c.planner}
+                    >
+                      ← {c.back}
                     </button>
-                    <button type="button" disabled={busy} onClick={manual}>
-                      {c.manual}
-                    </button>
-                    <span className="composer-controls">
-                      <ComposerVoiceInput
-                        lang={resolvedLanguage}
-                        disabled={busy}
-                        onTranscript={(s) => setText((t) => (t ? t + " " + s : s))}
+                    {project && (
+                      <PlanEditor
+                        key={preview.id + project.projectId + project.streamVersion}
+                        client={client}
+                        project={project}
+                        draft={preview}
+                        notes={notes}
+                        request={request}
+                        refreshNotes={refreshNotes}
+                        busy={busy}
+                        setBusy={setBusy}
+                        onStart={(w) => {
+                          merge([w]);
+                          chat(w.id);
+                          setPreview(null);
+                          setText("");
+                        }}
                       />
-                    </span>
-                    <button className="wf-primary" disabled={busy || !text.trim()}>
-                      {busy ? <LoadingStatus>{c.loading}</LoadingStatus> : c.preview + " →"}
-                    </button>
-                  </div>
-                  {planner && (
-                    <Planner
-                      request={request}
-                      client={client}
-                      busy={busy}
-                      empty={!text.trim()}
-                      propose={(e, m, a) => void parse(e, m, a)}
+                    )}
+                  </>
+                ) : (
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      if (text.trim() && !busy) void parse();
+                    }}
+                  >
+                    <textarea
+                      aria-label={c.prompt}
+                      placeholder={c.inputPlaceholder}
+                      rows={5}
+                      value={text}
+                      disabled={busy}
+                      onChange={(e) => setText(e.target.value)}
                     />
-                  )}
-                  <button type="button" className="wf-example" disabled={busy} onClick={() => setText(c.example)}>
-                    {c.example}
-                  </button>
-                </form>
-              )}
-            </>
-          )}
+                    <div className="wf-actions">
+                      <button
+                        type="button"
+                        disabled={busy}
+                        aria-pressed={planner}
+                        onClick={() => setPlanner(!planner)}
+                      >
+                        {c.planner}
+                      </button>
+                      <button type="button" disabled={busy} onClick={manual}>
+                        {c.manual}
+                      </button>
+                      <span className="composer-controls">
+                        <ComposerVoiceInput
+                          lang={resolvedLanguage}
+                          disabled={busy}
+                          onTranscript={(s) => setText((t) => (t ? t + " " + s : s))}
+                        />
+                      </span>
+                      <button className="wf-primary" disabled={busy || !text.trim()}>
+                        {busy ? <LoadingStatus>{c.loading}</LoadingStatus> : c.preview + " →"}
+                      </button>
+                    </div>
+                    {planner && (
+                      <Planner
+                        request={request}
+                        client={client}
+                        busy={busy}
+                        empty={!text.trim()}
+                        propose={(e, m, a) => void parse(e, m, a)}
+                      />
+                    )}
+                    <button type="button" className="wf-example" disabled={busy} onClick={() => setText(c.example)}>
+                      {c.example}
+                    </button>
+                  </form>
+                )}
+              </>
+            )}
+          </div>
         </div>
-      </div>
+      )}
     </section>
   );
 }

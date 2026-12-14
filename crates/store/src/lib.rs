@@ -222,6 +222,36 @@ fn rebuild_in_transaction(transaction: &Transaction<'_>) -> Result<(), Repositor
 
 #[async_trait]
 impl CoreRepository for SqliteStore {
+    async fn bot_events(
+        &self,
+        profile: bool,
+        before: Option<u64>,
+        after: Option<u64>,
+        limit: usize,
+    ) -> Result<Vec<EventEnvelope>, RepositoryError> {
+        let db = self.connection.lock().map_err(poison_error)?;
+        let filter = if profile {
+            "stream_type='system' AND stream_id='global-bot-profile'"
+        } else {
+            "(stream_type='system' AND stream_id='global-bot-chat')
+            OR (stream_type='workflow' AND event_type IN ('workflow.started','workflow.settled','workflow.paused','workflow.resumed','workflow.cancel_requested','workflow.amended'))"
+        };
+        let order = if after.is_some() { "ASC" } else { "DESC" };
+        let mut stmt=db.prepare(&format!("SELECT sequence,event_id,stream_type,stream_id,stream_version,
+            event_type,schema_version,occurred_at,recorded_at,correlation_id,causation_id,source_json,payload_json,extensions_json
+            FROM events WHERE sequence < ?1 AND sequence > ?3 AND ({filter}) ORDER BY sequence {order} LIMIT ?2")).map_err(storage_error)?;
+        stmt.query_map(
+            params![
+                before.map(to_i64).transpose()?.unwrap_or(i64::MAX),
+                to_i64(limit.min(200) as u64)?,
+                to_i64(after.unwrap_or(0))?
+            ],
+            row_to_event,
+        )
+        .map_err(storage_error)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(storage_error)
+    }
     async fn workflow_aliases(
         &self,
     ) -> Result<std::collections::BTreeMap<agent_domain::ProjectId, Vec<String>>, RepositoryError>

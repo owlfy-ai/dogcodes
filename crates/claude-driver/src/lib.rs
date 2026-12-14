@@ -646,6 +646,7 @@ impl ClaudeDriver {
             SessionSelection {
                 analysis_only: false,
                 tool_free: false,
+                bot_system: None,
                 model,
                 thinking,
                 permission: workspace.permission_mode.as_deref(),
@@ -865,6 +866,7 @@ async fn spawn_workspace(
 struct SessionSelection<'a> {
     analysis_only: bool,
     tool_free: bool,
+    bot_system: Option<&'a str>,
     model: Option<&'a str>,
     thinking: Option<&'a str>,
     permission: Option<&'a str>,
@@ -885,6 +887,7 @@ async fn spawn_selected(
         permission,
         analysis_only,
         tool_free,
+        bot_system,
     } = selection;
     // The app retains the private configuration directory for the live session.
     let mut command = launch.executable.command();
@@ -897,6 +900,23 @@ async fn spawn_selected(
             return Err(DriverError::Protocol(
                 "unexpected tool-free session configuration".into(),
             ));
+        }
+        if let Some(system) = bot_system {
+            let dir = working_directory
+                .ok_or_else(|| DriverError::Protocol("missing bot workspace".into()))?;
+            // The auxiliary session owns a private temporary directory. Keep
+            // user-supplied system instructions out of the process arguments.
+            let path = std::path::Path::new(dir).join("bot-system.txt");
+            let mut file = std::fs::OpenOptions::new()
+                .create_new(true)
+                .write(true)
+                .open(&path)
+                .map_err(|_| DriverError::Disconnected("bot instructions unavailable".into()))?;
+            std::io::Write::write_all(&mut file, system.as_bytes())
+                .map_err(|_| DriverError::Disconnected("bot instructions unavailable".into()))?;
+            command
+                .arg("--system-prompt-file")
+                .arg(agent_runtime::external_path(path));
         }
         command.args([
             "--no-session-persistence",
@@ -1615,6 +1635,7 @@ impl AgentDriver for ClaudeDriver {
         &self,
         directory: &str,
         model: Option<&str>,
+        system: Option<&str>,
     ) -> Result<SessionHandle, DriverError> {
         if !self.supports_tool_free_session() {
             return Err(DriverError::CapabilityUnavailable(
@@ -1633,6 +1654,7 @@ impl AgentDriver for ClaudeDriver {
             &[],
             SessionSelection {
                 tool_free: true,
+                bot_system: system,
                 model,
                 ..SessionSelection::default()
             },
@@ -1840,6 +1862,7 @@ impl AgentDriver for ClaudeDriver {
             SessionSelection {
                 analysis_only: false,
                 tool_free: false,
+                bot_system: None,
                 model,
                 thinking,
                 permission: request.permission_mode.as_deref(),
@@ -2713,7 +2736,7 @@ done
         let driver = test_driver(script);
         assert!(driver.supports_tool_free_session());
         let session = driver
-            .create_tool_free_session(dir.path().to_str().unwrap(), Some("planner-test"))
+            .create_tool_free_session(dir.path().to_str().unwrap(), Some("planner-test"), None)
             .await
             .unwrap();
         tokio::time::timeout(std::time::Duration::from_secs(3), async {

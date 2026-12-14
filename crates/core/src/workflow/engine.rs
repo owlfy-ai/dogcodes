@@ -124,7 +124,7 @@ impl Core {
         self.workflow(id).await
     }
 
-    async fn record_workflow(
+    pub(super) async fn record_workflow(
         &self,
         id: &WorkflowId,
         version: u64,

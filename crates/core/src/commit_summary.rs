@@ -44,10 +44,10 @@ pub(super) async fn summarize_with_driver(
     run_text_session(driver, prompt, model, lifetime, TextPurpose::Commit).await
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum TextPurpose {
     Commit,
     Workflow,
+    Bot(String),
 }
 
 /// Both uses have the same bounded text collector and native retirement.
@@ -76,7 +76,7 @@ pub(super) async fn run_text_session(
                 .await
                 .map_err(|e| e.to_string())?;
             start.check()?;
-            if purpose == TextPurpose::Workflow {
+            if !matches!(purpose, TextPurpose::Commit) {
                 if !driver.supports_tool_free_session()
                     || requested.as_ref().is_some_and(|id| {
                         !catalog
@@ -88,7 +88,15 @@ pub(super) async fn run_text_session(
                     return Err("tool-free planner or model unavailable".into());
                 }
                 return driver
-                    .create_tool_free_session(&cwd, requested.as_deref())
+                    .create_tool_free_session(
+                        &cwd,
+                        requested.as_deref(),
+                        if let TextPurpose::Bot(system) = &purpose {
+                            Some(system.as_str())
+                        } else {
+                            None
+                        },
+                    )
                     .await
                     .map_err(|e| e.to_string());
             }

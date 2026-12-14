@@ -1,0 +1,175 @@
+.bot-home,
+.bot-settings {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: 920px;
+  margin: 0 auto;
+  overflow-wrap: anywhere;
+}
+.bot-home > header,
+.bot-selects,
+.bot-tools,
+.bot-event > div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.bot-home > header {
+  padding: 16px 22px;
+  border-bottom: 1px solid var(--line);
+  flex-wrap: wrap;
+}
+.bot-home > header > div {
+  flex: 1;
+  min-width: 130px;
+}
+.bot-home h2 {
+  font-size: 1.25em;
+  margin: 0;
+  font-weight: 600;
+}
+.bot-home button:not(.wf-primary, .composer-voice-button),
+.bot-home select {
+  font-size: 0.93em;
+  padding: 6px 10px;
+}
+.bot-log {
+  flex: 1;
+  overflow: auto;
+  min-height: 0;
+  padding: 20px clamp(14px, 4cqw, 40px);
+  scrollbar-gutter: stable;
+}
+.bot-empty {
+  margin: clamp(12px, 8vh, 80px) auto 20px;
+  max-width: 500px;
+}
+.bot-empty h3 {
+  font-size: 1.45em;
+  line-height: 1.4;
+  font-weight: 580;
+}
+.bot-empty p {
+  color: var(--muted);
+}
+.bot-empty button {
+  text-align: start;
+  margin-top: 6px;
+  line-height: 1.7;
+}
+.bot-log article {
+  margin-bottom: 20px;
+}
+.bot-log article > p {
+  white-space: pre-wrap;
+  margin: 5px 0;
+}
+.bot-log article > small {
+  display: block;
+  margin-bottom: 5px;
+}
+.bot-log .bot-user {
+  background: var(--panel-raised);
+  border-radius: 16px 16px 4px 16px;
+  width: fit-content;
+  max-width: 86%;
+  margin-inline-start: auto;
+  padding: 10px 16px;
+}
+.bot-event {
+  padding: 10px 16px;
+  border-inline-start: 2px solid var(--green);
+  background: color-mix(in srgb, var(--green) 5%, transparent);
+}
+.bot-event > div {
+  margin-top: 8px;
+  flex-wrap: wrap;
+}
+.bot-event strong {
+  font-weight: 580;
+}
+.bot-separator {
+  text-align: center;
+  color: var(--muted);
+  margin-bottom: 16px;
+}
+.bot-home > [role="alert"] {
+  padding: 8px 20px;
+  max-height: 22%;
+  overflow: auto;
+}
+.bot-composer {
+  margin: 4px clamp(12px, 3cqw, 32px) 18px;
+  border-radius: 16px;
+  border: 1px solid var(--line);
+  padding: 12px;
+  background: var(--panel);
+  max-height: 60%;
+  overflow: auto;
+}
+.bot-selects select {
+  flex: 1;
+  width: 0;
+}
+.bot-tools {
+  margin: 8px 0;
+  flex-wrap: wrap;
+}
+.bot-composer textarea {
+  display: block;
+  width: 100%;
+  resize: vertical;
+  border: none;
+  padding: 10px 4px;
+  line-height: 1.6;
+  margin-top: 6px;
+}
+.bot-composer .wf-actions {
+  margin-top: 4px;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.bot-composer .wf-actions > button:first-child {
+  margin-inline-end: auto;
+}
+.bot-settings {
+  padding: 20px clamp(12px, 4cqw, 44px);
+  border: 0;
+  overflow: auto;
+  gap: 15px;
+  max-width: 710px;
+}
+.bot-settings legend {
+  padding-top: 22px;
+  font-size: 1.25em;
+  font-weight: 600;
+}
+.bot-settings > label:not(:has(input[type="checkbox"])) {
+  display: grid;
+  gap: 6px;
+}
+.bot-settings textarea {
+  resize: vertical;
+}
+.bot-settings input[type="checkbox"] {
+  margin-inline-end: 8px;
+}
+@container assistant (max-width:760px) {
+  .bot-home > header {
+    padding: 9px 12px;
+  }
+  .bot-home > header small {
+    display: none;
+  }
+  .bot-composer {
+    margin: 4px 10px 10px;
+    padding: 9px;
+  }
+  .bot-selects {
+    gap: 4px;
+  }
+}

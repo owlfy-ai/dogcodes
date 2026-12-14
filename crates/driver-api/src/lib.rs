@@ -509,6 +509,7 @@ pub trait AgentDriver: Send + Sync {
         &self,
         _directory: &str,
         _model: Option<&str>,
+        _system: Option<&str>,
     ) -> Result<SessionHandle, DriverError> {
         Err(DriverError::CapabilityUnavailable(
             "tool-free session".into(),
