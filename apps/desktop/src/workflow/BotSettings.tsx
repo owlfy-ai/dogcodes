@@ -6,7 +6,7 @@ import { assistantCopy } from "../i18n/workflowAssistant";
 import { useEnabledAgents } from "../agentPreferences";
 import { executorKey } from "../agentOptions";
 import { LoadingStatus } from "../LoadingStatus";
-import { AgentField } from "./NodeEditor";
+import { AgentField } from "./AgentField";
 import type { WorkflowRequest } from "./types";
 
 export interface Settings {

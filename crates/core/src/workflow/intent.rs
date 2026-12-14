@@ -33,6 +33,14 @@ pub struct IntentNode {
 /// 小写别名 → 规范 agent 标记。实际安装由后端映射。
 const AGENT_ALIASES: &[(&str, &str)] = &[
     ("claude", "claude"),
+    ("kimi", "kimi"),
+    ("grok", "grok"),
+    ("opencode", "opencode"),
+    ("zcode", "zcode"),
+    ("codebuddy", "codebuddy"),
+    ("kiro", "kiro"),
+    ("qoder", "qoder"),
+    ("minimax", "minimax-code"),
     ("克劳德", "claude"),
     ("克洛德", "claude"),
     ("gemini", "gemini"),
@@ -44,8 +52,7 @@ const AGENT_ALIASES: &[(&str, &str)] = &[
 
 /// 明确点名但当前不支持的执行者，出现即交由上层确认。
 const UNKNOWN_AGENTS: &[&str] = &[
-    "deepseek", "qwen", "llama", "mistral", "grok", "kimi", "copilot", "cursor", "通义", "豆包",
-    "文心",
+    "deepseek", "qwen", "llama", "mistral", "copilot", "cursor", "通义", "豆包", "文心",
 ];
 
 /// 紧跟执行者之后的模型、版本或产品变体。
@@ -56,7 +63,19 @@ const VARIANT_WORDS: &[&str] = &[
 
 const KIND_WORDS: &[(NodeKind, &[&str])] = &[
     (NodeKind::Propose, &["提出方案", "出方案", "提方案", "提案"]),
-    (NodeKind::Research, &["调研", "研究", "调查"]),
+    (
+        NodeKind::Research,
+        &[
+            "调研",
+            "研究",
+            "调查",
+            "看看",
+            "看一看",
+            "检查",
+            "分析",
+            "排查",
+        ],
+    ),
     (NodeKind::Plan, &["写方案", "写计划", "做计划", "汇总"]),
     (NodeKind::Evaluate, &["综合评选", "评选"]),
     (
@@ -135,7 +154,11 @@ pub fn parse_intent(text: &str) -> Result<Intent, String> {
             body = body.replace(phrase, "，");
         }
     }
-    if let Some(&word) = NEGATIONS.iter().find(|word| body.contains(**word)) {
+    let negation_check = body.replace("分别", "各自");
+    if let Some(&word) = NEGATIONS
+        .iter()
+        .find(|word| negation_check.contains(**word))
+    {
         return Err(format!("含有否定表达「{word}」，需上层确认"));
     }
 
@@ -146,7 +169,22 @@ pub fn parse_intent(text: &str) -> Result<Intent, String> {
         ..Builder::default()
     };
     let mut pending = String::new();
-    for piece in split_pieces(&rest) {
+    let pieces = split_pieces(&rest);
+    // A leading topic followed by a separately addressed inspection is
+    // the shared goal, even if the topic itself is a question.
+    let mut pieces = pieces.as_slice();
+    if let [topic, assignment, ..] = pieces
+        && find_agents(topic)?.is_empty()
+        && !GOAL_WORDS.iter().any(|w| topic.starts_with(w))
+        && !STOP_WORDS.iter().any(|w| topic.contains(w))
+        && let action = analyze(assignment)?
+        && !action.agents.is_empty()
+        && action.kinds == [NodeKind::Research]
+    {
+        builder.goal = Some(topic.clone());
+        pieces = &pieces[1..];
+    }
+    for piece in pieces.iter().cloned() {
         pending = if pending.is_empty() {
             piece
         } else {
@@ -189,7 +227,7 @@ pub(super) fn split_project(text: &str) -> (Option<String>, &str) {
     // be the object of a task, e.g. 让 Claude 调研这个项目.
     if prefix.is_none()
         && [
-            "请", "帮我", "让", "如何", "怎么", "查看", "分析", "调研", "创建", "新建",
+            "这是", "请", "帮我", "让", "如何", "怎么", "查看", "分析", "调研", "创建", "新建",
         ]
         .iter()
         .any(|verb| trimmed.starts_with(verb))
@@ -197,6 +235,26 @@ pub(super) fn split_project(text: &str) -> (Option<String>, &str) {
         return (None, text);
     }
     let after = prefix.unwrap_or(trimmed);
+    // A leading possessive is only a hint. The live lookup requires
+    // an exact registered name before attaching any project context.
+    if let Some((subject, topic)) = after.split_once('的') {
+        let name = subject
+            .trim()
+            .trim_matches(['「', '」', '“', '”', '《', '》']);
+        if !name.is_empty()
+            && !name.contains("项目")
+            && name.chars().count() <= MAX_PROJECT_CHARS
+            && !name.chars().any(is_delimiter)
+            && ![
+                "我", "你", "我们", "你们", "它", "之前", "刚才", "现在", "目前",
+            ]
+            .contains(&name)
+            && !PRONOUN_PROJECTS.contains(&name)
+            && find_agents(name).is_ok_and(|agents| agents.is_empty())
+        {
+            return (Some(name.to_owned()), topic.trim_start());
+        }
+    }
     let marker = ["项目中", "项目里", "项目内", "项目下", "项目"]
         .into_iter()
         .filter_map(|m| after.find(m).map(|at| (at, m.len())))
@@ -232,7 +290,7 @@ pub(super) fn split_project(text: &str) -> (Option<String>, &str) {
 
 /// 合并语音转写产生的逐字母空格（「g p t」→「gpt」），并去掉数量词修饰。
 fn normalize(text: &str) -> String {
-    let mut s = join_spelled_letters(text);
+    let mut s = join_spelled_letters(text).replace("看一下", "看看");
     for &filler in FILLERS {
         s = s.replace(filler, "");
     }
@@ -417,6 +475,15 @@ impl Builder {
             && !inputs.contains(plan)
         {
             inputs.push(plan.clone());
+        }
+        if kind == NodeKind::Research
+            && self.goal.is_none()
+            && self.nodes.is_empty()
+            && ["看看", "看一看", "检查", "分析", "排查"]
+                .iter()
+                .any(|v| text.contains(v))
+        {
+            self.goal = Some(text.to_owned());
         }
         let mut group = Vec::new();
         for agent in analysis.agents {

@@ -10,15 +10,11 @@ export function MemoryPanel({
   items,
   projectId,
   refresh,
-  checked,
-  onCheck,
 }: {
   request: WorkflowRequest;
   items: MemoryEntry[];
   projectId: string | null;
   refresh: () => Promise<void>;
-  checked?: string[];
-  onCheck?: (ids: string[]) => void;
 }) {
   const { resolvedLanguage } = useI18n();
   const c = assistantCopy(resolvedLanguage);
@@ -50,7 +46,6 @@ export function MemoryPanel({
         ...(deleting ? {} : { text: text.trim() }),
       });
       setRemove(null);
-      if (item && checked) onCheck?.(checked.filter((id) => id !== item.id));
       setNewId("mem_" + ulid());
       setText("");
       setEditing(null);
@@ -64,7 +59,6 @@ export function MemoryPanel({
   }
   return (
     <section className="wf-memory">
-      {checked && <p>{c.use}</p>}
       <input
         type="search"
         aria-label={c.search}
@@ -78,16 +72,6 @@ export function MemoryPanel({
         .map((m) => (
           <div className="wf-memory-row" key={m.id}>
             <label>
-              {checked && m.kind === "note" && (
-                <input
-                  type="checkbox"
-                  checked={checked.includes(m.id)}
-                  disabled={busy || (!checked.includes(m.id) && checked.length >= 12)}
-                  onChange={(e) =>
-                    onCheck?.(e.target.checked ? [...checked, m.id] : checked.filter((id) => id !== m.id))
-                  }
-                />
-              )}
               <span>
                 <small>{m.kind === "alias" ? c.alias : m.projectId ? c.scoped : c.global}</small>
                 {m.text}
@@ -147,7 +131,6 @@ export function MemoryPanel({
           </button>
         )}
       </div>
-      {checked?.length === 12 && <p>{c.limit}</p>}
       {error && <p role="alert">{error}</p>}
       {remove && (
         <ConfirmDialog

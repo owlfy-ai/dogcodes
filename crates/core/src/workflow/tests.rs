@@ -49,6 +49,7 @@ fn plan() -> Plan {
         parent_task_id: None,
         goal: "钵钵虾订单统计".into(),
         deliverable: "judge".into(),
+        additional_deliverables: vec![],
         max_parallel: 3,
         max_attempts: 2,
         nodes,
@@ -279,4 +280,32 @@ fn interrupted_execution_never_auto_retries() {
         w.current("a").unwrap().phase,
         Phase::Unknown { .. }
     ));
+}
+
+#[test]
+fn independent_reports_finish_only_after_both_succeed_in_either_order() {
+    let mut reports = plan();
+    reports.nodes.truncate(2);
+    reports.deliverable = "a".into();
+    reports.additional_deliverables = vec!["b".into()];
+    for [first, second] in [["a", "b"], ["b", "a"]] {
+        let mut w = start(reports.clone());
+        launch(&mut w, first);
+        launch(&mut w, second);
+        let event = success(&w, first);
+        step(&mut w, event);
+        assert_eq!(w.status, Status::Active);
+        let event = success(&w, second);
+        step(&mut w, event);
+        assert_eq!(w.status, Status::Completed);
+    }
+    for invalid_id in ["a", "ghost"] {
+        let mut bad = reports.clone();
+        bad.additional_deliverables = vec![invalid_id.into()];
+        assert!(validate(&bad).is_err());
+    }
+    reports.nodes[0].kind = NodeKind::Implement;
+    reports.nodes[0].access = Access::Write;
+    reports.nodes[0].permission_mode = "default".into();
+    assert!(validate(&reports).is_err());
 }

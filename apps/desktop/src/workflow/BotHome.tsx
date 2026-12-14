@@ -13,9 +13,9 @@ import { useI18n } from "../i18n";
 import { botCopy } from "../i18n/bot";
 import { assistantCopy } from "../i18n/workflowAssistant";
 import { pickCopy } from "../i18n/workflowDetail";
-import { providerLabel } from "../agentPresentation";
+import { AgentIcon, providerLabel } from "../agentPresentation";
 import { BotSettings, type Settings } from "./BotSettings";
-import type { Preview, Workflow, WorkflowControl, WorkflowRequest } from "./types";
+import type { Plan, Workflow, WorkflowControl, WorkflowRequest } from "./types";
 import { useProjectHint, type ProjectHint } from "./useProjectHint";
 import "./bot.css";
 
@@ -37,6 +37,11 @@ type Item = {
     workflowId?: string;
     response?: {
       text?: string;
+      dispatch?: { id: string; plan: Plan };
+      started?: string;
+      agent?: string;
+      model?: string;
+      mention?: string;
       error?: string;
       saved?: { id: string; projectId: string | null };
       recalled?: { id: string; version: number }[];
@@ -70,7 +75,6 @@ export function BotHome({
   setScope,
   link,
   open,
-  plan,
   merge,
   editMemory,
   historyError,
@@ -84,7 +88,7 @@ export function BotHome({
   tools?: HTMLElement | null;
   onName?: (name: string) => void;
   onOpenFolder?: () => void;
-  page?: { plan: boolean } | null;
+  page?: number;
   text: string;
   setText: React.Dispatch<React.SetStateAction<string>>;
   historyError: string;
@@ -98,7 +102,6 @@ export function BotHome({
   setScope: (project: string) => void;
   link: (id: string | null) => void;
   open: (id: string) => void;
-  plan: (text: string, projectId: string, preview?: Preview) => void;
   merge: (rows: Workflow[]) => void;
   editMemory: (project: string) => void;
 }) {
@@ -116,7 +119,7 @@ export function BotHome({
   const [unresolved, setUnresolved] = useState<{
     message: string;
     mention: string;
-    project: Preview["project"];
+    project: ProjectHint["project"];
   } | null>(null);
   const [override, setOverride] = useState<string | null>(null);
   useEffect(() => {
@@ -127,11 +130,9 @@ export function BotHome({
     setUnresolved(null);
   }, [text]);
   const [error, setError] = useState("");
-  const [node, setNode] = useState("");
   const [refresh, reload] = useState(0);
   const [confirm, setConfirm] = useState<Decision | null>(null);
   const [reset, setReset] = useState(false);
-  const [adjust, setAdjust] = useState(false);
   const [loading, setLoading] = useState(true);
   const spinner = useLoadingVisibility(loading);
   const list = useRef<HTMLDivElement>(null);
@@ -139,7 +140,7 @@ export function BotHome({
   const cursor = useRef(0);
   const workflow = workflows.find((w) => w.id === linked);
   const projectId = workflow?.plan.projectId ?? scope;
-  const detected = useProjectHint(adjust || override === text.trim() ? "" : text, request);
+  const detected = useProjectHint(override === text.trim() ? "" : text, request);
   const resolved =
     detected?.project.match === "unique" ? projects.find((p) => p.projectId === detected.project.ids[0]) : undefined;
   const shownProject = detected || unresolved ? resolved : projects.find((p) => p.projectId === projectId);
@@ -158,7 +159,20 @@ export function BotHome({
     setText(message);
     input.current?.focus();
   };
+  const submitted = useRef<string | null>(null);
   const sending = useRef<{ key: string; id: string } | null>(null);
+  const lastTurn = items
+    .slice()
+    .reverse()
+    .find((item) => ["bot.user", "bot.reply", "bot.reset"].includes(item.event));
+  useEffect(() => {
+    if (lastTurn?.data.requestId !== submitted.current || !lastTurn?.data.response?.started) return;
+    const started = workflows.find((w) => w.id === lastTurn.data.response?.started);
+    if (!started) return;
+    submitted.current = null;
+    setScope(started.plan.projectId);
+    link(started.id);
+  }, [lastTurn, workflows, setScope, link]);
   const canEdit = workflow && !["completed", "cancelled", "cancelling"].includes(workflow.status);
   const steps = canEdit
     ? workflow.plan.nodes.filter((n) => {
@@ -173,16 +187,7 @@ export function BotHome({
         );
       })
     : [];
-  useEffect(() => {
-    if (!canEdit) {
-      setAdjust(false);
-      setNode("");
-    }
-  }, [canEdit]);
-  const target = steps.find((n) => n.id === node);
   function connect(id: string | null) {
-    setNode("");
-    setAdjust(false);
     setError("");
     setScope(workflows.find((w) => w.id === id)?.plan.projectId ?? workflow?.plan.projectId ?? scope);
     link(id);
@@ -293,8 +298,6 @@ export function BotHome({
       );
       merge([next]);
       setText("");
-      setAdjust(false);
-      setNode("");
       follow.current = true;
     } catch (e) {
       setError(String(e));
@@ -308,14 +311,6 @@ export function BotHome({
     const message = text.trim();
     if (!message || busy || pending || !settings) return;
     setError("");
-    if (adjust) {
-      if (!target) {
-        setError(c.chooseStep);
-        return;
-      }
-      decide({ action: "instruct", nodeId: target.id, text: message, requestId: commandId() });
-      return;
-    }
     const amendment = message.match(
       /^(?:请)?(?:给|向)\s*([a-zA-Z0-9_-]+)\s*(?:补充|追加)(?:要求)?[：:]\s*([\s\S]+)$/u
     );
@@ -339,35 +334,13 @@ export function BotHome({
     }
     setBusy(true);
     try {
-      // Only the user's current message is routed. Questions, quotations,
-      // prior model replies and incoming reports never enter this branch.
-      if (
-        !/^(?:请?记住|remember )/i.test(message) &&
-        !/[？?`“”"\n]/u.test(message) &&
-        /(?:claude|codex|gpt|gemini|克劳德|克洛德|双子座)/i.test(message) &&
-        /调研|研究|调查|方案|提案|写计划|汇总|评选|修改|改代码|写代码|编码|开发|审查|审核|复审|评审|实现|review/i.test(
-          message
-        )
-      ) {
-        try {
-          const draft = await request<Preview>({ type: "preview", text: message, projectId: projectId || null });
-          if (draft.intent?.nodes?.length) {
-            if (override === message && projectId) draft.project = { match: "unique", ids: [projectId] };
-            plan(message, projectId, draft);
-            return;
-          }
-        } catch {
-          if (/让|派给|然后|一起|并行|分别|各自/.test(message)) {
-            plan(message, projectId);
-            return;
-          }
-        }
-      }
+      // The Bot interprets the message in one turn. Local hints only scope
+      // context. No browser keyword gate or separate planning request.
       let destination = projectId;
       if (
         override !== message &&
         !/^(?:请?记住|remember )/i.test(message) &&
-        /项目|^(?:请)?(?:帮我)?(?:在|给|为)/.test(message)
+        /项目|的|^(?:请)?(?:帮我)?(?:在|给|为)/.test(message)
       ) {
         const found = await request<ProjectHint | null>({
           type: "resolve_project",
@@ -375,14 +348,17 @@ export function BotHome({
         });
         if (found?.mention) {
           const match = found.project.ids[0];
-          if (found.project.match !== "unique" || !match || !projects.some((p) => p.projectId === match)) {
+          if (found.project.match === "missing") {
+            // A free-form clause can look like a name. Let the model
+            // extract it, without attaching an unrelated prior scope.
+            destination = "";
+          } else if (found.project.match !== "unique" || !match || !projects.some((p) => p.projectId === match)) {
             setUnresolved({ ...found, message });
             return;
-          }
-          destination = match;
-          if (match !== projectId) {
+          } else destination = match;
+          if (destination !== projectId) {
             connect(null);
-            setScope(match);
+            setScope(destination);
           }
         }
       }
@@ -395,6 +371,7 @@ export function BotHome({
       };
       const key = JSON.stringify(body);
       if (sending.current?.key !== key) sending.current = { key, id: commandId() };
+      submitted.current = sending.current.id;
       await request({ type: "bot", request: { ...body, requestId: sending.current.id } });
       sending.current = null;
       setText("");
@@ -423,6 +400,70 @@ export function BotHome({
       setBusy(false);
     }
   }
+  async function authorize(dispatch: { id: string; plan: Plan }) {
+    if (busy || pending) return;
+    setBusy(true);
+    setError("");
+    try {
+      const started = await request<Workflow>({ type: "start", ...dispatch });
+      merge([started]);
+      setScope(started.plan.projectId);
+      link(started.id);
+      follow.current = true;
+      reload((r) => r + 1);
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  function renderDispatch(item: Item, dispatch: { id: string; plan: Plan }) {
+    const { id, plan } = dispatch;
+    const started = workflows.some((w) => w.id === id);
+    const target = projects.find((p) => p.projectId === plan.projectId);
+    const active = item === lastTurn && !started;
+    const write = plan.nodes.some((n) => n.access === "write");
+    const supervised = plan.nodes.some((n) => n.access === "supervised");
+    return (
+      <div className="bot-dispatch">
+        <strong>{plan.goal}</strong>
+        <small>
+          {target?.displayName} · {target?.targetId ?? a.dev} · {target?.path}
+          {!!plan.additionalDeliverables?.length && " · " + c.independent}
+        </small>
+        {plan.nodes.map((step) => (
+          <div className="bot-assignment" key={step.id}>
+            <AgentIcon providerId={step.executor.providerId} size="small" />
+            <span>
+              <b>{providerLabel(step.executor.providerId)}</b> {step.model} · {detail.accessLabel[step.access]}
+              <br />
+              {step.instruction}
+            </span>
+          </div>
+        ))}
+        {started ? (
+          <button type="button" onClick={() => open(id)}>
+            {c.open}
+          </button>
+        ) : active ? (
+          <>
+            {write && <p>{c.editPermission}</p>}
+            {supervised && <p>{a.privacy}</p>}
+            <button
+              className="wf-primary"
+              type="button"
+              disabled={busy || pending || !target}
+              onClick={() => void authorize(dispatch)}
+            >
+              {write ? c.allowEdit : c.allow}
+            </button>
+          </>
+        ) : (
+          <small>{c.expired}</small>
+        )}
+      </div>
+    );
+  }
   function render(item: Item) {
     const { event, data, sequence } = item;
     const flow = workflows.find((w) => w.id === data.workflowId);
@@ -432,7 +473,11 @@ export function BotHome({
     const info = flow?.plan.nodes.find((n) => n.id === data.node);
     const label = event === "workflow.settled" ? data.result : event.split(".")[1];
     const notice = label && Object.hasOwn(c, label) ? c[label as keyof typeof c] : label;
-    const done = data.node && data.node === flow?.plan.deliverable && data.result === "succeeded";
+    const done =
+      data.node &&
+      flow?.status === "completed" &&
+      (data.node === flow.plan.deliverable || flow.plan.additionalDeliverables?.includes(data.node)) &&
+      data.result === "succeeded";
     if (event === "bot.reset")
       return (
         <div key={sequence} className="bot-separator">
@@ -447,7 +492,36 @@ export function BotHome({
           </small>
           {data.text && <p>{data.text}</p>}
           {reply?.text && <MarkdownMessage text={reply.text} />}
-          {reply?.error && <p role="alert">{reply.error === "not_saved" ? c.notSaved : c.unavailable}</p>}
+          {reply?.dispatch && renderDispatch(item, reply.dispatch)}
+          {reply?.started && (
+            <button onClick={() => open(reply.started!)}>
+              {c.started} · {c.open}
+            </button>
+          )}
+          {reply?.error && (
+            <p role="alert">
+              {reply.error === "not_saved"
+                ? c.notSaved
+                : reply.error === "project_required"
+                ? [reply.mention, c.projectRequired].filter(Boolean).join(" · ")
+                : reply.error === "agent_required"
+                ? [reply.agent, reply.model, c.agentRequired].filter(Boolean).join(" · ")
+                : reply.error === "invalid_dispatch"
+                ? c.invalidDispatch
+                : c.unavailable}
+            </p>
+          )}
+          {reply?.error && lastTurn === item && (
+            <button
+              type="button"
+              onClick={() => {
+                const msg = items.find((row) => row.event === "bot.user" && row.data.requestId === data.requestId);
+                if (msg?.data.text) fill(msg.data.text);
+              }}
+            >
+              {c.revise}
+            </button>
+          )}
           {reply?.saved && (
             <button onClick={() => editMemory(reply.saved!.projectId ?? "")}>
               {c.saved} · {reply.saved.projectId ? a.scoped : a.global}
@@ -652,26 +726,10 @@ export function BotHome({
                     <button type="button" disabled={busy} onClick={() => decide({ action: "cancel" })}>
                       {detail.cancel}
                     </button>
-                    <button type="button" disabled={busy} aria-pressed={adjust} onClick={() => setAdjust(!adjust)}>
-                      {c.adjust}
-                    </button>
                   </>
                 )}
               </div>
             )}
-            {adjust ? (
-              <label>
-                {c.step}
-                <select aria-label={c.step} value={node} onChange={(e) => setNode(e.target.value)}>
-                  <option value="">{c.chooseStep}</option>
-                  {steps.map((n) => (
-                    <option key={n.id} value={n.id}>
-                      {n.id} · {detail.kind[n.kind]} · {providerLabel(n.executor.providerId)}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            ) : null}
             <ComposerInput
               inputRef={input}
               draft={text}
@@ -681,16 +739,6 @@ export function BotHome({
               disabled={busy}
             />
             <footer className="composer-controls">
-              <button
-                type="button"
-                className="bot-mode"
-                data-tooltip={c.plan}
-                disabled={busy}
-                onClick={() => plan(text, shownProject?.projectId ?? "")}
-              >
-                <BotIcon name="plan" />
-                {c.plan}
-              </button>
               <button
                 className="bot-mode bot-model"
                 type="button"
@@ -719,9 +767,9 @@ export function BotHome({
               <button
                 className="send composer-submit"
                 type="submit"
-                aria-label={adjust ? c.adjust : c.send}
-                data-tooltip={adjust ? c.adjust : c.send}
-                disabled={busy || pending || !settings || !text.trim() || (adjust && !target)}
+                aria-label={c.send}
+                data-tooltip={c.send}
+                disabled={busy || pending || !settings || !text.trim()}
               >
                 <svg viewBox="0 0 20 20" aria-hidden="true">
                   <path d="M10 16V4m-5 5 5-5 5 5" />
@@ -730,22 +778,6 @@ export function BotHome({
             </footer>
           </form>
         </div>
-        {!items.length && !pending && !spinner.pending && (
-          <div className="bot-examples">
-            <button type="button" disabled={busy} onClick={() => fill(a.example)}>
-              <BotIcon name="plan" />
-              {c.tryPlan}
-            </button>
-            <button type="button" disabled={busy} onClick={() => fill(c.research)}>
-              <BotIcon name="edit" />
-              {c.tryResearch}
-            </button>
-            <button type="button" disabled={busy} onClick={() => fill(c.preference)}>
-              <BotIcon name="memory" />
-              {c.tryMemory}
-            </button>
-          </div>
-        )}
       </div>
       {confirm && selected && (
         <ConfirmDialog

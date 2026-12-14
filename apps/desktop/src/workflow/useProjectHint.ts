@@ -1,7 +1,10 @@
 import { useEffect, useState } from "react";
-import type { Preview, WorkflowRequest } from "./types";
+import type { WorkflowRequest } from "./types";
 
-export type ProjectHint = { mention: string; project: Preview["project"] };
+export type ProjectHint = {
+  mention: string;
+  project: { match: "unique" | "ambiguous" | "suggestions" | "missing"; ids: string[] };
+};
 
 export function useProjectHint(text: string, request: WorkflowRequest) {
   const [detected, setDetected] = useState<(ProjectHint & { prefix: string }) | null>(null);
@@ -9,7 +12,7 @@ export function useProjectHint(text: string, request: WorkflowRequest) {
   // checked against the current registry again, including pasted messages.
   const prefix = /^(?:请?记住|remember )/i.test(text.trim())
     ? ""
-    : text.trim().match(/^[^，,。？！\n]{1,30}?项目/u)?.[0] ?? "";
+    : text.trim().match(/^[^，,。？！\n]{1,30}?(?:项目|的)/u)?.[0] ?? "";
   useEffect(() => {
     if (!prefix) return;
     let active = true;

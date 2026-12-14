@@ -468,7 +468,7 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
   };
   const [botName,setBotName] = useState("DogCodes");
   const [botTools,setBotTools] = useState<HTMLDivElement | null>(null);
-  const [botPage,setBotPage] = useState<{plan:boolean}|null>(null);
+  const [botPage, setBotPage] = useState(0);
   const [activeView, setActiveView] = useState<"conversation" | "quota" | "remote" | "targets" | "workflow">("conversation");
   const targetsOpened = useRef(false);
   if (activeView === "targets") targetsOpened.current = true;
@@ -1552,7 +1552,7 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
             <SidebarNavIcon kind="compose" />
           </button></>}>
         {client.workflow && <BotEntry client={client} active={activeView === "workflow"} name={botName} onName={setBotName}
-          open={plan => {setBotPage({plan});setActiveView("workflow");}} />}
+          open={() => { setBotPage(page => page + 1); setActiveView("workflow"); }} />}
         <MemoConversationHistory onRevealProject={revealLocalProject} onCreateProjectConversation={createProjectConversation} createConversationDisabled={sending || creatingTask}
           onEditProject={client.updateProject ? setEditingProject : undefined} projects={snapshot.projects} tasks={snapshot.tasks} projectFilter={filteredProject?.projectId ?? null} selectedTaskId={selectedTaskId}
           activeReviewTasks={activeReviewTasks} selectionVisible={activeView === "conversation"} onDelete={client.deleteTask ? deleteHistoryTask : undefined}
@@ -1597,7 +1597,7 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
       {isTauri() && <AppUpdateNotice running={Boolean(snapshot?.tasks.some(task => task.activePrimaryRun))} />}
       {activeView === "workflow" && client.workflow ? (
         <WorkflowAssistant client={client} page={botPage} tools={botTools} onName={setBotName} onOpenFolder={openProjectFolder} projects={snapshot.projects.filter(p=>p.displayName!==SCRATCH_PROJECT_NAME)}
-          tasks={snapshot.tasks} current={selectedProject?.displayName===SCRATCH_PROJECT_NAME ? null : selectedProject}
+          tasks={snapshot.tasks}
           onOpenTask={taskId => { void refresh().then(() => selectHistoryTask(taskId as TaskId)); }} />
       ) : activeView === "quota" ? (
         <QuotaCenter views={quotaViews} installations={installationsOnTarget(snapshot.installations, null)} agentUpdates={agentUpdates} refreshProgress={agentRefreshProgress} onRefresh={() => refreshAgentStatus.current()} onRecheck={(id, provider) => recheckAgent.current(id, provider)} onDetect={detectAgents} lang={resolvedLang} client={client} />

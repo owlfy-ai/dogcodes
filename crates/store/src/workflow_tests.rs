@@ -59,6 +59,7 @@ async fn test_plan(core: &Arc<Core>, path: &str) -> Plan {
         parent_task_id: None,
         goal: "订单统计".into(),
         deliverable: "judge".into(),
+        additional_deliverables: vec![],
         max_parallel: 3,
         max_attempts: 2,
         nodes: nodes.to_vec(),
@@ -920,4 +921,121 @@ async fn product_name_resolves_identically_for_chat_and_preview_without_dispatch
         3
     );
     assert!(core.bootstrap().await.unwrap().tasks.is_empty());
+}
+
+#[tokio::test]
+async fn workflow_two_independent_reports_complete_without_a_synthesis_turn() {
+    let store = Arc::new(SqliteStore::open_in_memory().unwrap());
+    let (core, _, mut plan) = setup(&store).await;
+    plan.nodes.truncate(2);
+    for node in &mut plan.nodes {
+        node.kind = NodeKind::Research;
+    }
+    plan.deliverable = "a".into();
+    plan.additional_deliverables = vec!["b".into()];
+    let id = WorkflowId::new();
+    core.start_workflow(&id, ActorRef::LocalUser, plan)
+        .await
+        .unwrap();
+    let w = finish(&core, &id).await;
+    assert_eq!(w.status, Status::Completed);
+    for node in ["a", "b"] {
+        assert!(matches!(
+            w.current(node).unwrap().phase,
+            Phase::Succeeded { .. }
+        ));
+    }
+    assert_eq!(core.bootstrap().await.unwrap().tasks.len(), 2);
+}
+
+#[tokio::test]
+async fn bot_message_routes_through_one_model_turn_to_two_real_scheduler_claims() {
+    use driver_api::{
+        AgentDriver, DriverError, DriverEvent, DriverEventStream, PromptRequest, SessionHandle,
+        SessionRequest,
+    };
+    use serde_json::json;
+    struct Router(agent_domain::ExecutorRef);
+    #[async_trait::async_trait]
+    impl AgentDriver for Router {
+        fn executor(&self) -> &agent_domain::ExecutorRef {
+            &self.0
+        }
+        fn driver_version(&self) -> &'static str {
+            "offline"
+        }
+        fn supports_tool_free_session(&self) -> bool {
+            true
+        }
+        async fn create_tool_free_session(
+            &self,
+            _: &str,
+            _: Option<&str>,
+            system: Option<&str>,
+        ) -> Result<SessionHandle, DriverError> {
+            assert!(system.unwrap().contains("\"dispatch\""));
+            Ok(SessionHandle::new("router".into()))
+        }
+        async fn create_session(&self, _: SessionRequest) -> Result<SessionHandle, DriverError> {
+            unreachable!()
+        }
+        async fn prompt(
+            &self,
+            _: &SessionHandle,
+            request: PromptRequest,
+        ) -> Result<DriverEventStream, DriverError> {
+            let input: serde_json::Value = serde_json::from_str(&request.prompt).unwrap();
+            assert_eq!(
+                input["user"],
+                "钵钵虾的功能还有什么不完善的，claude和kimi都看一下"
+            );
+            let reply = json!({"dispatch":{"projectMention":"钵钵虾","goal":"检查功能缺口","nodes":[
+                {"id":"a","agent":"claude","kind":"research","instruction":"核查现有功能","inputs":[]},
+                {"id":"b","agent":"kimi","kind":"research","instruction":"独立核查功能","inputs":[]}
+            ]}});
+            Ok(Box::pin(futures::stream::iter(vec![
+                Ok(DriverEvent::TurnStarted {
+                    native_turn_id: None,
+                }),
+                Ok(DriverEvent::TextDelta {
+                    item_id: "answer".into(),
+                    text: reply.to_string(),
+                }),
+                Ok(DriverEvent::TurnCompleted {
+                    summary: "ok".into(),
+                }),
+            ])))
+        }
+        async fn interrupt(&self, _: &SessionHandle) -> Result<(), DriverError> {
+            Ok(())
+        }
+        async fn shutdown(&self, _: SessionHandle) -> Result<(), DriverError> {
+            Ok(())
+        }
+    }
+    let store = Arc::new(SqliteStore::open_in_memory().unwrap());
+    let core = Arc::new(Core::new(store.clone()));
+    register(&core, store.as_ref(), Arc::new(Router(executor("fake")))).await;
+    let claude = Arc::new(FakeDriver::with_executor(executor("claude-code")));
+    let kimi = Arc::new(FakeDriver::with_executor(executor("kimi")));
+    register(&core, store.as_ref(), claude.clone()).await;
+    register(&core, store.as_ref(), kimi.clone()).await;
+    let dir = tempfile::tempdir().unwrap();
+    let plan = test_plan(&core, dir.path().to_str().unwrap()).await;
+    let payload = json!({"action":"send","requestId":agent_domain::CommandId::new(),"version":0,"projectId":plan.project_id,"text":"钵钵虾的功能还有什么不完善的，claude和kimi都看一下"});
+    bot(&core, payload.clone()).await.unwrap();
+    let inbox = wait_bot(&core).await;
+    let response = &inbox["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["event"] == "bot.reply")
+        .unwrap()["data"]["response"];
+    assert!(response["started"].is_string(), "{response}");
+    let id = WorkflowId::parse(response["started"].as_str().unwrap()).unwrap();
+    bot(&core, payload).await.unwrap();
+    assert_eq!(finish(&core, &id).await.status, Status::Completed);
+    assert_eq!(core.workflows(false).await.unwrap().len(), 1);
+    assert_eq!(claude.received_requests().await.len(), 1);
+    assert_eq!(kimi.received_requests().await.len(), 1);
 }

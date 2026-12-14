@@ -85,7 +85,7 @@ pub enum WorkflowCall {
 }
 
 impl Core {
-    async fn resolve_mention(
+    pub(super) async fn resolve_mention(
         &self,
         actor: &ActorRef,
         name: String,
@@ -190,8 +190,18 @@ impl Core {
                 let intent = self
                     .propose_intent(executor, model.as_deref(), &text, allow_write)
                     .await?;
-                // Always require project selection again for model-produced drafts.
-                json!({"id":WorkflowId::new(),"intent":intent,"project":{"match":"missing","ids":[]}})
+                // A model can point to a literal span of the current input,
+                // never supply an ID or path outside the local registry.
+                let mut intent = intent;
+                let mention = super::intent::split_project(&text)
+                    .0
+                    .or(intent.project_mention.take());
+                let selection = match mention.as_ref() {
+                    Some(name) => self.resolve_mention(&actor, name.clone()).await?,
+                    None => ProjectResolution::Missing,
+                };
+                intent.project_mention = mention;
+                json!({"id":WorkflowId::new(),"intent":intent,"project":project_selection(selection)})
             }
             WorkflowCall::ResolveProject { text } => {
                 if actor != ActorRef::LocalUser || text.len() > 16384 {
@@ -201,6 +211,15 @@ impl Core {
                     return Ok(Value::Null);
                 };
                 let selection = self.resolve_mention(&actor, name.clone()).await?;
+                if !text.contains("项目")
+                    && text.contains('的')
+                    && matches!(
+                        selection,
+                        ProjectResolution::Missing | ProjectResolution::Suggestions(_)
+                    )
+                {
+                    return Ok(Value::Null);
+                }
                 json!({"mention":name,"project":project_selection(selection)})
             }
             WorkflowCall::Preview { text, project_id } => {

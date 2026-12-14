@@ -16,6 +16,9 @@ pub struct Plan {
     pub parent_task_id: Option<TaskId>,
     pub goal: String,
     pub deliverable: String,
+    /// Independent reports requested together, without an extra synthesis turn.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub additional_deliverables: Vec<String>,
     pub max_parallel: u16,
     pub max_attempts: u16,
     pub nodes: Vec<Node>,

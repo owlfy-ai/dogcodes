@@ -18,7 +18,6 @@ const paths = {
   plan: "M3 3h6v6H3zm12 12h6v6h-6zM6 9v7a2 2 0 0 0 2 2h7m-6-12h7a2 2 0 0 1 2 2v7",
   back: "M20 12H4m7-7-7 7 7 7",
   next: "m9 6 6 6-6 6",
-  plus: "M5 12h14M12 5v14",
   close: "m6 6 12 12M18 6 6 18",
 };
 export function BotIcon({ name }: { name: keyof typeof paths }) {
@@ -53,7 +52,7 @@ export function BotEntry({
   active: boolean;
   name: string;
   onName: (name: string) => void;
-  open: (plan: boolean) => void;
+  open: () => void;
 }) {
   const { resolvedLanguage } = useI18n(),
     c = botCopy(resolvedLanguage),
@@ -104,22 +103,8 @@ export function BotEntry({
     <section className="history-section bot-section" aria-label={c.bots}>
       <header className="history-section-header">
         <h2 className="history-section-label">{c.bots}</h2>
-        <button
-          className="bot-plain"
-          type="button"
-          aria-label={a.newFlow}
-          data-tooltip={a.newFlow}
-          onClick={() => open(true)}
-        >
-          <BotIcon name="plus" />
-        </button>
       </header>
-      <button
-        type="button"
-        className="bot-entry"
-        aria-current={active ? "page" : undefined}
-        onClick={() => open(false)}
-      >
+      <button type="button" className="bot-entry" aria-current={active ? "page" : undefined} onClick={open}>
         <img src={botLogo} alt="" />
         <span>
           <strong>{name}</strong>

@@ -65,10 +65,23 @@ pub fn validate(plan: &Plan) -> Result<(), CoreError> {
             return Err(invalid("duplicate workflow edge or node"));
         }
     }
-    // Traverse backwards from the delivery. This also rejects work that
-    // could run but would never contribute to the requested result.
-    let mut seen = BTreeSet::new();
+    // Explicit independent deliveries are only valid for a single round
+    // of non-writing research or proposals. Other graphs still need a sink.
     let mut pending = vec![plan.deliverable.as_str()];
+    if !plan.additional_deliverables.is_empty() {
+        if plan.additional_deliverables.len() + 1 != plan.nodes.len()
+            || plan.nodes.iter().any(|node| {
+                !matches!(node.kind, NodeKind::Research | NodeKind::Propose)
+                    || !node.inputs.is_empty()
+                    || !node.after.is_empty()
+            })
+        {
+            return Err(invalid("invalid parallel report deliveries"));
+        }
+        pending.extend(plan.additional_deliverables.iter().map(String::as_str));
+    }
+    // Every node must contribute to a declared result.
+    let mut seen = BTreeSet::new();
     while let Some(id) = pending.pop() {
         if seen.insert(id) {
             pending.extend(

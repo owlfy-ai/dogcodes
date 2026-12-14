@@ -21,6 +21,7 @@ export interface Plan {
   parentTaskId: string | null;
   goal: string;
   deliverable: string;
+  additionalDeliverables?: string[];
   maxParallel: number;
   maxAttempts: number;
   nodes: WorkflowNode[];
@@ -64,20 +65,6 @@ export interface Workflow {
   updatedAt: number;
 }
 export type WorkflowControl = { action: "pause" | "resume" | "cancel" } | { action: "retry"; nodeId: string };
-export interface IntentNode {
-  id: string;
-  kind: NodeKind;
-  agent: string;
-  model?: string | null;
-  inputs: string[];
-  instruction: string;
-}
-export interface Preview {
-  id: string;
-  project: { match: "unique" | "suggestions" | "ambiguous" | "missing"; ids: string[] };
-  intent: { projectMention: string | null; goal: string; nodes: IntentNode[] };
-}
-
 export interface MemoryEntry {
   id: string;
   projectId: string | null;

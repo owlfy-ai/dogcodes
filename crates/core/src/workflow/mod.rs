@@ -6,6 +6,7 @@ pub use bot::{BotCall, BotProfile};
 mod engine;
 mod handoff;
 pub mod intent;
+mod orchestrate;
 mod planner;
 pub mod project;
 pub mod scheduler;
@@ -315,10 +316,15 @@ fn refresh(w: &mut Workflow) {
         }
         return;
     }
-    if matches!(
-        w.current(&w.plan.deliverable).map(|a| &a.phase),
-        Some(Phase::Succeeded { .. })
-    ) {
+    if std::iter::once(&w.plan.deliverable)
+        .chain(&w.plan.additional_deliverables)
+        .all(|id| {
+            matches!(
+                w.current(id).map(|a| &a.phase),
+                Some(Phase::Succeeded { .. })
+            )
+        })
+    {
         w.status = Status::Completed;
     } else if w.status != Status::Paused {
         w.status = if unknown

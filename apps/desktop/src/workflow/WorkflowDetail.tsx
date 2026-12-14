@@ -355,7 +355,7 @@ export function WorkflowDetail({
           </div>
           <div>
             <dt>{copy.deliverable}</dt>
-            <dd>{workflow.plan.deliverable}</dd>
+            <dd>{[...(workflow.plan.additionalDeliverables ?? []), workflow.plan.deliverable].join(" · ")}</dd>
           </div>
         </dl>
         <p className="wf-muted">

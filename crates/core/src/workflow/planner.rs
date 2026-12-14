@@ -11,7 +11,7 @@ use std::collections::BTreeSet;
 
 const CONTRACT: &str = r#"Translate one user request into a workflow proposal, without doing any of the work. Return ONLY compact JSON (no markdown), exactly:
 {"projectMention":null,"goal":"...","nodes":[{"id":"n1","kind":"research","agent":"claude","model":null,"instruction":"...","inputs":[]}]}
-Use the user's language. projectMention is the exact project name in the request, or null. Use 1 to 8 nodes, sorted topologically. id is unique ASCII. kind is research, propose, evaluate, plan, implement or review. The inputs array lists the direct prerequisite node IDs whose reports this step needs. All branches must lead to the last node. Preserve explicit agents, parallelism, sequence, negative instructions and stopping points. Use claude for Claude, codex for GPT, gemini for Gemini, otherwise the requested provider name or "choose". Copy any explicitly requested model string verbatim into model. Do not pick a model otherwise. Only implement edits code, at most one such step, only if explicitly authorized. Never invent authorization, host, project, external commands or permission settings. If unclear or not a workflow, return {}. The following is a JSON string containing the request.
+Use the user's language. projectMention is the exact project name in the request, or null. Use 1 to 8 nodes, sorted topologically. id is unique ASCII. kind is research, propose, evaluate, plan, implement or review. The inputs array lists the direct prerequisite node IDs whose reports this step needs. For independent inspections or proposals, use one node per agent with empty inputs and no extra synthesis turn. In all other cases every branch must lead to the last node. Preserve explicit agents, parallelism, sequence, negative instructions and stopping points. Use claude for Claude, codex for GPT, gemini for Gemini, kimi for Kimi, otherwise the requested provider name or "choose". Copy any explicitly requested model string verbatim into model. Do not pick a model otherwise. Only implement edits code, at most one such step, only if explicitly authorized. Never invent authorization, host, project, external commands or permission settings. If unclear or not a workflow, return {}. The following is a JSON string containing the request.
 "#;
 
 impl Core {
@@ -54,7 +54,7 @@ impl Core {
     }
 }
 
-fn decode(output: &str, text: &str, allow_write: bool) -> Result<Intent, CoreError> {
+pub(super) fn decode(output: &str, text: &str, allow_write: bool) -> Result<Intent, CoreError> {
     let bad = || invalid("invalid workflow proposal");
     let draft: Intent = serde_json::from_str(output).map_err(|_| bad())?;
     if !(1..=8).contains(&draft.nodes.len())
@@ -115,7 +115,10 @@ fn decode(output: &str, text: &str, allow_write: bool) -> Result<Intent, CoreErr
         }
         leaves.insert(&node.id);
     }
-    if leaves.len() != 1 {
+    let independent = draft.nodes.iter().all(|node| {
+        node.inputs.is_empty() && matches!(node.kind, NodeKind::Research | NodeKind::Propose)
+    });
+    if leaves.len() != 1 && !independent {
         return Err(bad());
     }
     Ok(draft)
@@ -142,6 +145,10 @@ mod tests {
     fn draft_requires_ordered_connected_graph() {
         let mut raw = json!({"goal":"研究","nodes":[{"id":"a","kind":"research","instruction":"A","agent":"claude","inputs":[]},{"id":"b","kind":"plan","instruction":"B","agent":"codex","inputs":["a"]}]});
         assert!(decode(&raw.to_string(), "研究", false).is_ok());
+        let mut independent = raw.clone();
+        independent["nodes"][1]["inputs"] = json!([]);
+        independent["nodes"][1]["kind"] = json!("research");
+        assert!(decode(&independent.to_string(), "研究", false).is_ok());
         for inputs in [json!([]), json!(["b"]), json!(["a", "a"]), json!(["x"])] {
             raw["nodes"][1]["inputs"] = inputs;
             assert!(decode(&raw.to_string(), "研究", false).is_err());

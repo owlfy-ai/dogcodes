@@ -250,3 +250,33 @@ fn action_first_project_references_preserve_the_agent_and_instruction() {
     assert!(intent.project_mention.is_none());
     assert_eq!(intent.nodes.len(), 1);
 }
+
+#[test]
+fn colloquial_product_inspection_keeps_the_question_as_a_shared_goal() {
+    for text in [
+        "钵钵虾的功能还有什么不完善的，claude和kimi都看一下",
+        "钵钵虾的功能还有什么不完善的？Claude 和 Kimi 都看看。",
+        "在钵钵虾项目中功能还有什么不完善的，让 Claude 和 Kimi 分别检查",
+    ] {
+        let intent = parse(text);
+        assert_eq!(intent.project_mention.as_deref(), Some("钵钵虾"));
+        assert_eq!(intent.goal, "功能还有什么不完善的");
+        assert_eq!(intent.nodes.len(), 2);
+        assert_eq!(node(&intent, "r1").agent, "claude");
+        assert_eq!(node(&intent, "r2").agent, "kimi");
+        assert!(
+            intent
+                .nodes
+                .iter()
+                .all(|n| n.kind == NodeKind::Research && n.inputs.is_empty())
+        );
+    }
+    for text in [
+        "我的代码怎么样",
+        "Claude 的功能",
+        "刚才的功能",
+        "这是我的建议",
+    ] {
+        assert_eq!(split_project(text).0, None);
+    }
+}
