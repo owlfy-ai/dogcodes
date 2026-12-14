@@ -511,6 +511,13 @@ impl CoreClient {
         self.call("refresh_agent_accounts", json!((provider_id, replace)))
             .await
     }
+    pub async fn workflow(
+        &self,
+        call: agent_core::workflow::WorkflowCall,
+    ) -> Result<Value, String> {
+        self.call("workflow", json!(call)).await
+    }
+
     pub async fn agent_preferences(
         &self,
     ) -> Result<agent_protocol::AgentPreferencesSnapshot, String> {
@@ -1142,6 +1149,12 @@ async fn dispatch(core: &Arc<Core>, method: &str, args: Value) -> Result<Value, 
             let (provider_id, replace): (String, bool) =
                 serde_json::from_value(args).map_err(|e| e.to_string())?;
             serde_json::to_value(crate::agent_accounts::refresh(core, &provider_id, replace).await?)
+                .map_err(|e| e.to_string())
+        }
+        "workflow" => {
+            let call = serde_json::from_value(args).map_err(|e| e.to_string())?;
+            Box::pin(core.workflow_call(ActorRef::LocalUser, call))
+                .await
                 .map_err(|e| e.to_string())
         }
         "agent_preferences" => {
@@ -2130,6 +2143,7 @@ async fn run_service(directory: PathBuf, owned: bool) -> Result<(), String> {
     ))
     .await;
     initialize_builtin_installations(&core).await;
+    tokio::spawn(Core::run_workflows(Arc::downgrade(&core)));
     let control = Arc::new(ServiceControl::new(&directory));
     if owned {
         watch_parent(std::io::stdin(), control.clone());

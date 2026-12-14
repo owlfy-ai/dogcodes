@@ -862,6 +862,14 @@ async fn core_refresh_agent_accounts(
 }
 
 #[tauri::command]
+async fn core_workflow(
+    state: tauri::State<'_, DesktopState>,
+    call: agent_core::workflow::WorkflowCall,
+) -> Result<serde_json::Value, String> {
+    state.core.workflow(call).await
+}
+
+#[tauri::command]
 async fn core_agent_preferences(
     state: tauri::State<'_, DesktopState>,
 ) -> Result<agent_protocol::AgentPreferencesSnapshot, String> {
@@ -1506,6 +1514,7 @@ pub fn run() {
                 tauri::async_runtime::block_on(async {
                     core.register_driver(fake_driver).await;
                     initialize_builtin_installations(&core).await;
+                    tauri::async_runtime::spawn(Core::run_workflows(Arc::downgrade(&core)));
                 });
                 app.manage(DesktopState {
                     core: daemon::CoreClient::local_at(Arc::clone(&core), &app_data),
@@ -1661,6 +1670,7 @@ pub fn run() {
             core_export_startup_diagnostics,
             core_startup_trace,
             core_bootstrap,
+            core_workflow,
             core_agent_preferences,
             core_agent_accounts,
             core_refresh_agent_accounts,

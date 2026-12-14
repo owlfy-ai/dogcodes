@@ -44,6 +44,8 @@ import { AgentQuotaContext, AgentQuotaRing } from "./AgentQuotaRing";
 import { AgentIcon, providerLabel } from "./agentPresentation";
 import { SidebarWindowControls } from "./SidebarWindowControls";
 import { isWindowsPlatform, WindowsBrand, WindowsCaptionButtons } from "./WindowsTitleBar";
+import { WorkflowAssistant } from "./workflow/WorkflowAssistant";
+import { assistantCopy } from "./i18n/workflowAssistant";
 import { SidebarNavIcon } from "./SidebarNavIcon";
 import { ActivityIcon } from "./ActivityIcon";
 import { useConversationNavigation } from "./useConversationNavigation";
@@ -461,7 +463,7 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
     await refresh();
     refreshQuotas.current();
   };
-  const [activeView, setActiveView] = useState<"conversation" | "quota" | "remote" | "targets">("conversation");
+  const [activeView, setActiveView] = useState<"conversation" | "quota" | "remote" | "targets" | "workflow">("conversation");
   const targetsOpened = useRef(false);
   if (activeView === "targets") targetsOpened.current = true;
   /** A host chosen in the project picker on the way to a project; `entry` is null for a new one. */
@@ -1491,6 +1493,7 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
         <nav className="sidebar-rail" aria-label={t("nav.mainNav", undefined, resolvedLang)}>
           {([
             ["conversation", "chat", t("nav.conversations", undefined, resolvedLang), null],
+            ...(client.workflow ? [["workflow", "agent", assistantCopy(resolvedLang).assistant, null] as const] : []),
             ["quota", "quota", t("nav.agentManagement", undefined, resolvedLang), "U"],
             ["remote", "phone", t("remoteDevices.title", undefined, resolvedLang), null],
             ...(isTauri() ? [["targets", "server", t("executionTargets.title", undefined, resolvedLang), null] as const] : []),
@@ -1557,7 +1560,9 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
       <div className="conversation-column global-content">
         <header className="task-header" data-tauri-drag-region="deep">
           {sidebarCollapsed && <div className="collapsed-sidebar-controls">{windowControls}</div>}
-          {activeView === "quota"
+          {activeView === "workflow"
+            ? <div className="task-heading"><h1>{assistantCopy(resolvedLang).assistant}</h1></div>
+            : activeView === "quota"
             ? <div className="task-heading"><h1>{t("agentManagement.title", undefined, resolvedLang)}</h1></div>
             : activeView === "remote"
             ? <div className="task-heading"><h1>{t("remoteDevices.title", undefined, resolvedLang)}</h1></div>
@@ -1582,7 +1587,11 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
       {activeView === "conversation" && selectedProjectTarget && <TargetOfflineBanner targetId={selectedProjectTarget} autoConnect />}
       {selectedTaskId && <GitCredentialPrompt taskId={selectedTaskId} />}
       {isTauri() && <AppUpdateNotice running={Boolean(snapshot?.tasks.some(task => task.activePrimaryRun))} />}
-      {activeView === "quota" ? (
+      {activeView === "workflow" && client.workflow ? (
+        <WorkflowAssistant client={client} projects={snapshot.projects.filter(p=>p.displayName!==SCRATCH_PROJECT_NAME)}
+          tasks={snapshot.tasks} current={selectedProject?.displayName===SCRATCH_PROJECT_NAME ? null : selectedProject}
+          onOpenTask={taskId => { void refresh().then(() => selectHistoryTask(taskId as TaskId)); }} />
+      ) : activeView === "quota" ? (
         <QuotaCenter views={quotaViews} installations={installationsOnTarget(snapshot.installations, null)} agentUpdates={agentUpdates} refreshProgress={agentRefreshProgress} onRefresh={() => refreshAgentStatus.current()} onRecheck={(id, provider) => recheckAgent.current(id, provider)} onDetect={detectAgents} lang={resolvedLang} client={client} />
       ) : activeView === "remote" ? <RemoteDevices lang={resolvedLang} /> : activeView === "targets" ? null : <section className={`workspace ${showConversation ? "has-history" : "empty-workspace"}`}
         onDragEnter={event => { if (event.dataTransfer.types.includes("Files")) { event.preventDefault(); dragDepth.current++; setDraggingFiles(true); } }}

@@ -54,6 +54,9 @@ function commandEnvelope(payload: Command, expectedStreamVersion: number | null,
 const typedId = <T extends string>(prefix: string) => `${prefix}_${ulid()}` as T;
 
 export class TauriCoreClient implements CoreClient {
+  workflow<T>(call: Record<string, unknown>): Promise<T> {
+    return invoke<T>("core_workflow", { call });
+  }
   taskDeletion(taskId: string): Promise<import("@dogcodes/protocol").TaskDeletion | null> {
     return invoke("core_task_deletion", { taskId });
   }
