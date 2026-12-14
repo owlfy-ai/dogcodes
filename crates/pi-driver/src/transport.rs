@@ -87,7 +87,7 @@ impl Connection {
         session: Option<&str>,
         ephemeral: bool,
     ) -> Result<Self, DriverError> {
-        Self::spawn_with_extension(executable, cwd, session, ephemeral, None)
+        Self::spawn_with_extension(executable, cwd, session, ephemeral, None, None)
     }
 
     pub(super) fn spawn_with_extension(
@@ -96,8 +96,33 @@ impl Connection {
         session: Option<&str>,
         ephemeral: bool,
         extension: Option<super::mcp::Extension>,
+        bot_system: Option<&str>,
     ) -> Result<Self, DriverError> {
         let mut command = executable.command();
+        if let Some(system) = bot_system {
+            if !ephemeral
+                || session.is_some()
+                || extension.is_some()
+                || !executable.target.is_local()
+            {
+                return Err(DriverError::Protocol(
+                    "invalid Pi orchestrator context".into(),
+                ));
+            }
+            let path = driver_api::orchestrator_instructions(cwd, system)?;
+            command
+                .args([
+                    "--no-tools",
+                    "--no-mcp",
+                    "--no-extensions",
+                    "--no-skills",
+                    "--no-prompt-templates",
+                    "--no-context-files",
+                    "--no-themes",
+                    "--system-prompt",
+                ])
+                .arg(agent_runtime::external_path(path));
+        }
         if let Some(extension) = &extension {
             command.arg("--extension").arg(&extension.path);
         }

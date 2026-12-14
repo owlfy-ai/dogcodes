@@ -71,6 +71,14 @@ pub(super) async fn select(
         }
         return Ok(updated);
     }
+    if mode == Some(super::orchestrator::NAME) {
+        if state["modes"]["currentModeId"] != super::orchestrator::NAME {
+            return Err(DriverError::Protocol(
+                "isolated ACP agent was not selected".into(),
+            ));
+        }
+        return Ok(updated);
+    }
     // Some ACP agents report agent/plan/ask as work modes, not approval policies.
     if mode.is_none()
         && state["modes"]["availableModes"]
@@ -285,6 +293,12 @@ fn supervised_default(config: &Value) -> Option<&'static str> {
         "permissionMode" => Some("default"),
         _ => None,
     }
+}
+
+// MiniMax's work mode "default" alone doesn't guarantee supervised approvals.
+pub(super) fn confirmed_ask(state: &Value) -> bool {
+    mode_config(state)
+        .is_some_and(|m| m["id"] == "permissionMode" && m["currentValue"] == "default")
 }
 
 fn mode_config(state: &Value) -> Option<&Value> {

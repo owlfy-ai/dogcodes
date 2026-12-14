@@ -196,6 +196,17 @@ impl PiDriver {
         model: Option<&str>,
         thinking: Option<&str>,
     ) -> Result<SessionHandle, DriverError> {
+        self.open_inner(request, resume, model, thinking, None)
+            .await
+    }
+    async fn open_inner(
+        &self,
+        request: SessionRequest,
+        resume: Option<&str>,
+        model: Option<&str>,
+        thinking: Option<&str>,
+        system: Option<&str>,
+    ) -> Result<SessionHandle, DriverError> {
         permissions().validate(request.permission_mode.as_deref())?;
         if request
             .app_mcps
@@ -286,8 +297,9 @@ impl PiDriver {
             &self.executable,
             &request.working_directory,
             resume,
-            false,
+            system.is_some(),
             extension,
+            system,
         )?);
         connection.observe_owner(self.stopping.subscribe());
         let result = Self::configure(&connection, model, thinking).await;
@@ -299,14 +311,18 @@ impl PiDriver {
                 return Err(error);
             }
         };
-        let Some(id) = state["sessionFile"]
-            .as_str()
-            .filter(|path| {
-                // A path on the server, which `Path` would judge by this machine's rules.
-                std::path::Path::new(path).is_absolute() || path.starts_with('/')
-            })
-            .map(str::to_owned)
-        else {
+        // Pi intentionally has no session file in --no-session mode.
+        let Some(id) = (if system.is_some() {
+            Some(format!("bot-{}", uuid::Uuid::now_v7()))
+        } else {
+            state["sessionFile"]
+                .as_str()
+                .filter(|path| {
+                    // A path on the server, which `Path` would judge by this machine's rules.
+                    std::path::Path::new(path).is_absolute() || path.starts_with('/')
+                })
+                .map(str::to_owned)
+        }) else {
             connection.request_close();
             connection.confirmed().await;
             return Err(DriverError::Protocol(
@@ -351,6 +367,25 @@ impl PiDriver {
 
 #[async_trait]
 impl AgentDriver for PiDriver {
+    fn supports_orchestrator(&self) -> bool {
+        self.executable.target.is_local()
+    }
+    async fn create_orchestrator_session(
+        &self,
+        directory: &str,
+        model: Option<&str>,
+        thinking: Option<&str>,
+        system: &str,
+    ) -> Result<SessionHandle, DriverError> {
+        self.open_inner(
+            session_request(directory),
+            None,
+            model,
+            thinking,
+            Some(system),
+        )
+        .await
+    }
     fn execution_target(&self) -> agent_runtime::SharedTarget {
         self.executable.target.clone()
     }

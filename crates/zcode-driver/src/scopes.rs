@@ -35,11 +35,13 @@ impl SessionState {
         workspace: String,
         native_catalog: serde_json::Value,
         native: Arc<super::lifecycle::NativeProcess>,
+        bot_system: Option<String>,
     ) -> Arc<Self> {
         use std::sync::atomic::AtomicBool;
         Arc::new(Self {
             scope: Mutex::new(handle),
             binding: Mutex::new(None),
+            bot_system,
             workspace,
             admission: tokio::sync::Mutex::new(()),
             retired: tokio::sync::watch::channel(false).0,

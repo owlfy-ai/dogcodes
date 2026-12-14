@@ -11,6 +11,10 @@ pub(super) fn supported(provider: &str, version: Option<&str>) -> bool {
         "antigravity" => "1.5.30",
         "kimi" => "2.10.0",
         "opencode" => "2.5.1",
+        // These profiles use explicit CLI options. Incompatible releases
+        // reject the launch rather than opening an ordinary coding session.
+        "codebuddy" | "kiro" | "deepseek-harness" | "qoder" | "qoder-cn" | "minimax-code"
+        | "grok" => return true,
         _ => return false,
     };
     version.is_some_and(|v| agent_management::updates::newer(v, minimum) == Ok(false))
@@ -27,7 +31,31 @@ pub(super) fn prepare(
     if !root.is_absolute() {
         return Err(unavailable());
     }
+    let request = SessionRequest {
+        working_directory: directory.into(),
+        app_mcps: vec![],
+        additional_directories: vec![],
+        permission_mode: match provider {
+            "opencode" | "kiro" => Some(NAME.into()),
+            "minimax-code" | "codebuddy" | "qoder" | "qoder-cn" => Some("default".into()),
+            _ => None,
+        },
+    };
     let (path, text) = match provider {
+        "kiro" => (
+            ".kiro/agents/dogcodes-orchestrator.json",
+            serde_json::json!({
+                "name":NAME, "tools":[], "allowedTools":[], "includeMcpJson":false,
+                "resources":[], "prompt":system
+            })
+            .to_string(),
+        ),
+        "deepseek-harness" => ("orchestrator.yml", deepseek_overlay(system)),
+        "codebuddy" | "minimax-code" => {
+            driver_api::orchestrator_instructions(directory, system)?;
+            return Ok(request);
+        }
+        "qoder" | "qoder-cn" => return Ok(request),
         "antigravity" => (
             ".agents/agents/dogcodes-orchestrator.md",
             format!(
@@ -77,12 +105,118 @@ pub(super) fn prepare(
         .open(path)
         .and_then(|mut f| f.write_all(text.as_bytes()))
         .map_err(|_| unavailable())?;
-    Ok(SessionRequest {
-        working_directory: directory.into(),
-        app_mcps: vec![],
-        additional_directories: vec![],
-        permission_mode: (provider == "opencode").then(|| NAME.into()),
-    })
+    Ok(request)
+}
+
+// JSON values are a YAML subset. Never interpolate the Bot's persona into
+// the profile syntax. This is a last-layer overlay, not a user setting.
+fn deepseek_overlay(system: &str) -> String {
+    let mut patches: Vec<_> = [
+        "tool-bash",
+        "tool-pwsh",
+        "tool-jobs",
+        "tool-fs",
+        "tool-fs-search",
+        "agent-instructions",
+        "tool-skill",
+        "tool-subagent-control",
+        "tool-subagent",
+        "tool-subagent-fork",
+        "tool-workflow",
+        "tool-todo",
+        "tool-goal",
+        "tool-web",
+        "mcp-resources",
+        "plan-mode",
+    ]
+    .into_iter()
+    .map(|id| serde_json::json!({"id":id,"disabled":true}))
+    .collect();
+    patches.push(serde_json::json!({"id":"system-prompt","config":{"personaPrefix":system}}));
+    serde_json::Value::Array(patches).to_string()
+}
+
+pub(super) struct Launch {
+    pub args: Vec<String>,
+    pub preamble: Option<String>,
+}
+
+impl Launch {
+    pub(super) fn new(
+        provider: &str,
+        mut args: Vec<String>,
+        cwd: &Path,
+        model: Option<&str>,
+        thinking: Option<&str>,
+        system: &str,
+    ) -> Result<Self, DriverError> {
+        let mut preamble = None;
+        let path = |name: &str| {
+            agent_runtime::external_path(cwd.join(name))
+                .to_string_lossy()
+                .into_owned()
+        };
+        match provider {
+            "antigravity" => args.extend(["--agent".into(), NAME.into(), "--sandbox".into()]),
+            "kiro" => {
+                // Only the v2 ACP engine accepts a named main agent. Keep v3
+                // for normal Kiro sessions, including their permission controls.
+                args = ["acp", "--agent-engine", "v2", "--agent", NAME]
+                    .map(String::from)
+                    .into();
+                // The legacy set_model RPC has no effort acknowledgement.
+                if let Some(id) = model {
+                    args.extend(["--model".into(), id.to_owned()]);
+                }
+                if let Some(id) = thinking {
+                    args.extend(["--effort".into(), id.to_owned()]);
+                }
+            }
+            "codebuddy" | "qoder" | "qoder-cn" => {
+                args.extend(
+                    [
+                        "--tools",
+                        "",
+                        "--strict-mcp-config",
+                        "--mcp-config",
+                        r#"{"mcpServers":{}}"#,
+                        "--settings",
+                        r#"{"disableAllHooks":true}"#,
+                    ]
+                    .map(String::from),
+                );
+                if provider == "codebuddy" {
+                    args.extend([
+                        "--system-prompt-file".into(),
+                        path("bot-system.txt"),
+                        "--no-session-persistence".into(),
+                    ]);
+                } else {
+                    // Qoder only accepts a literal system prompt. Keep private
+                    // persona/instructions in the first ACP message, off argv.
+                    const INSTRUCTIONS: &str = "You are a text-only orchestrator. Follow the instructions preceding the DogCodes request JSON. Do not invoke native tools.";
+                    preamble = Some(system.to_owned());
+                    args.extend(
+                        ["--setting-sources", "user", "--system-prompt", INSTRUCTIONS]
+                            .map(String::from),
+                    );
+                }
+            }
+            "deepseek-harness" => args.extend(["--patch".into(), path("orchestrator.yml")]),
+            "minimax-code" => args.extend([
+                "--no-ptc".into(),
+                "--system-prompt-file".into(),
+                path("bot-system.txt"),
+            ]),
+            "kimi" | "opencode" => {}
+            _ => {
+                return Err(DriverError::CapabilityUnavailable(
+                    "isolated ACP launch unavailable".into(),
+                ));
+            }
+        }
+        Ok(Self { args, preamble })
+    }
 }
 
 pub(super) fn configure_opencode(command: &mut agent_runtime::TargetCommand, cwd: &Path) {

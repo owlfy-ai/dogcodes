@@ -1450,21 +1450,20 @@ async fn bot_message_routes_through_one_model_turn_to_two_real_scheduler_claims(
     }
 }
 
-#[tokio::test]
-#[ignore = "requires DOGCODES_BOT_PROVIDER, DOGCODES_BOT_BIN, DOGCODES_BOT_VERSION, and a signed-in local CLI"]
-async fn bot_live_selected_runtime() {
-    use driver_api::{AgentDriver, SessionResumeCapability};
-    use serde_json::json;
-    let provider = std::env::var("DOGCODES_BOT_PROVIDER").unwrap();
-    let path = std::path::PathBuf::from(std::env::var_os("DOGCODES_BOT_BIN").unwrap());
-    let version = std::env::var("DOGCODES_BOT_VERSION").unwrap();
-    let ex = executor(&provider);
+async fn local_bot_driver(
+    provider: &str,
+    path: std::path::PathBuf,
+    version: String,
+    zcode_script: Option<std::path::PathBuf>,
+) -> Arc<dyn driver_api::AgentDriver> {
+    use driver_api::SessionResumeCapability;
+    let ex = executor(provider);
     let id = ex.installation_id.as_deref().unwrap();
-    let driver: Arc<dyn AgentDriver> = match provider.as_str() {
+    match provider {
         "codex" => Arc::new(codex_driver::CodexDriver::new(&path, id.into(), version).unwrap()),
         "claude-code" => Arc::new(
             claude_driver::ClaudeDriver::new(
-                &provider,
+                provider,
                 id,
                 path,
                 Some(version),
@@ -1474,7 +1473,7 @@ async fn bot_live_selected_runtime() {
         ),
         "antigravity" => Arc::new(
             antigravity_driver::AntigravityDriver::connect_ready(
-                &provider,
+                provider,
                 id,
                 path.into(),
                 Some(version),
@@ -1482,21 +1481,57 @@ async fn bot_live_selected_runtime() {
             .await
             .unwrap(),
         ),
-        "opencode" | "kimi" => Arc::new(
-            acp_driver::AcpDriver::new(
-                &provider,
+        "pi" => Arc::new(pi_driver::PiDriver::new(id, path, Some(version)).unwrap()),
+        "zcode" => Arc::new(
+            zcode_driver::ZcodeDriver::new(
+                provider,
                 id,
-                acp_driver::AcpLaunch {
-                    executable: path.into(),
-                    args: vec!["acp".into()],
+                zcode_driver::ZcodeLaunch {
+                    app_binary: path,
+                    cli_script: zcode_script.unwrap(),
                 },
                 Some(version),
                 SessionResumeCapability::Unknown,
             )
             .unwrap(),
         ),
-        _ => panic!("unsupported provider"),
-    };
+        _ => Arc::new(
+            acp_driver::AcpDriver::new(
+                provider,
+                id,
+                acp_driver::AcpLaunch {
+                    executable: path.into(),
+                    args: agent_registry::BUILTIN_MANIFESTS
+                        .iter()
+                        .map(|m| agent_registry::ProviderManifest::parse_toml(m).unwrap())
+                        .find(|m| m.id.as_str() == provider)
+                        .unwrap()
+                        .discovery
+                        .launch_args,
+                },
+                Some(version),
+                SessionResumeCapability::Unknown,
+            )
+            .unwrap(),
+        ),
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires DOGCODES_BOT_PROVIDER, DOGCODES_BOT_BIN, DOGCODES_BOT_VERSION, and a signed-in local CLI"]
+async fn bot_live_selected_runtime() {
+    use serde_json::json;
+    let provider = std::env::var("DOGCODES_BOT_PROVIDER").unwrap();
+    let path = std::path::PathBuf::from(std::env::var_os("DOGCODES_BOT_BIN").unwrap());
+    let version = std::env::var("DOGCODES_BOT_VERSION").unwrap();
+    let ex = executor(&provider);
+    let driver = local_bot_driver(
+        &provider,
+        path,
+        version,
+        std::env::var_os("DOGCODES_ZCODE_SCRIPT").map(Into::into),
+    )
+    .await;
     let store = Arc::new(SqliteStore::open_in_memory().unwrap());
     let core = Arc::new(Core::new(store.clone()));
     register(&core, store.as_ref(), driver.clone()).await;
@@ -1506,16 +1541,17 @@ async fn bot_live_selected_runtime() {
     let id = std::env::var("DOGCODES_BOT_MODEL")
         .ok()
         .or(catalog.default_model)
-        .expect("Set DOGCODES_BOT_MODEL when the provider has no default");
+        .or_else(|| catalog.models.first().map(|m| m.id.clone()))
+        .expect("missing provider model catalog");
     let model = catalog.models.iter().find(|m| m.id == id).unwrap();
     let effort = model
         .thinking_options
         .iter()
         .find(|o| o.id == "low")
         .or_else(|| model.thinking_options.first())
-        .unwrap();
-    eprintln!("Testing {provider} {} {}", model.id, effort.id);
-    let profile = json!({"name":"Milo","persona":"concise","systemPrompt":"The test marker is PLUM-7321. When asked for it, reply with the exact marker.","executor":ex,"model":id,"thinking":effort.id,"learn":false,"recall":false});
+        .map(|e| e.id.as_str());
+    eprintln!("Testing {provider} {} {effort:?}", model.id);
+    let profile = json!({"name":"Milo","persona":"concise","systemPrompt":"The test marker is PLUM-7321. When asked for it, reply with the exact marker.","executor":ex,"model":id,"thinking":effort,"learn":false,"recall":false});
     let saved = bot(
         &core,
         json!({"action":"save","version":0,"profile":profile}),
@@ -1530,12 +1566,54 @@ async fn bot_live_selected_runtime() {
             .create_orchestrator_session(
                 dir.path().to_str().unwrap(),
                 Some(&id),
-                Some(&effort.id),
+                effort,
                 "Private text only",
             )
             .await
             .unwrap();
         isolated.shutdown(handle).await.unwrap();
+        return;
+    }
+    if std::env::var_os("DOGCODES_BOT_TEST_DISPATCH").is_some() {
+        let root = tempfile::tempdir().unwrap();
+        let project = directory_fixture(&core, root.path()).await;
+        let workers =
+            ["claude-code", "kimi"].map(|name| Arc::new(FakeDriver::with_executor(executor(name))));
+        for worker in &workers {
+            register(&core, store.as_ref(), worker.clone()).await;
+        }
+        bot(
+            &core,
+            json!({
+                "action":"send","version":1,"requestId":agent_domain::CommandId::new(),
+                "text":"波波虾的功能还有什么不完善的，claude和kimi都看一下"
+            }),
+        )
+        .await
+        .unwrap();
+        let inbox = wait_bot(&core).await;
+        let reply = &inbox["items"][0]["data"]["response"];
+        assert_eq!(reply["orchestrator"], provider, "{reply}");
+        let plan = &reply["dispatch"]["plan"];
+        assert_eq!(plan["projectId"], project.as_str(), "{reply}");
+        let mut agents = plan["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|node| {
+                assert!(
+                    node["inputs"].as_array().is_none_or(Vec::is_empty),
+                    "{node}"
+                );
+                node["executor"]["providerId"].as_str().unwrap()
+            })
+            .collect::<Vec<_>>();
+        agents.sort_unstable();
+        assert_eq!(agents, ["claude-code", "kimi"]);
+        for worker in workers {
+            assert!(worker.received_requests().await.is_empty());
+        }
+        assert!(core.workflows(false).await.unwrap().is_empty());
         return;
     }
     bot(&core,json!({"action":"send","version":1,"requestId":agent_domain::CommandId::new(),"text":"What is the test marker? Reply with the marker alone. Do not use any tools."})).await.unwrap();
@@ -1621,3 +1699,6 @@ async fn bot_runtime_switch_preserves_context_and_rejects_stale_or_unavailable_s
     );
     assert_eq!(wait_bot(&reopened).await["items"], inbox["items"]);
 }
+
+#[cfg(unix)]
+mod orchestrators;

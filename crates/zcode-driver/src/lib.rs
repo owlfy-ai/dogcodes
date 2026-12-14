@@ -1095,6 +1095,7 @@ pub struct ZcodeDriver {
 }
 
 struct SessionState {
+    bot_system: Option<String>,
     scope: std::sync::Mutex<SessionHandle>,
     binding: std::sync::Mutex<Option<SessionRequest>>,
     workspace: String,
@@ -1334,6 +1335,7 @@ impl ZcodeDriver {
             },
             model,
             thinking,
+            None,
         )
         .await
     }
@@ -1359,6 +1361,31 @@ impl ZcodeDriver {
 
 #[async_trait]
 impl AgentDriver for ZcodeDriver {
+    fn supports_orchestrator(&self) -> bool {
+        true
+    }
+    async fn create_orchestrator_session(
+        &self,
+        directory: &str,
+        model: Option<&str>,
+        thinking: Option<&str>,
+        system: &str,
+    ) -> Result<SessionHandle, DriverError> {
+        self.open(
+            None,
+            SessionRequest {
+                working_directory: directory.into(),
+                app_mcps: vec![],
+                additional_directories: vec![],
+                permission_mode: None,
+            },
+            model,
+            thinking,
+            Some(system),
+        )
+        .await
+    }
+
     fn take_startup_catalogs(&self) -> driver_api::models::StartupCatalogs {
         driver_api::models::StartupCatalogs {
             models: self.startup_models.lock().expect("startup catalog").take(),
@@ -1435,7 +1462,7 @@ impl AgentDriver for ZcodeDriver {
         model: Option<&str>,
         thinking: Option<&str>,
     ) -> Result<SessionHandle, DriverError> {
-        self.open(None, request, model, thinking).await
+        self.open(None, request, model, thinking, None).await
     }
     async fn resume_selected_session(
         &self,
@@ -1444,10 +1471,10 @@ impl AgentDriver for ZcodeDriver {
         model: Option<&str>,
         thinking: Option<&str>,
     ) -> Result<SessionHandle, DriverError> {
-        self.open(Some(id), request, model, thinking).await
+        self.open(Some(id), request, model, thinking, None).await
     }
     async fn create_session(&self, request: SessionRequest) -> Result<SessionHandle, DriverError> {
-        self.open(None, request, None, None).await
+        self.open(None, request, None, None, None).await
     }
 
     async fn resume_session(
@@ -1497,6 +1524,12 @@ impl AgentDriver for ZcodeDriver {
         }
         // Context items ride as text blocks before the user prompt.
         let mut content = String::new();
+        // session/create has a strict schema without a system role. Keep
+        // instructions and the JSON data separate inside the first turn.
+        if let Some(system) = &state.bot_system {
+            content.push_str(system);
+            content.push_str("\n\nDogCodes request JSON:\n");
+        }
         for delivery in &request.context {
             let kind = match delivery.kind {
                 ContextDeliveryKind::Handoff => "Handoff",
@@ -2321,6 +2354,7 @@ mod tests {
             Arc::new(SessionState {
                 scope: std::sync::Mutex::new(SessionHandle::scoped("live".into())),
                 binding: std::sync::Mutex::new(None),
+                bot_system: None,
                 workspace: "/tmp".into(),
                 admission: tokio::sync::Mutex::new(()),
                 retired: tokio::sync::watch::channel(false).0,
@@ -2368,6 +2402,7 @@ mod tests {
         let state = Arc::new(SessionState {
             scope: std::sync::Mutex::new(SessionHandle::scoped("session-1".into())),
             binding: std::sync::Mutex::new(None),
+            bot_system: None,
             workspace: "/tmp".into(),
             admission: tokio::sync::Mutex::new(()),
             retired: tokio::sync::watch::channel(false).0,
@@ -2437,6 +2472,7 @@ mod tests {
         let state = Arc::new(SessionState {
             scope: std::sync::Mutex::new(SessionHandle::scoped("session-1".into())),
             binding: std::sync::Mutex::new(None),
+            bot_system: None,
             workspace: "/tmp".into(),
             admission: tokio::sync::Mutex::new(()),
             retired: tokio::sync::watch::channel(false).0,

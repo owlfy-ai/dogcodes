@@ -532,3 +532,36 @@ async fn steer_queued_after_settlement_is_rejected_and_cleared_before_reuse() {
     );
     driver.shutdown(session).await.unwrap();
 }
+
+#[tokio::test]
+async fn bot_uses_ephemeral_rpc_without_extensions_tools_or_session_file() {
+    let script = FAKE.replace("args=sys.argv", r#"args=sys.argv
+assert {'--no-tools','--no-extensions','--no-session','--no-mcp','--no-context-files','--no-skills'}.issubset(args)
+assert '--session' not in args and '--extension' not in args and 'PRIVATE' not in args
+assert open(args[args.index('--system-prompt')+1]).read()=='PRIVATE'"#)
+        .replace("'sessionFile':path,", "")
+        .replace("with open(path,'w') as f:f.write('{}')", "assert model['id']=='other' and level=='high'");
+    let (dir, driver) = fixture_with(&script);
+    let handle = driver
+        .create_orchestrator_session(
+            dir.path().to_str().unwrap(),
+            Some("test/other"),
+            Some("high"),
+            "PRIVATE",
+        )
+        .await
+        .unwrap();
+    let output = events(
+        driver
+            .prompt(&handle, prompt(dir.path(), "hello"))
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert!(
+        output
+            .iter()
+            .any(|event| matches!(event, Ok(DriverEvent::TurnCompleted { .. })))
+    );
+    driver.shutdown(handle).await.unwrap();
+}

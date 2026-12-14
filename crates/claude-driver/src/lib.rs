@@ -906,14 +906,7 @@ async fn spawn_selected(
                 .ok_or_else(|| DriverError::Protocol("missing bot workspace".into()))?;
             // The auxiliary session owns a private temporary directory. Keep
             // user-supplied system instructions out of the process arguments.
-            let path = std::path::Path::new(dir).join("bot-system.txt");
-            let mut file = std::fs::OpenOptions::new()
-                .create_new(true)
-                .write(true)
-                .open(&path)
-                .map_err(|_| DriverError::Disconnected("bot instructions unavailable".into()))?;
-            std::io::Write::write_all(&mut file, system.as_bytes())
-                .map_err(|_| DriverError::Disconnected("bot instructions unavailable".into()))?;
+            let path = driver_api::orchestrator_instructions(dir, system)?;
             command
                 .arg("--system-prompt-file")
                 .arg(agent_runtime::external_path(path));

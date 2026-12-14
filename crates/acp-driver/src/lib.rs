@@ -14,6 +14,7 @@ mod auxiliary;
 #[cfg(all(test, unix))]
 mod cleanup_tests;
 mod codebuddy_question;
+mod grok_orchestrator;
 mod grok_quota;
 mod grok_usage;
 mod lifecycle;
@@ -464,6 +465,7 @@ enum Command {
         reply: oneshot::Sender<Result<driver_api::ModelCatalog, DriverError>>,
     },
     NewSession {
+        require_ask: bool,
         app_mcps: Vec<driver_api::AppMcp>,
         grok: bool,
         permission_mode: Option<String>,
@@ -614,6 +616,7 @@ fn repeat_open_question(
 type PendingQuestions = Arc<std::sync::Mutex<HashMap<String, PendingQuestion>>>;
 
 struct Shared {
+    orchestrator: bool,
     launch: AcpLaunch,
     connection: tokio::sync::Mutex<Option<ConnectionHandle>>,
     lifecycle: std::sync::Mutex<()>,
@@ -662,6 +665,18 @@ impl Shared {
     // Called under lifecycle so admission, stopping, settlement and a response
     // cannot race. Vendors without a question session id bind to the sole turn.
     fn validate_interaction(&self, session: Option<&str>) -> Result<(), DriverError> {
+        if self.orchestrator {
+            // Never publish an approval/question card from an auxiliary turn.
+            // Even if the peer continues after cancellation, reject its reply.
+            if let Some(sink) = self.updates.lock().expect("updates sink").as_ref() {
+                let _ = sink.send(DriverEvent::TurnFailed {
+                    reason: "unexpected native orchestrator interaction".into(),
+                });
+            }
+            return Err(DriverError::CapabilityUnavailable(
+                "orchestrator interaction".into(),
+            ));
+        }
         if session.is_none() && self.pending_auxiliary.load(Ordering::Acquire) > 0 {
             return Err(DriverError::CapabilityUnavailable(
                 "ACP interaction has no session identity during a pending query".into(),
@@ -797,7 +812,7 @@ pub struct AcpLaunch {
 }
 
 pub struct AcpDriver {
-    orchestrator: bool,
+    bot_launch: std::sync::OnceLock<orchestrator::Launch>,
     startup_catalogs: std::sync::Mutex<driver_api::models::StartupCatalogs>,
     executor: ExecutorRef,
     native_version: Option<String>,
@@ -829,7 +844,13 @@ impl AcpDriver {
             self.resume_capability,
         )
         .map_err(|_| DriverError::Protocol("cannot recreate ACP installation".into()))?;
-        driver.orchestrator = orchestrator;
+        Arc::get_mut(&mut driver.shared)
+            .ok_or_else(driver_error_from_channel)?
+            .orchestrator = orchestrator;
+        driver
+            .executor
+            .account_id
+            .clone_from(&self.executor.account_id);
         Ok(Some(Arc::new(driver)))
     }
 
@@ -883,7 +904,7 @@ impl AcpDriver {
         resume_capability: SessionResumeCapability,
     ) -> Result<Self, agent_domain::DomainError> {
         Ok(Self {
-            orchestrator: false,
+            bot_launch: std::sync::OnceLock::new(),
             startup_catalogs: std::sync::Mutex::default(),
             executor: ExecutorRef {
                 provider_id: ProviderId::parse(provider_id)?,
@@ -904,6 +925,7 @@ impl AcpDriver {
             #[cfg(test)]
             metadata_timeout: std::time::Duration::from_secs(30),
             shared: Arc::new(Shared {
+                orchestrator: false,
                 activity: Arc::new(std::sync::Mutex::new(activity::Activities::default())),
                 launch,
                 connection: tokio::sync::Mutex::new(None),
@@ -1111,7 +1133,7 @@ impl AcpDriver {
             ));
         }
         let mut guard = self.shared.connection.lock().await;
-        let codebuddy_cwd = if self.orchestrator || provider == "codebuddy" {
+        let codebuddy_cwd = if self.shared.orchestrator || provider == "codebuddy" {
             cwd.map(PathBuf::from)
                 .or_else(|| guard.as_ref().and_then(|c| c.codebuddy_cwd.clone()))
         } else {
@@ -1208,16 +1230,16 @@ impl AcpDriver {
         let (cancel_tx, cancel_rx) = mpsc::unbounded_channel();
         let finished = Arc::new(AtomicBool::new(false));
         let mut launch = self.shared.launch.clone();
-        if self.orchestrator && antigravity {
-            launch.args.extend([
-                "--agent".into(),
-                orchestrator::NAME.into(),
-                "--sandbox".into(),
-            ]);
+        if self.shared.orchestrator {
+            let bot = self
+                .bot_launch
+                .get()
+                .ok_or_else(|| DriverError::Protocol("missing isolated launch".into()))?;
+            launch.args.clone_from(&bot.args);
         } else if antigravity && force {
             launch.args.push("--dangerously-skip-permissions".into());
         }
-        if provider == "codebuddy" {
+        if provider == "codebuddy" && !self.shared.orchestrator {
             // 2.178.1's deferred MCP wrapper can report PERMISSION_DENIED even
             // after both ACP approvals return Allow. Load tools directly to
             // avoid that wrapper; this CLI overlay leaves permission modes and
@@ -1233,7 +1255,7 @@ impl AcpDriver {
             Some(self.shared.quota.stderr_tail.clone()),
             std::time::Duration::from_secs(5),
             antigravity,
-            self.orchestrator && provider == "opencode",
+            self.shared.orchestrator && provider == "opencode",
         )?;
         child.control.observe_owner(self.stopping.subscribe());
         let native = child.control.clone();
@@ -1529,6 +1551,11 @@ async fn run_connection(
                 let records = tasks.quota.observe_live_grok(&raw);
                 if tasks.owner.is_some() && owner.as_ref().is_none_or(|owner| !owner.accepts_update(Some(notification.session_id.0.as_ref()))) { return Ok(()); }
                 if let Some(updates) = tasks.updates.lock().expect("updates sink").as_ref() {
+                    if owner.as_ref().is_some_and(|owner|owner.orchestrator)
+                        && matches!(notification.update,SessionUpdate::ToolCall(_)|SessionUpdate::ToolCallUpdate(_)){
+                        let _=updates.send(DriverEvent::TurnFailed{reason:"unexpected native orchestrator tool".into()});
+                        return Ok(());
+                    }
                     for request in records { let _ = updates.send(DriverEvent::UsageRecorded { request }); }
                     let raw=serde_json::to_value(&notification).unwrap_or_default();
                     for event in tasks.activity.lock().expect("activity").update(&raw) { let _ = updates.send(event); }
@@ -1980,6 +2007,7 @@ async fn handle_command(
             let _ = reply.send(result);
         }
         Command::NewSession {
+            require_ask,
             app_mcps,
             grok,
             permission_mode,
@@ -2044,6 +2072,11 @@ async fn handle_command(
                         .ok_or_else(|| {
                             DriverError::Protocol("Session setup was superseded".into())
                         })?;
+                    if require_ask && !permissions::confirmed_ask(&state) {
+                        return Err(DriverError::Protocol(
+                            "backendText.permissionModeUnconfirmed".into(),
+                        ));
+                    }
                     quota.observe_model(&session_id.to_string(), &state);
                     Ok(session_id.clone())
                 }
@@ -2554,6 +2587,12 @@ impl AgentDriver for AcpDriver {
                 "isolated ACP profile unavailable".into(),
             ));
         }
+        if self.executor.provider_id.as_str() == "grok" {
+            return Ok(Some(Arc::new(grok_orchestrator::GrokText::new(
+                self.executor.clone(),
+                self.shared.launch.executable.clone(),
+            ))));
+        }
         self.fresh_adapter(true)
     }
     async fn create_orchestrator_session(
@@ -2563,12 +2602,24 @@ impl AgentDriver for AcpDriver {
         thinking: Option<&str>,
         system: &str,
     ) -> Result<SessionHandle, DriverError> {
-        if !self.orchestrator || !self.supports_orchestrator() {
+        if !self.shared.orchestrator || !self.supports_orchestrator() {
             return Err(DriverError::CapabilityUnavailable(
                 "isolated ACP driver required".into(),
             ));
         }
-        let request = orchestrator::prepare(self.executor.provider_id.as_str(), directory, system)?;
+        let provider = self.executor.provider_id.as_str();
+        let request = orchestrator::prepare(provider, directory, system)?;
+        let launch = orchestrator::Launch::new(
+            provider,
+            self.shared.launch.args.clone(),
+            std::path::Path::new(directory),
+            model,
+            thinking,
+            system,
+        )?;
+        self.bot_launch
+            .set(launch)
+            .map_err(|_| DriverError::Protocol("duplicate orchestrator session".into()))?;
         self.create_selected_session(request, model, thinking).await
     }
     fn session_usage_provider(self: Arc<Self>) -> Option<Arc<dyn QuotaProvider>> {
@@ -2705,6 +2756,8 @@ impl AgentDriver for AcpDriver {
             .await?;
         let (reply_tx, reply_rx) = oneshot::channel();
         let command = Command::NewSession {
+            require_ask: self.shared.orchestrator
+                && self.executor.provider_id.as_str() == "minimax-code",
             app_mcps: request.app_mcps.clone(),
             grok: self.executor.provider_id.as_str() == "grok",
             permission_mode: session_mode.map(str::to_owned),
@@ -2829,8 +2882,15 @@ impl AgentDriver for AcpDriver {
     async fn prompt(
         &self,
         handle: &SessionHandle,
-        request: HubPromptRequest,
+        mut request: HubPromptRequest,
     ) -> Result<DriverEventStream, DriverError> {
+        if let Some(system) = self
+            .bot_launch
+            .get()
+            .and_then(|launch| launch.preamble.as_deref())
+        {
+            request.prompt = format!("{system}\n\nDogCodes request JSON:\n{}", request.prompt);
+        }
         let _setup = self.shared.setup.lock().await;
         {
             let _gate = self.shared.lifecycle.lock().expect("ACP lifecycle");
@@ -4683,6 +4743,7 @@ mod tests {
                 let (reply_tx, reply_rx) = oneshot::channel();
                 commands_tx
                     .send(Command::NewSession {
+                        require_ask: false,
                         app_mcps: vec![],
                         grok: false,
                         permission_mode: None,

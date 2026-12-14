@@ -13,6 +13,7 @@ impl ZcodeDriver {
         request: SessionRequest,
         model: Option<&str>,
         thinking: Option<&str>,
+        system: Option<&str>,
     ) -> Result<SessionHandle, DriverError> {
         let gate = id.map(|id| self.restore_gate(id));
         let _restore = match gate.as_ref() {
@@ -127,7 +128,7 @@ impl ZcodeDriver {
         } else {
             "session/create"
         };
-        let mut params = session_params(&request);
+        let mut params = session_params(&request, system.is_some());
         if let Some(id) = id {
             params["sessionId"] = json!(id);
         }
@@ -181,6 +182,7 @@ impl ZcodeDriver {
             workspace.clone(),
             created.clone(),
             connection.native.clone(),
+            system.map(str::to_owned),
         );
         *state.binding.lock().expect("session binding") = Some(request.clone());
         {
@@ -247,7 +249,7 @@ impl ZcodeDriver {
         Ok(())
     }
 }
-fn session_params(request: &SessionRequest) -> serde_json::Value {
+fn session_params(request: &SessionRequest, orchestrator: bool) -> serde_json::Value {
     // ZCode 0.17 supports a session-local denylist. Its bundled JS computer-use
     // entry would bypass the app's activity indicator, cancellation and audit.
     // An empty list on the next resume restores the native session defaults.
@@ -257,12 +259,22 @@ fn session_params(request: &SessionRequest) -> serde_json::Value {
         &[]
     };
     let workspace = &request.working_directory;
-    json!({
+    let mut params = json!({
         "workspace":{"workspacePath":workspace,"workspaceKey":workspace},
         "additionalDirectories":request.additional_directories,
         "mcpServers":driver_api::AppMcp::native_servers(&request.app_mcps),
         "toolDenylist":denied
-    })
+    });
+    if orchestrator {
+        // ZCode treats a missing list as unrestricted. No native tool
+        // matches this allowlist, including newly added tools.
+        params["toolAllowlist"] = json!(["dogcodes-no-native-tools"]);
+        params["titleGenerationEnabled"] = json!(false);
+        params["dynamicWorkflowEnabled"] = json!(false);
+        params["offPeakToolEnabled"] = json!(false);
+        params["persistence"] = json!("deferred");
+    }
+    params
 }
 
 fn same_workspace(a: &str, b: &str) -> bool {
@@ -278,6 +290,28 @@ fn same_workspace(a: &str, b: &str) -> bool {
 mod tests {
     use super::*;
     #[test]
+    fn orchestrator_tool_restrictions_are_local_to_its_session() {
+        let request = SessionRequest {
+            working_directory: "/temp".into(),
+            app_mcps: vec![],
+            additional_directories: vec![],
+            permission_mode: None,
+        };
+        let bot = session_params(&request, true);
+        assert_eq!(bot["toolAllowlist"], json!(["dogcodes-no-native-tools"]));
+        assert_eq!(bot["mcpServers"], json!([]));
+        assert_eq!(bot["dynamicWorkflowEnabled"], false);
+        assert_eq!(bot["offPeakToolEnabled"], false);
+        assert_eq!(bot["titleGenerationEnabled"], false);
+        assert_eq!(bot["persistence"], "deferred");
+        assert!(
+            session_params(&request, false)
+                .get("toolAllowlist")
+                .is_none()
+        );
+    }
+
+    #[test]
     fn computer_tools_are_selected_per_session_and_can_be_removed() {
         let mut request = SessionRequest {
             app_mcps: vec![],
@@ -285,17 +319,17 @@ mod tests {
             additional_directories: vec![],
             working_directory: "/work".into(),
         };
-        assert_eq!(session_params(&request)["toolDenylist"], json!([]));
+        assert_eq!(session_params(&request, false)["toolDenylist"], json!([]));
         request.app_mcps.push(driver_api::AppMcp {
             name: "dogcodes_cu_test".into(),
             command: "app".into(),
             args: vec!["--computer-mcp".into()],
             directory: "/work".into(),
         });
-        let params = session_params(&request);
+        let params = session_params(&request, false);
         assert_eq!(params["toolDenylist"], json!(["mcp__node_repl__js"]));
         assert_eq!(params["mcpServers"][0]["name"], "dogcodes_cu_test");
         request.app_mcps.clear();
-        assert_eq!(session_params(&request)["toolDenylist"], json!([]));
+        assert_eq!(session_params(&request, false)["toolDenylist"], json!([]));
     }
 }

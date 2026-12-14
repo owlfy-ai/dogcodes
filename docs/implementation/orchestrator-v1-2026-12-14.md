@@ -18,6 +18,7 @@
 | P5 工具 | 查询模型、工作流和报告，按授权派发、控制和追加要求 | [工具协议](../../crates/core/src/workflow/tools.rs) |
 | P6 语音 | 已启用 Agent、模型、项目及别名热词 | [目录](../../crates/core/src/workflow/directory.rs) |
 | P7 编排助手 | 单独选择并保存编排 Agent、模型及推理强度 | [运行时](../../crates/core/src/workflow/runtime.rs)、[选择器](../../apps/desktop/src/workflow/BotModelPicker.tsx) |
+| P7.1 驱动覆盖 | 14 个内置驱动均可担任本机编排助手 | [驱动清单](../../crates/agent-registry/src/lib.rs)、[回归测试](../../crates/store/src/workflow_tests/orchestrators.rs) |
 
 全局助手保留一条主聊天，侧栏按工作流查看详情。进入子会话后可回到原工作流。分工随消息持久化，执行由 Core 持有，页面退出不影响后台调度。手机从已配对电脑的项目会话菜单进入「工作流」，查看步骤、尝试和报告，暂停、继续、取消或重试。继续审批和回答问题沿用原会话入口。
 
@@ -39,6 +40,10 @@
 
 自动模式优先沿用唯一可用的 Claude Code，否则按已启用 Agent 的顺序选择。同一候选有多个安装或账号时需要选定。保存和发送时 Core 都校验安装、模型和推理选项。一次消息内各次调用固定同一驱动实例，再次调用前复核准入。显式选择无效时停止，保留原设置和聊天记录供用户重新选择。运行中的子任务不变。
 
+### P7.1 全部内置驱动
+
+全局 Bot 按 Core 返回的可用安装显示选项。14 个驱动均实现了编排接口，实际数量取决于本机已安装、启用、通过就绪与能力检查的实例。登录状态和额度可能在使用中变化。远程执行器不进入编排候选。Antigravity、Kimi、OpenCode 还需达到下表的最低版本。其他行记录验证版本，旧 CLI 不支持所需参数时会话可能无法创建。
+
 | 本机驱动 | 主聊天会话 | 验证范围 |
 | --- | --- | --- |
 | Claude Code | 禁用工具、钩子及外部 MCP，合并推理设置，读取实际配置 | 2.1.345 默认模型、低强度，完整回复 |
@@ -46,10 +51,25 @@
 | Antigravity | ACP 临时主 Agent，显式空工具集和沙箱 | 1.5.30，Gemini 4 Neon、低强度，完整回复 |
 | Kimi | ACP 在临时工作目录读取主 Agent 覆盖文件，工具白名单不含可用工具 | 2.10.0，K3.1 Pro、低强度，完整回复 |
 | OpenCode | ACP 临时主 Agent，权限全拒绝，隔离用户配置 | 2.5.1，默认免费模型、低强度，会话创建成功。免费额度不足，未验证完整回复 |
+| CodeBuddy | 临时指令文件，关闭工具、钩子和会话持久化，MCP 配置为空 | 2.191.0，hy4std、高强度，完整回复 |
+| DeepSeek Harness | 每次通过临时配置关闭文件、终端、子 Agent、MCP 等插件，注入助手指令 | 0.2.2-rc.1，DeepSeek V4 Flash、低强度，完整回复 |
+| Grok | 使用单轮文本命令，禁用工具、联网搜索、记忆和子 Agent，限制输出大小 | 2.0.15，grok-4.7、低强度，完整回复 |
+| Kiro | 编排时用 v2 引擎加载临时主 Agent，校验名称并清空工具集，普通编码仍用 v3 | 3.10.2，auto，完整回复 |
+| MiniMax Code | 禁用程序化工具调用，校验审批设置为询问，拒绝原生交互 | 0.8.8，MiniMax M3 thinking，完整回复 |
+| Pi | 无持久化 RPC，禁用原生工具、扩展、MCP、技能和项目上下文文件 | 1.10.0，kimi-coding/kimi-for-coding、低强度，完整回复 |
+| Qoder CN | 空工具集、严格空 MCP 配置，禁用钩子，首条消息携带私人指令 | 1.1.99，gfmodel、高强度，完整回复。另验证 qmodel_latest、低强度会话创建 |
+| Qoder | 沿用与国内版相同的隔离参数，保留各自的可执行文件和登录身份 | 本机未发现国际版 CLI，使用模拟 ACP 服务验证 |
+| ZCode | 临时会话只允许不存在的工具名，关闭动态工作流、标题生成和错峰工具，延迟持久化 | 4.2.0，GLM-5.4、低强度，完整回复 |
 
-ACP 适配以表中本机验证过的版本为下限，未知版本、旧版本、远端安装和未适配的驱动不列入编排候选。各 CLI 自身的日志、历史、登录与计费策略仍由对应服务管理。工作流节点使用各自的模型和权限。
+完整回复指在内存数据库中选择驱动、模型和可选推理强度，保存配置后由主聊天发送合成消息，验证助手能返回自定义指令中的标记且未派发任务。多步工具调用另用模拟服务覆盖。Qoder 两个版本和 ZCode 的私人指令放在请求正文前，不写入命令行参数。
 
-可选实测 `bot_live_selected_runtime` 使用内存数据库、合成提示和临时目录。设置 `DOGCODES_BOT_PROVIDER`、`DOGCODES_BOT_BIN`、`DOGCODES_BOT_VERSION`，无默认模型时设置 `DOGCODES_BOT_MODEL`。运行 `cargo test -p agent-store --lib bot_live_selected_runtime -- --ignored --nocapture` 会使用相应账号额度。设置 `DOGCODES_BOT_SETUP_ONLY=1` 可只验证配置与会话创建。
+Core 处理 Bot 返回的结构化工具请求。专用 ACP 会话收到原生工具事件会判定本轮失败，审批或提问不会转交给用户。MiniMax Code 0.8.8 的 ACP 接口未提供关闭全部原生工具的选项，询问模式与事件拦截无法阻止所有免审批操作。临时工作目录也不提供操作系统级隔离。各 CLI 自身的日志、历史、登录与计费策略仍由对应服务管理。工作流节点使用各自的模型和权限。
+
+可选实测 `bot_live_selected_runtime` 使用内存数据库、合成提示和临时目录。设置 `DOGCODES_BOT_PROVIDER`、`DOGCODES_BOT_BIN`、`DOGCODES_BOT_VERSION`，可用 `DOGCODES_BOT_MODEL` 指定模型。ZCode 还需通过 `DOGCODES_ZCODE_SCRIPT` 指定应用内的 CLI 脚本。运行 `cargo test -p agent-store --lib bot_live_selected_runtime -- --ignored --nocapture` 会使用相应账号额度。设置 `DOGCODES_BOT_SETUP_ONLY=1` 可只验证配置与会话创建。
+
+设置 `DOGCODES_BOT_TEST_DISPATCH=1` 可改测自然语言分工，执行端使用模拟 Claude Code 和 Kimi。实测 Qoder CN 的 gfmodel 收到「波波虾的功能还有什么不完善的，claude和kimi都看一下」后，在三个合成项目中选中产品名为「钵钵虾」的 `client`，生成两个没有前置依赖的任务。验证止于待确认的计划，没有实际运行子任务或读取真实项目。
+
+P7.1 回归覆盖九个 Rust 库，910 项通过，70 项默认跳过。桌面主聊天、模型和项目选择器等 44 项测试通过，九个库的 Clippy 检查通过。Unix 回归测试遍历内置清单，核对每个驱动的候选资格。模拟服务覆盖 ACP 驱动和 Grok 的模型选择、`list_models` 工具往返及 ACP 原生交互拒绝。Pi 和 ZCode 另测会话参数。
 
 P7 回归覆盖七个 Rust 库，782 项通过、56 项默认跳过。桌面 194 个测试文件共 1,533 项通过。文件撤销按钮用例在一次并发运行中失败，降低并发后全量通过。桌面生产构建、类型检查与相关库的 Clippy 检查通过。浏览器界面使用模拟数据验证了模型切换、窄窗口和设置页，真实 CLI 验证单独运行。
 

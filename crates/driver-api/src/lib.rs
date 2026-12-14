@@ -140,6 +140,26 @@ pub struct SessionRequest {
     pub working_directory: String,
 }
 
+/// Write a private, single-use system prompt below Core's temporary root.
+/// Use a file for native CLI overrides so instructions do not enter argv.
+pub fn orchestrator_instructions(
+    directory: &str,
+    system: &str,
+) -> Result<std::path::PathBuf, DriverError> {
+    use std::io::Write;
+    let path = std::path::Path::new(directory).join("bot-system.txt");
+    if !path.is_absolute() {
+        return Err(DriverError::Protocol("missing bot workspace".into()));
+    }
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&path)
+        .and_then(|mut file| file.write_all(system.as_bytes()))
+        .map_err(|_| DriverError::Disconnected("bot instructions unavailable".into()))?;
+    Ok(path)
+}
+
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PromptRequest {
