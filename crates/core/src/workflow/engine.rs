@@ -1,0 +1,535 @@
+//! One step per persisted decision. Native turns remain owned by Core.
+use super::{
+    Change, Outcome, dispatch_key, invalid,
+    scheduler::{self, Decision},
+};
+use crate::{AppendRequest, Core, CoreError, NewArtifact, RepositoryError, command_identity};
+use agent_domain::{CommandId, TaskId, WorkflowId};
+use agent_protocol::{
+    ActorRef, CommandAck, CommandEnvelope, CoreCommand, CreateTask, NewEvent, StreamRef,
+    StreamType, SubmitTurn,
+    workflow::{Access, Attempt, Binding, Control, Node, Phase, Plan, Status, Workflow},
+};
+use chrono::Utc;
+use sha2::{Digest, Sha256};
+use std::sync::Arc;
+
+impl Core {
+    pub async fn workflows(&self, active_only: bool) -> Result<Vec<Workflow>, CoreError> {
+        Ok(self.repository.workflows(active_only).await?)
+    }
+    pub async fn workflow(&self, id: &WorkflowId) -> Result<Workflow, CoreError> {
+        self.repository
+            .workflow(id)
+            .await?
+            .ok_or_else(|| CoreError::NotFound("workflow unavailable".into()))
+    }
+
+    /// The caller allocates the ID once per confirmed draft, including across
+    /// reconnects. A different plan cannot reuse the same stream.
+    pub async fn start_workflow(
+        &self,
+        id: &WorkflowId,
+        actor: ActorRef,
+        plan: Plan,
+    ) -> Result<Workflow, CoreError> {
+        scheduler::validate(&plan)?;
+        if let Some(existing) = self.repository.workflow(id).await? {
+            return if existing.plan == plan && existing.actor == actor {
+                Ok(existing)
+            } else {
+                Err(CoreError::Conflict("workflow ID already used".into()))
+            };
+        }
+        if actor == ActorRef::SystemRecovery {
+            return Err(invalid("workflow requires confirmation"));
+        }
+        let mut validated = std::collections::BTreeSet::new();
+        for node in &plan.nodes {
+            if !validated.insert((
+                &node.executor.provider_id,
+                &node.executor.installation_id,
+                &node.executor.account_id,
+                &node.model,
+                &node.permission_mode,
+                node.access == Access::Write,
+            )) {
+                continue;
+            }
+            self.require_available_executor(&node.executor).await?;
+            self.require_executor_on_project_target(&plan.project_id, &node.executor)
+                .await?;
+            self.validate_node_settings(node, None).await?;
+        }
+        self.record_workflow(id, 0, Change::Started { plan, actor }, None)
+            .await?;
+        self.workflow(id).await
+    }
+
+    async fn validate_node_settings(
+        &self,
+        node: &Node,
+        task: Option<&TaskId>,
+    ) -> Result<(), CoreError> {
+        let catalog = self.permission_catalog(&node.executor, task).await?;
+        let mode = catalog
+            .modes
+            .iter()
+            .find(|m| m.id == node.permission_mode)
+            .ok_or_else(|| invalid("permission mode unavailable"))?;
+        if mode.dangerous && node.access != Access::Write {
+            return Err(invalid("workflow permission mismatch"));
+        }
+        if let Some(requested) = &node.model {
+            let catalog = self
+                .model_catalog_for_task(&node.executor, Some(requested), task)
+                .await?;
+            if !catalog
+                .models
+                .iter()
+                .any(|m| m.id == *requested && m.unavailable_reason.is_none())
+            {
+                return Err(invalid("workflow model unavailable"));
+            }
+        }
+        Ok(())
+    }
+
+    pub async fn control_workflow(
+        &self,
+        id: &WorkflowId,
+        version: u64,
+        action: Control,
+    ) -> Result<Workflow, CoreError> {
+        let _order = self.workflow_launch.lock().await;
+        let w = self.workflow(id).await?;
+        if w.version != version {
+            return Err(CoreError::Conflict("workflow changed".into()));
+        }
+        let change = match action {
+            Control::Pause => Change::Paused,
+            Control::Resume => Change::Resumed,
+            Control::Cancel => Change::CancelRequested,
+            Control::Retry { node_id } => {
+                let node = w
+                    .plan
+                    .nodes
+                    .iter()
+                    .find(|n| n.id == node_id)
+                    .ok_or_else(|| invalid("unknown workflow node"))?;
+                claim(&w, node, true)?
+            }
+        };
+        self.record_workflow(id, version, change, None).await?;
+        self.workflow(id).await
+    }
+
+    async fn record_workflow(
+        &self,
+        id: &WorkflowId,
+        version: u64,
+        change: Change,
+        artifact: Option<NewArtifact>,
+    ) -> Result<(), CoreError> {
+        let payload =
+            serde_json::to_value(&change).map_err(|e| CoreError::Internal(e.to_string()))?;
+        let hash = hex::encode(Sha256::digest(payload.to_string().as_bytes()));
+        let event = NewEvent::hub(
+            StreamRef {
+                stream_type: StreamType::Workflow,
+                stream_id: id.to_string(),
+            },
+            change.event_type(),
+            payload,
+        );
+        let outcome = self
+            .repository
+            .append(AppendRequest {
+                request_fingerprint: Some(hash.clone()),
+                command_id: CommandId::new(),
+                idempotency_key: format!("workflow-event:{id}:{version}:{hash}"),
+                expected_stream_version: Some(version),
+                artifacts: artifact.into_iter().collect(),
+                events: vec![event],
+            })
+            .await?;
+        self.publish(&outcome.events);
+        Ok(())
+    }
+
+    /// Reconcile once after startup, on relevant events, and on timer expiry.
+    /// A failure in one stream must not starve unrelated workflows.
+    pub async fn reconcile_workflows(self: &Arc<Self>) -> Result<usize, CoreError> {
+        let workflows = self.workflows(true).await?;
+        let mut available = usize::from(scheduler::MAX_PARALLEL)
+            .saturating_sub(workflows.iter().map(Workflow::occupied).sum());
+        let mut advanced = 0;
+        let mut first_error = None;
+        for w in workflows {
+            match self.advance_workflow(&w, available).await {
+                Ok(Some(claimed)) => {
+                    advanced += 1;
+                    if claimed {
+                        available = available.saturating_sub(1);
+                    }
+                }
+                Ok(None) | Err(CoreError::Repository(RepositoryError::Conflict { .. })) => {}
+                Err(error) => {
+                    first_error.get_or_insert(error);
+                }
+            }
+        }
+        if let Some(error) = first_error {
+            return Err(error);
+        }
+        Ok(advanced)
+    }
+
+    async fn advance_workflow(
+        self: &Arc<Self>,
+        w: &Workflow,
+        available: usize,
+    ) -> Result<Option<bool>, CoreError> {
+        for node in &w.plan.nodes {
+            let Some(attempt) = w.current(&node.id).filter(|a| a.phase.active()) else {
+                continue;
+            };
+            if let Some((change, artifact)) = self.observe_attempt(w, node, attempt).await? {
+                self.record_workflow(&w.id, w.version, change, artifact)
+                    .await?;
+                return Ok(Some(false));
+            }
+        }
+        let decisions = scheduler::decide(w, Utc::now().timestamp_millis(), available);
+        if let Some(node) = w
+            .plan
+            .nodes
+            .iter()
+            .find(|n| decisions[&n.id] == Decision::Claim)
+        {
+            self.record_workflow(&w.id, w.version, claim(w, node, false)?, None)
+                .await?;
+            return Ok(Some(true));
+        }
+        Ok(None)
+    }
+
+    async fn observe_attempt(
+        self: &Arc<Self>,
+        w: &Workflow,
+        node: &Node,
+        a: &Attempt,
+    ) -> Result<Option<(Change, Option<NewArtifact>)>, CoreError> {
+        let number = a.number;
+        let settled = |outcome| {
+            Some((
+                Change::Settled {
+                    node: node.id.clone(),
+                    number,
+                    source_sequence: None,
+                    outcome,
+                },
+                None,
+            ))
+        };
+        let cancelled = w.status == Status::Cancelling;
+        if let Some(binding) = &a.binding {
+            return self.observe_workflow_run(w, node, a, binding).await;
+        }
+        let (action, expected) = match &a.phase {
+            Phase::Claimed => ("create", &a.create_fingerprint),
+            Phase::Created {
+                submit_fingerprint, ..
+            } => ("submit", submit_fingerprint),
+            _ => return Err(invalid("workflow phase lacks binding")),
+        };
+        let key = dispatch_key(w, &node.id, number, action);
+        // Inspect the receipt first, even when paused or cancelled. No
+        // regenerated prompts are required to recover an accepted turn.
+        let receipt = if let Some(ack) = self.repository.command_ack(&key).await? {
+            command_identity::verify(&ack, expected)?;
+            ack
+        } else {
+            if cancelled {
+                return Ok(settled(Outcome::Cancelled));
+            }
+            if w.status == Status::Paused {
+                return Ok(None);
+            }
+            let command = if let Phase::Created { task_version, .. } = a.phase {
+                self.workflow_submission(w, node, a, task_version).await
+            } else {
+                Ok(creation(w, node, number, &a.task_id))
+            };
+            let dispatch = async {
+                let command = command?;
+                if command_identity::fingerprint(&command)? != *expected {
+                    return Err(invalid("workflow command changed"));
+                }
+                if action == "submit" {
+                    self.validate_node_settings(node, Some(&a.task_id)).await?;
+                }
+                self.execute_internal(command, None, Some(w.id.clone()))
+                    .await
+            }
+            .await;
+            match dispatch {
+                Ok(ack) => ack,
+                Err(error) => {
+                    if let Some(ack) = self.repository.command_ack(&key).await? {
+                        command_identity::verify(&ack, expected)?;
+                        ack
+                    } else {
+                        let outcome =
+                            match error {
+                                CoreError::Repository(RepositoryError::Unavailable(
+                                    ref message,
+                                )) if message == "workflow memory changed" => Outcome::Failed {
+                                    reason: "memory_changed".into(),
+                                },
+                                CoreError::Repository(RepositoryError::Unavailable(_)) => {
+                                    // Reconcile changed authorization/cancellation against a
+                                    // fresh stream. A storage error is not proof of refusal.
+                                    let latest = self.workflow(&w.id).await?;
+                                    if latest.version != w.version {
+                                        return Ok(None);
+                                    }
+                                    let project = self
+                                        .repository
+                                        .bootstrap()
+                                        .await?
+                                        .projects
+                                        .into_iter()
+                                        .find(|p| p.project_id == w.plan.project_id);
+                                    if project.is_some_and(|p| {
+                                        p.stream_version == w.plan.project_version
+                                            && p.target_id == w.plan.target_id
+                                    }) {
+                                        return Err(error);
+                                    }
+                                    Outcome::Failed {
+                                        reason: "project_changed".into(),
+                                    }
+                                }
+                                CoreError::DriverUnavailable(_) => Outcome::Refused {
+                                    reason: "executor_unavailable".into(),
+                                },
+                                CoreError::Driver(_) | CoreError::CapabilityUnavailable(_) => {
+                                    Outcome::Failed {
+                                        reason: "capability_unavailable".into(),
+                                    }
+                                }
+                                CoreError::Conflict(_)
+                                | CoreError::Repository(RepositoryError::Conflict { .. }) => {
+                                    Outcome::Failed {
+                                        reason: "child_changed".into(),
+                                    }
+                                }
+                                _ => Outcome::Failed {
+                                    reason: "dispatch_not_accepted".into(),
+                                },
+                            };
+                        return Ok(settled(outcome));
+                    }
+                }
+            }
+        };
+        let event = self
+            .workflow_receipt_event(
+                a,
+                &receipt,
+                if action == "create" {
+                    "task.created"
+                } else {
+                    "turn.queued"
+                },
+            )
+            .await?;
+        let change = if action == "create" {
+            let version = event.stream_version;
+            let submission = match self.workflow_submission(w, node, a, version).await {
+                Ok(command) => command,
+                Err(CoreError::Repository(error)) => return Err(error.into()),
+                Err(_) => {
+                    return Ok(settled(Outcome::Failed {
+                        reason: "input_unavailable".into(),
+                    }));
+                }
+            };
+            Change::Created {
+                node: node.id.clone(),
+                number,
+                task_version: version,
+                submit_fingerprint: command_identity::fingerprint(&submission)?,
+            }
+        } else {
+            Change::Bound {
+                node: node.id.clone(),
+                number,
+                binding: Binding {
+                    turn_id: serde_json::from_value(event.payload["turnId"].clone())
+                        .map_err(|_| invalid("missing turn ID"))?,
+                    run_id: serde_json::from_value(event.payload["runId"].clone())
+                        .map_err(|_| invalid("missing run ID"))?,
+                    queued_sequence: event.sequence,
+                },
+            }
+        };
+        Ok(Some((change, None)))
+    }
+
+    async fn workflow_receipt_event(
+        &self,
+        a: &Attempt,
+        ack: &CommandAck,
+        kind: &str,
+    ) -> Result<agent_protocol::EventEnvelope, CoreError> {
+        let range = ack
+            .first_sequence
+            .zip(ack.last_sequence)
+            .filter(|(first, last)| ack.accepted && *first > 0 && first <= last)
+            .ok_or_else(|| invalid("incomplete receipt"))?;
+        self.repository
+            .task_events_of_types(&a.task_id, range.0 - 1, range.1, &[kind], 1)
+            .await?
+            .into_iter()
+            .next()
+            .ok_or_else(|| invalid("missing receipt event"))
+    }
+
+    async fn workflow_submission(
+        &self,
+        w: &Workflow,
+        node: &Node,
+        a: &Attempt,
+        version: u64,
+    ) -> Result<CommandEnvelope<CoreCommand>, CoreError> {
+        let prompt = self.workflow_prompt(w, node, a).await?;
+        let mut cmd = CommandEnvelope::local(CoreCommand::SubmitTurn(SubmitTurn {
+            task_id: a.task_id.clone(),
+            review_fix: None,
+            attachments: vec![],
+            permission_mode: Some(node.permission_mode.clone()),
+            model: node.model.clone(),
+            thinking: None,
+            executor_override: Some(node.executor.clone()),
+            prompt,
+        }));
+        cmd.actor = w.actor.clone();
+        cmd.idempotency_key = dispatch_key(w, &node.id, a.number, "submit");
+        cmd.expected_stream_version = Some(version);
+        Ok(cmd)
+    }
+}
+
+fn creation(
+    w: &Workflow,
+    node: &Node,
+    number: u16,
+    task_id: &TaskId,
+) -> CommandEnvelope<CoreCommand> {
+    let mut cmd = CommandEnvelope::local(CoreCommand::CreateTask(CreateTask {
+        task_id: task_id.clone(),
+        project_id: w.plan.project_id.clone(),
+        title: format!(
+            "{} · {}",
+            node.id,
+            w.plan.goal.chars().take(60).collect::<String>()
+        ),
+        preferred_executor: node.executor.clone(),
+    }));
+    cmd.actor = w.actor.clone();
+    cmd.expected_stream_version = Some(0);
+    cmd.idempotency_key = dispatch_key(w, &node.id, number, "create");
+    cmd
+}
+
+fn claim(w: &Workflow, node: &Node, manual: bool) -> Result<Change, CoreError> {
+    let number = w.current(&node.id).map_or(1, |a| a.number + 1);
+    let task_id = TaskId::new();
+    let create_fingerprint = command_identity::fingerprint(&creation(w, node, number, &task_id))?;
+    let inputs = scheduler::inputs(w, node)?;
+    Ok(Change::Claimed {
+        node: node.id.clone(),
+        number,
+        task_id,
+        inputs,
+        create_fingerprint,
+        manual,
+    })
+}
+
+impl Core {
+    pub(crate) async fn workflow_may_launch(&self, id: &WorkflowId, task: &TaskId) -> bool {
+        let Ok(w) = self.workflow(id).await else {
+            return false;
+        };
+        if w.finished()
+            || w.status == Status::Cancelling
+            || !w
+                .attempts
+                .values()
+                .filter_map(|history| history.last())
+                .any(|a| &a.task_id == task && a.phase.active())
+        {
+            return false;
+        }
+        if !w.plan.memories.is_empty() {
+            let Ok(notes) = self
+                .repository
+                .workflow_memories(Some(&w.plan.project_id))
+                .await
+            else {
+                return false;
+            };
+            if !w.plan.memories.iter().all(|reference| {
+                notes
+                    .iter()
+                    .any(|note| note.id == reference.id && note.version == reference.version)
+            }) {
+                return false;
+            }
+        }
+        self.repository.bootstrap().await.is_ok_and(|snapshot| {
+            snapshot.projects.iter().any(|p| {
+                p.project_id == w.plan.project_id
+                    && p.target_id == w.plan.target_id
+                    && p.stream_version == w.plan.project_version
+            })
+        })
+    }
+
+    /// The host starts this after recovery and driver registration. A weak
+    /// owner lets daemon shutdown and isolated test stores release resources.
+    pub async fn run_workflows(owner: std::sync::Weak<Self>) {
+        let Some(mut events) = owner.upgrade().map(|core| core.events.subscribe()) else {
+            return;
+        };
+        loop {
+            let Some(core) = owner.upgrade() else { return };
+            let result = core.reconcile_workflows().await;
+            drop(core);
+            if matches!(result,Ok(n) if n>0) {
+                tokio::task::yield_now().await;
+                continue;
+            }
+            if result.is_err() {
+                tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+            }
+            let timer = tokio::time::sleep(std::time::Duration::from_secs(2));
+            tokio::pin!(timer);
+            loop {
+                tokio::select! {
+                    ()=&mut timer=>break,
+                    event=events.recv()=>match event {
+                        Ok(event) if event.stream.stream_type==StreamType::Workflow ||
+                            matches!(event.event_type.as_str(),"turn.completed"|"turn.failed"|"turn.connection_lost")=>break,
+                        Ok(_)=>{},
+                        Err(tokio::sync::broadcast::error::RecvError::Closed)=>return,
+                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_))=>break,
+                    }
+                }
+            }
+        }
+    }
+}

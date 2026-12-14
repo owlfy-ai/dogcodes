@@ -500,6 +500,20 @@ pub trait AgentDriver: Send + Sync {
     fn supports_readonly_analysis(&self) -> bool {
         false
     }
+    /// A private, ephemeral text turn. Implementations disable tools, hooks,
+    /// project configuration and MCP at launch. Never fall back to a normal turn.
+    fn supports_tool_free_session(&self) -> bool {
+        false
+    }
+    async fn create_tool_free_session(
+        &self,
+        _directory: &str,
+        _model: Option<&str>,
+    ) -> Result<SessionHandle, DriverError> {
+        Err(DriverError::CapabilityUnavailable(
+            "tool-free session".into(),
+        ))
+    }
     /// Drivers sharing a connection/turn sink return a fresh adapter using the
     /// same installation. Multi-session drivers can reuse their existing adapter.
     fn independent_session_driver(
@@ -873,6 +887,7 @@ pub trait AgentDriver: Send + Sync {
 /// Deterministic driver used by the first vertical slice and offline tests.
 pub struct FakeDriver {
     executor: ExecutorRef,
+    first_prompt_gate: tokio::sync::Mutex<Option<std::sync::Arc<tokio::sync::Barrier>>>,
     received_requests: tokio::sync::Mutex<Vec<PromptRequest>>,
     resumed_sessions: tokio::sync::Mutex<Vec<String>>,
     fail_next_prompt: AtomicBool,
@@ -893,11 +908,18 @@ impl FakeDriver {
     pub fn with_executor(executor: ExecutorRef) -> Self {
         Self {
             executor,
+            first_prompt_gate: tokio::sync::Mutex::new(None),
             received_requests: tokio::sync::Mutex::new(vec![]),
             resumed_sessions: tokio::sync::Mutex::new(vec![]),
             fail_next_prompt: AtomicBool::new(false),
             fail_next_resume: std::sync::Mutex::new(None),
         }
+    }
+
+    /// A one-shot rendezvous for concurrency tests. No responses are sent
+    /// until the other test drivers have received their first prompt.
+    pub async fn wait_for_peers(&self, gate: std::sync::Arc<tokio::sync::Barrier>) {
+        *self.first_prompt_gate.lock().await = Some(gate);
     }
 
     pub async fn received_requests(&self) -> Vec<PromptRequest> {
@@ -928,6 +950,24 @@ impl FakeDriver {
 
 #[async_trait]
 impl AgentDriver for FakeDriver {
+    async fn permission_catalog(
+        &self,
+        _workspace: Option<&str>,
+    ) -> Result<PermissionCatalog, DriverError> {
+        Ok(PermissionCatalog::new(
+            "read-only",
+            &[
+                (
+                    "read-only",
+                    "Read only",
+                    "Offline driver has no file tools",
+                    false,
+                ),
+                ("default", "Default", "Offline test session", false),
+            ],
+        ))
+    }
+
     fn executor(&self) -> &ExecutorRef {
         &self.executor
     }
@@ -980,6 +1020,10 @@ impl AgentDriver for FakeDriver {
             ));
         }
         self.received_requests.lock().await.push(request.clone());
+        let gate = self.first_prompt_gate.lock().await.take();
+        if let Some(gate) = gate {
+            gate.wait().await;
+        }
         let item_id = format!("msg_{}", ulid::Ulid::new());
         let events = vec![
             Ok(DriverEvent::TurnStarted {

@@ -33,6 +33,7 @@ mod history_preferences;
 mod shared_preferences;
 mod startup_reads;
 mod task_lifecycle;
+mod workflows;
 
 pub struct SqliteStore {
     connection: Mutex<Connection>,
@@ -115,7 +116,7 @@ mod startup_tests;
 /// On-disk format of the database, stored in `PRAGMA user_version`. Bump it only
 /// when the schema changes. Pre-release builds initialize only an empty store;
 /// they do not adopt or upgrade an existing database with another format.
-pub const STORE_FORMAT_VERSION: i64 = 2;
+pub const STORE_FORMAT_VERSION: i64 = 3;
 /// Error text identifying a database written by a newer format.
 pub const NEWER_FORMAT_ERROR: &str = "database written by a newer dogcodes version";
 pub const UNSUPPORTED_FORMAT_ERROR: &str =
@@ -181,7 +182,9 @@ fn initialize_schema(connection: &mut Connection) -> Result<(), RepositoryError>
 fn rebuild_in_transaction(transaction: &Transaction<'_>) -> Result<(), RepositoryError> {
     transaction
         .execute_batch(
-            "DELETE FROM task_artifacts;
+            "DELETE FROM workflow_children;
+                 DELETE FROM workflows;
+                 DELETE FROM task_artifacts;
                  DELETE FROM timeline_items;
                  DELETE FROM recent_completion;
                  DELETE FROM context_transfers;
@@ -219,6 +222,73 @@ fn rebuild_in_transaction(transaction: &Transaction<'_>) -> Result<(), Repositor
 
 #[async_trait]
 impl CoreRepository for SqliteStore {
+    async fn workflow_aliases(
+        &self,
+    ) -> Result<std::collections::BTreeMap<agent_domain::ProjectId, Vec<String>>, RepositoryError>
+    {
+        let db = self.connection.lock().map_err(poison_error)?;
+        let mut stmt = db.prepare("SELECT project_id,text FROM workflow_memory WHERE deleted=0 AND project_id IS NOT NULL AND kind=?1 ORDER BY project_id,id").map_err(storage_error)?;
+        let mut aliases = std::collections::BTreeMap::<agent_domain::ProjectId, Vec<String>>::new();
+        let kind = serde_json::to_string(&agent_protocol::workflow::MemoryKind::Alias)
+            .map_err(|e| RepositoryError::Unavailable(e.to_string()))?;
+        let rows = stmt
+            .query_map([kind], |r| Ok((parse_id(r.get(0)?)?, r.get(1)?)))
+            .map_err(storage_error)?;
+        for row in rows {
+            let (id, name) = row.map_err(storage_error)?;
+            aliases.entry(id).or_default().push(name);
+        }
+        Ok(aliases)
+    }
+    async fn workflow_memories(
+        &self,
+        project: Option<&agent_domain::ProjectId>,
+    ) -> Result<Vec<agent_protocol::workflow::MemoryEntry>, RepositoryError> {
+        let db = self.connection.lock().map_err(poison_error)?;
+        workflows::memories(&db, project)
+    }
+    async fn edit_workflow_memory(
+        &self,
+        entry: &agent_protocol::workflow::MemoryEntry,
+        delete: bool,
+    ) -> Result<(), RepositoryError> {
+        let mut db = self.connection.lock().map_err(poison_error)?;
+        workflows::edit_memory(&mut db, entry, delete)
+    }
+
+    async fn workflow_changes(
+        &self,
+        after: u64,
+    ) -> Result<Vec<(u64, agent_protocol::workflow::Workflow)>, RepositoryError> {
+        let db = self.connection.lock().map_err(poison_error)?;
+        let mut query=db.prepare("SELECT sequence,state_json FROM workflows WHERE sequence>?1 ORDER BY sequence LIMIT 32").map_err(storage_error)?;
+        let rows = query
+            .query_map([to_i64(after)?], |r| {
+                Ok((r.get(0)?, r.get::<_, String>(1)?))
+            })
+            .map_err(storage_error)?;
+        rows.map(|r| {
+            let (seq, raw) = r.map_err(storage_error)?;
+            Ok((seq, serde_json::from_str(&raw).map_err(json_error)?))
+        })
+        .collect()
+    }
+    async fn workflows(
+        &self,
+        active_only: bool,
+    ) -> Result<Vec<agent_protocol::workflow::Workflow>, RepositoryError> {
+        let connection = self.connection.lock().map_err(poison_error)?;
+        workflows::list(&connection, active_only)
+    }
+
+    async fn workflow(
+        &self,
+        id: &agent_domain::WorkflowId,
+    ) -> Result<Option<agent_protocol::workflow::Workflow>, RepositoryError> {
+        let connection = self.connection.lock().map_err(poison_error)?;
+        workflows::load(&connection, id.as_str())
+    }
+
     async fn computer_use_enabled(&self) -> Result<bool, RepositoryError> {
         let (_, _, preferences) = self.read_preferences::<agent_core::computer_use::Preferences>(
             agent_core::computer_use::SETTINGS_STREAM,
@@ -429,6 +499,7 @@ impl CoreRepository for SqliteStore {
         }
 
         task_lifecycle::validate_append(&transaction, &request)?;
+        workflows::admit(&transaction, &request)?;
         for event in &request.events {
             if event.event_type == "project.updated" {
                 let project: RegisterProject =
@@ -1345,6 +1416,9 @@ fn apply_projection(
     transaction: &Transaction<'_>,
     event: &EventEnvelope,
 ) -> Result<(), RepositoryError> {
+    if event.stream.stream_type == StreamType::Workflow {
+        return workflows::project(transaction, event);
+    }
     match event.event_type.as_str() {
         "project.registered" => {
             let project: RegisterProject =
@@ -3192,6 +3266,7 @@ fn row_to_event(row: &rusqlite::Row<'_>) -> rusqlite::Result<EventEnvelope> {
         "project" => StreamType::Project,
         "task" => StreamType::Task,
         "installation" => StreamType::Installation,
+        "workflow" => StreamType::Workflow,
         "quota" => StreamType::Quota,
         "system" => StreamType::System,
         other => return Err(sql_conversion_error(format!("unknown stream type {other}"))),
@@ -3342,6 +3417,30 @@ CREATE TABLE events(
   UNIQUE(stream_type, stream_id, stream_version)
 );
 
+CREATE TABLE workflow_memory(
+  id TEXT PRIMARY KEY, project_id TEXT, kind TEXT NOT NULL,
+  text TEXT NOT NULL, version INTEGER NOT NULL, author TEXT NOT NULL,
+  updated_at INTEGER NOT NULL, deleted INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX workflow_memory_scope ON workflow_memory(project_id,deleted,updated_at);
+CREATE TABLE workflows(
+  id TEXT PRIMARY KEY,
+  parent_task TEXT,
+  active INTEGER NOT NULL,
+  occupied INTEGER NOT NULL,
+  sequence INTEGER NOT NULL,
+  state_json TEXT NOT NULL
+);
+CREATE INDEX workflows_active ON workflows(active, sequence);
+CREATE INDEX workflows_parent ON workflows(parent_task, active);
+
+CREATE TABLE workflow_children(
+  task_id TEXT PRIMARY KEY,
+  workflow_id TEXT NOT NULL REFERENCES workflows(id),
+  node TEXT NOT NULL,
+  attempt INTEGER NOT NULL,
+  UNIQUE(workflow_id, node, attempt)
+);
 CREATE TABLE command_dedup(
   idempotency_key TEXT PRIMARY KEY,
   command_id TEXT NOT NULL,
@@ -8602,3 +8701,6 @@ mod streaming_read_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod workflow_tests;

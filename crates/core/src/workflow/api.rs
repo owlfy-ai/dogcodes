@@ -1,0 +1,228 @@
+//! Shared desktop and paired-device operations. Identity comes from the
+//! authenticated transport, never from an LLM or a workflow request.
+use super::{
+    intent::parse_intent,
+    invalid,
+    project::{ProjectResolution, resolve_project},
+};
+use crate::{Core, CoreError};
+use agent_domain::{ProjectId, WorkflowId};
+use agent_protocol::{
+    ActorRef,
+    workflow::{Control, MemoryEntry, MemoryKind, Plan},
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::sync::Arc;
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(
+    tag = "type",
+    rename_all = "snake_case",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum WorkflowCall {
+    Memories {
+        project_id: Option<ProjectId>,
+    },
+    SaveMemory {
+        id: agent_domain::MemoryId,
+        project_id: Option<ProjectId>,
+        kind: MemoryKind,
+        text: String,
+        version: u64,
+    },
+    DeleteMemory {
+        id: agent_domain::MemoryId,
+        project_id: Option<ProjectId>,
+        kind: MemoryKind,
+        version: u64,
+    },
+    Planners {},
+    Propose {
+        text: String,
+        executor: agent_domain::ExecutorRef,
+        model: Option<String>,
+        allow_write: bool,
+    },
+    Preview {
+        text: String,
+        project_id: Option<ProjectId>,
+    },
+    Candidates {
+        project_id: ProjectId,
+    },
+    Start {
+        id: WorkflowId,
+        plan: Plan,
+    },
+    Control {
+        id: WorkflowId,
+        version: u64,
+        control: Control,
+    },
+    List {
+        project_id: Option<ProjectId>,
+    },
+    Changes {
+        after: u64,
+    },
+    Get {
+        id: WorkflowId,
+    },
+    Report {
+        id: WorkflowId,
+        node_id: String,
+        attempt: u16,
+    },
+}
+
+impl Core {
+    pub async fn workflow_call(
+        self: &Arc<Self>,
+        actor: ActorRef,
+        call: WorkflowCall,
+    ) -> Result<Value, CoreError> {
+        if actor == ActorRef::SystemRecovery {
+            return Err(invalid("workflow requires an authenticated user"));
+        }
+        Ok(match call {
+            WorkflowCall::Memories { project_id } => json!(
+                self.repository
+                    .workflow_memories(project_id.as_ref())
+                    .await?
+            ),
+            WorkflowCall::SaveMemory {
+                id,
+                project_id,
+                kind,
+                text,
+                version,
+            } => {
+                let text = text.trim();
+                if text.is_empty()
+                    || text.len() > 4096
+                    || (kind == MemoryKind::Alias
+                        && (text.len() > 128 || project_id.is_none() || text.contains(['/', '\\'])))
+                {
+                    return Err(invalid("invalid memory content"));
+                }
+                let cleaned = self.redactor.redact(text);
+                if cleaned.finding_count() > 0 {
+                    return Err(invalid("sensitive data in memory"));
+                }
+                let item = MemoryEntry {
+                    id,
+                    project_id,
+                    kind,
+                    text: text.into(),
+                    version,
+                    author: actor,
+                    updated_at: chrono::Utc::now().timestamp_millis(),
+                };
+                self.repository.edit_workflow_memory(&item, false).await?;
+                json!({"id":item.id,"version":version+1})
+            }
+            WorkflowCall::DeleteMemory {
+                id,
+                project_id,
+                kind,
+                version,
+            } => {
+                let item = MemoryEntry {
+                    id,
+                    project_id,
+                    kind,
+                    text: String::new(),
+                    version,
+                    author: actor,
+                    updated_at: chrono::Utc::now().timestamp_millis(),
+                };
+                self.repository.edit_workflow_memory(&item, true).await?;
+                Value::Null
+            }
+            WorkflowCall::Planners {} => {
+                let mut candidates = vec![];
+                for executor in self.available_execution_candidates().await? {
+                    if let Ok(admission) = self.admit_execution(&executor).await
+                        && admission.execution().driver.supports_tool_free_session()
+                    {
+                        candidates.push(executor);
+                    }
+                }
+                json!(candidates)
+            }
+            WorkflowCall::Propose {
+                text,
+                executor,
+                model,
+                allow_write,
+            } => {
+                let intent = self
+                    .propose_intent(executor, model.as_deref(), &text, allow_write)
+                    .await?;
+                // Always require project selection again for model-produced drafts.
+                json!({"id":WorkflowId::new(),"intent":intent,"project":{"match":"missing","ids":[]}})
+            }
+            WorkflowCall::Preview { text, project_id } => {
+                let intent = parse_intent(&text).map_err(CoreError::InvalidArgument)?;
+                let mut projects = self.repository.bootstrap().await?.projects;
+                projects.retain(|p| p.display_name != agent_domain::SCRATCH_PROJECT_NAME);
+                let selection = match intent.project_mention.as_deref() {
+                    Some(mention) => {
+                        let aliases = self.repository.workflow_aliases().await?;
+                        resolve_project(mention, &projects, &aliases)
+                    }
+                    None => project_id
+                        .filter(|id| projects.iter().any(|p| &p.project_id == id))
+                        .map_or(ProjectResolution::Missing, ProjectResolution::Unique),
+                };
+                let (kind, ids) = match selection {
+                    ProjectResolution::Unique(id) => ("unique", vec![id]),
+                    ProjectResolution::Ambiguous(ids) => ("ambiguous", ids),
+                    ProjectResolution::Suggestions(ids) => ("suggestions", ids),
+                    ProjectResolution::Missing => ("missing", vec![]),
+                };
+                json!({"id":WorkflowId::new(),"intent":intent,"project":{"match":kind,"ids":ids}})
+            }
+            WorkflowCall::Candidates { project_id } => {
+                let mut options = vec![];
+                for executor in self.available_execution_candidates().await? {
+                    if self
+                        .repository
+                        .executor_matches_project_target(&project_id, &executor)
+                        .await?
+                    {
+                        options.push(executor);
+                    }
+                }
+                json!(options)
+            }
+            WorkflowCall::Start { id, plan } => json!(self.start_workflow(&id, actor, plan).await?),
+            WorkflowCall::Control {
+                id,
+                version,
+                control,
+            } => json!(self.control_workflow(&id, version, control).await?),
+            WorkflowCall::List { project_id } => {
+                let mut rows = self.workflows(false).await?;
+                if let Some(project) = project_id {
+                    rows.retain(|w| w.plan.project_id == project);
+                }
+                json!(rows)
+            }
+            WorkflowCall::Changes { after } => {
+                let rows = self.repository.workflow_changes(after).await?;
+                let cursor = rows.last().map_or(after, |row| row.0);
+                json!({"cursor":cursor,"more":rows.len()==32,"rows":rows.into_iter().map(|(_,w)|w).collect::<Vec<_>>()})
+            }
+            WorkflowCall::Get { id } => json!(self.workflow(&id).await?),
+            WorkflowCall::Report {
+                id,
+                node_id,
+                attempt,
+            } => json!(self.workflow_report(&id, &node_id, attempt).await?),
+        })
+    }
+}

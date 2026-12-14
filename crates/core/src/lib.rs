@@ -15,7 +15,6 @@ pub mod history_preferences;
 mod turn_usage;
 pub use turn_usage::summarize_recorded_requests;
 mod background_events;
-pub mod workflow;
 mod catalog_cache;
 pub mod command_identity;
 pub mod command_invalidation;
@@ -25,6 +24,7 @@ mod conversation_drafts;
 mod exclusive_turns;
 mod execution_admission;
 mod followups;
+pub mod workflow;
 pub use execution_admission::{AcceptedExecution, ExecutionAdmission};
 mod browser_use;
 pub use browser_use::runtime as browser_runtime;
@@ -232,11 +232,53 @@ pub struct TaskWorkspace {
 
 #[async_trait]
 pub trait CoreRepository: Send + Sync {
-    async fn workflows(&self, _active_only: bool) -> Result<Vec<agent_protocol::workflow::Workflow>, RepositoryError> {
+    async fn workflow_aliases(
+        &self,
+    ) -> Result<std::collections::BTreeMap<agent_domain::ProjectId, Vec<String>>, RepositoryError>
+    {
+        Ok(std::collections::BTreeMap::new())
+    }
+    async fn workflow_memories(
+        &self,
+        _project: Option<&agent_domain::ProjectId>,
+    ) -> Result<Vec<agent_protocol::workflow::MemoryEntry>, RepositoryError> {
+        Err(RepositoryError::Unavailable(
+            "workflow memory unavailable".into(),
+        ))
+    }
+    async fn edit_workflow_memory(
+        &self,
+        _entry: &agent_protocol::workflow::MemoryEntry,
+        _delete: bool,
+    ) -> Result<(), RepositoryError> {
+        Err(RepositoryError::Unavailable(
+            "workflow memory unavailable".into(),
+        ))
+    }
+    async fn workflow_changes(
+        &self,
+        after: u64,
+    ) -> Result<Vec<(u64, agent_protocol::workflow::Workflow)>, RepositoryError> {
+        let _ = after;
+        Err(RepositoryError::Unavailable(
+            "workflow changes unavailable".into(),
+        ))
+    }
+    async fn workflows(
+        &self,
+        _active_only: bool,
+    ) -> Result<Vec<agent_protocol::workflow::Workflow>, RepositoryError> {
         Err(RepositoryError::Unavailable("workflows unavailable".into()))
     }
-    async fn workflow(&self, id: &agent_domain::WorkflowId) -> Result<Option<agent_protocol::workflow::Workflow>, RepositoryError> {
-        Ok(self.workflows(false).await?.into_iter().find(|w| &w.id == id))
+    async fn workflow(
+        &self,
+        id: &agent_domain::WorkflowId,
+    ) -> Result<Option<agent_protocol::workflow::Workflow>, RepositoryError> {
+        Ok(self
+            .workflows(false)
+            .await?
+            .into_iter()
+            .find(|w| &w.id == id))
     }
     async fn deleted_task_ack(
         &self,
@@ -658,6 +700,7 @@ pub struct EventSubscription {
 }
 
 struct TurnInput {
+    workflow_id: Option<agent_domain::WorkflowId>,
     control: Arc<run_control::Control>,
     prompt: String,
     attachments: Vec<agent_domain::PromptAttachment>,
@@ -700,6 +743,7 @@ pub struct Core {
     active_reviews: tokio::sync::Mutex<turn_review::ActiveReviews>,
     // Orders availability changes with new work admission, not live execution.
     agent_admission: tokio::sync::RwLock<()>,
+    workflow_launch: tokio::sync::Mutex<()>,
     fork_gate: tokio::sync::Mutex<()>,
     active_forks: Arc<std::sync::Mutex<std::collections::BTreeMap<TaskId, TaskId>>>,
     owned_runs: recovery::OwnedRuns,
@@ -933,6 +977,7 @@ impl Core {
             catalogs: Arc::default(),
             active_reviews: tokio::sync::Mutex::default(),
             agent_admission: tokio::sync::RwLock::default(),
+            workflow_launch: tokio::sync::Mutex::default(),
             fork_gate: tokio::sync::Mutex::default(),
             active_forks: Arc::default(),
             owned_runs: Arc::default(),
@@ -1088,6 +1133,22 @@ impl Core {
         self: &Arc<Self>,
         envelope: CommandEnvelope<CoreCommand>,
         followup_id: Option<&str>,
+    ) -> Result<CommandAck, CoreError> {
+        if envelope.idempotency_key.starts_with("workflow:")
+            || envelope.idempotency_key.starts_with("workflow-event:")
+        {
+            return Err(CoreError::InvalidArgument(
+                "reserved workflow command".into(),
+            ));
+        }
+        self.execute_internal(envelope, followup_id, None).await
+    }
+
+    async fn execute_internal(
+        self: &Arc<Self>,
+        envelope: CommandEnvelope<CoreCommand>,
+        followup_id: Option<&str>,
+        workflow_id: Option<agent_domain::WorkflowId>,
     ) -> Result<CommandAck, CoreError> {
         let mut startup_timing = match &envelope.payload {
             CoreCommand::SubmitTurn(command) => Some(TurnStartupTiming::new(
@@ -1797,6 +1858,7 @@ impl Core {
                         core.run_turn(
                             command.task_id,
                             TurnInput {
+                                workflow_id,
                                 control,
                                 prompt,
                                 attachments: command.attachments,
@@ -3615,6 +3677,7 @@ impl Core {
         timing: &TurnStartupTiming,
     ) -> Result<(), CoreError> {
         let TurnInput {
+            workflow_id,
             control,
             prompt,
             attachments,
@@ -3736,10 +3799,18 @@ impl Core {
             })?;
         drop(validation_timing);
         let auxiliary_timing = timing.stage("auxiliary_context");
-        let prompt = self.auxiliary_turn_context(task_id, prompt).await?;
+        // A frozen workflow grants only the selected project, explicit
+        // memories and upstream reports. Do not expose unrelated conversations
+        // or app-provided device controls through ordinary conversation MCPs.
+        let interactive = workflow_id.is_none();
+        let prompt = if interactive {
+            self.auxiliary_turn_context(task_id, prompt).await?
+        } else {
+            prompt
+        };
         drop(auxiliary_timing);
         let history_timing = timing.stage("history_bridge");
-        let mut history_lease = if driver.supports_app_mcp() {
+        let mut history_lease = if interactive && driver.supports_app_mcp() {
             self.history_lease(task_id, &active.executor)
                 .await?
                 .map(Arc::new)
@@ -3749,14 +3820,15 @@ impl Core {
         drop(history_timing);
         let context_timing = timing.stage("session_context");
         // On another machine there is no desktop of ours to operate.
-        let mut computer_lease = if driver.supports_app_mcp() && driver.runs_on_this_machine() {
-            self.computer_use_lease(task_id, &active.turn_id, &active.executor.provider_id)
-                .await?
-                .map(Arc::new)
-        } else {
-            None
-        };
-        let mut browser_lease = if driver.supports_browser_mcp() {
+        let mut computer_lease =
+            if interactive && driver.supports_app_mcp() && driver.runs_on_this_machine() {
+                self.computer_use_lease(task_id, &active.turn_id, &active.executor.provider_id)
+                    .await?
+                    .map(Arc::new)
+            } else {
+                None
+            };
+        let mut browser_lease = if interactive && driver.supports_browser_mcp() {
             self.browser_lease(task_id, &active.executor, &project, &task.project_id)
                 .await
                 .ok()
@@ -3764,7 +3836,7 @@ impl Core {
         } else {
             None
         };
-        let mut phone_lease = if driver.supports_phone_mcp() {
+        let mut phone_lease = if interactive && driver.supports_phone_mcp() {
             self.phone_lease(task_id, &active.executor, &project).await
         } else {
             None
@@ -4241,7 +4313,18 @@ impl Core {
                 return Err(CoreError::InvalidArgument(error.to_string()));
             }
         }
-        if !control.begin_dispatch() {
+        // A workflow may be cancelled after its child was queued but
+        // before native dispatch. Order the final check with that control.
+        let dispatch = if let Some(id) = workflow_id {
+            let _order = self.workflow_launch.lock().await;
+            if !self.workflow_may_launch(&id, task_id).await {
+                control.request_stop();
+            }
+            control.begin_dispatch()
+        } else {
+            control.begin_dispatch()
+        };
+        if !dispatch {
             self.retire_native_session(
                 task_id,
                 driver.as_ref(),
@@ -6442,6 +6525,7 @@ mod tests {
         let mut turn = Box::pin(core.run_turn(
             TaskId::new(),
             TurnInput {
+                workflow_id: None,
                 control: Arc::new(run_control::Control::new(RunId::new())),
                 prompt: "unused".into(),
                 attachments: vec![],

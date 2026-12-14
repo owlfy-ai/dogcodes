@@ -645,6 +645,7 @@ impl ClaudeDriver {
             &workspace.additional_directories,
             SessionSelection {
                 analysis_only: false,
+                tool_free: false,
                 model,
                 thinking,
                 permission: workspace.permission_mode.as_deref(),
@@ -863,6 +864,7 @@ async fn spawn_workspace(
 #[derive(Default)]
 struct SessionSelection<'a> {
     analysis_only: bool,
+    tool_free: bool,
     model: Option<&'a str>,
     thinking: Option<&'a str>,
     permission: Option<&'a str>,
@@ -882,13 +884,31 @@ async fn spawn_selected(
         thinking,
         permission,
         analysis_only,
+        tool_free,
     } = selection;
     // The app retains the private configuration directory for the live session.
     let mut command = launch.executable.command();
-    if analysis_only {
+    if tool_free {
+        if resume
+            || !additional_directories.is_empty()
+            || !app_mcps.is_empty()
+            || thinking.is_some()
+        {
+            return Err(DriverError::Protocol(
+                "unexpected tool-free session configuration".into(),
+            ));
+        }
+        command.args([
+            "--no-session-persistence",
+            "--disable-slash-commands",
+            "--max-turns",
+            "1",
+        ]);
+    }
+    if analysis_only || tool_free {
         command.args([
             "--tools",
-            "Read,Glob,Grep,Bash",
+            if tool_free { "" } else { "Read,Glob,Grep,Bash" },
             "--strict-mcp-config",
             "--mcp-config",
             "{\"mcpServers\":{}}",
@@ -1588,6 +1608,42 @@ impl AgentDriver for ClaudeDriver {
     fn take_startup_catalogs(&self) -> driver_api::models::StartupCatalogs {
         std::mem::take(&mut *self.startup_catalogs.lock().unwrap())
     }
+    fn supports_tool_free_session(&self) -> bool {
+        self.executable.target.is_local()
+    }
+    async fn create_tool_free_session(
+        &self,
+        directory: &str,
+        model: Option<&str>,
+    ) -> Result<SessionHandle, DriverError> {
+        if !self.supports_tool_free_session() {
+            return Err(DriverError::CapabilityUnavailable(
+                "local text session required".into(),
+            ));
+        }
+        let id = uuid::Uuid::new_v4().to_string();
+        let child = spawn_selected(
+            &ClaudeLaunch {
+                executable: self.executable.clone(),
+                native_version: self.native_version.clone(),
+            },
+            &id,
+            false,
+            Some(directory),
+            &[],
+            SessionSelection {
+                tool_free: true,
+                model,
+                ..SessionSelection::default()
+            },
+            &[],
+        )
+        .await?;
+        let process = self
+            .install_session(&id, child, directory.into(), None, &[])
+            .await?;
+        Ok(process.handle())
+    }
     fn supports_readonly_analysis(&self) -> bool {
         true
     }
@@ -1783,6 +1839,7 @@ impl AgentDriver for ClaudeDriver {
             &request.additional_directories,
             SessionSelection {
                 analysis_only: false,
+                tool_free: false,
                 model,
                 thinking,
                 permission: request.permission_mode.as_deref(),
@@ -2645,6 +2702,39 @@ done
         }
     }
 
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn planner_disables_native_tools_commands_hooks_mcp_and_persistence() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let script = dir.path().join("claude-analysis");
+        std::fs::write(&script, "#!/bin/sh\nprintf '%s\\n' \"$@\" > argv.tmp\n/bin/mv argv.tmp argv.txt\nwhile IFS= read -r line; do :; done\n").unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let driver = test_driver(script);
+        assert!(driver.supports_tool_free_session());
+        let session = driver
+            .create_tool_free_session(dir.path().to_str().unwrap(), Some("planner-test"))
+            .await
+            .unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(3), async {
+            while !dir.path().join("argv.txt").exists() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        let args = std::fs::read_to_string(dir.path().join("argv.txt")).unwrap();
+        assert!(args.contains("--tools\n\n"));
+        assert!(args.contains("--strict-mcp-config\n--mcp-config\n{\"mcpServers\":{}}"));
+        assert!(args.contains("--setting-sources\nuser\n"));
+        assert!(args.contains("{\"disableAllHooks\":true}"));
+        assert!(args.contains("--model\nplanner-test\n"));
+        assert!(args.contains("--max-turns\n1\n"));
+        assert!(args.contains("--disable-slash-commands"));
+        assert!(args.contains("--no-session-persistence"));
+        assert!(!args.contains("--add-dir"));
+        driver.shutdown(session).await.unwrap();
+    }
     #[cfg(unix)]
     #[tokio::test]
     async fn analysis_allows_read_tools_without_mcp_or_hooks() {

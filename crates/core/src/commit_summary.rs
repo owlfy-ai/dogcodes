@@ -40,6 +40,25 @@ pub(super) async fn summarize_with_driver(
     model: Option<&str>,
     lifetime: Option<std::sync::Arc<dyn crate::AnalysisLifetime>>,
 ) -> Result<String, String> {
+    let prompt = summary_prompt(language.unwrap_or("zh-CN"), changes)?;
+    run_text_session(driver, prompt, model, lifetime, TextPurpose::Commit).await
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum TextPurpose {
+    Commit,
+    Workflow,
+}
+
+/// Both uses have the same bounded text collector and native retirement.
+/// Workflow planning additionally requires tools disabled at process creation.
+pub(super) async fn run_text_session(
+    driver: std::sync::Arc<dyn driver_api::AgentDriver>,
+    prompt: String,
+    model: Option<&str>,
+    lifetime: Option<std::sync::Arc<dyn crate::AnalysisLifetime>>,
+    purpose: TextPurpose,
+) -> Result<String, String> {
     let requested = model.map(str::to_owned);
     let driver = driver
         .independent_session_driver()
@@ -49,7 +68,7 @@ pub(super) async fn summarize_with_driver(
         driver.clone(),
         lifetime,
         crate::auxiliary_session::Purpose::Summary,
-        |driver, cwd, start| async move {
+        move |driver, cwd, start| async move {
             // Catalog and creation stay owned after their observer stops waiting.
             // Only select thinking values advertised for the native default.
             let catalog = driver
@@ -57,6 +76,22 @@ pub(super) async fn summarize_with_driver(
                 .await
                 .map_err(|e| e.to_string())?;
             start.check()?;
+            if purpose == TextPurpose::Workflow {
+                if !driver.supports_tool_free_session()
+                    || requested.as_ref().is_some_and(|id| {
+                        !catalog
+                            .models
+                            .iter()
+                            .any(|m| &m.id == id && m.unavailable_reason.is_none())
+                    })
+                {
+                    return Err("tool-free planner or model unavailable".into());
+                }
+                return driver
+                    .create_tool_free_session(&cwd, requested.as_deref())
+                    .await
+                    .map_err(|e| e.to_string());
+            }
             // A chosen model no longer offered falls back to the native default.
             let model = requested
                 .filter(|id| catalog.models.iter().any(|model| &model.id == id))
@@ -93,7 +128,7 @@ pub(super) async fn summarize_with_driver(
                     additional_directories: vec![],
                     working_directory: cwd,
                     context: vec![],
-                    prompt: summary_prompt(language.unwrap_or("zh-CN"), changes)?,
+                    prompt,
                 },
             )
             .await

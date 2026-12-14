@@ -1,11 +1,13 @@
 //! Wire types for a confirmed, immutable workflow and its durable execution.
 use crate::ActorRef;
-use agent_domain::{ArtifactId, ExecutorRef, ProjectId, RunId, TargetId, TaskId, TurnId, WorkflowId};
+use agent_domain::{
+    ArtifactId, ExecutorRef, ProjectId, RunId, TargetId, TaskId, TurnId, WorkflowId,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all="camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Plan {
     pub revision: u32,
     pub project_id: ProjectId,
@@ -17,10 +19,12 @@ pub struct Plan {
     pub max_parallel: u16,
     pub max_attempts: u16,
     pub nodes: Vec<Node>,
+    #[serde(default)]
+    pub memories: Vec<MemoryRef>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all="camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Node {
     pub id: String,
     pub kind: NodeKind,
@@ -38,11 +42,18 @@ pub struct Node {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all="snake_case")]
-pub enum NodeKind { Research, Propose, Evaluate, Plan, Implement, Review }
+#[serde(rename_all = "snake_case")]
+pub enum NodeKind {
+    Research,
+    Propose,
+    Evaluate,
+    Plan,
+    Implement,
+    Review,
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all="snake_case")]
+#[serde(rename_all = "snake_case")]
 pub enum Access {
     ReadOnly,
     /// Explicit user consent to a weaker native policy, with no-edit instructions.
@@ -51,7 +62,7 @@ pub enum Access {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all="camelCase")]
+#[serde(rename_all = "camelCase")]
 pub struct Report {
     pub artifact_id: ArtifactId,
     pub sha256: String,
@@ -59,7 +70,7 @@ pub struct Report {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all="camelCase")]
+#[serde(rename_all = "camelCase")]
 pub struct Input {
     pub node_id: String,
     pub attempt: u16,
@@ -67,7 +78,7 @@ pub struct Input {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all="camelCase")]
+#[serde(rename_all = "camelCase")]
 pub struct Binding {
     pub turn_id: TurnId,
     pub run_id: RunId,
@@ -75,26 +86,40 @@ pub struct Binding {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(tag="state", rename_all="snake_case", rename_all_fields="camelCase")]
+#[serde(
+    tag = "state",
+    rename_all = "snake_case",
+    rename_all_fields = "camelCase"
+)]
 pub enum Phase {
     Claimed,
-    Created { task_version: u64, submit_fingerprint: String },
-    Running { binding: Binding },
-    Succeeded { report: Report },
-    Failed { reason: String, retry_at: Option<i64> },
-    Unknown { reason: String },
+    Created {
+        task_version: u64,
+        submit_fingerprint: String,
+    },
+    Running,
+    Succeeded {
+        report: Report,
+    },
+    Failed {
+        reason: String,
+        retry_at: Option<i64>,
+    },
+    Unknown {
+        reason: String,
+    },
     Cancelled,
 }
 
 impl Phase {
     #[must_use]
     pub fn active(&self) -> bool {
-        matches!(self,Self::Claimed | Self::Created{..}|Self::Running{..})
+        matches!(self, Self::Claimed | Self::Created { .. } | Self::Running)
     }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all="camelCase")]
+#[serde(rename_all = "camelCase")]
 pub struct Attempt {
     pub number: u16,
     pub task_id: TaskId,
@@ -106,40 +131,56 @@ pub struct Attempt {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all="snake_case")]
-pub enum Status { Active, Paused, NeedsAttention, Cancelling, Cancelled, Completed }
+#[serde(rename_all = "snake_case")]
+pub enum Status {
+    Active,
+    Paused,
+    NeedsAttention,
+    Cancelling,
+    Cancelled,
+    Completed,
+}
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all="camelCase")]
+#[serde(rename_all = "camelCase")]
 pub struct Workflow {
     pub id: WorkflowId,
     pub version: u64,
     pub plan: Plan,
     pub actor: ActorRef,
     pub status: Status,
-    pub attempts: BTreeMap<String,Vec<Attempt>>,
+    pub attempts: BTreeMap<String, Vec<Attempt>>,
     pub updated_at: i64,
 }
 
 impl Workflow {
     #[must_use]
-    pub fn current(&self,node:&str)->Option<&Attempt>{
+    pub fn current(&self, node: &str) -> Option<&Attempt> {
         self.attempts.get(node)?.last()
     }
 
     #[must_use]
-    pub fn finished(&self)->bool {
-        matches!(self.status,Status::Cancelled|Status::Completed)
+    pub fn finished(&self) -> bool {
+        matches!(self.status, Status::Cancelled | Status::Completed)
     }
 
     #[must_use]
-    pub fn occupied(&self)->usize {
-        self.attempts.values().filter_map(|a|a.last()).filter(|a|a.phase.active()).count()
+    pub fn occupied(&self) -> usize {
+        self.attempts
+            .values()
+            .filter_map(|a| a.last())
+            .filter(|a| a.phase.active())
+            .count()
     }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(tag="action", rename_all="snake_case", rename_all_fields="camelCase", deny_unknown_fields)]
+#[serde(
+    tag = "action",
+    rename_all = "snake_case",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
 pub enum Control {
     Pause,
     Resume,
@@ -147,3 +188,28 @@ pub enum Control {
     Retry { node_id: String },
 }
 
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MemoryEntry {
+    pub id: agent_domain::MemoryId,
+    pub project_id: Option<ProjectId>,
+    pub kind: MemoryKind,
+    pub text: String,
+    pub version: u64,
+    pub updated_at: i64,
+    pub author: ActorRef,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MemoryKind {
+    Note,
+    Alias,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MemoryRef {
+    pub id: agent_domain::MemoryId,
+    pub version: u64,
+}

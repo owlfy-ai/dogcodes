@@ -84,6 +84,10 @@ pub fn resolve_project(
                 exact.insert(project.project_id.clone());
                 continue;
             }
+            // Don't do quadratic work on a pasted prompt or long path.
+            if tolerance == 0 || key.len() > 256 || candidate.len() > 256 {
+                continue;
+            }
             let distance = edit_distance(&key, &candidate);
             if distance <= tolerance {
                 let best = near.entry(project.project_id.clone()).or_insert(distance);
@@ -141,16 +145,11 @@ fn fold_name(value: &str) -> String {
         .collect()
 }
 
-/// Paths keep separators and punctuation; only case, full-width forms, and
-/// trailing separators are ignored.
-fn fold_path(value: &str) -> String {
-    value
-        .trim()
-        .trim_end_matches(is_separator)
-        .chars()
-        .map(fold_char)
-        .flat_map(char::to_lowercase)
-        .collect()
+// Remote hosts may distinguish case and Unicode forms. Never normalize
+// a full path into a different project's path.
+fn fold_path(value: &str) -> &str {
+    let trimmed = value.trim_end_matches(is_separator);
+    if trimmed.is_empty() { value } else { trimmed }
 }
 
 fn basename(path: &str) -> Option<&str> {
@@ -179,9 +178,15 @@ fn edit_distance(a: &str, b: &str) -> usize {
         curr.push(i + 1);
         for (j, cb) in b.iter().enumerate() {
             let cost = usize::from(ca != cb);
-            let value = (prev[j] + cost)
-                .min(prev[j + 1] + 1)
-                .min(curr[j] + 1);
+            // A repeated syllable can be transcribed as the same wrong
+            // character twice (拨拨虾 / 钵钵虾). Only discount substitutions
+            // in the same position, and only when ranking suggestions.
+            let cost = if i == j && i > 0 && ca == &a[i - 1] && cb == &b[j - 1] {
+                0
+            } else {
+                cost
+            };
+            let value = (prev[j] + cost).min(prev[j + 1] + 1).min(curr[j] + 1);
             curr.push(value);
         }
         prev = curr;
@@ -384,6 +389,10 @@ mod tests {
     fn arbitrary_paths_never_create_or_select_projects() {
         let id = ProjectId::new();
         let projects = [summary(&id, "dogcodes", "/Users/me/src/dogcodes", None)];
+        assert_eq!(
+            resolve_project("/Users/me/src/DogCodes", &projects, &no_aliases()),
+            ProjectResolution::Missing
+        );
 
         assert_eq!(
             resolve_project("/tmp/elsewhere/dogcodes", &projects, &no_aliases()),

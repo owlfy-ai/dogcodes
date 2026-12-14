@@ -1,0 +1,588 @@
+use crate::{
+    SqliteStore,
+    fixture_installations::{executor, register},
+};
+use agent_core::Core;
+use agent_domain::{ProjectId, WorkflowId};
+use agent_protocol::{
+    ActorRef, CommandEnvelope, CoreCommand, RegisterProject,
+    workflow::{Access, Control, Node, NodeKind, Phase, Plan, Status, Workflow},
+};
+use driver_api::FakeDriver;
+use std::sync::Arc;
+
+async fn setup(store: &Arc<SqliteStore>) -> (Arc<Core>, Arc<FakeDriver>, Plan) {
+    let core = Arc::new(Core::new(store.clone()));
+    let driver = Arc::new(FakeDriver::with_executor(executor("fake")));
+    register(&core, store.as_ref(), driver.clone()).await;
+    let plan = test_plan(&core, "/tmp/workflow-fixture").await;
+    (core, driver, plan)
+}
+async fn test_plan(core: &Arc<Core>, path: &str) -> Plan {
+    let project_id = ProjectId::new();
+    core.execute(CommandEnvelope::local(CoreCommand::RegisterProject(
+        RegisterProject {
+            target_id: None,
+            additional_directories: vec![],
+            project_id: project_id.clone(),
+            display_name: "钵钵虾".into(),
+            path: path.into(),
+        },
+    )))
+    .await
+    .unwrap();
+    let nodes = ["a", "b", "c", "judge"].map(|id| Node {
+        id: id.into(),
+        kind: if id == "judge" {
+            NodeKind::Evaluate
+        } else {
+            NodeKind::Propose
+        },
+        instruction: format!("内容-{id}"),
+        executor: executor("fake"),
+        model: None,
+        permission_mode: "read-only".into(),
+        access: Access::ReadOnly,
+        after: vec![],
+        inputs: if id == "judge" {
+            vec!["a".into(), "b".into(), "c".into()]
+        } else {
+            vec![]
+        },
+    });
+    Plan {
+        memories: vec![],
+        revision: 1,
+        project_id,
+        project_version: 1,
+        target_id: None,
+        parent_task_id: None,
+        goal: "订单统计".into(),
+        deliverable: "judge".into(),
+        max_parallel: 3,
+        max_attempts: 2,
+        nodes: nodes.to_vec(),
+    }
+}
+
+async fn finish(core: &Arc<Core>, id: &WorkflowId) -> Workflow {
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        loop {
+            core.reconcile_workflows().await.unwrap();
+            let w = core.workflow(id).await.unwrap();
+            if w.finished() || (w.status == Status::NeedsAttention && w.occupied() == 0) {
+                return w;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn workflow_three_reports_one_judge_and_projection_rebuild() {
+    let store = Arc::new(SqliteStore::open_in_memory().unwrap());
+    let (core, driver, plan) = setup(&store).await;
+    let id = WorkflowId::new();
+    core.start_workflow(&id, ActorRef::LocalUser, plan.clone())
+        .await
+        .unwrap();
+    core.start_workflow(&id, ActorRef::LocalUser, plan.clone())
+        .await
+        .unwrap();
+    let (a, b) = tokio::join!(core.reconcile_workflows(), core.reconcile_workflows());
+    a.unwrap();
+    b.unwrap();
+    let w = finish(&core, &id).await;
+    assert_eq!(w.status, Status::Completed, "{w:?}");
+    assert_eq!(w.attempts.len(), 4);
+    assert_eq!(driver.received_requests().await.len(), 4);
+    assert_eq!(core.bootstrap().await.unwrap().tasks.len(), 4);
+    let report = core.workflow_report(&id, "judge", 1).await.unwrap();
+    for node in ["a", "b", "c"] {
+        assert_eq!(report.matches(&format!("内容-{node}")).count(), 1);
+    }
+    assert!(core.workflows(true).await.unwrap().is_empty());
+    let page = core
+        .workflow_call(ActorRef::LocalUser, WorkflowCall::Changes { after: 0 })
+        .await
+        .unwrap();
+    assert_eq!(page["rows"][0]["id"], id.as_str());
+    let next = core
+        .workflow_call(
+            ActorRef::LocalUser,
+            WorkflowCall::Changes {
+                after: page["cursor"].as_u64().unwrap(),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(next["rows"], serde_json::json!([]));
+    store.rebuild_projections().unwrap();
+    assert_eq!(core.workflow(&id).await.unwrap(), w);
+    assert_eq!(core.workflow_report(&id, "judge", 1).await.unwrap(), report);
+    assert_eq!(core.reconcile_workflows().await.unwrap(), 0);
+    assert_eq!(driver.received_requests().await.len(), 4);
+}
+
+#[tokio::test]
+async fn workflow_recovers_lost_submit_receipt_and_early_terminal_without_replaying() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("events.sqlite");
+    let id = WorkflowId::new();
+    let driver = {
+        let store = Arc::new(SqliteStore::open(&path).unwrap());
+        let (core, driver, plan) = setup(&store).await;
+        core.start_workflow(&id, ActorRef::LocalUser, plan)
+            .await
+            .unwrap();
+        core.reconcile_workflows().await.unwrap();
+        core.reconcile_workflows().await.unwrap();
+        store.connection.lock().unwrap().execute_batch("CREATE TEMP TRIGGER lose_binding BEFORE INSERT ON events WHEN NEW.event_type='workflow.bound' BEGIN SELECT RAISE(ABORT,'simulated crash before bind'); END;").unwrap();
+        assert!(core.reconcile_workflows().await.is_err());
+        assert!(matches!(
+            core.workflow(&id)
+                .await
+                .unwrap()
+                .current("a")
+                .unwrap()
+                .phase,
+            Phase::Created { .. }
+        ));
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while !core.bootstrap().await.unwrap().active_runs.is_empty() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(driver.received_requests().await.len(), 1);
+        driver
+    };
+    let store = Arc::new(SqliteStore::open(&path).unwrap());
+    let core = Arc::new(Core::new(store.clone()));
+    core.recover_interrupted_turns().await.unwrap();
+    register(&core, store.as_ref(), driver.clone()).await;
+    let w = finish(&core, &id).await;
+    assert_eq!(w.status, Status::Completed, "{w:?}");
+    assert_eq!(driver.received_requests().await.len(), 4);
+    assert_eq!(w.current("a").unwrap().number, 1);
+}
+
+#[tokio::test]
+async fn workflow_cancel_before_submit_and_stale_control() {
+    let store = Arc::new(SqliteStore::open_in_memory().unwrap());
+    let (core, driver, plan) = setup(&store).await;
+    let id = WorkflowId::new();
+    core.start_workflow(&id, ActorRef::LocalUser, plan)
+        .await
+        .unwrap();
+    core.reconcile_workflows().await.unwrap();
+    core.reconcile_workflows().await.unwrap();
+    let w = core.workflow(&id).await.unwrap();
+    let paused = core
+        .control_workflow(&id, w.version, Control::Pause)
+        .await
+        .unwrap();
+    assert!(
+        core.control_workflow(&id, w.version, Control::Resume)
+            .await
+            .is_err()
+    );
+    assert_eq!(core.reconcile_workflows().await.unwrap(), 0);
+    core.control_workflow(&id, paused.version, Control::Cancel)
+        .await
+        .unwrap();
+    let done = finish(&core, &id).await;
+    assert_eq!(done.status, Status::Cancelled);
+    assert!(driver.received_requests().await.is_empty());
+    assert_eq!(done.occupied(), 0);
+    store.rebuild_projections().unwrap();
+    assert_eq!(core.workflow(&id).await.unwrap(), done);
+}
+
+#[tokio::test]
+async fn workflow_host_drives_ready_nodes_without_frontend_polling() {
+    let store = Arc::new(SqliteStore::open_in_memory().unwrap());
+    let (core, driver, plan) = setup(&store).await;
+    let host = tokio::spawn(Core::run_workflows(Arc::downgrade(&core)));
+    let id = WorkflowId::new();
+    core.start_workflow(&id, ActorRef::LocalUser, plan)
+        .await
+        .unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            let w = core.workflow(&id).await.unwrap();
+            if w.finished() {
+                assert_eq!(w.status, Status::Completed);
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(driver.received_requests().await.len(), 4);
+    drop(core);
+    tokio::time::timeout(std::time::Duration::from_secs(3), host)
+        .await
+        .unwrap()
+        .unwrap();
+}
+
+#[tokio::test]
+async fn workflow_retry_only_reruns_failed_branch() {
+    let store = Arc::new(SqliteStore::open_in_memory().unwrap());
+    let (core, driver, plan) = setup(&store).await;
+    let id = WorkflowId::new();
+    driver.fail_next_prompt();
+    core.start_workflow(&id, ActorRef::LocalUser, plan)
+        .await
+        .unwrap();
+    // A very fast failure can arrive before the other proposals are claimed.
+    for _ in 0..32 {
+        core.reconcile_workflows().await.unwrap();
+        tokio::task::yield_now().await;
+    }
+    let w = finish(&core, &id).await;
+    let failed = w
+        .attempts
+        .iter()
+        .find(|(_, history)| matches!(history.last().unwrap().phase, Phase::Failed { .. }))
+        .unwrap()
+        .0;
+    assert_eq!(w.status, Status::NeedsAttention);
+    assert!(!w.attempts.contains_key("judge"));
+    core.control_workflow(
+        &id,
+        w.version,
+        Control::Retry {
+            node_id: failed.clone(),
+        },
+    )
+    .await
+    .unwrap();
+    let done = finish(&core, &id).await;
+    assert_eq!(done.status, Status::Completed);
+    assert_eq!(done.attempts[failed].len(), 2);
+    assert_eq!(done.attempts.values().map(Vec::len).sum::<usize>(), 5);
+    let inputs = &done.current("judge").unwrap().inputs;
+    assert_eq!(
+        inputs
+            .iter()
+            .find(|i| &i.node_id == failed)
+            .unwrap()
+            .attempt,
+        2
+    );
+    store.rebuild_projections().unwrap();
+    assert_eq!(core.workflow(&id).await.unwrap(), done);
+}
+
+use agent_core::workflow::WorkflowCall;
+use agent_domain::{DeviceId, MemoryId};
+use agent_protocol::workflow::{MemoryKind, MemoryRef};
+
+#[tokio::test]
+async fn workflow_scoped_memory_versions_cannot_be_replayed_across_projects() {
+    let store = Arc::new(SqliteStore::open_in_memory().unwrap());
+    let (core, driver, mut plan) = setup(&store).await;
+    let project = plan.project_id.clone();
+    let other = ProjectId::new();
+    let global = MemoryId::new();
+    let local = MemoryId::new();
+    let alias = MemoryId::new();
+    for (id, scope, kind, text) in [
+        (alias, Some(project.clone()), MemoryKind::Alias, "虾店"),
+        (global.clone(), None, MemoryKind::Note, "中文回复"),
+        (
+            local.clone(),
+            Some(project.clone()),
+            MemoryKind::Note,
+            "按支付时间统计",
+        ),
+    ] {
+        let save = WorkflowCall::SaveMemory {
+            id,
+            project_id: scope,
+            kind,
+            text: text.into(),
+            version: 0,
+        };
+        core.workflow_call(ActorRef::LocalUser, save).await.unwrap();
+    }
+    let phone = ActorRef::PairedDevice(DeviceId::new());
+    let preview=core.workflow_call(phone.clone(),WorkflowCall::Preview{
+        text:"在虾店项目中新增一个订单统计功能，让 Claude、GPT、Gemini 各自出一个方案，然后让 Claude 综合评选。".into(),
+        project_id:Some(other.clone()),
+    }).await.unwrap();
+    assert_eq!(preview["project"]["ids"][0], project.as_str());
+    assert_eq!(preview["intent"]["nodes"].as_array().unwrap().len(), 4);
+    let hidden = core
+        .workflow_call(
+            phone.clone(),
+            WorkflowCall::Memories {
+                project_id: Some(other.clone()),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(hidden.as_array().unwrap().len(), 1);
+    assert_eq!(hidden[0]["id"], global.as_str());
+    let stale = WorkflowCall::SaveMemory {
+        id: local.clone(),
+        project_id: Some(project.clone()),
+        kind: MemoryKind::Note,
+        text: "替换".into(),
+        version: 0,
+    };
+    assert!(core.workflow_call(phone.clone(), stale).await.is_err());
+    let cross = WorkflowCall::DeleteMemory {
+        id: local.clone(),
+        project_id: None,
+        kind: MemoryKind::Note,
+        version: 1,
+    };
+    assert!(core.workflow_call(phone.clone(), cross).await.is_err());
+    plan.memories = vec![MemoryRef {
+        id: local.clone(),
+        version: 1,
+    }];
+    let id = WorkflowId::new();
+    core.start_workflow(&id, phone.clone(), plan.clone())
+        .await
+        .unwrap();
+    let done = finish(&core, &id).await;
+    assert_eq!(done.status, Status::Completed);
+    for request in driver.received_requests().await {
+        assert!(request.prompt.contains("按支付时间统计"));
+        assert!(!request.prompt.contains("中文回复"));
+    }
+    let delete = WorkflowCall::DeleteMemory {
+        id: local,
+        project_id: Some(project.clone()),
+        kind: MemoryKind::Note,
+        version: 1,
+    };
+    core.workflow_call(phone.clone(), delete).await.unwrap();
+    store.rebuild_projections().unwrap();
+    assert!(
+        core.start_workflow(&WorkflowId::new(), phone.clone(), plan)
+            .await
+            .is_err()
+    );
+    let notes = core
+        .workflow_call(
+            phone,
+            WorkflowCall::Memories {
+                project_id: Some(project),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(notes.as_array().unwrap().len(), 2);
+    assert!(!notes.to_string().contains("按支付时间统计"));
+}
+
+#[tokio::test]
+async fn workflow_corrupt_required_report_never_reaches_the_judge() {
+    let store = Arc::new(SqliteStore::open_in_memory().unwrap());
+    let (core, driver, plan) = setup(&store).await;
+    let id = WorkflowId::new();
+    core.start_workflow(&id, ActorRef::LocalUser, plan)
+        .await
+        .unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            core.reconcile_workflows().await.unwrap();
+            let w = core.workflow(&id).await.unwrap();
+            if w.current("judge").is_some() {
+                assert!(matches!(w.current("judge").unwrap().phase, Phase::Claimed));
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    store.connection.lock().unwrap().execute("UPDATE artifact_blobs SET content=zeroblob(byte_length) WHERE payload_sha256 IN (SELECT payload_sha256 FROM artifacts WHERE media_type=?1)",[agent_core::workflow::REPORT_TYPE]).unwrap();
+    let w = finish(&core, &id).await;
+    assert_eq!(w.status, Status::NeedsAttention);
+    assert_eq!(driver.received_requests().await.len(), 3);
+    assert!(core.workflow_report(&id, "a", 1).await.is_err());
+}
+
+#[tokio::test]
+async fn workflow_parallel_installations_reach_barrier_before_fan_in() {
+    let store = Arc::new(SqliteStore::open_in_memory().unwrap());
+    let (core, _, mut plan) = setup(&store).await;
+    let gate = Arc::new(tokio::sync::Barrier::new(4));
+    let mut drivers = vec![];
+    for (node, provider) in plan
+        .nodes
+        .iter_mut()
+        .zip(["claude-code", "codex", "antigravity"])
+    {
+        node.executor = executor(provider);
+        let driver = Arc::new(FakeDriver::with_executor(node.executor.clone()));
+        driver.wait_for_peers(gate.clone()).await;
+        register(&core, store.as_ref(), driver.clone()).await;
+        drivers.push(driver);
+    }
+    plan.nodes[3].executor = executor("claude-code");
+    let id = WorkflowId::new();
+    core.start_workflow(&id, ActorRef::LocalUser, plan)
+        .await
+        .unwrap();
+    let worker = tokio::spawn(Core::run_workflows(Arc::downgrade(&core)));
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        loop {
+            let mut count = 0;
+            for driver in &drivers {
+                count += driver.received_requests().await.len();
+            }
+            if count == 3 {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        let running = core.workflow(&id).await.unwrap();
+        assert_eq!(running.occupied(), 3);
+        assert!(running.current("judge").is_none());
+        gate.wait().await;
+        while !core.workflow(&id).await.unwrap().finished() {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    worker.abort();
+    let done = core.workflow(&id).await.unwrap();
+    assert_eq!(done.status, Status::Completed);
+    assert_eq!(drivers[0].received_requests().await.len(), 2);
+    assert_eq!(done.current("judge").unwrap().inputs.len(), 3);
+}
+
+#[tokio::test]
+async fn workflow_research_plan_edit_review_keeps_the_plan_for_review() {
+    let store = Arc::new(SqliteStore::open_in_memory().unwrap());
+    let (core, driver, mut plan) = setup(&store).await;
+    let intent = agent_core::workflow::intent::parse_intent(
+        "Claude 和 Gemini 一起调研，结果汇总给 Claude 写方案，然后 Gemini 修改代码，GPT 审查结果",
+    )
+    .unwrap();
+    let template = plan.nodes[0].clone();
+    plan.nodes = intent
+        .nodes
+        .into_iter()
+        .map(|step| {
+            let mut node = template.clone();
+            node.id = step.id;
+            node.kind = step.kind;
+            node.inputs = step.inputs;
+            node.instruction = step.instruction;
+            if node.kind == NodeKind::Implement {
+                node.access = Access::Write;
+                node.permission_mode = "default".into();
+            }
+            node
+        })
+        .collect();
+    plan.deliverable = plan.nodes.last().unwrap().id.clone();
+    let id = WorkflowId::new();
+    core.start_workflow(&id, ActorRef::LocalUser, plan.clone())
+        .await
+        .unwrap();
+    let w = finish(&core, &id).await;
+    assert_eq!(w.status, Status::Completed, "{w:?}");
+    assert_eq!(driver.received_requests().await.len(), 5);
+    let review = w.current(&plan.deliverable).unwrap();
+    assert_eq!(review.inputs.len(), 2);
+    for node in &plan.nodes[2..4] {
+        assert!(review.inputs.iter().any(|i| i.node_id == node.id));
+    }
+}
+
+#[tokio::test]
+#[ignore = "uses one real Claude Code text-only turn"]
+async fn workflow_live_claude_plans_without_creating_tasks() {
+    let store = Arc::new(SqliteStore::open_in_memory().unwrap());
+    let core = Arc::new(Core::new(store.clone()));
+    let executor = register_live_claude(&core, &store).await;
+    let proposal=core.workflow_call(ActorRef::LocalUser, WorkflowCall::Propose{
+        executor,model:None,allow_write:false,
+        text:"请让 Claude 和 GPT 并行调研订单统计的技术方案，再交给 Claude 评选一份方案。只出方案。".into(),
+    }).await.unwrap();
+    assert_eq!(proposal["project"]["match"], "missing");
+    let nodes = proposal["intent"]["nodes"].as_array().unwrap();
+    assert_eq!(nodes.len(), 3);
+    assert_eq!(nodes[2]["inputs"].as_array().unwrap().len(), 2);
+    assert_eq!(nodes[2]["agent"], "claude");
+    assert!(core.bootstrap().await.unwrap().tasks.is_empty());
+    assert!(core.workflows(false).await.unwrap().is_empty());
+}
+
+async fn register_live_claude(
+    core: &Arc<Core>,
+    store: &Arc<SqliteStore>,
+) -> agent_domain::ExecutorRef {
+    let executor = executor("claude-code");
+    let path = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+        .map(|dir| dir.join("claude"))
+        .find(|path| path.is_file())
+        .unwrap();
+    let driver = claude_driver::ClaudeDriver::new(
+        "claude-code",
+        executor.installation_id.as_ref().unwrap(),
+        path,
+        None,
+        driver_api::SessionResumeCapability::Unknown,
+    )
+    .unwrap();
+    register(core, store.as_ref(), Arc::new(driver)).await;
+    executor
+}
+
+#[tokio::test]
+#[ignore = "uses two real Claude Code turns in a fresh temporary directory"]
+async fn workflow_live_claude_hands_off_a_native_report() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = Arc::new(SqliteStore::open_in_memory().unwrap());
+    let core = Arc::new(Core::new(store.clone()));
+    let ex = register_live_claude(&core, &store).await;
+    let mut plan = test_plan(&core, directory.path().to_str().unwrap()).await;
+    plan.nodes.retain(|n| n.id == "a" || n.id == "judge");
+    plan.goal = "测试消息交接。禁止调用任何工具或读写文件。每次仅回复一行。".into();
+    for node in &mut plan.nodes {
+        node.executor = ex.clone();
+        node.access = Access::Supervised;
+        node.permission_mode = "default".into();
+    }
+    plan.nodes[0].instruction = "建议选择策略 APRICOT-17。请在报告里写出这个策略代号。".into();
+    plan.nodes[1].inputs = vec!["a".into()];
+    plan.nodes[1].instruction = "请在结果里列出上游推荐的策略代号。".into();
+    let id = WorkflowId::new();
+    core.start_workflow(&id, ActorRef::LocalUser, plan)
+        .await
+        .unwrap();
+    let worker = tokio::spawn(Core::run_workflows(Arc::downgrade(&core)));
+    tokio::time::timeout(std::time::Duration::from_mins(2), async {
+        loop {
+            let state = core.workflow(&id).await.unwrap();
+            assert_ne!(state.status, Status::NeedsAttention, "{:?}", state.attempts);
+            if state.finished() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        }
+    })
+    .await
+    .unwrap();
+    worker.abort();
+    for node in ["a", "judge"] {
+        let report = core.workflow_report(&id, node, 1).await.unwrap();
+        assert!(report.contains("APRICOT-17"));
+    }
+    assert_eq!(core.bootstrap().await.unwrap().tasks.len(), 2);
+}

@@ -1,0 +1,320 @@
+//! Scheduling and replay for project-scoped workflows.
+mod api;
+pub use api::WorkflowCall;
+mod engine;
+mod handoff;
+pub mod intent;
+mod planner;
+pub mod project;
+pub mod scheduler;
+
+use crate::CoreError;
+use agent_domain::{TaskId, WorkflowId};
+use agent_protocol::{
+    ActorRef,
+    workflow::{Attempt, Binding, Input, Phase, Plan, Report, Status, Workflow},
+};
+use serde::{Deserialize, Serialize};
+
+fn invalid(message: &str) -> CoreError {
+    CoreError::InvalidArgument(message.into())
+}
+
+/// All nondeterministic inputs are carried by the event. Replay never
+/// allocates IDs, reads the clock, or contacts a driver.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(
+    tag = "type",
+    rename_all = "snake_case",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum Change {
+    Started {
+        plan: Plan,
+        actor: ActorRef,
+    },
+    Claimed {
+        node: String,
+        number: u16,
+        task_id: TaskId,
+        inputs: Vec<Input>,
+        create_fingerprint: String,
+        manual: bool,
+    },
+    Created {
+        node: String,
+        number: u16,
+        task_version: u64,
+        submit_fingerprint: String,
+    },
+    Bound {
+        node: String,
+        number: u16,
+        binding: Binding,
+    },
+    Settled {
+        node: String,
+        number: u16,
+        source_sequence: Option<u64>,
+        outcome: Outcome,
+    },
+    Paused,
+    Resumed,
+    CancelRequested,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(
+    tag = "result",
+    rename_all = "snake_case",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum Outcome {
+    Succeeded {
+        report: Report,
+    },
+    Failed {
+        reason: String,
+    },
+    /// Only a proven pre-dispatch failure can enter automatic backoff.
+    Refused {
+        reason: String,
+    },
+    Unknown {
+        reason: String,
+    },
+    Cancelled,
+}
+
+impl Change {
+    #[must_use]
+    pub fn event_type(&self) -> &'static str {
+        match self {
+            Self::Started { .. } => "workflow.started",
+            Self::Claimed { .. } => "workflow.claimed",
+            Self::Created { .. } => "workflow.created",
+            Self::Bound { .. } => "workflow.bound",
+            Self::Settled { .. } => "workflow.settled",
+            Self::Paused => "workflow.paused",
+            Self::Resumed => "workflow.resumed",
+            Self::CancelRequested => "workflow.cancel_requested",
+        }
+    }
+}
+
+/// Fold one canonical event. The store serializes this transition with
+/// the stream version check, artifact writes, projection and receipt.
+pub fn apply(
+    previous: Option<Workflow>,
+    id: WorkflowId,
+    change: Change,
+    at: i64,
+) -> Result<Workflow, CoreError> {
+    let Some(mut state) = previous else {
+        let Change::Started { plan, actor } = change else {
+            return Err(invalid("missing workflow start"));
+        };
+        scheduler::validate(&plan)?;
+        if actor == ActorRef::SystemRecovery {
+            return Err(invalid("workflow requires a user"));
+        }
+        return Ok(Workflow {
+            id,
+            version: 1,
+            plan,
+            actor,
+            status: Status::Active,
+            attempts: std::collections::BTreeMap::default(),
+            updated_at: at,
+        });
+    };
+    if state.id != id || state.finished() {
+        return Err(invalid("inactive workflow"));
+    }
+    let cancelling = state.status == Status::Cancelling;
+    match change {
+        Change::Started { .. } => return Err(invalid("duplicate workflow start")),
+        Change::Paused if matches!(state.status, Status::Active | Status::NeedsAttention) => {
+            state.status = Status::Paused;
+        }
+        Change::Resumed if state.status == Status::Paused => state.status = Status::Active,
+        Change::CancelRequested if !cancelling => state.status = Status::Cancelling,
+        Change::Paused | Change::Resumed | Change::CancelRequested => {
+            return Err(invalid("invalid workflow control"));
+        }
+        Change::Claimed {
+            node,
+            number,
+            task_id,
+            inputs,
+            create_fingerprint,
+            manual,
+        } => {
+            let spec = state
+                .plan
+                .nodes
+                .iter()
+                .find(|n| n.id == node)
+                .ok_or_else(|| invalid("unknown node"))?;
+            let current = state.current(&node);
+            let eligible = if manual {
+                matches!(
+                    current.map(|a| &a.phase),
+                    Some(Phase::Failed { .. } | Phase::Unknown { .. })
+                )
+            } else {
+                scheduler::decide(&state, at, usize::MAX).get(&node)
+                    == Some(&scheduler::Decision::Claim)
+            };
+            if !eligible
+                || cancelling
+                || state.status == Status::Paused
+                || number != current.map_or(1, |a| a.number + 1)
+                || number > state.plan.max_attempts
+                || state.occupied() >= usize::from(state.plan.max_parallel)
+                || create_fingerprint.is_empty()
+                || inputs != scheduler::inputs(&state, spec)?
+                || state.plan.parent_task_id.as_ref() == Some(&task_id)
+                || state
+                    .attempts
+                    .values()
+                    .flatten()
+                    .any(|a| a.task_id == task_id)
+            {
+                return Err(invalid("invalid workflow claim"));
+            }
+            state.attempts.entry(node).or_default().push(Attempt {
+                number,
+                task_id,
+                inputs,
+                create_fingerprint,
+                phase: Phase::Claimed,
+                binding: None,
+                terminal_sequence: None,
+            });
+        }
+        Change::Created {
+            node,
+            number,
+            task_version,
+            submit_fingerprint,
+        } => {
+            let attempt = active(&mut state, &node, number)?;
+            if attempt.phase != Phase::Claimed || task_version == 0 || submit_fingerprint.is_empty()
+            {
+                return Err(invalid("unexpected task receipt"));
+            }
+            attempt.phase = Phase::Created {
+                task_version,
+                submit_fingerprint,
+            };
+        }
+        Change::Bound {
+            node,
+            number,
+            binding,
+        } => {
+            let attempt = active(&mut state, &node, number)?;
+            if !matches!(attempt.phase, Phase::Created { .. }) || binding.queued_sequence == 0 {
+                return Err(invalid("unexpected turn receipt"));
+            }
+            attempt.binding = Some(binding);
+            attempt.phase = Phase::Running;
+        }
+        Change::Settled {
+            node,
+            number,
+            source_sequence,
+            outcome,
+        } => {
+            let retry = number < state.plan.max_attempts && !cancelling;
+            let attempt = active(&mut state, &node, number)?;
+            match (&attempt.binding, source_sequence) {
+                (None, None) => {}
+                (Some(b), Some(seq)) if seq > b.queued_sequence => {}
+                _ => return Err(invalid("invalid terminal event identity")),
+            }
+            attempt.phase = match outcome {
+                Outcome::Succeeded { report }
+                    if attempt.binding.is_some()
+                        && (1..=1_048_576).contains(&report.bytes)
+                        && report.sha256.len() == 64
+                        && report.sha256.bytes().all(|b| b.is_ascii_hexdigit()) =>
+                {
+                    Phase::Succeeded { report }
+                }
+                Outcome::Failed { reason } => Phase::Failed {
+                    reason,
+                    retry_at: None,
+                },
+                Outcome::Refused { reason } if attempt.binding.is_none() => Phase::Failed {
+                    reason,
+                    retry_at: retry.then(|| at.saturating_add(1000_i64 << (number - 1))),
+                },
+                Outcome::Unknown { reason } => Phase::Unknown { reason },
+                Outcome::Cancelled if cancelling => Phase::Cancelled,
+                _ => return Err(invalid("invalid workflow outcome")),
+            };
+            attempt.terminal_sequence = source_sequence;
+        }
+    }
+    state.version += 1;
+    state.updated_at = at;
+    refresh(&mut state);
+    Ok(state)
+}
+
+fn active<'a>(w: &'a mut Workflow, node: &str, number: u16) -> Result<&'a mut Attempt, CoreError> {
+    w.attempts
+        .get_mut(node)
+        .and_then(|history| history.last_mut())
+        .filter(|a| a.number == number && a.phase.active())
+        .ok_or_else(|| invalid("stale or terminal attempt"))
+}
+
+fn refresh(w: &mut Workflow) {
+    let unknown = w
+        .attempts
+        .values()
+        .filter_map(|history| history.last())
+        .any(|a| matches!(a.phase, Phase::Unknown { .. }));
+    if w.status == Status::Cancelling {
+        // Cancellation ends scheduling. Keep unknown outcomes visible for
+        // inspection, including any external edits that may have happened.
+        if w.occupied() == 0 {
+            w.status = Status::Cancelled;
+        }
+        return;
+    }
+    if matches!(
+        w.current(&w.plan.deliverable).map(|a| &a.phase),
+        Some(Phase::Succeeded { .. })
+    ) {
+        w.status = Status::Completed;
+    } else if w.status != Status::Paused {
+        w.status = if unknown
+            || w.attempts
+                .values()
+                .filter_map(|h| h.last())
+                .any(|a| matches!(a.phase, Phase::Failed { retry_at: None, .. }))
+        {
+            Status::NeedsAttention
+        } else {
+            Status::Active
+        };
+    }
+}
+
+#[cfg(test)]
+mod tests;
+
+pub const REPORT_TYPE: &str = "application/vnd.dogcodes.workflow-report.v1+text";
+#[must_use]
+pub fn dispatch_key(w: &Workflow, node: &str, number: u16, action: &str) -> String {
+    format!(
+        "workflow:{}:{}:{node}:{number}:{action}",
+        w.id, w.plan.revision
+    )
+}
