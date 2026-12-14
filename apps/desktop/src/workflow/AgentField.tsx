@@ -11,13 +11,13 @@ export function AgentField({
   selectedKey,
   executor,
   setKey,
-  name,
+  label,
 }: {
   enabled: ExecutorRef[];
   selectedKey: string;
   executor?: ExecutorRef;
   setKey: (key: string) => void;
-  name: string;
+  label: string;
 }) {
   const { resolvedLanguage } = useI18n();
   const c = assistantCopy(resolvedLanguage);
@@ -38,9 +38,7 @@ export function AgentField({
         if (e.key === "Escape") setOpen(false);
       }}
     >
-      <span>
-        {c.agent} · {name}
-      </span>
+      <span>{label}</span>
       <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}>
         {executor && <AgentIcon providerId={executor.providerId} size="small" />}
         {executor ? providerLabel(executor.providerId) : c.chooseAgent}
@@ -58,7 +56,7 @@ export function AgentField({
             setKey(o.key);
           }}
           title={c.chooseAgent}
-          label={c.agent}
+          label={label}
           placement="bottom"
         />
       )}

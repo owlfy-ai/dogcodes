@@ -21,6 +21,7 @@ mod metadata;
 #[cfg(all(test, unix))]
 mod metadata_tests;
 mod opencode_models;
+mod orchestrator;
 #[cfg(test)]
 mod recovery_tests;
 mod request_usage;
@@ -796,6 +797,7 @@ pub struct AcpLaunch {
 }
 
 pub struct AcpDriver {
+    orchestrator: bool,
     startup_catalogs: std::sync::Mutex<driver_api::models::StartupCatalogs>,
     executor: ExecutorRef,
     native_version: Option<String>,
@@ -815,6 +817,22 @@ impl Drop for AcpDriver {
 }
 
 impl AcpDriver {
+    fn fresh_adapter(
+        &self,
+        orchestrator: bool,
+    ) -> Result<Option<Arc<dyn AgentDriver>>, DriverError> {
+        let mut driver = Self::new(
+            self.executor.provider_id.as_str(),
+            self.executor.installation_id.as_deref().unwrap_or(""),
+            self.shared.launch.clone(),
+            self.native_version.clone(),
+            self.resume_capability,
+        )
+        .map_err(|_| DriverError::Protocol("cannot recreate ACP installation".into()))?;
+        driver.orchestrator = orchestrator;
+        Ok(Some(Arc::new(driver)))
+    }
+
     async fn configured_session(
         &self,
         connection: ConnectionHandle,
@@ -865,6 +883,7 @@ impl AcpDriver {
         resume_capability: SessionResumeCapability,
     ) -> Result<Self, agent_domain::DomainError> {
         Ok(Self {
+            orchestrator: false,
             startup_catalogs: std::sync::Mutex::default(),
             executor: ExecutorRef {
                 provider_id: ProviderId::parse(provider_id)?,
@@ -1092,7 +1111,7 @@ impl AcpDriver {
             ));
         }
         let mut guard = self.shared.connection.lock().await;
-        let codebuddy_cwd = if provider == "codebuddy" {
+        let codebuddy_cwd = if self.orchestrator || provider == "codebuddy" {
             cwd.map(PathBuf::from)
                 .or_else(|| guard.as_ref().and_then(|c| c.codebuddy_cwd.clone()))
         } else {
@@ -1189,7 +1208,13 @@ impl AcpDriver {
         let (cancel_tx, cancel_rx) = mpsc::unbounded_channel();
         let finished = Arc::new(AtomicBool::new(false));
         let mut launch = self.shared.launch.clone();
-        if antigravity && force {
+        if self.orchestrator && antigravity {
+            launch.args.extend([
+                "--agent".into(),
+                orchestrator::NAME.into(),
+                "--sandbox".into(),
+            ]);
+        } else if antigravity && force {
             launch.args.push("--dangerously-skip-permissions".into());
         }
         if provider == "codebuddy" {
@@ -1208,6 +1233,7 @@ impl AcpDriver {
             Some(self.shared.quota.stderr_tail.clone()),
             std::time::Duration::from_secs(5),
             antigravity,
+            self.orchestrator && provider == "opencode",
         )?;
         child.control.observe_owner(self.stopping.subscribe());
         let native = child.control.clone();
@@ -1351,7 +1377,14 @@ fn electron_node_script(launch: &AcpLaunch) -> bool {
 }
 
 fn spawn_agent(launch: &AcpLaunch) -> Result<(lifecycle::Process, AgentTransport), DriverError> {
-    spawn_agent_in(launch, None, None, std::time::Duration::from_secs(5), false)
+    spawn_agent_in(
+        launch,
+        None,
+        None,
+        std::time::Duration::from_secs(5),
+        false,
+        false,
+    )
 }
 fn spawn_agent_in(
     launch: &AcpLaunch,
@@ -1359,6 +1392,7 @@ fn spawn_agent_in(
     stderr_tail: Option<StderrTail>,
     exit_grace: std::time::Duration,
     antigravity: bool,
+    isolated_opencode: bool,
 ) -> Result<(lifecycle::Process, AgentTransport), DriverError> {
     let mut command = if electron_node_script(launch) {
         // On macOS this is the background helper, so no Dock icon appears.
@@ -1377,6 +1411,12 @@ fn spawn_agent_in(
     if antigravity {
         command.env("AGY_CLI_NONINTERACTIVE_HEADLESS", "1");
         command.env("AGY_CLI_DISABLE_AUTO_UPDATE", "true");
+    }
+    if isolated_opencode {
+        orchestrator::configure_opencode(
+            &mut command,
+            cwd.ok_or_else(|| DriverError::Protocol("missing isolated workspace".into()))?,
+        );
     }
     let temp_directory = launch.executable.target.temp_directory();
     command.current_dir(agent_runtime::external_path(cwd.unwrap_or(&temp_directory)));
@@ -2499,15 +2539,37 @@ impl AgentDriver for AcpDriver {
         std::mem::take(&mut *self.startup_catalogs.lock().unwrap())
     }
     fn independent_session_driver(&self) -> Result<Option<Arc<dyn AgentDriver>>, DriverError> {
-        let driver = Self::new(
-            self.executor.provider_id.as_str(),
-            self.executor.installation_id.as_deref().unwrap_or(""),
-            self.shared.launch.clone(),
-            self.native_version.clone(),
-            self.resume_capability,
-        )
-        .map_err(|_| DriverError::Protocol("cannot recreate ACP installation".into()))?;
-        Ok(Some(Arc::new(driver)))
+        self.fresh_adapter(false)
+    }
+    fn supports_orchestrator(&self) -> bool {
+        self.execution_target().is_local()
+            && orchestrator::supported(
+                self.executor.provider_id.as_str(),
+                self.native_version.as_deref(),
+            )
+    }
+    fn orchestrator_driver(&self) -> Result<Option<Arc<dyn AgentDriver>>, DriverError> {
+        if !self.supports_orchestrator() {
+            return Err(DriverError::CapabilityUnavailable(
+                "isolated ACP profile unavailable".into(),
+            ));
+        }
+        self.fresh_adapter(true)
+    }
+    async fn create_orchestrator_session(
+        &self,
+        directory: &str,
+        model: Option<&str>,
+        thinking: Option<&str>,
+        system: &str,
+    ) -> Result<SessionHandle, DriverError> {
+        if !self.orchestrator || !self.supports_orchestrator() {
+            return Err(DriverError::CapabilityUnavailable(
+                "isolated ACP driver required".into(),
+            ));
+        }
+        let request = orchestrator::prepare(self.executor.provider_id.as_str(), directory, system)?;
+        self.create_selected_session(request, model, thinking).await
     }
     fn session_usage_provider(self: Arc<Self>) -> Option<Arc<dyn QuotaProvider>> {
         Some(self)

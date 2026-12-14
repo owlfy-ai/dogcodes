@@ -160,6 +160,8 @@ function homeClient(response: Record<string, unknown> = { text: "正在执行" }
     if (call.type !== "bot") return [];
     const req = call.request as { action: string; profile: typeof settings.profile; text: string; requestId: string };
     switch (req.action) {
+      case "runtimes":
+        return { automatic: executor, choices: [executor, { providerId: "codex", installationId: "second" }] };
       case "profile":
         return settings;
       case "inbox":
@@ -394,4 +396,84 @@ it("keeps chat scope in the memory view and treats an explicit memory as local e
   expect(workflow).toHaveBeenCalledWith({ type: "memories", projectId: "one" });
   await click(host.querySelector(".bot-nav")!);
   expect(host.querySelector(".bot-selects .project-picker-trigger")?.getAttribute("data-tooltip")).toBe("/one");
+});
+
+it("only saves the chosen Bot model and effort, preserves the draft and sends with the new profile version", async () => {
+  const { client, workflow } = homeClient();
+  client.availableModels = vi.fn(async () => ({
+    defaultModel: "one",
+    models: [
+      { id: "one", label: "Model One", thinkingOptions: [{ id: "low", label: "Low" }], defaultThinking: "low" },
+      {
+        id: "locked",
+        label: "Locked",
+        unavailableReason: "access_denied",
+        thinkingOptions: [],
+        defaultThinking: null,
+      },
+    ],
+  }));
+  await act(async () => root.render(<WorkflowAssistant client={client} projects={projects} onOpenTask={vi.fn()} />));
+  await enterText("Claude 和 Kimi 各自出方案");
+  const pick = (selector: string) => click(document.querySelector<HTMLButtonElement>(selector)!);
+  await pick(".bot-composer .composer-model-trigger");
+  await pick('.composer-model-rail button[aria-label="Codex"]');
+  await act(async () => {
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+  });
+  expect(workflow.mock.calls.some(([c]) => (c.request as { action?: string })?.action === "save")).toBe(false);
+  await pick(".bot-composer .composer-model-trigger");
+  expect(
+    document.querySelector('.composer-model-rail button[aria-label="Antigravity"]')?.getAttribute("aria-pressed")
+  ).toBe("true");
+  await pick('.composer-model-rail button[aria-label="Codex"]');
+  expect(document.querySelector<HTMLButtonElement>(".composer-model-option.unavailable")?.disabled).toBe(true);
+  await pick(".composer-model-efforts button");
+  expect(workflow).toHaveBeenCalledWith({
+    type: "bot",
+    request: {
+      action: "save",
+      version: 0,
+      profile: {
+        ...mockProfile.profile,
+        executor: { providerId: "codex", installationId: "second" },
+        model: "one",
+        thinking: "low",
+      },
+    },
+  });
+  expect(host.querySelector(".bot-composer .composer-model-trigger")?.textContent).toContain("Model One");
+  await pick(".bot-composer .composer-submit");
+  expect(workflow).toHaveBeenCalledWith({
+    type: "bot",
+    request: expect.objectContaining({ action: "send", version: 1, text: "Claude 和 Kimi 各自出方案" }),
+  });
+});
+
+it("resets the model and effort together when restoring automatic orchestration", async () => {
+  const { client, workflow } = homeClient();
+  client.availableModels = vi.fn(async () => ({
+    defaultModel: "one",
+    models: [
+      { id: "one", label: "Model One", thinkingOptions: [{ id: "low", label: "low" }], defaultThinking: null },
+    ],
+  }));
+  await act(async () => root.render(<WorkflowAssistant client={client} projects={projects} onOpenTask={vi.fn()} />));
+  await click(buttonNamed("Bot 设置"));
+  const auto = host.querySelector<HTMLInputElement>(".bot-settings input[type=checkbox]")!;
+  expect(auto.checked).toBe(true);
+  await click(auto);
+  const model = host.querySelector<HTMLSelectElement>(".bot-settings select")!;
+  await change(model, "one");
+  const effort = host.querySelectorAll<HTMLSelectElement>(".bot-settings select")[1];
+  expect(effort.textContent).toContain("低");
+  await change(effort, "low");
+  await click(auto);
+  expect(model.disabled).toBe(true);
+  expect(host.querySelectorAll(".bot-settings select")).toHaveLength(1);
+  await click(host.querySelector(".bot-settings .wf-primary")!);
+  expect(workflow).toHaveBeenCalledWith({
+    type: "bot",
+    request: { action: "save", version: 0, profile: { ...mockProfile.profile, thinking: null } },
+  });
 });

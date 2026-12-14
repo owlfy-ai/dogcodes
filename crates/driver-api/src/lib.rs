@@ -515,6 +515,29 @@ pub trait AgentDriver: Send + Sync {
             "tool-free session".into(),
         ))
     }
+    /// An orchestrator exchanges text with Core in a disposable directory.
+    /// It may never inherit the coding session's tools, approvals or MCPs.
+    fn supports_orchestrator(&self) -> bool {
+        self.supports_tool_free_session()
+    }
+    fn orchestrator_driver(&self) -> Result<Option<std::sync::Arc<dyn AgentDriver>>, DriverError> {
+        self.independent_session_driver()
+    }
+    async fn create_orchestrator_session(
+        &self,
+        directory: &str,
+        model: Option<&str>,
+        thinking: Option<&str>,
+        system: &str,
+    ) -> Result<SessionHandle, DriverError> {
+        if thinking.is_some() || !self.supports_tool_free_session() {
+            return Err(DriverError::CapabilityUnavailable(
+                "isolated orchestrator".into(),
+            ));
+        }
+        self.create_tool_free_session(directory, model, Some(system))
+            .await
+    }
     /// Drivers sharing a connection/turn sink return a fresh adapter using the
     /// same installation. Multi-session drivers can reuse their existing adapter.
     fn independent_session_driver(

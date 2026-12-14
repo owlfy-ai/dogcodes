@@ -56,11 +56,16 @@ impl Core {
             .cloned()
             .collect();
         candidates.sort_by_key(|executor| {
-            preferences
-                .order
-                .iter()
-                .position(|id| id == executor.provider_id.as_str())
-                .unwrap_or(usize::MAX)
+            (
+                preferences
+                    .order
+                    .iter()
+                    .position(|id| id == executor.provider_id.as_str())
+                    .unwrap_or(usize::MAX),
+                executor.provider_id.as_str().to_owned(),
+                executor.installation_id.clone(),
+                executor.account_id.clone(),
+            )
         });
         Ok(candidates)
     }

@@ -14,6 +14,7 @@ import { botCopy } from "../i18n/bot";
 import { assistantCopy } from "../i18n/workflowAssistant";
 import { pickCopy } from "../i18n/workflowDetail";
 import { AgentIcon, providerLabel } from "../agentPresentation";
+import { BotModelPicker } from "./BotModelPicker";
 import { BotSettings, type Settings } from "./BotSettings";
 import type { Plan, Workflow, WorkflowControl, WorkflowRequest } from "./types";
 import "./bot.css";
@@ -41,6 +42,7 @@ type Item = {
       tools?: string[];
       readProjectId?: string;
       decision?: { id: string; version: number; control: Decision["control"] };
+      orchestrator?: string;
       agent?: string;
       model?: string;
       error?: string;
@@ -282,6 +284,23 @@ export function BotHome({
       reload((r) => r + 1);
     }
   }
+  async function chooseRuntime(next: Settings["profile"]) {
+    if (!settings || busy || pending) return;
+    setBusy(true);
+    setError("");
+    try {
+      setSettings(
+        await request<Settings>({
+          type: "bot",
+          request: { action: "save", version: settings.version, profile: next },
+        })
+      );
+    } catch {
+      setError(c.runtimeUnavailable);
+    } finally {
+      setBusy(false);
+    }
+  }
   async function send() {
     const message = text.trim();
     if (!message || busy || pending || !settings) return;
@@ -427,7 +446,9 @@ export function BotHome({
       return (
         <article key={sequence} className={event === "bot.user" ? "bot-user" : "bot-reply"}>
           <small>
-            {event === "bot.user" ? c.you : data.name} · {project?.displayName ?? c.noProject} · {time}
+            {event === "bot.user" ? c.you : data.name}
+            {reply?.orchestrator && " · " + providerLabel(reply.orchestrator)} · {project?.displayName ?? c.noProject}{" "}
+            · {time}
           </small>
           {data.text && <p>{data.text}</p>}
           {!!toolLabels.length && <small>{toolLabels.join(" · ")}</small>}
@@ -451,6 +472,8 @@ export function BotHome({
             <p role="alert">
               {reply.error === "not_saved"
                 ? c.notSaved
+                : reply.error === "runtime_unavailable"
+                ? c.runtimeUnavailable
                 : reply.error === "project_required"
                 ? c.projectRequired
                 : reply.error === "agent_required"
@@ -683,15 +706,16 @@ export function BotHome({
               disabled={busy}
             />
             <footer className="composer-controls">
-              <button
-                className="bot-mode bot-model"
-                type="button"
-                disabled={!profile || busy || pending}
-                data-tooltip={c.settings}
-                onClick={() => setEditing(true)}
-              >
-                {profile?.model ?? (profile?.executor ? providerLabel(profile.executor.providerId) : a.defaultModel)}
-              </button>
+              {profile && (
+                <BotModelPicker
+                  client={client}
+                  request={request}
+                  profile={profile}
+                  disabled={busy || pending}
+                  edit={() => setEditing(true)}
+                  choose={(next) => void chooseRuntime(next)}
+                />
+              )}
               <span className="spacer" />
               <button
                 type="button"

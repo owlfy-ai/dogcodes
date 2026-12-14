@@ -1272,6 +1272,17 @@ impl AgentDriver for AntigravityDriver {
         }
         driver_api::attachments::deliver_to_target(&self.executable.target, items).await
     }
+    fn supports_orchestrator(&self) -> bool {
+        self.acp
+            .as_ref()
+            .is_some_and(AgentDriver::supports_orchestrator)
+    }
+    fn orchestrator_driver(&self) -> Result<Option<Arc<dyn AgentDriver>>, DriverError> {
+        self.acp
+            .as_ref()
+            .ok_or_else(|| DriverError::CapabilityUnavailable("ACP required".into()))?
+            .orchestrator_driver()
+    }
     fn independent_session_driver(&self) -> Result<Option<Arc<dyn AgentDriver>>, DriverError> {
         let mut driver = Self::new(
             self.executor.provider_id.as_str(),

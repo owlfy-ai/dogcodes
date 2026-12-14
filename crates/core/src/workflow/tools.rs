@@ -141,21 +141,16 @@ impl Core {
         let mut results = vec![];
         let mut trace = vec![];
         let mut read_project = None;
-        let executor = self.bot_executor(profile).await?;
+        let Ok(runtime) = super::runtime::OrchestratorRuntime::resolve(self, profile).await else {
+            return Ok(json!({"error":"runtime_unavailable"}));
+        };
         let mut answer = loop {
             turn.prompt["toolResults"] = json!(results);
             let prompt = turn.prompt.to_string();
             if prompt.len() > 512 * 1024 {
                 break json!({"error":"tool_limit"});
             }
-            let reply = self
-                .bot_text(
-                    &executor,
-                    profile.model.as_deref(),
-                    prompt,
-                    turn.system.clone(),
-                )
-                .await?;
+            let reply = runtime.invoke(self, prompt, turn.system.clone()).await?;
             let (tool, call) = match parse(&reply) {
                 Ok(None) => break json!({"text":self.redactor.redact(&reply).text}),
                 Ok(Some(pair)) if self.redactor.redact(&reply).finding_count() == 0 => pair,
@@ -328,6 +323,7 @@ impl Core {
             answer["readProjectId"] = json!(id);
         }
         answer["tools"] = json!(trace);
+        answer["orchestrator"] = json!(runtime.executor.provider_id);
         Ok(answer)
     }
 }

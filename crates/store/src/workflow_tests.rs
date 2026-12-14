@@ -1004,12 +1004,33 @@ impl driver_api::AgentDriver for InventoryDriver {
     fn driver_version(&self) -> &'static str {
         "catalog-test"
     }
+    fn supports_orchestrator(&self) -> bool {
+        matches!(self.0.provider_id.as_str(), "codex" | "claude-code")
+    }
+    async fn create_orchestrator_session(
+        &self,
+        directory: &str,
+        model: Option<&str>,
+        thinking: Option<&str>,
+        system: &str,
+    ) -> Result<driver_api::SessionHandle, driver_api::DriverError> {
+        assert!(std::path::Path::new(directory).is_dir());
+        assert!(system.contains("PLUM-7321"));
+        assert_eq!(model, Some("generic"));
+        assert_eq!(thinking, Some("low"));
+        Ok(driver_api::SessionHandle::new("isolated".into()))
+    }
     async fn model_catalog(&self) -> Result<driver_api::ModelCatalog, driver_api::DriverError> {
+        let mut generic = driver_api::ModelOption::new("generic", "Other family");
+        generic.thinking_options.push(driver_api::ThinkingOption {
+            id: "low".into(),
+            label: "Low".into(),
+        });
         let mut locked = driver_api::ModelOption::new("locked", "Unavailable Test");
         locked.unavailable_reason = Some("disabled".into());
         Ok(driver_api::ModelCatalog {
             models: vec![
-                driver_api::ModelOption::new("generic", "Other family"),
+                generic,
                 driver_api::ModelOption::new("neon-4", "Gemini 4 Neon"),
                 locked,
             ],
@@ -1034,9 +1055,22 @@ impl driver_api::AgentDriver for InventoryDriver {
     async fn prompt(
         &self,
         _: &driver_api::SessionHandle,
-        _: driver_api::PromptRequest,
+        request: driver_api::PromptRequest,
     ) -> Result<driver_api::DriverEventStream, driver_api::DriverError> {
-        unreachable!()
+        use driver_api::DriverEvent;
+        assert!(self.supports_orchestrator());
+        if self.0.provider_id.as_str() == "codex" {
+            assert!(request.prompt.contains("first reply"));
+        }
+        Ok(Box::pin(futures::stream::iter([
+            Ok(DriverEvent::TextDelta {
+                item_id: "a".into(),
+                text: "first reply".into(),
+            }),
+            Ok(DriverEvent::TurnCompleted {
+                summary: "ok".into(),
+            }),
+        ])))
     }
     async fn interrupt(
         &self,
@@ -1414,4 +1448,176 @@ async fn bot_message_routes_through_one_model_turn_to_two_real_scheduler_claims(
         assert_eq!(decision["control"]["action"], action);
         assert_eq!(core.workflow(&pending_id).await.unwrap(), pending);
     }
+}
+
+#[tokio::test]
+#[ignore = "requires DOGCODES_BOT_PROVIDER, DOGCODES_BOT_BIN, DOGCODES_BOT_VERSION, and a signed-in local CLI"]
+async fn bot_live_selected_runtime() {
+    use driver_api::{AgentDriver, SessionResumeCapability};
+    use serde_json::json;
+    let provider = std::env::var("DOGCODES_BOT_PROVIDER").unwrap();
+    let path = std::path::PathBuf::from(std::env::var_os("DOGCODES_BOT_BIN").unwrap());
+    let version = std::env::var("DOGCODES_BOT_VERSION").unwrap();
+    let ex = executor(&provider);
+    let id = ex.installation_id.as_deref().unwrap();
+    let driver: Arc<dyn AgentDriver> = match provider.as_str() {
+        "codex" => Arc::new(codex_driver::CodexDriver::new(&path, id.into(), version).unwrap()),
+        "claude-code" => Arc::new(
+            claude_driver::ClaudeDriver::new(
+                &provider,
+                id,
+                path,
+                Some(version),
+                SessionResumeCapability::Unknown,
+            )
+            .unwrap(),
+        ),
+        "antigravity" => Arc::new(
+            antigravity_driver::AntigravityDriver::connect_ready(
+                &provider,
+                id,
+                path.into(),
+                Some(version),
+            )
+            .await
+            .unwrap(),
+        ),
+        "opencode" | "kimi" => Arc::new(
+            acp_driver::AcpDriver::new(
+                &provider,
+                id,
+                acp_driver::AcpLaunch {
+                    executable: path.into(),
+                    args: vec!["acp".into()],
+                },
+                Some(version),
+                SessionResumeCapability::Unknown,
+            )
+            .unwrap(),
+        ),
+        _ => panic!("unsupported provider"),
+    };
+    let store = Arc::new(SqliteStore::open_in_memory().unwrap());
+    let core = Arc::new(Core::new(store.clone()));
+    register(&core, store.as_ref(), driver.clone()).await;
+    let runtimes = bot(&core, json!({"action":"runtimes"})).await.unwrap();
+    assert_eq!(runtimes["automatic"], json!(ex));
+    let catalog = driver.model_catalog().await.unwrap();
+    let id = std::env::var("DOGCODES_BOT_MODEL")
+        .ok()
+        .or(catalog.default_model)
+        .expect("Set DOGCODES_BOT_MODEL when the provider has no default");
+    let model = catalog.models.iter().find(|m| m.id == id).unwrap();
+    let effort = model
+        .thinking_options
+        .iter()
+        .find(|o| o.id == "low")
+        .or_else(|| model.thinking_options.first())
+        .unwrap();
+    eprintln!("Testing {provider} {} {}", model.id, effort.id);
+    let profile = json!({"name":"Milo","persona":"concise","systemPrompt":"The test marker is PLUM-7321. When asked for it, reply with the exact marker.","executor":ex,"model":id,"thinking":effort.id,"learn":false,"recall":false});
+    let saved = bot(
+        &core,
+        json!({"action":"save","version":0,"profile":profile}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(saved["profile"], profile);
+    if std::env::var_os("DOGCODES_BOT_SETUP_ONLY").is_some() {
+        let dir = tempfile::tempdir().unwrap();
+        let isolated = driver.orchestrator_driver().unwrap().unwrap_or(driver);
+        let handle = isolated
+            .create_orchestrator_session(
+                dir.path().to_str().unwrap(),
+                Some(&id),
+                Some(&effort.id),
+                "Private text only",
+            )
+            .await
+            .unwrap();
+        isolated.shutdown(handle).await.unwrap();
+        return;
+    }
+    bot(&core,json!({"action":"send","version":1,"requestId":agent_domain::CommandId::new(),"text":"What is the test marker? Reply with the marker alone. Do not use any tools."})).await.unwrap();
+    let inbox = wait_bot(&core).await;
+    let reply = &inbox["items"][0]["data"]["response"];
+    assert_eq!(reply["orchestrator"], provider, "{reply}");
+    assert!(
+        reply["text"]
+            .as_str()
+            .is_some_and(|s| s.contains("PLUM-7321")),
+        "{reply}"
+    );
+    assert!(core.bootstrap().await.unwrap().tasks.is_empty());
+}
+
+#[tokio::test]
+async fn bot_runtime_switch_preserves_context_and_rejects_stale_or_unavailable_selections() {
+    use serde_json::json;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("runtime.db");
+    let store = Arc::new(SqliteStore::open(&path).unwrap());
+    let core = Arc::new(Core::new(store.clone()));
+    let claude = executor("claude-code");
+    let codex = executor("codex");
+    let worker = executor("antigravity");
+    for ex in [&codex, &worker, &claude] {
+        register(&core, store.as_ref(), Arc::new(InventoryDriver(ex.clone()))).await;
+    }
+    let runtimes = bot(&core, json!({"action":"runtimes"})).await.unwrap();
+    assert_eq!(runtimes["automatic"], json!(claude));
+    assert_eq!(runtimes["choices"].as_array().unwrap().len(), 2);
+    let save = |version: u64, ex: &agent_domain::ExecutorRef, id: &str, effort: &str| {
+        json!({"action":"save","version":version,"profile":{
+           "name":"Milo","persona":"concise","systemPrompt":"PLUM-7321","executor":ex,"model":id,"thinking":effort,"learn":false,"recall":true
+        }})
+    };
+    for invalid in [
+        save(0, &worker, "generic", "low"),
+        save(0, &codex, "generic", "max"),
+        save(0, &codex, "locked", "low"),
+        save(0, &codex, "removed", "low"),
+    ] {
+        assert!(bot(&core, invalid).await.is_err());
+    }
+    let send = |version: u64| json!({"action":"send","requestId":agent_domain::CommandId::new(),"version":version,"text":"hello"});
+    for (i, ex) in [&claude, &codex].into_iter().enumerate() {
+        let version = i as u64;
+        bot(&core, save(version, ex, "generic", "low"))
+            .await
+            .unwrap();
+        assert!(bot(&core, send(version)).await.is_err());
+        bot(&core, send(version + 1)).await.unwrap();
+        let inbox = wait_bot(&core).await;
+        assert_eq!(
+            inbox["items"][0]["data"]["response"]["orchestrator"],
+            ex.provider_id.as_str(),
+            "{inbox}"
+        );
+    }
+    let mut cmd = CommandEnvelope::local(CoreCommand::SetAgentPreferences(
+        agent_protocol::AgentPreferences {
+            order: vec![],
+            disabled: vec!["codex".into()],
+        },
+    ));
+    cmd.expected_stream_version = Some(0);
+    core.execute(cmd).await.unwrap();
+    assert_eq!(
+        bot(&core, json!({"action":"runtimes"})).await.unwrap()["choices"],
+        json!([claude])
+    );
+    bot(&core, send(2)).await.unwrap();
+    let inbox = wait_bot(&core).await;
+    assert_eq!(
+        inbox["items"][0]["data"]["response"]["error"],
+        "runtime_unavailable"
+    );
+    let reopened = Arc::new(Core::new(Arc::new(SqliteStore::open(path).unwrap())));
+    let saved = bot(&reopened, json!({"action":"profile"})).await.unwrap();
+    assert_eq!(
+        saved["profile"],
+        save(2, &codex, "generic", "low")["profile"]
+    );
+    assert_eq!(wait_bot(&reopened).await["items"], inbox["items"]);
 }

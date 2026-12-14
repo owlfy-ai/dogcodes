@@ -895,7 +895,7 @@ async fn spawn_selected(
         if resume
             || !additional_directories.is_empty()
             || !app_mcps.is_empty()
-            || thinking.is_some()
+            || (thinking.is_some() && bot_system.is_none())
         {
             return Err(DriverError::Protocol(
                 "unexpected tool-free session configuration".into(),
@@ -926,6 +926,10 @@ async fn spawn_selected(
         ]);
     }
     if analysis_only || tool_free {
+        let mut settings = json!({"disableAllHooks":true});
+        if let Some(effort) = thinking {
+            settings["alwaysThinkingEnabled"] = json!(effort != "off");
+        }
         command.args([
             "--tools",
             if tool_free { "" } else { "Read,Glob,Grep,Bash" },
@@ -937,7 +941,7 @@ async fn spawn_selected(
             "--setting-sources",
             "user",
             "--settings",
-            "{\"disableAllHooks\":true}",
+            &settings.to_string(),
         ]);
     }
     if let Some(mcp) = app_mcps.first() {
@@ -971,9 +975,11 @@ async fn spawn_selected(
         command.arg("--model").arg(model);
     }
     if let Some(thinking) = thinking {
-        command
-            .arg("--settings")
-            .arg(json!({"alwaysThinkingEnabled": thinking != "off"}).to_string());
+        if !analysis_only && !tool_free {
+            command
+                .arg("--settings")
+                .arg(json!({"alwaysThinkingEnabled": thinking != "off"}).to_string());
+        }
         if !["off", "auto"].contains(&thinking) {
             command.arg("--effort").arg(thinking);
         }
@@ -1620,21 +1626,12 @@ fn user_message(blocks: Vec<Value>) -> Value {
     })
 }
 
-#[async_trait]
-impl AgentDriver for ClaudeDriver {
-    fn execution_target(&self) -> agent_runtime::SharedTarget {
-        self.executable.target.clone()
-    }
-    fn take_startup_catalogs(&self) -> driver_api::models::StartupCatalogs {
-        std::mem::take(&mut *self.startup_catalogs.lock().unwrap())
-    }
-    fn supports_tool_free_session(&self) -> bool {
-        self.executable.target.is_local()
-    }
-    async fn create_tool_free_session(
+impl ClaudeDriver {
+    async fn isolated_session(
         &self,
         directory: &str,
         model: Option<&str>,
+        thinking: Option<&str>,
         system: Option<&str>,
     ) -> Result<SessionHandle, DriverError> {
         if !self.supports_tool_free_session() {
@@ -1656,6 +1653,7 @@ impl AgentDriver for ClaudeDriver {
                 tool_free: true,
                 bot_system: system,
                 model,
+                thinking,
                 ..SessionSelection::default()
             },
             &[],
@@ -1664,7 +1662,47 @@ impl AgentDriver for ClaudeDriver {
         let process = self
             .install_session(&id, child, directory.into(), None, &[])
             .await?;
+        let mut admission = NativeAttempt::new(&process);
+        if system.is_some()
+            && (model.is_some() || thinking.is_some())
+            && let Err(error) = process.verify_selection(model, thinking).await
+        {
+            process.request_close();
+            return Err(error);
+        }
+        admission.confirm();
         Ok(process.handle())
+    }
+}
+
+#[async_trait]
+impl AgentDriver for ClaudeDriver {
+    fn execution_target(&self) -> agent_runtime::SharedTarget {
+        self.executable.target.clone()
+    }
+    fn take_startup_catalogs(&self) -> driver_api::models::StartupCatalogs {
+        std::mem::take(&mut *self.startup_catalogs.lock().unwrap())
+    }
+    fn supports_tool_free_session(&self) -> bool {
+        self.executable.target.is_local()
+    }
+    async fn create_tool_free_session(
+        &self,
+        directory: &str,
+        model: Option<&str>,
+        system: Option<&str>,
+    ) -> Result<SessionHandle, DriverError> {
+        self.isolated_session(directory, model, None, system).await
+    }
+    async fn create_orchestrator_session(
+        &self,
+        directory: &str,
+        model: Option<&str>,
+        thinking: Option<&str>,
+        system: &str,
+    ) -> Result<SessionHandle, DriverError> {
+        self.isolated_session(directory, model, thinking, Some(system))
+            .await
     }
     fn supports_readonly_analysis(&self) -> bool {
         true

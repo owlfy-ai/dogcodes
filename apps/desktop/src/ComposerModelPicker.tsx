@@ -19,6 +19,11 @@ export interface ComposerModelOption {
 
 // Known effort ids get translated labels; unknown ones keep the agent's label.
 const knownEfforts = new Set(["off", "auto", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"]);
+export function useEffortLabel() {
+  const { t } = useI18n();
+  return (id: string | null, fallback?: string) => (id && knownEfforts.has(id) ? t(`modelPicker.effort.${id}`) : undefined) ?? fallback;
+}
+
 const knownRefusals = new Set(["insufficient_balance", "access_denied", "subscription_required"]);
 const EMPTY: ModelCatalog = { models: [], defaultModel: null };
 
@@ -29,7 +34,7 @@ const EMPTY: ModelCatalog = { models: [], defaultModel: null };
  */
 export function ComposerModelPicker({
   options, current, currentDetail, catalog, model, thinking, loading, refreshing = false, error, disabled,
-  refreshDisabled = false, modelCache, versionOf, onRetry, onOpen, onSelectAgent, onChoose,
+  refreshDisabled = false, modelCache, versionOf, onRetry, onOpen, onSelectAgent, onChoose, onChooseDefault, onDismiss, disableUnavailable = false,
 }: {
   options: ComposerModelOption[];
   current: ExecutorRef;
@@ -48,11 +53,15 @@ export function ComposerModelPicker({
   versionOf?: (executor: ExecutorRef) => string | null;
   onRetry: () => void;
   onOpen?: () => void;
+  onDismiss?: () => void;
+  disableUnavailable?: boolean;
+  /** Explicit native default, for callers that store a nullable selection. */
+  onChooseDefault?: (executor: ExecutorRef) => void;
   onSelectAgent: (executor: ExecutorRef) => void;
   onChoose: (executor: ExecutorRef, model: string, thinking: string | null) => void;
 }) {
   const { t } = useI18n();
-  const effortLabel = (id: string | null, fallback?: string) => (id && knownEfforts.has(id) ? t(`modelPicker.effort.${id}`) : undefined) ?? fallback;
+  const effortLabel = useEffortLabel();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [focus, setFocus] = useState<{ key: string; model: string } | null>(null);
@@ -66,16 +75,17 @@ export function ComposerModelPicker({
   const currentKey = executorKey(current);
   const hasModels = current.providerId !== "fake";
 
-  const selected = model ? catalog.models.find(option => option.id === model) : catalog.models[0];
+  const selected = model ? catalog.models.find(option => option.id === model) : onChooseDefault ? undefined : catalog.models[0];
   const effectiveThinking = thinking ?? selected?.defaultThinking ?? null;
   const agentName = providerLabel(current.providerId);
-  const modelLabel = !hasModels ? agentName : selected?.label ?? t(model ? "modelPicker.savedModel" : loading ? "modelPicker.model" : "modelPicker.chooseModel");
+  const modelLabel = !hasModels ? agentName : onChooseDefault && !model ? agentName + " · " + t("modelPicker.default") : selected?.label ?? t(model ? "modelPicker.savedModel" : loading ? "modelPicker.model" : "modelPicker.chooseModel");
   const efforts = selected?.thinkingOptions ?? [];
   const thinkingLabel = efforts.length || thinking
     ? effortLabel(effectiveThinking, efforts.find(option => option.id === effectiveThinking)?.label) ?? t(thinking ? "modelPicker.savedEffort" : "modelPicker.default")
     : null;
 
   const close = (refocus = true) => {
+    onDismiss?.();
     setOpen(false);
     setQuery("");
     setFocus(null);
@@ -141,6 +151,7 @@ export function ComposerModelPicker({
   // selection, so nobody wonders whether a click already switched models. A model with no
   // efforts to pick has nothing more to decide, so its click is the choice.
   const pickModel = (option: ComposerModelOption, entry: ModelOption) => {
+    if (disableUnavailable && entry.unavailableReason) return;
     if (!entry.thinkingOptions?.length) { chooseModel(option, entry); return; }
     setFocus({ key: option.key, model: entry.id });
   };
@@ -202,13 +213,15 @@ export function ComposerModelPicker({
               <DropdownRefreshIcon refreshing={loading || refreshing} />
             </button>}
           </header>}
+          {!searching && onChooseDefault && <button type="button" className="composer-model-option" aria-pressed={!model}
+            onClick={() => { onChooseDefault(current); close(); }}>{t("modelPicker.default")}</button>}
           {!searching && error && <p className="model-message" role="status">{t(catalog.models.length ? "modelPicker.refreshFailed" : "modelPicker.loadFailed")}</p>}
           {!searching && missingModel && !error && <p className="model-message" role="status">{t("modelPicker.modelMissing")}</p>}
           {rows.map(({ option, model: entry }) => {
             const chosen = isChosen(option.key, entry.id);
             const reason = entry.unavailableReason && knownRefusals.has(entry.unavailableReason) ? entry.unavailableReason : null;
             const isFocused = focused?.option.key === option.key && focused.model.id === entry.id;
-            return <button type="button" key={`${option.key}:${entry.id}`} disabled={loading && option.key === currentKey}
+            return <button type="button" key={`${option.key}:${entry.id}`} disabled={(loading && option.key === currentKey) || (disableUnavailable && !!entry.unavailableReason)}
               className={["composer-model-option", chosen ? "selected" : "", isFocused ? "focused" : "", reason ? "unavailable" : ""].filter(Boolean).join(" ")}
               aria-pressed={chosen} data-tooltip={reason ? t(`modelPicker.unavailable.${reason}Hint`) : undefined}
               aria-expanded={entry.thinkingOptions?.length ? isFocused : undefined}
@@ -228,7 +241,7 @@ export function ComposerModelPicker({
           <header><span>{t("modelPicker.effort.title")}</span>{focused && <small data-tooltip-overflow="">{focused.model.label}</small>}</header>
           {focusedEfforts.map(option => {
             const chosen = focusedThinking === option.id;
-            return <button type="button" key={option.id} className={chosen ? "selected" : ""} aria-pressed={chosen} onClick={() => chooseEffort(option.id)}>
+            return <button type="button" key={option.id} className={chosen ? "selected" : ""} aria-pressed={chosen} disabled={disableUnavailable && !!focused?.model.unavailableReason} onClick={() => chooseEffort(option.id)}>
               <span>{effortLabel(option.id, option.label)}</span>
               {chosen ? <svg className="composer-model-check" viewBox="0 0 16 16" aria-hidden="true"><path d="m3.5 8.5 3 3 6-7" /></svg>
                 : option.id === focused?.model.defaultThinking ? <small>{t("modelPicker.default")}</small> : null}

@@ -1,10 +1,7 @@
 //! Single desktop assistant. The durable conversation is independent of any
 //! provider session. Only user actions can submit or modify work.
 use super::{Change, invalid};
-use crate::{
-    AppendRequest, Core, CoreError, command_identity,
-    commit_summary::{TextPurpose, run_text_session},
-};
+use crate::{AppendRequest, Core, CoreError, command_identity};
 use agent_domain::{CommandId, ExecutorRef, MemoryId, ProjectId, WorkflowId};
 use agent_protocol::{
     ActorRef, CommandEnvelope, CoreCommand, EventEnvelope, NewEvent, SteerTurn, StreamRef,
@@ -28,6 +25,8 @@ pub struct BotProfile {
     pub system_prompt: String,
     pub executor: Option<ExecutorRef>,
     pub model: Option<String>,
+    #[serde(default)]
+    pub thinking: Option<String>,
     pub learn: bool,
     pub recall: bool,
 }
@@ -40,6 +39,7 @@ impl Default for BotProfile {
             system_prompt: String::new(),
             executor: None,
             model: None,
+            thinking: None,
             learn: true,
             recall: true,
         }
@@ -55,6 +55,7 @@ impl Default for BotProfile {
 )]
 pub enum BotCall {
     VoiceVocabulary {},
+    Runtimes {},
     Profile {},
     Save {
         version: u64,
@@ -126,6 +127,10 @@ impl Core {
 
     pub(super) async fn bot_call(self: &Arc<Self>, request: BotCall) -> Result<Value, CoreError> {
         match request {
+            BotCall::Runtimes {} => {
+                let choices = self.orchestrator_candidates().await?;
+                Ok(json!({"automatic":super::runtime::automatic(&choices),"choices":choices}))
+            }
             BotCall::VoiceVocabulary {} => Ok(json!(self.voice_vocabulary().await)),
             BotCall::Profile {} => {
                 let (version, profile) = self.bot_profile().await?;
@@ -146,26 +151,15 @@ impl Core {
                 {
                     return Err(invalid("invalid or sensitive bot profile"));
                 }
-                if let Some(ex) = &profile.executor {
-                    if !self
-                        .admit_execution(ex)
-                        .await?
-                        .execution()
-                        .driver
-                        .supports_tool_free_session()
-                    {
-                        return Err(invalid("bot requires a tool-free installation"));
-                    }
-                    if let Some(model) = &profile.model
-                        && !self
-                            .model_catalog_for(ex, Some(model))
-                            .await?
-                            .models
-                            .iter()
-                            .any(|m| m.id == *model && m.unavailable_reason.is_none())
-                    {
-                        return Err(invalid("bot model unavailable"));
-                    }
+                if profile
+                    .thinking
+                    .as_ref()
+                    .is_some_and(|v| v.is_empty() || v.len() > 128 || profile.model.is_none())
+                {
+                    return Err(invalid("invalid Bot reasoning effort"));
+                }
+                if profile.executor.is_some() {
+                    super::runtime::OrchestratorRuntime::resolve(self, &profile).await?;
                 }
                 let payload = json!(profile);
                 self.append_bot(
@@ -454,52 +448,6 @@ impl Core {
         answer["saved"] = json!(saved);
         answer["recalled"] = json!(references);
         Ok(answer)
-    }
-    // Resolve auto-selection only once. Disabling the installation during
-    // tool use must not send results to a different provider on the next pass.
-    pub(super) async fn bot_executor(
-        &self,
-        profile: &BotProfile,
-    ) -> Result<ExecutorRef, CoreError> {
-        let executor = if let Some(ex) = profile.executor.clone() {
-            ex
-        } else {
-            let mut candidates = Vec::new();
-            for ex in self.available_execution_candidates().await? {
-                if let Ok(a) = self.admit_execution(&ex).await
-                    && a.execution().driver.supports_tool_free_session()
-                {
-                    candidates.push(ex);
-                }
-            }
-            if candidates.len() != 1 {
-                return Err(invalid("choose a bot installation"));
-            }
-            candidates.remove(0)
-        };
-        Ok(executor)
-    }
-
-    pub(super) async fn bot_text(
-        &self,
-        executor: &ExecutorRef,
-        model: Option<&str>,
-        prompt: String,
-        system: String,
-    ) -> Result<String, CoreError> {
-        let execution = self.admit_execution(executor).await?.execution();
-        if !execution.driver.supports_tool_free_session() {
-            return Err(invalid("bot requires a tool-free installation"));
-        }
-        run_text_session(
-            execution.driver,
-            prompt,
-            model,
-            Some(execution.auxiliary_activity.lease(None)),
-            TextPurpose::Bot(system),
-        )
-        .await
-        .map_err(CoreError::CapabilityUnavailable)
     }
 }
 

@@ -418,6 +418,15 @@ impl CodexDriver {
         model: Option<&str>,
         thinking: Option<&str>,
     ) -> Result<SessionHandle, DriverError> {
+        self.open_thread_inner(request, model, thinking, None).await
+    }
+    async fn open_thread_inner(
+        &self,
+        request: &SessionRequest,
+        model: Option<&str>,
+        thinking: Option<&str>,
+        system: Option<&str>,
+    ) -> Result<SessionHandle, DriverError> {
         let working_directory = Path::new(&request.working_directory);
         // On another machine the agent itself reports a missing directory.
         if self.executable.target.is_local()
@@ -425,12 +434,19 @@ impl CodexDriver {
         {
             return Err(stable_error("working directory is unavailable"));
         }
-        let mut connection = Connection::spawn_for_apps(
-            &self.executable,
-            &request.app_mcps,
-            &request.working_directory,
-        )
-        .await?;
+        let mut connection = if system.is_some() {
+            let mut connection =
+                Connection::create_configured(&self.executable, &[], &[], Some(working_directory))?;
+            connection.initialize().await?;
+            connection
+        } else {
+            Connection::spawn_for_apps(
+                &self.executable,
+                &request.app_mcps,
+                &request.working_directory,
+            )
+            .await?
+        };
         connection.quota = Some(Arc::clone(&self.quota));
         let full_review = request.permission_mode.as_deref() == Some("hub-review");
         let analysis = full_review || request.permission_mode.as_deref() == Some("hub-analysis");
@@ -497,25 +513,26 @@ impl CodexDriver {
                     config[format!("apps.{name}.enabled")] = json!(false);
                 }
             }
-            config["features.shell_tool"] = json!(true);
+            config["features.shell_tool"] = json!(system.is_none());
             config["features.multi_agent"] = json!(false);
             config["apps._default.enabled"] = json!(false);
             config["web_search"] = json!("disabled");
         }
-        let exchange = connection
-            .request(
-                "thread/start",
-                json!({
-                    "cwd": request.working_directory,
-                    "approvalPolicy": if analysis { "never" } else { "on-request" },
-                    "sandbox": if full_review { "danger-full-access" } else if analysis { "read-only" } else { "workspace-write" },
-                    "ephemeral": analysis,
-                    "experimentalRawEvents": true,
-                    "model": model,
-                    "config": config
-                }),
-            )
-            .await;
+        let mut params = json!({
+            "cwd": request.working_directory,
+            "approvalPolicy": if analysis { "never" } else { "on-request" },
+            "sandbox": if full_review { "danger-full-access" } else if analysis { "read-only" } else { "workspace-write" },
+            "ephemeral": analysis,
+            "experimentalRawEvents": true,
+            "model": model,
+            "config": config
+        });
+        if let Some(system) = system {
+            params["baseInstructions"] = json!(system);
+            params["allowProviderModelFallback"] = json!(false);
+            params["config"]["features.default_mode_request_user_input"] = json!(false);
+        }
+        let exchange = connection.request("thread/start", params).await;
         let exchange = match exchange {
             Ok(exchange) => exchange,
             Err(error) => {
@@ -523,6 +540,15 @@ impl CodexDriver {
                 return Err(error);
             }
         };
+        if system.is_some()
+            && (model.is_some_and(|id| exchange.result["model"] != id)
+                || thinking.is_some_and(|effort| exchange.result["reasoningEffort"] != effort))
+        {
+            connection.shutdown().await?;
+            return Err(DriverError::CapabilityUnavailable(
+                "orchestrator selection not applied".into(),
+            ));
+        }
         let native_session_id = exchange
             .result
             .get("thread")
@@ -595,6 +621,34 @@ impl CodexDriver {
 impl AgentDriver for CodexDriver {
     fn execution_target(&self) -> agent_runtime::SharedTarget {
         self.executable.target.clone()
+    }
+    fn supports_orchestrator(&self) -> bool {
+        self.executable.target.is_local()
+    }
+    async fn create_orchestrator_session(
+        &self,
+        directory: &str,
+        model: Option<&str>,
+        thinking: Option<&str>,
+        system: &str,
+    ) -> Result<SessionHandle, DriverError> {
+        if !self.supports_orchestrator() {
+            return Err(DriverError::CapabilityUnavailable(
+                "local orchestrator required".into(),
+            ));
+        }
+        self.open_thread_inner(
+            &SessionRequest {
+                working_directory: directory.into(),
+                permission_mode: Some("hub-analysis".into()),
+                app_mcps: vec![],
+                additional_directories: vec![],
+            },
+            model,
+            thinking,
+            Some(system),
+        )
+        .await
     }
     fn supports_readonly_analysis(&self) -> bool {
         true
@@ -2332,7 +2386,7 @@ impl Connection {
                 .collect();
             if !disabled.is_empty() {
                 connection.shutdown().await?;
-                connection = Self::create_configured(executable, apps, &disabled)?;
+                connection = Self::create_configured(executable, apps, &disabled, None)?;
                 connection.initialize().await?;
             }
         }
@@ -2347,15 +2401,44 @@ impl Connection {
         executable: &TargetExecutable,
         apps: &[driver_api::AppMcp],
     ) -> Result<Self, DriverError> {
-        Self::create_configured(executable, apps, &[])
+        Self::create_configured(executable, apps, &[], None)
     }
 
     fn create_configured(
         executable: &TargetExecutable,
         apps: &[driver_api::AppMcp],
         disabled_skills: &[String],
+        isolated: Option<&Path>,
     ) -> Result<Self, DriverError> {
         let mut command = executable.command();
+        if isolated.is_some() {
+            // Disable integrations at process start, before thread/start. Keep
+            // the installation's login and native model provider configuration.
+            for feature in [
+                "hooks",
+                "shell_tool",
+                "unified_exec",
+                "shell_snapshot",
+                "apps",
+                "plugins",
+                "multi_agent",
+                "multi_agent_v2",
+                "memories",
+                "image_generation",
+                "js_repl",
+                "code_mode",
+            ] {
+                command.args(["-c", &format!("features.{feature}=false")]);
+            }
+            command.args([
+                "-c",
+                "web_search=\"disabled\"",
+                "-c",
+                "project_doc_max_bytes=0",
+                "-c",
+                "notify=[]",
+            ]);
+        }
         if !disabled_skills.is_empty() {
             let entries = disabled_skills
                 .iter()
@@ -2379,7 +2462,9 @@ impl Connection {
         }
         command
             .args(["app-server", "--listen", "stdio://"])
-            .current_dir(executable.target.temp_directory());
+            .current_dir(
+                isolated.map_or_else(|| executable.target.temp_directory(), Path::to_path_buf),
+            );
         // CODEX_HOME is set only for a managed account; the default login keeps ~/.codex.
         for name in [
             "PATH",

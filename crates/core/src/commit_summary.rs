@@ -47,7 +47,10 @@ pub(super) async fn summarize_with_driver(
 pub(super) enum TextPurpose {
     Commit,
     Workflow,
-    Bot(String),
+    Bot {
+        system: String,
+        thinking: Option<String>,
+    },
 }
 
 /// Both uses have the same bounded text collector and native retirement.
@@ -60,15 +63,32 @@ pub(super) async fn run_text_session(
     purpose: TextPurpose,
 ) -> Result<String, String> {
     let requested = model.map(str::to_owned);
-    let driver = driver
-        .independent_session_driver()
-        .map_err(|e| e.to_string())?
-        .unwrap_or(driver);
+    let driver = if matches!(purpose, TextPurpose::Bot { .. }) {
+        driver.orchestrator_driver()
+    } else {
+        driver.independent_session_driver()
+    }
+    .map_err(|e| e.to_string())?
+    .unwrap_or(driver);
     let mut session = crate::auxiliary_session::Session::start(
         driver.clone(),
         lifetime,
         crate::auxiliary_session::Purpose::Summary,
         move |driver, cwd, start| async move {
+            if let TextPurpose::Bot { system, thinking } = &purpose {
+                start.check()?;
+                // The runtime validated the exact installation's model catalog.
+                // A fresh ACP process must start in its isolated profile first.
+                return driver
+                    .create_orchestrator_session(
+                        &cwd,
+                        requested.as_deref(),
+                        thinking.as_deref(),
+                        system,
+                    )
+                    .await
+                    .map_err(|e| e.to_string());
+            }
             // Catalog and creation stay owned after their observer stops waiting.
             // Only select thinking values advertised for the native default.
             let catalog = driver
@@ -88,15 +108,7 @@ pub(super) async fn run_text_session(
                     return Err("tool-free planner or model unavailable".into());
                 }
                 return driver
-                    .create_tool_free_session(
-                        &cwd,
-                        requested.as_deref(),
-                        if let TextPurpose::Bot(system) = &purpose {
-                            Some(system.as_str())
-                        } else {
-                            None
-                        },
-                    )
+                    .create_tool_free_session(&cwd, requested.as_deref(), None)
                     .await
                     .map_err(|e| e.to_string());
             }
