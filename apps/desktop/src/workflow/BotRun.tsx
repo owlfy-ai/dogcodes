@@ -11,6 +11,7 @@ import { MarkdownMessage } from "../MarkdownMessage";
 import type { Item } from "./BotHome";
 import type { Plan, Workflow, WorkflowRequest } from "./types";
 import { analyzeWorkflow, pendingAction, type NodeInfo } from "./workflowGraph";
+import { RunLinks, routeWorkflow } from "./RunLinks";
 import "./BotRun.css";
 
 const paths = {
@@ -36,49 +37,6 @@ function Icon({ name }: { name: keyof typeof paths }) {
       aria-hidden="true"
     >
       <path d={paths[name]} />
-    </svg>
-  );
-}
-
-// Endpoints are the centres of equal grid columns. Only draw real edges.
-// Complex layouts use explicit per-node sources in the compact timeline.
-function Links({
-  from,
-  to,
-  live,
-  tasks,
-}: {
-  from?: NodeInfo[];
-  to?: NodeInfo[];
-  live: boolean;
-  tasks?: TaskSummary[];
-}) {
-  const sources = from ?? [null],
-    targets = to ?? [null];
-  return (
-    <svg className="br-links" viewBox="0 0 1000 36" preserveAspectRatio="none" aria-hidden="true">
-      {targets.map((target, j) => {
-        const end = (1000 * (j + 0.5)) / targets.length;
-        return (
-          <g key={j}>
-            {sources.map((source, i) => {
-              if (source && target && !target.dependencies.includes(source.node.id)) return null;
-              const start = (1000 * (i + 0.5)) / sources.length;
-              const edge = target ?? source;
-              const active = live && edge?.state === "running" && !pendingAction(edge.latest, tasks);
-              const done = source ? source.state === "succeeded" : target?.state !== "waiting";
-              const d = `M${start} 0 V5 C${start} 23 ${end} 13 ${end} 31`;
-              return (
-                <g key={i} data-state={active ? "running" : done ? "succeeded" : "waiting"}>
-                  <path d={d} />
-                  {active && <path d={d} className="br-current" />}
-                </g>
-              );
-            })}
-            <path className="br-arrow" d={`M${end - 5} 27 l5 5 5-5`} />
-          </g>
-        );
-      })}
     </svg>
   );
 }
@@ -223,20 +181,14 @@ export function BotRun({
   const write = plan.nodes.some((n) => n.access === "write");
   const supervised = plan.nodes.some((n) => n.access === "supervised");
   const parallel = (size: number) => size > 1 && (plan.maxParallel ?? size) >= size;
-  const timeline =
-    stages.at(-1)?.length !== output.length ||
-    stages.some(
-      (stage, index) =>
-        stage.length > 3 ||
-        stage.some((n) =>
-          n.dependencies.some((dep) => !stages[index - 1]?.some((prev) => prev.node.id === dep))
-        )
-    ) ||
-    output.some((o) => o.depth !== stages.length - 1);
+  const { gaps, rails } = routeWorkflow(stages, output);
+  const layered = stages.length > 1;
+  const sequence = (depth: number) => String(depth + 1).padStart(2, "0");
+  const byId = new Map(infos.map((info) => [info.node.id, info]));
   const names = (ids: string[]) =>
     ids
       .map((id) => {
-        const node = plan.nodes.find((n) => n.id === id);
+        const node = byId.get(id)?.node;
         return node ? providerLabel(node.executor.providerId, lang) : id;
       })
       .join(" + ");
@@ -291,20 +243,27 @@ export function BotRun({
       : d.nodeState[state];
     const inputs = node.inputs ?? [];
     const received =
-      latest?.inputs?.length ??
-      inputs.filter((id) => infos.some((i) => i.node.id === id && i.state === "succeeded")).length;
+      latest?.inputs?.length ?? inputs.filter((id) => byId.get(id)?.state === "succeeded").length;
     const kind = node.kind === "evaluate" && inputs.length > 1 ? c.merge : d.kind[node.kind];
+    const sources = dependencies.map((id) => byId.get(id)!);
+    const carried = sources.filter((source) => source.depth < info.depth - 1);
+    const direct = sources.filter((source) => source.depth === info.depth - 1).map((source) => source.node.id);
+    const reports = direct.filter((id) => inputs.includes(id));
+    const order = direct.filter((id) => !inputs.includes(id));
     const upstream = info.blockedBy.length
       ? d.blockedBy.replace("{nodes}", names(info.blockedBy))
       : info.waitingOn.length && flow && !cancelled
       ? d.waitingOn.replace("{nodes}", names(info.waitingOn))
-      : (node.inputs?.length ? c.from : c.after) + " " + names(dependencies);
+      : [reports.length && c.from + " " + names(reports), order.length && c.after + " " + names(order)]
+          .filter(Boolean)
+          .join(" · ");
     const provider = node.executor.providerId;
     const intermediate = state === "succeeded" && !output.includes(info);
     return (
       <div
         key={node.id}
         className="bot-assignment"
+        data-node={node.id}
         data-state={action ? "attention" : cancelled ? "cancelled" : state}
       >
         <details className="br-node">
@@ -326,10 +285,23 @@ export function BotRun({
               )}
             </span>
             <span className="br-meta">
-              {kind} · {d.accessLabel[node.access]}
-              {dependencies.length > 0 && <> · {upstream}</>}
+              <span>
+                {layered && <b className="br-level">{sequence(info.depth)}</b>}
+                {kind} · {d.accessLabel[node.access]}
+                {upstream && <> · {upstream}</>}
+              </span>
               <Icon name="down" />
             </span>
+            {carried.length > 0 && (
+              <span className="br-via">
+                {carried.map(({ node: source, depth }) => (
+                  <span key={source.id}>
+                    {inputs.includes(source.id) ? c.carry : c.after} {sequence(depth)} ·{" "}
+                    {providerLabel(source.executor.providerId, lang)} {d.kind[source.kind]}
+                  </span>
+                ))}
+              </span>
+            )}
             {inputs.length > 1 && flow && (
               <span className="br-received">
                 <Icon name="inbox" />
@@ -407,21 +379,20 @@ export function BotRun({
           )}
         </div>
       </header>
-      <div
-        className={"br-map" + (timeline ? " br-timeline" : "")}
-        data-columns={Math.max(...stages.map((row) => row.length))}
-      >
+      <div className="br-map" data-dense={stages.length >= 4 || undefined}>
         <div className="br-hub">
           {planner ? <AgentIcon providerId={planner} size="small" /> : <Icon name="branch" />}
           {planner && providerLabel(planner, lang)} {c.planned}
           <span>
-            {stages.length === 1 && parallel(infos.length) ? c.parallel(infos.length) : c.steps(infos.length)}
+            {layered && c.stages(stages.length) + " · "}
+            {!layered && parallel(infos.length) ? c.parallel(infos.length) : c.steps(infos.length)}
           </span>
         </div>
         {stages.map((row, i) => (
           <Fragment key={i}>
-            {!timeline && <Links from={stages[i - 1]} to={row} live={live} tasks={tasks} />}
-            <div className="br-stage">
+            <RunLinks routes={gaps[i]} depth={i} live={live} tasks={tasks} />
+            <div className="br-stage" data-stage={i + 1} data-count={Math.min(row.length, 4)}>
+              <RunLinks routes={rails[i]} depth={i} live={live} tasks={tasks} rail />
               {row.length > 1 && stages.length > 1 && (
                 <span className="br-group">
                   <Icon name="branch" />
@@ -432,7 +403,7 @@ export function BotRun({
             </div>
           </Fragment>
         ))}
-        {!timeline && <Links from={stages.at(-1)} live={live} tasks={tasks} />}
+        <RunLinks routes={gaps[stages.length]} depth={stages.length} live={live} tasks={tasks} />
         <div className="br-hub br-collect">
           <Icon name={flow?.status === "completed" ? "check" : "inbox"} />
           {flow?.status === "completed" ? b.final : output.length > 1 ? c.separate : c.collect}

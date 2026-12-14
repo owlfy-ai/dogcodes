@@ -532,6 +532,81 @@ function inlineRun(join: boolean) {
   return { api, step, add, render, open, flow };
 }
 
+it("keeps both forks when the plan feeds reviewers across the implementation stage", async () => {
+  const { flow, api, add, render } = inlineRun(true);
+  const { plan } = flow;
+  function node(
+    id: string,
+    providerId: string,
+    kind: Plan["nodes"][number]["kind"],
+    inputs: string[] = []
+  ): Plan["nodes"][number] {
+    return {
+      ...plan.nodes[0],
+      id,
+      kind,
+      executor: { providerId, installationId: providerId },
+      inputs,
+      access: kind === "implement" ? "write" : "supervised",
+    };
+  }
+  plan.nodes = [
+    node("ux", "antigravity", "evaluate"),
+    node("ui", "claude-code", "evaluate"),
+    node("plan", "codex", "plan", ["ux", "ui"]),
+    node("code", "claude-code", "implement", ["plan"]),
+    node("a", "grok", "review", ["plan", "code"]),
+    node("b", "kimi", "review", ["plan", "code"]),
+    node("summary", "codex", "evaluate", ["a", "b"]),
+  ];
+  plan.deliverable = "summary";
+  add("bot.reply", { name: "Milo", response: { dispatch: { id: "preview", plan }, orchestrator: "codex" } });
+  await render();
+  const card = host.querySelector(".bot-dispatch")!;
+  expect(card.textContent).toContain("5 个阶段 · 7 个步骤");
+  expect(
+    Array.from(card.querySelectorAll(".br-stage"), (row) => row.querySelectorAll(".bot-assignment").length)
+  ).toEqual([2, 1, 1, 2, 1]);
+  expect(card.querySelectorAll(".br-map > .br-links")).toHaveLength(6);
+  const direct = Array.from(
+    card.querySelectorAll("g[data-from][data-to]:not([data-via])"),
+    (edge) => edge.getAttribute("data-from") + "→" + edge.getAttribute("data-to")
+  );
+  expect(direct).toEqual(["ux→plan", "ui→plan", "plan→code", "code→a", "code→b", "a→summary", "b→summary"]);
+  for (const reviewer of ["a", "b"]) {
+    const side = 'g[data-from="plan"][data-to="' + reviewer + '"][data-via="side"]';
+    expect(card.querySelectorAll(side)).toHaveLength(3);
+    expect(card.querySelector('[data-stage="3"] .br-rail ' + side)).toBeTruthy();
+    expect(card.querySelector('[data-node="' + reviewer + '"] .br-via')?.textContent).toContain(
+      "沿用 02 · Codex 规划"
+    );
+  }
+  expect(card.querySelector(".wf-primary")).toBeTruthy();
+  expect(api.mock.calls.some(([call]) => call.type === "start")).toBe(false);
+});
+
+it("distinguishes an ordering constraint from a report and routes early deliverables to collection", async () => {
+  const { flow, add, render } = inlineRun(true);
+  const { plan } = flow;
+  plan.nodes[2].after = ["n0"];
+  plan.nodes[2].inputs = ["n1"];
+  plan.nodes.push({ ...plan.nodes[2], id: "final", after: [], inputs: ["n2"] });
+  plan.deliverable = "final";
+  plan.additionalDeliverables = ["n0"];
+  add("bot.reply", { name: "Milo", response: { dispatch: { id: "preview", plan } } });
+  await render();
+  const card = host.querySelector(".bot-dispatch")!;
+  expect(card.querySelector('g[data-from="n0"][data-to="n2"][data-order]')).toBeTruthy();
+  expect(card.querySelector('g[data-from="n1"][data-to="n2"][data-order]')).toBeNull();
+  expect(card.querySelector('[data-node="n2"] .br-meta')?.textContent).toContain(
+    "接收 Kimi · 依赖 Claude Code"
+  );
+  const early = 'g[data-from="n0"][data-via="side"]:not([data-to])';
+  expect(card.querySelectorAll(early)).toHaveLength(5);
+  expect(card.querySelectorAll(".br-rail " + early)).toHaveLength(2);
+  expect(card.querySelectorAll(".br-map > .br-links " + early)).toHaveLength(3);
+});
+
 it("updates an auto-start in place from fork to join and reads only the selected attempt as Markdown", async () => {
   const { flow, api, step, add, render } = inlineRun(true);
   add("workflow.started", { workflowId: flow.id });
