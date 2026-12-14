@@ -57,6 +57,21 @@ impl Core {
 pub(super) fn decode(output: &str, text: &str, allow_write: bool) -> Result<Intent, CoreError> {
     let bad = || invalid("invalid workflow proposal");
     let draft: Intent = serde_json::from_str(output).map_err(|_| bad())?;
+    if draft
+        .nodes
+        .iter()
+        .filter_map(|n| n.model.as_deref())
+        .any(|name| !text.contains(name))
+    {
+        return Err(bad());
+    }
+    validate(draft, text, allow_write)
+}
+
+// The Bot supplies model references from a tool result, never arbitrary model IDs.
+// The legacy planner above must still quote the model name verbatim.
+pub(super) fn validate(draft: Intent, text: &str, allow_write: bool) -> Result<Intent, CoreError> {
+    let bad = || invalid("invalid workflow proposal");
     if !(1..=8).contains(&draft.nodes.len())
         || draft.goal.trim().is_empty()
         || draft
@@ -82,7 +97,7 @@ pub(super) fn decode(output: &str, text: &str, allow_write: bool) -> Result<Inte
             || node
                 .model
                 .as_ref()
-                .is_some_and(|name| name.trim().is_empty() || !text.contains(name))
+                .is_some_and(|name| name.trim().is_empty())
             || node.inputs.iter().collect::<BTreeSet<_>>().len() != node.inputs.len()
             || node.inputs.iter().any(|id| !seen.contains(id))
             || !seen.insert(&node.id)

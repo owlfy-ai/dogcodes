@@ -373,7 +373,7 @@ export const zhTW: TranslationDict = {
     downloading: "正在下載模型…",
     downloadProgress: "已下載 {percent}%",
     hotwords: "語音辨識熱詞",
-    hotwordHelp: "每行填寫一個人名、專案名稱或技術術語。轉寫時，模型會參考這些詞。",
+    hotwordHelp: "自動加入已啟用的 Agent、可用模型、專案名稱與別名。每行可補充一個詞，優先使用手動輸入的詞。",
     unavailable: "目前平台暫不支援語音輸入。",
     macosVersion: "語音輸入需要 macOS 13.3 或更新版本。",
     setupFailed: "下載未完成，請檢查網路連線後再試一次。",

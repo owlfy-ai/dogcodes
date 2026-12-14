@@ -17,6 +17,7 @@ pub(super) struct VoiceInput {
 struct Session {
     id: String,
     recording: Option<Recording>,
+    vocabulary: Option<tokio::task::JoinHandle<Vec<String>>>,
     cancellation: Option<oneshot::Sender<()>>,
 }
 
@@ -93,6 +94,19 @@ pub(super) async fn voice_input_install(
         .map_err(|error| VoiceError::SetupFailed.report(error))
 }
 
+async fn vocabulary(core: &super::daemon::CoreClient) -> Vec<String> {
+    use agent_core::workflow::{BotCall, WorkflowCall};
+    let call = WorkflowCall::Bot {
+        request: BotCall::VoiceVocabulary {},
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(3), core.workflow(call))
+        .await
+        .ok()
+        .and_then(Result::ok)
+        .and_then(|v| serde_json::from_value(v).ok())
+        .unwrap_or_default()
+}
+
 #[tauri::command]
 pub(super) async fn voice_input_start(
     app: AppHandle,
@@ -113,7 +127,14 @@ pub(super) async fn voice_input_start(
     let recording = Recording::start()
         .await
         .map_err(|error| VoiceError::Microphone.report(error))?;
+    // Warm the directory while recording. Never delay opening the microphone
+    // or require a working daemon to use manually configured hotwords.
+    let vocabulary = app.try_state::<super::DesktopState>().map(|desktop| {
+        let core = desktop.core.clone();
+        tokio::spawn(async move { vocabulary(&core).await })
+    });
     *session = Some(Session {
+        vocabulary,
         id,
         recording: Some(recording),
         cancellation: None,
@@ -141,7 +162,7 @@ pub(super) async fn voice_input_finish(
     id: String,
     hotwords: Vec<String>,
 ) -> Result<String, VoiceError> {
-    let (recording, cancelled) = {
+    let (recording, cancelled, vocabulary) = {
         let mut slot = voice.session.lock().await;
         let session = slot
             .as_mut()
@@ -150,11 +171,11 @@ pub(super) async fn voice_input_finish(
         let recording = session.recording.take().ok_or(VoiceError::Busy)?;
         let (cancel, cancelled) = oneshot::channel();
         session.cancellation = Some(cancel);
-        (recording, cancelled)
+        (recording, cancelled, session.vocabulary.take())
     };
     let result = tokio::select! {
         () = async { let _ = cancelled.await; } => Err(VoiceError::Cancelled),
-        result = finish(&app, recording, &hotwords) => result,
+        result = finish(&app, recording, &hotwords, vocabulary) => result,
     };
     let mut slot = voice.session.lock().await;
     if slot.as_ref().is_some_and(|session| session.id == id) {
@@ -167,6 +188,7 @@ async fn finish(
     app: &AppHandle,
     recording: Recording,
     hotwords: &[String],
+    vocabulary: Option<tokio::task::JoinHandle<Vec<String>>>,
 ) -> Result<String, VoiceError> {
     let assets = assets(app)?;
     let wav = recording
@@ -176,7 +198,12 @@ async fn finish(
     if wav.is_empty() {
         return Err(VoiceError::NoSpeech);
     }
-    let prompt = inference::hotword_prompt(hotwords).map_err(|_| VoiceError::InvalidHotwords)?;
+    let automatic = match vocabulary {
+        Some(task) => task.await.unwrap_or_default(),
+        None => Vec::new(),
+    };
+    let prompt =
+        inference::hotword_prompt(hotwords, &automatic).map_err(|_| VoiceError::InvalidHotwords)?;
     let text = inference::transcribe(&assets, wav, prompt)
         .await
         .map_err(|error| VoiceError::RecognitionFailed.report(error))?;
@@ -184,4 +211,63 @@ async fn finish(
         return Err(VoiceError::NoSpeech);
     }
     Ok(text)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+
+    #[tokio::test]
+    async fn recording_vocabulary_uses_the_desktop_service() {
+        use agent_protocol::{CommandEnvelope, CoreCommand, RegisterProject};
+        let store = Arc::new(agent_store::SqliteStore::open_in_memory().unwrap());
+        let core = Arc::new(agent_core::Core::new(store));
+        let client = crate::daemon::CoreClient::local(core.clone());
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("client");
+        std::fs::create_dir(&root).unwrap();
+        std::fs::write(
+            root.join("README.md"),
+            "# 钵钵虾
+private-body",
+        )
+        .unwrap();
+        core.execute(CommandEnvelope::local(CoreCommand::RegisterProject(
+            RegisterProject {
+                display_name: "餐饮".into(),
+                target_id: None,
+                additional_directories: vec![],
+                project_id: agent_domain::ProjectId::new(),
+                path: root.to_str().unwrap().into(),
+            },
+        )))
+        .await
+        .unwrap();
+        let words = vocabulary(&client).await;
+        let prompt = inference::hotword_prompt(&["手填词".into()], &words)
+            .unwrap()
+            .unwrap();
+        for term in ["手填词", "client", "餐饮", "钵钵虾"] {
+            assert!(prompt.contains(term), "{prompt}");
+        }
+        assert!(!prompt.contains("private-body"));
+    }
+
+    #[tokio::test]
+    #[ignore = "requires local ASR assets and a synthetic voice fixture"]
+    async fn transcribe_local_vocabulary_fixture() {
+        let assets =
+            Assets::for_platform(std::env::var_os("DOGCODES_TEST_ASR_DIR").unwrap().into())
+                .unwrap();
+        let wav = std::fs::read(std::env::var_os("DOGCODES_TEST_ASR_WAV").unwrap()).unwrap();
+        let words = ["client", "钵钵虾", "Claude Code", "Gemini 4 Neon"].map(str::to_owned);
+        let prompt = inference::hotword_prompt(&[], &words).unwrap();
+        let transcript = inference::transcribe(&assets, wav, prompt).await.unwrap();
+        println!("{transcript}");
+        let compact = transcript.to_lowercase().replace(' ', "");
+        for term in ["钵钵虾", "订单统计", "claudecode", "gemini4neon"] {
+            assert!(compact.contains(term), "{transcript}");
+        }
+    }
 }

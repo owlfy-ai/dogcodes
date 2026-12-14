@@ -119,7 +119,7 @@ export const zhCN: TranslationDict = {
     downloading: "正在下载模型…",
     downloadProgress: "已下载 {percent}%",
     hotwords: "语音识别热词",
-    hotwordHelp: "每行填写一个人名、项目名或技术术语。转写时，模型会参考这些词。",
+    hotwordHelp: "自动加入已启用的 Agent、可用模型、项目名和别名。可每行补充一个词，优先使用手填词。",
     unavailable: "当前平台暂不支持语音录入。",
     macosVersion: "语音录入需要 macOS 13.3 或更新版本。",
     setupFailed: "下载未完成，请检查网络连接后重试。",

@@ -3,6 +3,7 @@ mod api;
 mod bot;
 pub use api::WorkflowCall;
 pub use bot::{BotCall, BotProfile};
+mod directory;
 mod engine;
 mod handoff;
 pub mod intent;
@@ -10,6 +11,7 @@ mod orchestrate;
 mod planner;
 pub mod project;
 pub mod scheduler;
+mod tools;
 
 use crate::CoreError;
 use agent_domain::{TaskId, WorkflowId};

@@ -993,6 +993,157 @@ async fn directory_fixture(core: &Arc<Core>, root: &std::path::Path) -> ProjectI
     shop.unwrap()
 }
 
+// A real inventory shape with an unavailable model and display names that
+// differ from native IDs. Any attempt to start a worker fails this test.
+struct InventoryDriver(agent_domain::ExecutorRef);
+#[async_trait::async_trait]
+impl driver_api::AgentDriver for InventoryDriver {
+    fn executor(&self) -> &agent_domain::ExecutorRef {
+        &self.0
+    }
+    fn driver_version(&self) -> &'static str {
+        "catalog-test"
+    }
+    async fn model_catalog(&self) -> Result<driver_api::ModelCatalog, driver_api::DriverError> {
+        let mut locked = driver_api::ModelOption::new("locked", "Unavailable Test");
+        locked.unavailable_reason = Some("disabled".into());
+        Ok(driver_api::ModelCatalog {
+            models: vec![
+                driver_api::ModelOption::new("generic", "Other family"),
+                driver_api::ModelOption::new("neon-4", "Gemini 4 Neon"),
+                locked,
+            ],
+            default_model: Some("generic".into()),
+        })
+    }
+    async fn permission_catalog(
+        &self,
+        _: Option<&str>,
+    ) -> Result<driver_api::PermissionCatalog, driver_api::DriverError> {
+        Ok(driver_api::PermissionCatalog::new(
+            "read-only",
+            &[("read-only", "Read only", "No file tools", false)],
+        ))
+    }
+    async fn create_session(
+        &self,
+        _: driver_api::SessionRequest,
+    ) -> Result<driver_api::SessionHandle, driver_api::DriverError> {
+        unreachable!()
+    }
+    async fn prompt(
+        &self,
+        _: &driver_api::SessionHandle,
+        _: driver_api::PromptRequest,
+    ) -> Result<driver_api::DriverEventStream, driver_api::DriverError> {
+        unreachable!()
+    }
+    async fn interrupt(
+        &self,
+        _: &driver_api::SessionHandle,
+    ) -> Result<(), driver_api::DriverError> {
+        Ok(())
+    }
+    async fn shutdown(&self, _: driver_api::SessionHandle) -> Result<(), driver_api::DriverError> {
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn bot_voice_vocabulary_tracks_installs_preferences_models_and_project_metadata() {
+    use serde_json::json;
+    let store = Arc::new(SqliteStore::open_in_memory().unwrap());
+    let core = Arc::new(Core::new(store.clone()));
+    let dir = tempfile::tempdir().unwrap();
+    directory_fixture(&core, dir.path()).await;
+    register(
+        &core,
+        store.as_ref(),
+        Arc::new(InventoryDriver(executor("antigravity"))),
+    )
+    .await;
+    register(
+        &core,
+        store.as_ref(),
+        Arc::new(FakeDriver::with_executor(executor("claude-code"))),
+    )
+    .await;
+    let call = json!({"action":"voice_vocabulary"});
+    let words = bot(&core, call.clone()).await.unwrap();
+    let values = words.as_array().unwrap();
+    for term in [
+        "Claude Code",
+        "Claude",
+        "Antigravity",
+        "Gemini",
+        "neon-4",
+        "Gemini 4 Neon",
+        "client",
+        "图书管理",
+        "library",
+        "钵钵虾",
+        "虾店",
+    ] {
+        assert!(values.contains(&json!(term)), "{term}: {words}");
+    }
+    for private in ["Unavailable Test", "private-file-contents", "locked", "/"] {
+        assert!(!words.to_string().contains(private));
+    }
+    let mut cmd = CommandEnvelope::local(CoreCommand::SetAgentPreferences(
+        agent_protocol::AgentPreferences {
+            order: vec![],
+            disabled: vec!["antigravity".into()],
+        },
+    ));
+    cmd.expected_stream_version = Some(0);
+    core.execute(cmd).await.unwrap();
+    std::fs::write(
+        dir.path().join("client/package.json"),
+        r#"{"productName":"新产品"}"#,
+    )
+    .unwrap();
+    let next = bot(&core, call).await.unwrap().to_string();
+    assert!(next.contains("新产品") && next.contains("Claude Code"));
+    for excluded in ["钵钵虾", "Antigravity", "Gemini", "neon-4"] {
+        assert!(!next.contains(excluded), "{next}");
+    }
+}
+
+#[tokio::test]
+#[ignore = "real Claude Code tool loop against a synthetic model inventory, no worker execution"]
+async fn bot_live_calls_catalog_and_uses_the_returned_model_key() {
+    let store = Arc::new(SqliteStore::open_in_memory().unwrap());
+    let core = Arc::new(Core::new(store.clone()));
+    register_live_claude(&core, &store).await;
+    register(
+        &core,
+        store.as_ref(),
+        Arc::new(InventoryDriver(executor("antigravity"))),
+    )
+    .await;
+    let dir = tempfile::tempdir().unwrap();
+    let shop = directory_fixture(&core, dir.path()).await;
+    bot(
+        &core,
+        serde_json::json!({"action":"send","version":0,"requestId":agent_domain::CommandId::new(),
+        "text":"波波虾的订单统计有哪些遗漏？让 Antigravity 用 Gemini 四 Neon 模型看一下。"}),
+    )
+    .await
+    .unwrap();
+    let inbox = wait_bot(&core).await;
+    let response = &inbox["items"][0]["data"]["response"];
+    let plan = &response["dispatch"]["plan"];
+    assert_eq!(
+        response["tools"],
+        serde_json::json!(["list_models", "dispatch"]),
+        "{response}"
+    );
+    assert_eq!(plan["projectId"], shop.as_str());
+    assert_eq!(plan["nodes"][0]["executor"]["providerId"], "antigravity");
+    assert_eq!(plan["nodes"][0]["model"], "neon-4");
+    assert!(core.workflows(false).await.unwrap().is_empty());
+}
+
 const SPOKEN_REQUEST: &str = "波波虾的功能还有什么不完善的？让ChatGPT看一下。";
 
 #[tokio::test]
@@ -1077,12 +1228,55 @@ async fn bot_message_routes_through_one_model_turn_to_two_real_scheduler_claims(
             } else {
                 entry["key"].clone()
             };
-            let reply = if input["user"] == "帮我看一下那个应用" {
+            let results = input["toolResults"].as_array().unwrap();
+            let reply = if input["user"] == "刚才检查出来了什么" {
+                match results.len() {
+                    0 => {
+                        json!({"tool":"list_workflows","arguments":{"projectKey":key}}).to_string()
+                    }
+                    1 => {
+                        let first = &results[0]["result"][0];
+                        assert_eq!(first["status"], "completed");
+                        assert_eq!(first["nodes"][0]["state"], "succeeded");
+                        json!({"tool":"read_report","arguments":{"workflow":first["key"],"nodeId":"a"}}).to_string()
+                    }
+                    _ => {
+                        let text = results[1]["result"]["text"].as_str().unwrap();
+                        assert!(text.contains("核查现有功能"), "{text}");
+                        "已读到核查报告".into()
+                    }
+                }
+            } else if input["user"] == "先让大家休息一下" {
+                json!({"tool":"control_workflow","arguments":{"workflow":"selected","control":{"action":"pause"}}}).to_string()
+            } else if input["user"] == "退款也记得查" {
+                json!({"tool":"instruct_step","arguments":{"workflow":"selected","nodeId":"a","text":"核对退款口径"}}).to_string()
+            } else if input["user"] == "重复工具" {
+                json!({"tool":"list_workflows","arguments":{"projectKey":key}}).to_string()
+            } else if input["user"] == "未查询的模型" {
+                let agent = input["agents"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|a| a["provider"] == "claude-code")
+                    .unwrap();
+                json!({"tool":"dispatch","arguments":{"projectKey":key,"goal":"检查","nodes":[
+                    {"id":"r","agent":agent["key"],"model":"m1","kind":"research","instruction":"检查","inputs":[]}
+                ]}}).to_string()
+            } else if input["user"] == "帮我看一下那个应用" {
                 "你指的是哪一个项目？".to_owned()
             } else {
-                json!({"dispatch":{"projectKey":key,"goal":"检查功能缺口","nodes":[
-                {"id":"a","agent":"claude","kind":"research","instruction":"核查现有功能","inputs":[]},
-                {"id":"b","agent":"kimi","kind":"research","instruction":"独立核查功能","inputs":[]}
+                let agent = |id: &str| {
+                    input["agents"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .find(|a| a["provider"] == id)
+                        .unwrap()["key"]
+                        .clone()
+                };
+                json!({"tool":"dispatch","arguments":{"projectKey":key,"goal":"检查功能缺口","nodes":[
+                {"id":"a","agent":agent("claude-code"),"kind":"research","instruction":"核查现有功能","inputs":[]},
+                {"id":"b","agent":agent("kimi"),"kind":"research","instruction":"独立核查功能","inputs":[]}
                 ]}}).to_string()
             };
             Ok(Box::pin(futures::stream::iter(vec![
@@ -1130,6 +1324,8 @@ async fn bot_message_routes_through_one_model_turn_to_two_real_scheduler_claims(
         "帮我看一下那个应用",
         "就是虾店",
         "切换到波波虾",
+        "重复工具",
+        "未查询的模型",
     ] {
         let scope = (text == "切换到波波虾").then_some(&other);
         bot(
@@ -1145,6 +1341,10 @@ async fn bot_message_routes_through_one_model_turn_to_two_real_scheduler_claims(
         let response = &inbox["items"][0]["data"]["response"];
         if text == "bad key" {
             assert_eq!(response["error"], "project_required");
+        } else if text == "重复工具" {
+            assert_eq!(response["error"], "tool_limit");
+        } else if text == "未查询的模型" {
+            assert_eq!(response["error"], "agent_required");
         } else if text == "帮我看一下那个应用" {
             assert_eq!(response["text"], "你指的是哪一个项目？");
             assert!(response["dispatch"].is_null());
@@ -1173,4 +1373,45 @@ async fn bot_message_routes_through_one_model_turn_to_two_real_scheduler_claims(
     assert_eq!(core.workflows(false).await.unwrap().len(), 1);
     assert_eq!(claude.received_requests().await.len(), 1);
     assert_eq!(kimi.received_requests().await.len(), 1);
+    bot(
+        &core,
+        json!({"action":"send","requestId":agent_domain::CommandId::new(),"version":0,
+        "projectId":shop,"text":"刚才检查出来了什么"}),
+    )
+    .await
+    .unwrap();
+    let inbox = wait_bot(&core).await;
+    let response = &inbox["items"][0]["data"]["response"];
+    assert_eq!(
+        response["tools"],
+        json!(["list_workflows", "read_report"]),
+        "{response}"
+    );
+    assert_eq!(response["text"], "已读到核查报告");
+    let pending_id = WorkflowId::new();
+    let pending = core
+        .start_workflow(
+            &pending_id,
+            ActorRef::LocalUser,
+            core.workflow(&id).await.unwrap().plan,
+        )
+        .await
+        .unwrap();
+    for (text, action) in [("先让大家休息一下", "pause"), ("退款也记得查", "instruct")]
+    {
+        bot(
+            &core,
+            json!({"action":"send","requestId":agent_domain::CommandId::new(),"version":0,
+            "projectId":shop,"workflowId":pending_id,"text":text}),
+        )
+        .await
+        .unwrap();
+        let inbox = wait_bot(&core).await;
+        let response = &inbox["items"][0]["data"]["response"];
+        let decision = &response["decision"];
+        assert_eq!(decision["id"], pending_id.as_str(), "{response}");
+        assert_eq!(decision["version"], pending.version);
+        assert_eq!(decision["control"]["action"], action);
+        assert_eq!(core.workflow(&pending_id).await.unwrap(), pending);
+    }
 }

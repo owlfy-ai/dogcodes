@@ -135,6 +135,7 @@ version = "0.1.6"
 dependencies = [
  "agent-domain",
  "agent-protocol",
+ "agent-registry",
  "agent-runtime",
  "async-trait",
  "base64 0.22.1",

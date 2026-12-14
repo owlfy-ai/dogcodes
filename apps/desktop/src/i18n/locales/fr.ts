@@ -373,7 +373,7 @@ export const fr: TranslationDict = {
     downloading: "Téléchargement du modèle…",
     downloadProgress: "{percent} % téléchargés",
     hotwords: "Mots-clés de reconnaissance vocale",
-    hotwordHelp: "Saisissez un nom ou un terme technique par ligne. Le modèle s’en sert comme indice lors de la transcription.",
+    hotwordHelp: "Les agents activés, les modèles disponibles, les noms de projets et leurs alias sont ajoutés automatiquement. Vos termes sont prioritaires. Saisissez un terme par ligne.",
     unavailable: "La saisie vocale est indisponible sur cette plateforme.",
     macosVersion: "La saisie vocale nécessite macOS 13.3 ou version ultérieure.",
     setupFailed: "Le téléchargement a échoué. Vérifiez votre connexion et réessayez.",

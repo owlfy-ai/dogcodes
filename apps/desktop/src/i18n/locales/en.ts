@@ -119,7 +119,7 @@ export const en: TranslationDict = {
     downloading: "Downloading model…",
     downloadProgress: "Downloading {percent}%",
     hotwords: "Speech recognition hotwords",
-    hotwordHelp: "Add names or technical terms, one per line. The model uses them as hints during transcription.",
+    hotwordHelp: "Enabled agents, available models, project names and aliases are included automatically. Add one term per line. Your terms take priority.",
     unavailable: "Voice input is unavailable on this platform.",
     macosVersion: "Voice input requires macOS 13.3 or later.",
     setupFailed: "The download could not finish. Check your connection and try again.",

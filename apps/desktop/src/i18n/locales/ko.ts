@@ -373,7 +373,7 @@ export const ko: TranslationDict = {
     downloading: "모델 다운로드 중…",
     downloadProgress: "{percent}% 다운로드됨",
     hotwords: "음성 인식 키워드",
-    hotwordHelp: "이름이나 전문 용어를 한 줄에 하나씩 입력하세요. 모델이 텍스트 변환 시 참고합니다.",
+    hotwordHelp: "활성화된 에이전트, 사용 가능한 모델, 프로젝트 이름과 별칭이 자동으로 추가됩니다. 한 줄에 하나씩 입력한 용어가 우선 적용됩니다.",
     unavailable: "이 플랫폼에서는 음성 입력을 사용할 수 없습니다.",
     macosVersion: "음성 입력을 사용하려면 macOS 13.3 이상이 필요합니다.",
     setupFailed: "다운로드를 완료할 수 없습니다. 연결을 확인하고 다시 시도하세요.",

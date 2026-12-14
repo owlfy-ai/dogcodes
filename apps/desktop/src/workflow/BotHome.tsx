@@ -38,6 +38,9 @@ type Item = {
       text?: string;
       dispatch?: { id: string; plan: Plan };
       started?: string;
+      tools?: string[];
+      readProjectId?: string;
+      decision?: { id: string; version: number; control: Decision["control"] };
       agent?: string;
       model?: string;
       error?: string;
@@ -52,15 +55,6 @@ type Decision = {
   control: WorkflowControl | { action: "instruct"; nodeId: string; text: string; requestId: string };
 };
 const commandId = () => "cmd_" + ulid();
-
-export function chatControl(text: string): WorkflowControl | null {
-  const input = text.trim().replace(/[。！!]+$/u, "");
-  if (/^(?:请)?暂停(?:一下|当前工作流|工作流)?$|^pause$/i.test(input)) return { action: "pause" };
-  if (/^(?:请)?(?:继续|恢复)(?:执行|当前工作流|工作流)?$|^resume$/i.test(input)) return { action: "resume" };
-  if (/^(?:请)?取消(?:当前)?(?:工作流|任务|运行)$|^cancel workflow$/i.test(input)) return { action: "cancel" };
-  const match = input.match(/^(?:请)?(?:重试|retry)\s*([a-zA-Z0-9_-]+)$/i);
-  return match ? { action: "retry", nodeId: match[1]! } : null;
-}
 
 export function BotHome({
   request,
@@ -156,20 +150,18 @@ export function BotHome({
     setScope(started.plan.projectId);
     link(started.id);
   }, [lastTurn, workflows, setScope, link]);
+  const activeDecision = lastTurn?.data.response?.decision;
+  const decisionFlow =
+    activeDecision && workflows.find((w) => w.id === activeDecision.id && w.version === activeDecision.version);
+  useEffect(() => {
+    // Only a reply to this window's send may open a confirmation. Inbox
+    // replay can display a proposal, but never applies or pops it up.
+    if (!activeDecision || !decisionFlow || !submitted.current || submitted.current !== lastTurn?.data.requestId)
+      return;
+    submitted.current = null;
+    setConfirm({ flow: decisionFlow, control: activeDecision.control });
+  }, [activeDecision, decisionFlow, lastTurn]);
   const canEdit = workflow && !["completed", "cancelled", "cancelling"].includes(workflow.status);
-  const steps = canEdit
-    ? workflow.plan.nodes.filter((n) => {
-        const attempt = workflow.attempts[n.id]?.at(-1);
-        if (!attempt) return true;
-        const active = tasks?.find((t) => t.taskId === attempt.taskId)?.activePrimaryRun;
-        return (
-          !!active?.supportsSteering &&
-          active.state === "running" &&
-          active.runId === attempt.binding?.runId &&
-          active.turnId === attempt.binding?.turnId
-        );
-      })
-    : [];
   function connect(id: string | null) {
     setError("");
     setScope(workflows.find((w) => w.id === id)?.plan.projectId ?? workflow?.plan.projectId ?? scope);
@@ -267,7 +259,7 @@ export function BotHome({
   async function apply() {
     if (!confirm) return;
     const { flow, control } = confirm;
-    if (flow.version !== workflow?.version || flow.id !== workflow.id) {
+    if (!confirmationValid) {
       setError(c.changed);
       setConfirm(null);
       return;
@@ -294,27 +286,6 @@ export function BotHome({
     const message = text.trim();
     if (!message || busy || pending || !settings) return;
     setError("");
-    const amendment = message.match(
-      /^(?:请)?(?:给|向)\s*([a-zA-Z0-9_-]+)\s*(?:补充|追加)(?:要求)?[：:]\s*([\s\S]+)$/u
-    );
-    if (amendment) {
-      if (!workflow) {
-        setError(c.selectFlow);
-        return;
-      }
-      const step = steps.find((s) => s.id === amendment[1]);
-      if (!step) {
-        setError(c.chooseStep);
-        return;
-      }
-      decide({ action: "instruct", nodeId: step.id, text: amendment[2]!, requestId: commandId() });
-      return;
-    }
-    const control = /^继续[。！!]*$/u.test(message) && workflow?.status !== "paused" ? null : chatControl(message);
-    if (control) {
-      decide(control);
-      return;
-    }
     setBusy(true);
     try {
       const body = {
@@ -424,12 +395,20 @@ export function BotHome({
     const flow = workflows.find((w) => w.id === data.workflowId);
     const targetId =
       data.response?.dispatch?.plan.projectId ??
+      data.response?.readProjectId ??
+      workflows.find((w) => w.id === data.response?.decision?.id)?.plan.projectId ??
       (data.response?.started && workflows.find((w) => w.id === data.response?.started)?.plan.projectId) ??
       data.projectId ??
       flow?.plan.projectId;
     const project = projects.find((p) => p.projectId === targetId);
     const time = new Date(item.at).toLocaleTimeString(resolvedLanguage, { hour: "2-digit", minute: "2-digit" });
     const reply = data.response;
+    const toolNames: Record<string, string> = {
+      list_models: c.modelsRead,
+      list_workflows: c.flowsRead,
+      read_report: c.reportRead,
+    };
+    const toolLabels = [...new Set(reply?.tools?.map((t) => toolNames[t]).filter(Boolean))];
     const info = flow?.plan.nodes.find((n) => n.id === data.node);
     const label = event === "workflow.settled" ? data.result : event.split(".")[1];
     const notice = label && Object.hasOwn(c, label) ? c[label as keyof typeof c] : label;
@@ -451,6 +430,16 @@ export function BotHome({
             {event === "bot.user" ? c.you : data.name} · {project?.displayName ?? c.noProject} · {time}
           </small>
           {data.text && <p>{data.text}</p>}
+          {!!toolLabels.length && <small>{toolLabels.join(" · ")}</small>}
+          {reply?.decision && (
+            <button
+              disabled={item !== lastTurn || !decisionFlow || busy || pending}
+              onClick={() => decisionFlow && setConfirm({ flow: decisionFlow, control: reply.decision!.control })}
+            >
+              {reply.decision.control.action === "instruct" ? c.check : detail[reply.decision.control.action]} ·{" "}
+              {workflows.find((w) => w.id === reply.decision!.id)?.plan.goal ?? c.changed}
+            </button>
+          )}
           {reply?.text && <MarkdownMessage text={reply.text} />}
           {reply?.dispatch && renderDispatch(item, reply.dispatch)}
           {reply?.started && (
@@ -466,6 +455,12 @@ export function BotHome({
                 ? c.projectRequired
                 : reply.error === "agent_required"
                 ? [reply.agent, reply.model, c.agentRequired].filter(Boolean).join(" · ")
+                : reply.error === "scope_conflict"
+                ? c.scopeConflict
+                : reply.error === "workflow_changed"
+                ? c.changed
+                : reply.error === "tool_limit"
+                ? c.toolLimit
                 : reply.error === "invalid_dispatch"
                 ? c.invalidDispatch
                 : c.unavailable}
@@ -524,6 +519,17 @@ export function BotHome({
     );
   }
   const selected = confirm?.control;
+  const confirmationValid =
+    !!confirm && workflows.some((w) => w.id === confirm.flow.id && w.version === confirm.flow.version);
+  const liveStep = selected?.action === "instruct" && confirm?.flow.attempts[selected.nodeId]?.at(-1);
+  const activeRun = liveStep && tasks?.find((t) => t.taskId === liveStep.taskId)?.activePrimaryRun;
+  const canSteer =
+    !liveStep ||
+    (activeRun &&
+      activeRun.supportsSteering &&
+      activeRun.state === "running" &&
+      activeRun.runId === liveStep.binding?.runId &&
+      activeRun.turnId === liveStep.binding?.turnId);
   const title = selected?.action === "instruct" ? c.check : selected ? detail[selected.action] : c.control;
   if (editing && settings)
     return (
@@ -722,16 +728,17 @@ export function BotHome({
           title={title}
           confirmLabel={c.go}
           busy={busy}
-          disabled={confirm.flow.version !== workflow?.version}
+          disabled={!confirmationValid || !canSteer}
           onCancel={() => setConfirm(null)}
           onConfirm={() => void apply()}
           tone={selected.action === "cancel" ? "danger" : "primary"}
         >
           <p>
+            {projects.find((p) => p.projectId === confirm.flow.plan.projectId)?.displayName} ·{" "}
             {confirm.flow.plan.goal}
             {"nodeId" in selected ? " · " + selected.nodeId : ""}
           </p>
-          {confirm.flow.version !== workflow?.version ? (
+          {!confirmationValid || !canSteer ? (
             <p role="alert">{c.changed}</p>
           ) : selected.action === "instruct" ? (
             <>

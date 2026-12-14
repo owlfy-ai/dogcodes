@@ -373,7 +373,7 @@ export const it: TranslationDict = {
     downloading: "Download del modello…",
     downloadProgress: "{percent}% scaricato",
     hotwords: "Parole chiave del riconoscimento vocale",
-    hotwordHelp: "Inserisci un nome o un termine tecnico per riga. Il modello li usa come suggerimenti durante la trascrizione.",
+    hotwordHelp: "Gli agenti abilitati, i modelli disponibili, i nomi e gli alias dei progetti vengono aggiunti automaticamente. I tuoi termini hanno la precedenza. Inseriscine uno per riga.",
     unavailable: "L’input vocale non è disponibile su questa piattaforma.",
     macosVersion: "L’input vocale richiede macOS 13.3 o successivo.",
     setupFailed: "Impossibile completare il download. Controlla la connessione e riprova.",

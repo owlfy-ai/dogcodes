@@ -373,7 +373,7 @@ export const ptBR: TranslationDict = {
     downloading: "Baixando o modelo…",
     downloadProgress: "{percent}% baixado",
     hotwords: "Palavras-chave do reconhecimento de voz",
-    hotwordHelp: "Digite um nome ou termo técnico por linha. O modelo usa esses termos como dicas durante a transcrição.",
+    hotwordHelp: "Agentes ativados, modelos disponíveis, nomes e aliases dos projetos são incluídos automaticamente. Seus termos têm prioridade. Digite um por linha.",
     unavailable: "A entrada de voz não está disponível nesta plataforma.",
     macosVersion: "A entrada de voz precisa do macOS 13.3 ou posterior.",
     setupFailed: "Não foi possível concluir o download. Verifique a conexão e tente de novo.",

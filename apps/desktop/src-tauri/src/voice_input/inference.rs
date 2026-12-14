@@ -13,9 +13,9 @@ struct Transcript {
     text: String,
 }
 
-pub(super) fn hotword_prompt(words: &[String]) -> Result<Option<String>> {
+pub(super) fn hotword_prompt(words: &[String], automatic: &[String]) -> Result<Option<String>> {
     let mut seen = HashSet::new();
-    let words = words
+    let mut words = words
         .iter()
         .map(|word| word.split_whitespace().collect::<Vec<_>>().join(" "))
         .filter(|word| !word.is_empty() && seen.insert(word.to_lowercase()))
@@ -25,6 +25,27 @@ pub(super) fn hotword_prompt(words: &[String]) -> Result<Option<String>> {
         || words.iter().map(|word| word.chars().count()).sum::<usize>() > 2000
     {
         bail!("hotword list exceeds the limit");
+    }
+    // Manual entries always win. A large or malformed provider catalogue
+    // should never make an otherwise valid recording fail.
+    // Count separators as well. Automatic vocabulary uses the remaining
+    // prompt space even when all 100 manual slots have been filled.
+    let mut remaining =
+        2200usize.saturating_sub(words.iter().map(|w| w.chars().count() + 2).sum::<usize>());
+    for raw in automatic {
+        if remaining < 3 {
+            break;
+        }
+        if raw.chars().any(char::is_control) {
+            continue;
+        }
+        let word = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+        let length = word.chars().count();
+        if (1..=64).contains(&length) && length + 2 <= remaining && seen.insert(word.to_lowercase())
+        {
+            words.push(word);
+            remaining -= length + 2;
+        }
     }
     Ok((!words.is_empty()).then(|| format!("Vocabulary: {}.", words.join(", "))))
 }
@@ -157,14 +178,43 @@ mod tests {
     fn recognition_uses_terms_as_context_and_strips_control_tokens() {
         let words = ["  dog.codes ", "Dog.Codes", "   ", "千问 ASR"].map(str::to_owned);
         assert_eq!(
-            hotword_prompt(&words).unwrap().as_deref(),
+            hotword_prompt(&words, &[]).unwrap().as_deref(),
             Some("Vocabulary: dog.codes, 千问 ASR.")
         );
-        assert_eq!(hotword_prompt(&[]).unwrap(), None);
-        assert!(hotword_prompt(&["词".repeat(65)]).is_err());
+        assert_eq!(hotword_prompt(&[], &[]).unwrap(), None);
+        assert!(hotword_prompt(&["词".repeat(65)], &[]).is_err());
         assert_eq!(
             clean_text("language Chinese<asr_text>你好，dog.codes。<|im_end|>"),
             "你好，dog.codes。"
         );
+    }
+
+    #[test]
+    fn automatic_terms_are_local_deduplicated_and_cannot_invalidate_manual_words() {
+        let manual = vec!["Claude   Code".into(), "店铺".into()];
+        let mut automatic = vec![
+            "claude code".into(),
+            "钵钵虾".into(),
+            "Gemini 4 Neon".into(),
+            "x".repeat(65),
+            "invalid\nentry".to_owned(),
+        ];
+        assert_eq!(
+            hotword_prompt(&manual, &automatic).unwrap().unwrap(),
+            "Vocabulary: Claude Code, 店铺, 钵钵虾, Gemini 4 Neon."
+        );
+        automatic.extend((0..500).map(|n| format!("model-{n}")));
+        let prompt = hotword_prompt(&manual, &automatic).unwrap().unwrap();
+        assert!(prompt.split(", ").count() > 100);
+        assert!(prompt.chars().count() <= 2212);
+        let full: Vec<_> = (0..100).map(|i| format!("term{i}")).collect();
+        assert!(
+            hotword_prompt(&full, &automatic)
+                .unwrap()
+                .unwrap()
+                .contains("钵钵虾")
+        );
+        assert!(prompt.starts_with("Vocabulary: Claude Code, 店铺, 钵钵虾, Gemini 4 Neon"));
+        assert!(hotword_prompt(&automatic, &[]).is_err());
     }
 }

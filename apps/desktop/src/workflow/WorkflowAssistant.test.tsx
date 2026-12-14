@@ -144,7 +144,7 @@ const buttonNamed = (text: string) =>
     (b) => b.textContent?.trim() === text || b.getAttribute("aria-label") === text
   )!;
 
-function homeClient() {
+function homeClient(response: Record<string, unknown> = { text: "正在执行" }) {
   let settings = mockProfile;
   const flow = state({
     goal: "订单统计",
@@ -158,7 +158,7 @@ function homeClient() {
     if (call.type === "changes") return { cursor: 1, rows: [flow], more: false };
     if (call.type === "control") return { ...flow, version: 2, status: "paused" };
     if (call.type !== "bot") return [];
-    const req = call.request as { action: string; profile: typeof settings.profile; text: string };
+    const req = call.request as { action: string; profile: typeof settings.profile; text: string; requestId: string };
     switch (req.action) {
       case "profile":
         return settings;
@@ -171,7 +171,7 @@ function homeClient() {
             sequence: 2,
             at: 11,
             event: "bot.reply",
-            data: { name: "DogCodes", projectId: "one", response: { text: "正在执行" } },
+            data: { name: "DogCodes", requestId: req.requestId, projectId: "one", response },
           },
           {
             sequence: 3,
@@ -290,10 +290,16 @@ it("keeps permission approval in chat and starts both independent reports with o
 });
 
 it("confirms a natural language amendment against the exact step and workflow version", async () => {
-  const { client, workflow } = homeClient();
+  const { client, workflow } = homeClient({
+    decision: {
+      id: "draft",
+      version: 1,
+      control: { action: "instruct", nodeId: "proposal", text: "核对退款口径", requestId: "cmd-test" },
+    },
+  });
   await act(async () => root.render(<WorkflowAssistant client={client} projects={projects} onOpenTask={vi.fn()} />));
   await change(host.querySelectorAll<HTMLSelectElement>(".bot-selects select")[0]!, "draft");
-  await enterText("给 proposal 补充：核对退款口径");
+  await enterText("给做方案的同学捎句话，退款口径也核对下");
   await click(host.querySelector(".bot-composer .composer-submit")!);
   const payload = {
     type: "bot",
@@ -309,6 +315,20 @@ it("confirms a natural language amendment against the exact step and workflow ve
   expect(document.querySelector("dialog")?.textContent).toContain("核对退款口径");
   await click(buttonNamed("确认"));
   expect(workflow).toHaveBeenCalledWith(payload);
+});
+
+it("shows tool activity and refuses a stale or replayed control proposal", async () => {
+  const { client, workflow } = homeClient({
+    tools: ["list_workflows", "read_report", "read_report", "control_workflow"],
+    decision: { id: "draft", version: 0, control: { action: "cancel" } },
+  });
+  await act(async () => root.render(<WorkflowAssistant client={client} projects={projects} onOpenTask={vi.fn()} />));
+  await enterText("停掉上次那单");
+  await click(host.querySelector(".bot-composer .composer-submit")!);
+  expect(host.querySelector(".bot-reply")?.textContent).toContain("查询工作流 · 读取报告");
+  expect(host.querySelector<HTMLButtonElement>(".bot-reply button")?.disabled).toBe(true);
+  expect(document.querySelector("dialog")).toBeNull();
+  expect(workflow.mock.calls.some(([c]) => c.type === "control")).toBe(false);
 });
 
 it("saves Bot identity, system prompt and automatic recall preference", async () => {
@@ -340,12 +360,12 @@ it("saves Bot identity, system prompt and automatic recall preference", async ()
 });
 
 it("confirms pause for the linked workflow and returns to global scope on a new topic", async () => {
-  const { client, workflow } = homeClient();
+  const { client, workflow } = homeClient({ decision: { id: "draft", version: 1, control: { action: "pause" } } });
   await act(async () => root.render(<WorkflowAssistant client={client} projects={projects} onOpenTask={vi.fn()} />));
   const project = host.querySelector(".bot-selects .project-picker-trigger")!;
   const topic = host.querySelector<HTMLSelectElement>(".bot-selects select");
   await change(topic!, "draft");
-  await enterText("暂停");
+  await enterText("先让他们歇会儿，等我说继续");
   await click(host.querySelector(".bot-composer .composer-submit")!);
   const expected = { type: "control", id: "draft", version: 1, control: { action: "pause" } };
   expect(workflow).not.toHaveBeenCalledWith(expected);

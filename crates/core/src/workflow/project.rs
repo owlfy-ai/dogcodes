@@ -95,6 +95,8 @@ pub(super) struct BotProject {
     pub id: ProjectId,
     #[serde(skip)]
     pub version: u64,
+    #[serde(skip)]
+    pub target: Option<agent_domain::TargetId>,
     pub key: String,
     pub names: BTreeSet<String>,
     pub remote: bool,
@@ -138,6 +140,7 @@ impl crate::Core {
                         key: format!("p{}", index + 1),
                         names,
                         remote: p.target_id.is_some(),
+                        target: p.target_id,
                         selected: false,
                     }
                 })

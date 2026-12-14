@@ -373,7 +373,7 @@ export const de: TranslationDict = {
     downloading: "Modell wird heruntergeladen…",
     downloadProgress: "{percent} % heruntergeladen",
     hotwords: "Schlüsselwörter für die Spracherkennung",
-    hotwordHelp: "Gib pro Zeile einen Namen oder Fachbegriff ein. Das Modell nutzt sie als Hinweise bei der Transkription.",
+    hotwordHelp: "Aktivierte Agenten, verfügbare Modelle, Projektnamen und Aliasse werden automatisch ergänzt. Eigene Begriffe haben Vorrang. Gib einen Begriff pro Zeile ein.",
     unavailable: "Die Spracheingabe ist auf dieser Plattform nicht verfügbar.",
     macosVersion: "Die Spracheingabe erfordert macOS 13.3 oder neuer.",
     setupFailed: "Download fehlgeschlagen. Prüfe die Verbindung und versuche es erneut.",

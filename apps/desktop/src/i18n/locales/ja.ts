@@ -373,7 +373,7 @@ export const ja: TranslationDict = {
     downloading: "モデルをダウンロード中…",
     downloadProgress: "{percent}% ダウンロード済み",
     hotwords: "音声認識の用語",
-    hotwordHelp: "名前や専門用語を 1 行に 1 つ入力してください。文字起こしの際にモデルがヒントとして使います。",
+    hotwordHelp: "有効なエージェント、利用可能なモデル、プロジェクト名と別名は自動で追加されます。手動で追加する用語は 1 行に 1 つ入力してください。手動入力が優先されます。",
     unavailable: "このプラットフォームでは音声入力を利用できません。",
     macosVersion: "音声入力には macOS 13.3 以降が必要です。",
     setupFailed: "ダウンロードできませんでした。接続を確認してもう一度お試しください。",
