@@ -55,6 +55,7 @@ pub(super) fn detect(root: &Path) -> Vec<Check> {
 
 fn argv(check: Check) -> &'static [&'static str] {
     match check {
+        Check::WebBuild => &["npm", "run", "build"],
         Check::NpmCi => &["npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund"],
         Check::PnpmCi => &["pnpm", "install", "--frozen-lockfile", "--ignore-scripts"],
         Check::ElectronTsc => &[
@@ -71,13 +72,16 @@ fn argv(check: Check) -> &'static [&'static str] {
         Check::Node => &["node", "--test"],
         Check::Cargo => &["cargo", "test", "--workspace", "--locked"],
         Check::Go => &["go", "test", "./..."],
+        Check::GoVerbose => &["go", "test", "-v", "./..."],
         Check::Pytest => &["python3", "-m", "pytest"],
+        Check::PytestVerbose => &["python3", "-m", "pytest", "-v"],
         Check::Unittest => &["python3", "-m", "unittest", "discover", "-s", "tests"],
-        Check::Missing => &[],
+        Check::UnittestVerbose => &["python3", "-m", "unittest", "discover", "-s", "tests", "-v"],
+        Check::Missing | Check::Acceptance => &[],
     }
 }
 
-fn environment() -> String {
+pub(super) fn environment() -> String {
     format!(
         "{}-{} CI=1 NO_COLOR=1",
         std::env::consts::OS,
@@ -150,6 +154,7 @@ pub(super) async fn execute(d: &Delivery, check: Check) -> Result<Verification, 
     }
     let tail = text.chars().count().saturating_sub(6000);
     Ok(Verification {
+        cases: super::acceptance::record_markers(&text),
         round: d.round,
         head: d.head.clone(),
         check,
@@ -174,7 +179,7 @@ fn has_evidence(check: Check, output: &str) -> bool {
         })
     };
     match check {
-        Check::Missing => false,
+        Check::Missing | Check::Acceptance => false,
         Check::Node | Check::NodeModules => node(),
         Check::Npm | Check::Pnpm | Check::Yarn | Check::Bun => {
             node()
@@ -200,20 +205,20 @@ fn has_evidence(check: Check, output: &str) -> bool {
         Check::Cargo => output
             .lines()
             .any(|l| l.contains("test result: ok.") && !l.contains("ok. 0 passed")),
-        Check::Go => output
+        Check::GoVerbose | Check::Go => output
             .lines()
             .any(|l| l.starts_with("ok\t") || l.starts_with("ok  ")),
-        Check::Unittest => output.lines().any(|l| {
+        Check::UnittestVerbose | Check::Unittest => output.lines().any(|l| {
             l.strip_prefix("Ran ")
                 .and_then(|s| s.split_whitespace().next())
                 .is_some_and(positive)
         }),
-        Check::Pytest => output
+        Check::PytestVerbose | Check::Pytest => output
             .split_whitespace()
             .collect::<Vec<_>>()
             .windows(2)
             .any(|a| positive(a[0]) && a[1].trim_end_matches(',') == "passed"),
-        Check::NpmCi | Check::PnpmCi | Check::ElectronTsc => true,
+        Check::WebBuild | Check::NpmCi | Check::PnpmCi | Check::ElectronTsc => true,
     }
 }
 

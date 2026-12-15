@@ -110,6 +110,7 @@ pub fn validate(plan: &Plan) -> Result<(), CoreError> {
             deps.retain(|id| remaining.contains(id));
         }
     }
+    super::coordinator::validate(plan)?;
     super::delivery::validate(plan)
 }
 
@@ -172,7 +173,12 @@ fn candidate(workflow: &Workflow, node: &Node, now: i64) -> Decision {
     if workflow.status == Status::Paused {
         return Decision::Paused;
     }
-    if super::delivery::held(workflow, node) {
+    if workflow.plan.supervision.as_ref().is_some_and(|s| {
+        workflow.attempts.values().map(Vec::len).sum::<usize>() >= usize::from(s.max_starts)
+    }) {
+        return Decision::NeedsAttention;
+    }
+    if super::coordinator::held(workflow) || super::delivery::held(workflow, node) {
         return Decision::WaitingFor(vec!["integration".into()]);
     }
     let waiting: Vec<_> = dependencies(node)

@@ -45,6 +45,19 @@ impl Core {
             return Err(invalid("workflow requires confirmation"));
         }
         self.authorize_delivery(&plan, &actor).await?;
+        self.authorize_group(id, &plan).await?;
+        if let Some(s) = &plan.supervision {
+            super::runtime::OrchestratorRuntime::resolve(
+                self,
+                &super::BotProfile {
+                    executor: Some(s.executor.clone()),
+                    model: s.model.clone(),
+                    thinking: s.thinking.clone(),
+                    ..super::BotProfile::default()
+                },
+            )
+            .await?;
+        }
         let mut validated = std::collections::BTreeSet::new();
         for node in &plan.nodes {
             if !validated.insert((
@@ -67,7 +80,7 @@ impl Core {
         self.workflow(id).await
     }
 
-    async fn validate_node_settings(
+    pub(super) async fn validate_node_settings(
         &self,
         node: &Node,
         task: Option<&TaskId>,
@@ -191,6 +204,28 @@ impl Core {
         w: &Workflow,
         available: usize,
     ) -> Result<Option<bool>, CoreError> {
+        let gate = match self.parent_hold(w).await? {
+            Some(progress) => Some(progress),
+            None => self.coordinate(w).await?,
+        };
+        if let Some(advanced) = gate {
+            if advanced {
+                return Ok(Some(false));
+            }
+            // Still collect native terminal events while the coordinator is busy.
+            for node in &w.plan.nodes {
+                if let Some(a) = w
+                    .current(&node.id)
+                    .filter(|a| a.binding.is_some() && a.phase.active())
+                    && let Some((change, artifact)) = self.observe_attempt(w, node, a).await?
+                {
+                    self.record_workflow(&w.id, w.version, change, artifact)
+                        .await?;
+                    return Ok(Some(false));
+                }
+            }
+            return Ok(None);
+        }
         // Reserve every ready sibling on the same revision before a fast
         // worker can settle and advance the integration head.
         if w.plan.delivery.is_some() && available > 0 {
@@ -215,6 +250,9 @@ impl Core {
                     .await?;
                 return Ok(Some(false));
             }
+        }
+        if super::coordinator::held(w) {
+            return Ok(None);
         }
         if self.advance_delivery(w).await? {
             return Ok(Some(false));
@@ -486,7 +524,18 @@ impl Core {
         let Ok(w) = self.workflow(id).await else {
             return false;
         };
+        if let Some(parent) = w.plan.supervision.as_ref().and_then(|s| s.parent.as_ref())
+            && !self
+                .workflow(parent)
+                .await
+                .is_ok_and(|p| p.status == Status::Active)
+        {
+            return false;
+        }
         if w.finished()
+            || w.desk.as_ref().is_some_and(|desk| {
+                desk.attention.is_some() || Utc::now().timestamp_millis() >= desk.deadline
+            })
             || w.status == Status::Cancelling
             || !w
                 .attempts

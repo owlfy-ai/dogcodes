@@ -35,9 +35,7 @@
   font-variant-numeric: tabular-nums;
 }
 .br-gate code {
-  font:
-    11px/1.6 ui-monospace,
-    monospace;
+  font: 11px/1.6 ui-monospace, monospace;
   user-select: text;
 }
 .br-gate-commands code,
@@ -65,4 +63,44 @@
 }
 .br-gate .br-gate-issue {
   color: light-dark(#995817, #ffc478);
+}
+
+.br-team,
+.br-team-answer,
+.br-team-link {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+}
+.br-team {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: color-mix(in srgb, currentColor 5%, transparent);
+}
+.br-team-answer form {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.br-team-answer input {
+  flex: 1 1 160px;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  padding: 6px 9px;
+  color: var(--text);
+  background: var(--panel);
+}
+.br-team-answer button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.br-team-link {
+  padding: 6px 10px;
+  border-left: 2px solid var(--line);
+}
+.br-team-link button {
+  justify-self: start;
+  color: var(--text);
+  cursor: pointer;
 }

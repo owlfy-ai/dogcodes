@@ -41,6 +41,7 @@ fn plan() -> Plan {
         });
     }
     Plan {
+        supervision: None,
         memories: vec![],
         revision: 1,
         project_id: ProjectId::new(),
@@ -361,6 +362,7 @@ fn integration_rejects_stale_evidence_and_interrupted_checks_hold_review() {
     assert_ne!(decide(&w, 1, 3)["b"], Decision::Claim);
     for (round, revision) in [(1, base), (2, head.clone()), (1, head)] {
         let evidence = Verification {
+            cases: String::new(),
             round,
             head: revision,
             check: Check::Node,
@@ -390,4 +392,301 @@ fn integration_rejects_stale_evidence_and_interrupted_checks_hold_review() {
     assert_eq!(w.status, Status::NeedsAttention);
     let d = w.delivery.unwrap();
     assert!(!d.checking && !d.ready && d.checks.is_empty());
+}
+
+fn supervised() -> Plan {
+    use agent_protocol::workflow::{Check, DeliveryPolicy, Supervision};
+    let mut p = plan();
+    p.nodes.truncate(2);
+    p.nodes[0].access = Access::Write;
+    p.nodes[0].permission_mode = "default".into();
+    p.nodes[0].kind = NodeKind::Implement;
+    p.nodes[1].kind = NodeKind::Review;
+    p.nodes[1].inputs = vec!["a".into()];
+    p.deliverable = "b".into();
+    p.delivery = Some(DeliveryPolicy {
+        base: "a".repeat(40),
+        candidates: false,
+        max_reworks: 1,
+        checks: vec![Check::Node],
+    });
+    p.supervision = Some(Box::new(Supervision {
+        executor: p.nodes[0].executor.clone(),
+        model: None,
+        thinking: None,
+        criteria: vec![],
+        max_minutes: 10,
+        max_starts: 4,
+        max_turns: 3,
+        stall_minutes: 1,
+        recall: false,
+        delay_minutes: 0,
+        watch_pr: None,
+        parent: None,
+        companions: vec![],
+    }));
+    p
+}
+
+#[test]
+fn coordinator_recovery_fences_old_tickets_and_caps_turns() {
+    use agent_protocol::workflow::{Directive, Signal};
+    use coordinator::Event;
+    let change = |event| Change::Coordination { event };
+    let decide = |ticket, action: &str| {
+        let decision: Directive =
+            serde_json::from_value(serde_json::json!({"action":action,"summary":"是否需要取整？"}))
+                .unwrap();
+        change(Event::Decide { ticket, decision })
+    };
+    let mut w = start(supervised());
+    let wake = || {
+        change(Event::Wake {
+            signal: Signal::Reports {
+                tasks: std::collections::BTreeMap::new(),
+            },
+        })
+    };
+    step(&mut w, wake());
+    let original = w.version;
+    step(&mut w, change(Event::Lease));
+    step(&mut w, change(Event::Lease));
+    assert!(
+        apply(
+            Some(w.clone()),
+            w.id.clone(),
+            decide(original, "proceed"),
+            2
+        )
+        .is_err()
+    );
+    let ticket = w.version;
+    step(&mut w, decide(ticket, "ask_user"));
+    assert_eq!(w.status, Status::NeedsAttention);
+    assert!(coordinator::held(&w));
+    step(
+        &mut w,
+        change(Event::Resolve {
+            reply: "取整".into(),
+        }),
+    );
+    let fresh = w.version;
+    step(&mut w, change(Event::Lease));
+    assert!(
+        apply(
+            Some(w.clone()),
+            w.id.clone(),
+            decide(fresh, "proceed"),
+            600_001
+        )
+        .is_err()
+    );
+    step(&mut w, decide(fresh, "proceed"));
+    assert!(!coordinator::held(&w));
+    assert_eq!(w.desk.as_ref().unwrap().turns, 3);
+    assert!(apply(Some(w.clone()), w.id.clone(), wake(), 3).is_err());
+}
+
+#[test]
+fn coordinator_rejects_cycles_and_permission_escalation() {
+    use agent_protocol::workflow::{Directive, Signal};
+    use coordinator::Event;
+    let mut w = start(supervised());
+    step(
+        &mut w,
+        Change::Coordination {
+            event: Event::Wake {
+                signal: Signal::Reports {
+                    tasks: std::collections::BTreeMap::new(),
+                },
+            },
+        },
+    );
+    let ticket = w.version;
+    step(
+        &mut w,
+        Change::Coordination {
+            event: Event::Lease,
+        },
+    );
+    for edit in [
+        serde_json::json!({"id":"a","template":"a","inputs":["b"],"instruction":"cycle"}),
+        serde_json::json!({"id":"b","template":"a","inputs":["a"],"instruction":"turn reviewer into writer"}),
+        serde_json::json!({"id":"c","template":"a","before":"b","inputs":["a"],"instruction":"escalate","permissionMode":"full-access"}),
+    ] {
+        if let Ok(decision) = serde_json::from_value::<Directive>(
+            serde_json::json!({"action":"proceed","summary":"revise","edits":[edit]}),
+        ) {
+            let event = Event::Decide { ticket, decision };
+            assert!(
+                apply(
+                    Some(w.clone()),
+                    w.id.clone(),
+                    Change::Coordination { event },
+                    2
+                )
+                .is_err()
+            );
+        }
+    }
+}
+
+#[test]
+fn delayed_group_cannot_dispatch_early_or_expand_outside_projects() {
+    let mut p = supervised();
+    p.supervision.as_mut().unwrap().delay_minutes = 5;
+    let w = start(p.clone());
+    let desk = w.desk.as_ref().unwrap();
+    assert_eq!(desk.start_at, 300_000);
+    assert_eq!(desk.deadline, 900_000);
+    assert!(
+        apply(
+            Some(w.clone()),
+            w.id.clone(),
+            Change::Delivery {
+                step: delivery::Step::Prepared {
+                    directory: "/tmp".into()
+                }
+            },
+            299_999
+        )
+        .is_err()
+    );
+    let mut child = supervised();
+    child.project_id = p.project_id.clone();
+    child.supervision.as_mut().unwrap().parent = Some(w.id);
+    p.supervision
+        .as_mut()
+        .unwrap()
+        .companions
+        .push(agent_protocol::workflow::Companion {
+            id: WorkflowId::new(),
+            plan: child,
+        });
+    assert!(validate(&p).is_err());
+}
+
+#[test]
+fn pr_watch_requires_matching_head_then_invalidates_on_new_feedback() {
+    use agent_protocol::workflow::{Observation, PrTarget, Trigger};
+    let mut p = supervised();
+    p.supervision.as_mut().unwrap().watch_pr = Some(PrTarget {
+        repository: "owner/repo".into(),
+        number: 1,
+        trigger: Trigger::Green,
+    });
+    let mut w = start(p);
+    let observe = |state: &str, head: &str| Change::Coordination {
+        event: coordinator::Event::Observed {
+            observation: Some(Observation {
+                state: state.into(),
+                details: "ci".into(),
+                head: head.repeat(40),
+            }),
+        },
+    };
+    assert!(!coordinator::can_prepare(&w, 1));
+    assert!(apply(Some(w.clone()), w.id.clone(), observe("green", "b"), 1).is_err());
+    step(&mut w, observe("green", "a"));
+    assert!(coordinator::can_prepare(&w, 1));
+    step(
+        &mut w,
+        Change::Delivery {
+            step: delivery::Step::Prepared {
+                directory: std::env::temp_dir().to_string_lossy().into_owned(),
+            },
+        },
+    );
+    let desk = w.desk.as_mut().unwrap();
+    desk.triggered = true;
+    desk.approved = Some("c".repeat(40));
+    let w = apply(
+        Some(w.clone()),
+        w.id.clone(),
+        observe("feedback", "a"),
+        60_002,
+    )
+    .unwrap();
+    let desk = w.desk.as_ref().unwrap();
+    assert!(!desk.triggered && desk.approved.is_none() && !desk.pr_verified);
+    assert!(coordinator::held(&w));
+    let w = apply(
+        Some(w.clone()),
+        w.id.clone(),
+        observe("pr_head_changed", "b"),
+        120_003,
+    )
+    .unwrap();
+    assert_eq!(w.status, Status::NeedsAttention);
+}
+
+#[test]
+fn stalled_worker_interrupt_is_attempt_scoped_and_requires_a_terminal_receipt() {
+    use coordinator::Event;
+    let mut w = start(supervised());
+    step(
+        &mut w,
+        Change::Delivery {
+            step: delivery::Step::Prepared {
+                directory: std::env::temp_dir().to_string_lossy().into_owned(),
+            },
+        },
+    );
+    launch(&mut w, "a");
+    let task = w.current("a").unwrap().task_id.clone();
+    let interrupt = || Change::Coordination {
+        event: Event::Interrupt { task: task.clone() },
+    };
+    assert!(apply(Some(w.clone()), w.id.clone(), interrupt(), 2).is_err());
+    w.desk.as_mut().unwrap().stalls.insert(task.clone(), 12);
+    step(&mut w, interrupt());
+    assert!(apply(Some(w.clone()), w.id.clone(), interrupt(), 2).is_err());
+    assert_eq!(decide(&w, 2, 3)["a"], Decision::InProgress);
+    let failed = Change::Settled {
+        node: "a".into(),
+        number: 1,
+        source_sequence: Some(1000),
+        outcome: Outcome::Failed {
+            reason: "interrupted".into(),
+        },
+    };
+    step(&mut w, failed);
+    assert_eq!(w.status, Status::NeedsAttention);
+}
+
+#[test]
+fn unchanged_failed_commit_stops_an_automatic_repair_loop() {
+    use agent_protocol::workflow::{Check, Verification};
+    let mut w = start(supervised());
+    step(
+        &mut w,
+        Change::Delivery {
+            step: delivery::Step::Prepared {
+                directory: std::env::temp_dir().to_string_lossy().into_owned(),
+            },
+        },
+    );
+    let d = w.delivery.as_mut().unwrap();
+    d.round = 2;
+    for round in 1..=2 {
+        d.checks.push(Verification {
+            head: d.head.clone(),
+            round,
+            check: Check::Node,
+            definition: "v1".into(),
+            command: "node --test".into(),
+            environment: "test".into(),
+            at: 1,
+            exit: Some(1),
+            output: "still failing".into(),
+            cases: String::new(),
+        });
+    }
+    let rework = delivery::Step::Rework {
+        owners: std::collections::BTreeSet::from(["a".into()]),
+        feedback: "failed".into(),
+    };
+    assert!(
+        matches!(coordinator::intercept(&w,&rework),Some(coordinator::Event::Escalate{reason}) if reason=="no_progress")
+    );
 }

@@ -5,10 +5,15 @@ use agent_domain::{
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+#[path = "coordination.rs"]
+mod coordination;
+pub use coordination::*;
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Plan {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub supervision: Option<Box<Supervision>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delivery: Option<DeliveryPolicy>,
     pub revision: u32,
@@ -153,6 +158,8 @@ pub enum Status {
 #[serde(rename_all = "camelCase")]
 pub struct Workflow {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub desk: Option<Desk>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delivery: Option<Delivery>,
     pub id: WorkflowId,
     pub version: u64,
@@ -236,6 +243,11 @@ pub struct MemoryRef {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Check {
+    GoVerbose,
+    UnittestVerbose,
+    PytestVerbose,
+    Acceptance,
+    WebBuild,
     NpmCi,
     PnpmCi,
     ElectronTsc,
@@ -276,6 +288,8 @@ pub struct Revision {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Verification {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub cases: String,
     pub round: u16,
     pub head: String,
     pub check: Check,

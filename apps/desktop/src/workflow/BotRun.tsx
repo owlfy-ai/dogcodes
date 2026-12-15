@@ -199,6 +199,9 @@ function RunControls({
 }
 
 interface RunProps {
+  projects?:ProjectSummary[];
+  workflows?:Workflow[];
+  openProjectRun?:(id:string)=>void;
   id: string;
   plan: Plan;
   flow?: Workflow;
@@ -218,6 +221,7 @@ interface RunProps {
   onRetry: (id: string) => void;
 }
 export function BotRun({
+  projects,workflows,openProjectRun,
   id,
   plan,
   flow,
@@ -494,7 +498,7 @@ export function BotRun({
           </span>
         </div>
       </div>
-      {plan.delivery && <DeliveryPanel plan={plan} flow={flow} request={request} />}
+      {plan.delivery && <DeliveryPanel projects={projects} workflows={workflows} onOpen={openProjectRun} plan={plan} flow={flow} request={request} />}
       {!!deliveries.length && (
         <div className="br-reports">{deliveries.map(({ info, excerpt }) => report(info, excerpt))}</div>
       )}

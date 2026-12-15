@@ -1,6 +1,7 @@
 //! Scheduling and replay for project-scoped workflows.
 mod api;
 mod bot;
+pub mod coordinator;
 pub use api::WorkflowCall;
 pub use bot::{BotCall, BotProfile};
 pub mod delivery;
@@ -37,6 +38,9 @@ fn invalid(message: &str) -> CoreError {
     deny_unknown_fields
 )]
 pub enum Change {
+    Coordination {
+        event: coordinator::Event,
+    },
     Adopted {
         head: String,
     },
@@ -110,6 +114,7 @@ impl Change {
     pub fn event_type(&self) -> &'static str {
         match self {
             Self::Adopted { .. } => "workflow.adopted",
+            Self::Coordination { event } => event.name(),
             Self::Delivery { step } => step.event_type(),
             Self::Started { .. } => "workflow.started",
             Self::Claimed { .. } => "workflow.claimed",
@@ -141,6 +146,10 @@ pub fn apply(
             return Err(invalid("workflow requires a user"));
         }
         return Ok(Workflow {
+            desk: plan
+                .supervision
+                .as_ref()
+                .map(|s| coordinator::create(s, at)),
             delivery: None,
             id,
             version: 1,
@@ -170,7 +179,15 @@ pub fn apply(
     }
     let cancelling = state.status == Status::Cancelling;
     match change {
-        Change::Delivery { step } => delivery::apply(&mut state, step)?,
+        Change::Delivery { step } => {
+            if matches!(step, delivery::Step::Prepared { .. })
+                && !coordinator::can_prepare(&state, at)
+            {
+                return Err(invalid("delivery prerequisites not satisfied"));
+            }
+            delivery::apply(&mut state, step)?;
+        }
+        Change::Coordination { event } => coordinator::apply(&mut state, event, at)?,
         Change::Adopted { .. } | Change::Started { .. } => {
             return Err(invalid("unexpected workflow change"));
         }
@@ -227,6 +244,11 @@ pub fn apply(
                     == Some(&scheduler::Decision::Claim)
             };
             if !eligible
+                || coordinator::held(&state)
+                || state.plan.supervision.as_ref().is_some_and(|s| {
+                    state.attempts.values().map(Vec::len).sum::<usize>()
+                        >= usize::from(s.max_starts)
+                })
                 || cancelling
                 || state.status == Status::Paused
                 || number
@@ -367,6 +389,7 @@ fn refresh(w: &mut Workflow) {
         w.status = Status::Completed;
     } else if w.status != Status::Paused {
         w.status = if unknown
+            || w.desk.as_ref().is_some_and(|d| d.attention.is_some())
             || w.delivery.as_ref().is_some_and(|d| d.issue.is_some())
             || w.attempts
                 .values()

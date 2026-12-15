@@ -24,7 +24,8 @@ END-OF-TURN TOOLS (Core handles authorization and shows the outcome, never claim
 {"tool":"control_workflow","arguments":{"workflow":"selected","control":{"action":"pause"}}} for pause, resume, cancel or retry (retry also needs nodeId in control).
 {"tool":"instruct_step","arguments":{"workflow":"selected","nodeId":"r1","text":"additional user requirement"}} for steering a running or pending step. Preserve the user's exact intent.
 {"tool":"dispatch","arguments":{"projectKey":"p1","goal":"shared goal","nodes":[{"id":"r1","agent":"a1","model":null,"kind":"research","instruction":"specific assignment","inputs":[]}]}}
-Use dispatch for requested work including informal requests to inspect a project. Use the user's language. Choose appropriate available agent keys, honoring named agents and order. Use null for default models. Preserve parallelism. Use 1 to 8 nodes in topological order with unique short ASCII IDs. Kinds: research, propose, plan, evaluate, implement, test, review. Inputs are direct predecessor IDs. Independent investigations/proposals each have empty inputs. Add synthesis only if requested. Other graphs must converge on the last node. Only implement and test may edit, only for explicit edit requests. For autonomous development set dispatch arguments delivery to {"maxReworks":2,"candidates":false}. Use 0 for no repairs, 1-3 when asked to fix problems until verified. For competing independent implementations use {"maxReworks":0,"candidates":true}, never combine those versions. For a shared feature assign one implement per owner, parallel unless dependent, with explicit paths, shared API contract and acceptance criteria in the assignments. Use kind test for a requested test author, after ALL implementations, then review after ALL test authors. Core collects separate Git worktrees, integrates contributions, runs independent project checks, and requests targeted corrections. Never include a command or path in delivery. Example node dependencies for backend + frontend + tests + review are backend [], frontend [], tests ["backend","frontend"], review ["tests"]. Never infer edits from asking what is missing. Never put secrets, memory, prior reports or conversation in assignments.
+Use dispatch for requested work including informal requests to inspect a project. Use the user's language. Choose appropriate available agent keys, honoring named agents and order. Use null for default models. Preserve parallelism. Use 1 to 8 nodes in topological order with unique short ASCII IDs. Kinds: research, propose, plan, evaluate, implement, test, review. Inputs are direct predecessor IDs. Independent investigations/proposals each have empty inputs. Add synthesis only if requested. Other graphs must converge on the last node. Only implement and test may edit, only for explicit edit requests. For autonomous development set dispatch arguments delivery to {"maxReworks":2,"candidates":false,"autonomous":true,"criteria":[{"label":"concrete observable behavior","kind":"behavior"}]}. Add concrete verifiable acceptance criteria per requested behavior, API contract and UI using kind behavior, contract, ui or regression. Include a test author after the implementations and an independent reviewer for autonomous development. Use 0 for no repairs, 1-3 when asked to fix problems until verified. For competing independent implementations use {"maxReworks":0,"candidates":true}, never combine those versions. For a shared feature assign one implement per owner, parallel unless dependent, with explicit paths, shared API contract and acceptance criteria in the assignments. Use kind test for a requested test author, after ALL implementations, then review after ALL test authors. Core collects separate Git worktrees, integrates contributions, runs independent project checks, and requests targeted corrections. Never include a command or path in delivery.
+Optional only on explicit request: delivery.delayMinutes (0-10080 after authorization), maxTurns (1-48), maxMinutes (1-1440), stallMinutes (1-120), maxStarts (1-64). To work on an existing checked-out GitHub PR upon CI failure or review feedback add delivery.watchPr={"repository":"owner/name","number":123,"trigger":"feedback"}; trigger green for passing CI, settled for either. This watches the pinned commit and starts local work only. Do not push. For explicitly linked projects, add delivery.companions=[{"projectKey":"p2","goal":"...","nodes":[...],"criteria":[...]}] for up to three prerequisite projects with independent implementation, test, review and acceptance. They run in parallel then share public contract summaries with the primary project. Do not read private project data in a multi-project dispatch. Use autonomous:true and criteria for each.  Example node dependencies for backend + frontend + tests + review are backend [], frontend [], tests ["backend","frontend"], review ["tests"]. Never infer edits from asking what is missing. Never put secrets, memory, prior reports or conversation in assignments.
 "#;
 
 #[derive(Deserialize)]
@@ -71,6 +72,23 @@ enum Tool {
 pub(super) struct DeliveryRequest {
     pub candidates: bool,
     pub max_reworks: u16,
+    pub autonomous: bool,
+    pub criteria: Vec<agent_protocol::workflow::Criterion>,
+    pub delay_minutes: u16,
+    pub watch_pr: Option<agent_protocol::workflow::PrTarget>,
+    pub companions: Vec<PartnerRequest>,
+    pub max_turns: Option<u16>,
+    pub max_minutes: Option<u16>,
+    pub stall_minutes: Option<u16>,
+    pub max_starts: Option<u16>,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct PartnerRequest {
+    project_key: String,
+    goal: String,
+    nodes: Vec<IntentNode>,
+    criteria: Vec<agent_protocol::workflow::Criterion>,
 }
 
 fn parse(reply: &str) -> Result<Option<(Tool, Value)>, ()> {
@@ -138,7 +156,10 @@ pub(super) fn summary(w: &Workflow, key: &str) -> Value {
         .collect::<Vec<_>>();
     let delivery=w.delivery.as_ref().map(|d|json!({"round":d.round,"issue":d.issue,"checking":d.checking,"ready":d.ready,"adopted":d.adopted.is_some(),
         "checks":d.checks.iter().filter(|v|v.round==d.round).map(|v|json!({"check":v.check,"exit":v.exit})).collect::<Vec<_>>()}));
-    json!({"key":key,"goal":clip(&w.plan.goal,500),"status":w.status,"nodes":nodes,"delivery":delivery})
+    let coordination=w.desk.as_ref().map(|d|json!({"turns":d.turns,"deadline":d.deadline,"startAt":d.start_at,
+        "waiting":d.attention,"signal":d.pending.as_ref().map(|p|&p.signal),"latest":d.history.last().map(|r|&r.decision.summary),
+        "pr":d.observation.as_ref().map(|o|&o.state),"verifiedProjects":d.imports.len()}));
+    json!({"key":key,"coordination":coordination,"goal":clip(&w.plan.goal,500),"status":w.status,"nodes":nodes,"delivery":delivery})
 }
 
 impl Core {
@@ -177,7 +198,7 @@ impl Core {
                     project_key,
                     goal,
                     nodes,
-                    delivery,
+                    mut delivery,
                 } => {
                     let Some(project) = turn.projects.iter().find(|p| p.key == project_key) else {
                         break json!({"error":"project_required"});
@@ -190,13 +211,100 @@ impl Core {
                         goal,
                         nodes,
                     };
+                    let partners = delivery
+                        .as_mut()
+                        .map(|d| std::mem::take(&mut d.companions))
+                        .unwrap_or_default();
+                    let mut supervision = delivery
+                        .as_ref()
+                        .filter(|d| {
+                            !d.candidates
+                                && (d.autonomous
+                                    || d.max_reworks > 0
+                                    || !partners.is_empty()
+                                    || d.delay_minutes > 0
+                                    || d.watch_pr.is_some()
+                                    || !d.criteria.is_empty())
+                        })
+                        .map(|d| agent_protocol::workflow::Supervision {
+                            executor: runtime.executor.clone(),
+                            model: profile.model.clone(),
+                            thinking: profile.thinking.clone(),
+                            recall: profile.recall,
+                            criteria: d.criteria.clone(),
+                            max_turns: d.max_turns.unwrap_or(24),
+                            max_minutes: d.max_minutes.unwrap_or(240),
+                            stall_minutes: d.stall_minutes.unwrap_or(10),
+                            max_starts: d.max_starts.unwrap_or(32),
+                            delay_minutes: d.delay_minutes,
+                            watch_pr: d.watch_pr.clone(),
+                            companions: vec![],
+                            parent: None,
+                        });
+                    if delivery.as_ref().is_some_and(|d| {
+                        (d.candidates
+                            && (d.autonomous
+                                || d.delay_minutes > 0
+                                || d.watch_pr.is_some()
+                                || !d.criteria.is_empty()))
+                            || d.autonomous && d.criteria.is_empty()
+                    }) {
+                        break json!({"error":"invalid_dispatch"});
+                    }
+                    if !partners.is_empty() {
+                        let Some(s) = supervision.as_mut() else {
+                            break json!({"error":"invalid_dispatch"});
+                        };
+                        if partners.len() > 3 || read_project.is_some() || s.criteria.is_empty() {
+                            break json!({"error":"invalid_dispatch"});
+                        }
+                        for partner in partners {
+                            let Some(target) =
+                                turn.projects.iter().find(|p| p.key == partner.project_key)
+                            else {
+                                return Ok(json!({"error":"project_required"}));
+                            };
+                            let child = Intent {
+                                project_mention: None,
+                                goal: partner.goal,
+                                nodes: partner.nodes,
+                            };
+                            let Ok(child) = super::planner::validate(child, turn.user, true) else {
+                                return Ok(json!({"error":"invalid_dispatch"}));
+                            };
+                            let request = DeliveryRequest {
+                                max_reworks: delivery.as_ref().map_or(0, |d| d.max_reworks),
+                                criteria: partner.criteria.clone(),
+                                ..Default::default()
+                            };
+                            let mut plan = match self
+                                .bind_dispatch(&child, target, &turn.agents, Some(request))
+                                .await
+                            {
+                                Ok(p) => p,
+                                Err(e) => return Ok(e),
+                            };
+                            plan.supervision =
+                                Some(Box::new(agent_protocol::workflow::Supervision {
+                                    criteria: partner.criteria,
+                                    watch_pr: None,
+                                    delay_minutes: 0,
+                                    companions: vec![],
+                                    ..s.clone()
+                                }));
+                            s.companions.push(agent_protocol::workflow::Companion {
+                                id: agent_domain::WorkflowId::new(),
+                                plan,
+                            });
+                        }
+                    }
                     break self
                         .dispatch_bot_work(
                             turn.user,
                             project,
                             &turn.agents,
                             intent,
-                            delivery,
+                            (delivery, supervision),
                             read_project.is_some(),
                         )
                         .await;

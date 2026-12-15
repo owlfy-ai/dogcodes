@@ -1,4 +1,5 @@
 //! A conversation-owned Chromium page shared by its local Agent and the desktop.
+pub(crate) mod acceptance;
 mod activity;
 mod annotations;
 mod chromium;

@@ -153,7 +153,7 @@ async fn run() -> Result<(), Error> {
         )
     };
     bot(json!({"action":"send","requestId":CommandId::new(),"version":0,
-        "text":"帮我在钵钵虾中实现会员积分系统，Claude 负责后端，Gemini 负责前端，GPT 负责测试，Kimi 负责审查。你自行协调他们，发现问题就安排返工，直到功能开发完成、测试通过，再通知我验收。按 README.md 约定并行开发 api.js 和 ui.js，测试写入 points.test.js。仅使用 Node 内置模块，无需联网、安装依赖或提交。"})).await?;
+        "text":"帮我在钵钵虾中实现会员积分系统，Claude 负责后端，Gemini 负责前端，GPT 负责测试，Kimi 负责审查。你自行协调他们，发现问题就安排返工，直到功能开发完成、测试通过，再通知我验收。按 README.md 约定并行开发 api.js 和 ui.js，测试写入 points.test.js。请启用自主协调，为每条验收条件生成可执行测试，ui.js 是格式化函数，无浏览器页面。仅使用 Node 内置模块，无需联网、安装依赖或提交。"})).await?;
     let response = tokio::time::timeout(Duration::from_mins(3), async {
         loop {
             let page = bot(json!({"action":"inbox"})).await?;
@@ -174,6 +174,14 @@ async fn run() -> Result<(), Error> {
         );
     }
     if plan.project_id != project_id
+        || plan.supervision.as_ref().is_none_or(|s| {
+            s.criteria.is_empty()
+                || s.delay_minutes != 0
+                || s.watch_pr.is_some()
+                || !s.companions.is_empty()
+                || s.max_turns > 24
+                || s.max_starts > 32
+        })
         || !plan
             .delivery
             .as_ref()
@@ -224,9 +232,14 @@ async fn run() -> Result<(), Error> {
             let d = w.delivery.ok_or("missing delivery")?;
             assert!(
                 d.ready
+                    && w.desk
+                        .as_ref()
+                        .is_some_and(|desk| desk.approved.as_ref() == Some(&d.head))
                     && d.checks
                         .iter()
-                        .any(|v| v.head == d.head && v.exit == Some(0))
+                        .any(|v| v.check == agent_protocol::workflow::Check::Acceptance
+                            && v.head == d.head
+                            && v.exit == Some(0))
             );
             assert!(!dir.join("api.js").exists());
             for file in ["api.js", "ui.js", "points.test.js"] {
@@ -242,8 +255,15 @@ async fn run() -> Result<(), Error> {
         if w.finished() {
             return Err("stopped before acceptance".into());
         }
-        let mut attention =
-            w.status == Status::NeedsAttention || tokio::time::Instant::now() > limit;
+        let mut attention = (w.status == Status::NeedsAttention
+            && (w.desk.as_ref().is_none_or(|d| d.attention.is_some())
+                || w.delivery.as_ref().is_some_and(|d| d.issue.is_some())
+                || w.attempts.values().filter_map(|h| h.last()).any(|a| {
+                    matches!(a.phase, agent_protocol::workflow::Phase::Unknown { .. })
+                        || matches!(a.phase, agent_protocol::workflow::Phase::Failed { .. })
+                            && a.number >= w.plan.max_attempts
+                })))
+            || tokio::time::Instant::now() > limit;
         for a in w
             .attempts
             .values()

@@ -70,22 +70,46 @@ impl AgentDriver for Worker {
         let provider = self.0.provider_id.as_str();
         let text = if provider == "fake" {
             let input: Value = serde_json::from_str(&r.prompt).unwrap();
-            assert_eq!(input["user"], REQUEST);
-            let key = |id: &str| {
-                input["agents"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .find(|a| a["provider"] == id)
-                    .unwrap()["key"]
-                    .clone()
-            };
-            json!({"tool":"dispatch","arguments":{"projectKey":input["projects"][0]["key"],"goal":"会员积分系统","delivery":{"maxReworks":2},"nodes":[
-                {"id":"api","agent":key("claude-code"),"kind":"implement","instruction":"后端","inputs":[]},
-                {"id":"ui","agent":key("antigravity"),"kind":"implement","instruction":"前端","inputs":[]},
-                {"id":"tests","agent":key("codex"),"kind":"test","instruction":"验证积分","inputs":["api","ui"]},
-                {"id":"audit","agent":key("kimi"),"kind":"review","instruction":"检查实现","inputs":["tests"]}
-            ]}}).to_string()
+            if let Some(kind) = input["signal"]["kind"].as_str() {
+                match kind {
+                    "triggered"=>{
+                        assert!(input["verifiedProjects"][0]["summary"].as_str().unwrap().contains("points.test.js"));
+                        json!({"action":"proceed","summary":"已核对关联项目的验收证据"})
+                    }
+                    "question"=>{
+                        assert_eq!(input["signal"]["text"],"接口使用哪个字段？");
+                        json!({"action":"proceed","summary":"确认积分接口","messages":{"ui":"使用 balance","tests":"覆盖 balance 字段"}})
+                    }
+                    "reports" if input["revision"]==1=>json!({"action":"proceed","summary":"补充分录","edits":[{"id":"ledger","template":"api","before":"tests","inputs":["api"],"instruction":"增加积分流水"}]}),
+                    "reports"=>json!({"action":"proceed","summary":"继续执行"}),
+                    "repair" if input["signal"]["review"]==true=>json!({"action":"repair","owners":["ui"],"summary":"修复积分单位"}),
+                    "repair"=>json!({"action":"repair","owners":["api"],"summary":"修正计算"}),
+                    "acceptance"=>json!({"action":"accept","summary":"积分功能通过","evidence":[{"label":"积分余额","evidence":"points.test.js 验证积分为 42"},{"label":"余额接口","evidence":"DC02 返回余额"},{"label":"保留用户ID","evidence":"DC03 用户 ID 不变"}]}),
+                    _=>panic!("unexpected coordinator signal {input}"),
+                }.to_string()
+            } else {
+                assert_eq!(input["user"], REQUEST);
+                let key = |id: &str| {
+                    input["agents"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .find(|a| a["provider"] == id)
+                        .unwrap()["key"]
+                        .clone()
+                };
+                let mut dispatch = json!({"tool":"dispatch","arguments":{"projectKey":input["projects"][0]["key"],"goal":"会员积分系统","delivery":{"maxReworks":2,"criteria":[{"label":"积分余额","kind":"behavior"},{"label":"余额接口","kind":"contract"},{"label":"保留用户ID","kind":"regression"}]},"nodes":[
+                    {"id":"api","agent":key("claude-code"),"kind":"implement","instruction":"后端","inputs":[]},
+                    {"id":"ui","agent":key("antigravity"),"kind":"implement","instruction":"前端","inputs":[]},
+                    {"id":"tests","agent":key("codex"),"kind":"test","instruction":"验证积分","inputs":["api","ui"]},
+                    {"id":"audit","agent":key("kimi"),"kind":"review","instruction":"检查实现","inputs":["tests"]}
+                ]}});
+                if input["projects"].as_array().unwrap().len() == 2 {
+                    let sibling = json!({"projectKey":input["projects"][1]["key"],"goal":"积分服务","nodes":dispatch["arguments"]["nodes"],"criteria":dispatch["arguments"]["delivery"]["criteria"]});
+                    dispatch["arguments"]["delivery"]["companions"] = json!([sibling]);
+                }
+                dispatch.to_string()
+            }
         } else {
             assert_eq!(h.native_session_id, r.working_directory);
             let dir = Path::new(&r.working_directory);
@@ -93,6 +117,11 @@ impl AgentDriver for Worker {
             assert!(r.prompt.contains(&head));
             assert!(r.additional_directories.is_empty());
             match provider {
+                "claude-code" if r.prompt.contains("\"node\":\"ledger\"") => {
+                    assert!(dir.join("api.js").exists());
+                    fs::write(dir.join("ledger.js"), "module.exports = []").unwrap();
+                    "流水已完成".into()
+                }
                 "kimi" if r.prompt.contains("gate fixture") => {
                     json!({"verdict":"approved","head":"obsolete"}).to_string()
                 }
@@ -124,12 +153,36 @@ impl AgentDriver for Worker {
                         },
                     )
                     .unwrap();
+                    fs::write(dir.join("handler.js"), "module.exports=req=>Response.json({balance:require('./api'),member:new URL(req.url).searchParams.get('id')})").unwrap();
                     "后端已完成".into()
                 }
                 "antigravity" => {
                     let first = !dir.join("ui.js").exists();
                     if first {
                         assert!(!dir.join("api.js").exists());
+                        fs::write(
+                            dir.join(".dogcodes-ask-1.json"),
+                            r#"{"text":"接口使用哪个字段？"}"#,
+                        )
+                        .unwrap();
+                        tokio::time::timeout(std::time::Duration::from_secs(20), async {
+                            loop {
+                                if fs::read_dir(dir).unwrap().flatten().any(|entry| {
+                                    entry
+                                        .file_name()
+                                        .to_string_lossy()
+                                        .starts_with(".dogcodes-mail-")
+                                        && fs::read_to_string(entry.path())
+                                            .unwrap()
+                                            .contains("使用 balance")
+                                }) {
+                                    break;
+                                }
+                                tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+                            }
+                        })
+                        .await
+                        .unwrap();
                     }
                     let corrected = r.prompt.contains("积分单位");
                     fs::write(
@@ -145,9 +198,18 @@ impl AgentDriver for Worker {
                 }
                 "codex" => {
                     assert!(dir.join("api.js").exists() && dir.join("ui.js").exists());
+                    assert!(dir.join("ledger.js").exists());
+                    assert!(r.prompt.contains("覆盖 balance 字段"));
                     fs::write(
                         dir.join("points.test.js"),
-                        "require('node:assert').strictEqual(require('./api'), 42)",
+                        r"const test=require('node:test'),assert=require('node:assert/strict');
+                        test('DC01 balance',()=>assert.equal(require('./api'),42));
+                        test('DC02 contract',async()=> {
+                            const res=require('./handler')(new Request('https://example.invalid/?id=100'));
+                            assert.equal(res.status,200);
+                            assert.deepEqual(await res.json(),{balance:42,member:'100'});
+                        });
+                        test('DC03 member id',()=>assert.equal(require('./member')('007'),'007'))",
                     )
                     .unwrap();
                     "测试通过".into()
@@ -191,10 +253,18 @@ impl AgentDriver for Worker {
 
 #[tokio::test]
 async fn points_delivery_requires_real_green_tests_and_current_review() {
+    points(false).await;
+}
+#[tokio::test]
+async fn points_group_waits_for_verified_import_and_replays() {
+    points(true).await;
+}
+async fn points(group: bool) {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path().join("shop");
     fs::create_dir(&dir).unwrap();
     git(&dir, &["init"]);
+    fs::write(dir.join("member.js"), "module.exports=id=>id").unwrap();
     fs::write(dir.join("package.json"), "{}").unwrap();
     git(&dir, &["add", "."]);
     git(&dir, &["commit", "-m", "base"]);
@@ -205,14 +275,28 @@ async fn points_delivery_requires_real_green_tests_and_current_review() {
     for id in ["fake", "claude-code", "antigravity", "codex", "kimi"] {
         register(&core, store.as_ref(), Arc::new(Worker(executor(id)))).await;
     }
-    test_plan(&core, dir.to_str().unwrap()).await;
+    let first = test_plan(&core, dir.to_str().unwrap()).await;
+    if group {
+        let second = temp.path().join("service");
+        git(temp.path(), &["clone", "shop", "service"]);
+        test_plan(&core, second.to_str().unwrap()).await;
+    }
     bot(&core,json!({"action":"send","requestId":agent_domain::CommandId::new(),"version":0,"text":REQUEST})).await.unwrap();
     let inbox = wait_bot(&core).await;
     let response = &inbox["items"][0]["data"]["response"];
     let plan: Plan = serde_json::from_value(response["dispatch"]["plan"].clone())
         .unwrap_or_else(|e| panic!("{e} {response}"));
     assert!(core.workflows(false).await.unwrap().is_empty());
-    let id = WorkflowId::new();
+    let id: WorkflowId = serde_json::from_value(response["dispatch"]["id"].clone()).unwrap();
+    let dir = if plan.project_id == first.project_id {
+        dir
+    } else {
+        temp.path().join("service")
+    };
+    assert_eq!(
+        plan.supervision.as_ref().unwrap().companions.len(),
+        usize::from(group)
+    );
     core.start_workflow(&id, ActorRef::LocalUser, plan)
         .await
         .unwrap();
@@ -222,13 +306,40 @@ async fn points_delivery_requires_real_green_tests_and_current_review() {
     assert_eq!(core.workflow(&id).await.unwrap(), w);
     let d = w.delivery.as_ref().unwrap();
     assert!(d.ready && parallel);
+    assert_eq!(d.checks[3].cases, "DC01 DC02 DC03");
     assert_eq!(d.round, 3);
     assert_eq!(
         d.checks.iter().map(|v| v.exit).collect::<Vec<_>>(),
-        [Some(1), Some(0), Some(0)]
+        [Some(1), Some(0), Some(0), Some(0), Some(0)]
     );
     assert_eq!(w.attempts["api"].len(), 2);
-    assert_eq!(w.attempts["ui"].len(), 3);
+    assert_eq!(w.attempts["ui"].len(), 2);
+    assert_eq!(w.attempts["ledger"].len(), 2);
+    assert_eq!(w.plan.revision, 2);
+    let desk = w.desk.as_ref().unwrap();
+    if group {
+        let child = core.workflow(&desk.imports[0].id).await.unwrap();
+        assert_eq!(child.status, Status::Completed);
+        assert_eq!(desk.imports[0].head, child.delivery.unwrap().head);
+        assert!(desk.triggered);
+        assert!(desk.history[0].at >= child.updated_at);
+        assert_eq!(
+            git(&temp.path().join("service"), &["status", "--porcelain"]),
+            ""
+        );
+    }
+    assert_eq!(desk.approved.as_ref(), Some(&d.head));
+    assert_eq!(desk.history.len(), usize::from(desk.turns));
+    assert!(
+        desk.history
+            .iter()
+            .any(|r| r.decision.summary == "确认积分接口")
+    );
+    assert!(
+        d.revisions
+            .iter()
+            .all(|r| r.files.iter().all(|f| !f.starts_with(".dogcodes-")))
+    );
     assert_eq!(w.attempts["tests"].len(), 3);
     assert_eq!(w.attempts["audit"].len(), 2);
     let candidate = Path::new(&d.directory).join(format!("integration-{}", d.head));
@@ -267,7 +378,8 @@ async fn points_delivery_requires_real_green_tests_and_current_review() {
             .as_array()
             .unwrap()
             .iter()
-            .filter(|item| item["event"] == "workflow.ready")
+            .filter(|item| item["event"] == "workflow.ready"
+                && item["data"]["workflowId"] == id.to_string())
             .count(),
         1
     );

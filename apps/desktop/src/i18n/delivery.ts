@@ -12,6 +12,8 @@ export function deliveryLabel(lang: string, plan: Plan, adopted?: string) {
 
 export function deliveryIssue(lang: string, reason?: string) {
   const labels: Record<string, [string, string]> = {
+    browser_disabled:["浏览器访问已关闭，请核对全局和项目权限后重新验证","Browser access disabled. Check global and project permissions before retrying."],
+    browser_unavailable:["无法启动浏览器或本地预览，请检查后重新验证","Browser or local preview unavailable. Check installation and retry."],
     dependency_setup_failed: [
       "依赖安装失败，请检查测试输出",
       "Dependencies could not be installed. Check the test output.",

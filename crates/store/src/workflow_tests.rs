@@ -51,6 +51,7 @@ async fn test_plan(core: &Arc<Core>, path: &str) -> Plan {
         },
     });
     Plan {
+        supervision: None,
         memories: vec![],
         revision: 1,
         project_id,

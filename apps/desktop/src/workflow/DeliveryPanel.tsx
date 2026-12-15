@@ -1,3 +1,5 @@
+import { TeamPanel } from "./TeamPanel";
+import type {ProjectSummary} from "@dogcodes/protocol";
 import { ConfirmDialog } from "../AppDialog";
 import { useRef, useState } from "react";
 import { LoadingStatus } from "../LoadingStatus";
@@ -7,6 +9,11 @@ import { deliveryIssue, deliveryLabel, deliveryCopy } from "../i18n/delivery";
 import "./DeliveryPanel.css";
 
 const commands: Record<string, string> = {
+  web_build: "npm run build",
+  acceptance: "DogCodes acceptance",
+  go_verbose: "go test -v ./...",
+  pytest_verbose: "python3 -m pytest -v",
+  unittest_verbose: "python3 -m unittest discover -s tests -v",
   npm_ci: "npm ci --ignore-scripts --no-audit --no-fund",
   pnpm_ci: "pnpm install --frozen-lockfile --ignore-scripts",
   electron_tsc: "node node_modules/typescript/bin/tsc -p tsconfig.electron.json",
@@ -97,11 +104,15 @@ function Adopt({ flow, head, request }: { flow: Workflow; head: string; request:
 }
 
 export function DeliveryPanel({
+  projects, workflows, onOpen,
   plan,
   flow,
   request,
 }: {
   plan: Plan;
+  projects?:ProjectSummary[];
+  workflows?:Workflow[];
+  onOpen?:(id:string)=>void;
   flow?: Workflow;
   request?: WorkflowRequest;
 }) {
@@ -123,6 +134,7 @@ export function DeliveryPanel({
           </span>
         )}
       </div>
+      <TeamPanel plan={plan} flow={flow} projects={projects} workflows={workflows} onOpen={onOpen} request={request} />
       {!flow && (
         <p>
           {c.isolated}

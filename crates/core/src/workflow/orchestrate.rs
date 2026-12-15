@@ -17,17 +17,35 @@ impl Core {
         project: &BotProject,
         agents: &[AgentEntry],
         intent: Intent,
-        delivery: Option<super::tools::DeliveryRequest>,
+        delivery: (
+            Option<super::tools::DeliveryRequest>,
+            Option<agent_protocol::workflow::Supervision>,
+        ),
         read_private_context: bool,
     ) -> Value {
         let Ok(intent) = planner::validate(intent, text, true) else {
             return json!({"error":"invalid_dispatch"});
         };
-        let plan = match self.bind_dispatch(&intent, project, agents, delivery).await {
+        let mut plan = match self
+            .bind_dispatch(&intent, project, agents, delivery.0)
+            .await
+        {
             Ok(plan) => plan,
             Err(error) => return error,
         };
+        plan.supervision = delivery.1.map(Box::new);
         let id = WorkflowId::new();
+        if let Some(s) = &mut plan.supervision {
+            for partner in &mut s.companions {
+                if let Some(child) = &mut partner.plan.supervision {
+                    child.parent = Some(id.clone());
+                }
+            }
+        }
+        if scheduler::validate(&plan).is_err() {
+            return json!({"error":"invalid_dispatch"});
+        }
+
         // No history replay can enter here. Automatic execution is restricted
         // to native enforced read-only access and an explicitly scoped request.
         let auto = project.selected
@@ -61,7 +79,7 @@ impl Core {
         json!({"dispatch":{"id":id,"plan":plan}})
     }
 
-    async fn bind_dispatch(
+    pub(super) async fn bind_dispatch(
         &self,
         intent: &Intent,
         selected: &BotProject,
@@ -183,14 +201,20 @@ impl Core {
         {
             let request = delivery.unwrap_or_default();
             Some(
-                super::delivery::policy_for(&project, request.candidates, request.max_reworks)
-                    .await
-                    .map_err(|reason| json!({"error":"delivery_unavailable","reason":reason}))?,
+                super::delivery::policy_for(
+                    &project,
+                    request.candidates,
+                    request.max_reworks,
+                    &request.criteria,
+                )
+                .await
+                .map_err(|reason| json!({"error":"delivery_unavailable","reason":reason}))?,
             )
         } else {
             None
         };
         let plan = Plan {
+            supervision: None,
             revision: 1,
             project_id: project.project_id,
             project_version: project.stream_version,

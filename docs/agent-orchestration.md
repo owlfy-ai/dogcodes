@@ -1,6 +1,6 @@
 # DogCodes 多 Agent 任务编排设计
 
-2026-12-15 · 产品与技术方案。功能分支已实现 P1–P11，协同开发范围见 [P8–P11 实施与验收](implementation/orchestrator-delivery-2026-12-15.md)，早期阶段见 [V1.0 实施记录](implementation/orchestrator-v1-2026-12-14.md)。本文细化 [需求中的多 Agent 协作](agent-hub-requirements-v1.1.md) 和 [详细设计](detailed-design-v0.1.md)。发布范围、完成状态与排期仍以 [当前工作清单](CURRENT_WORK.md) 为准。
+2026-12-15 · 产品与技术方案。功能分支的自主协调、动态计划、返工、逐项验收和后台触发见 [P12–P16 实施与验证边界](implementation/orchestrator-autonomous-2026-12-15.md)，协同开发范围见 [P8–P11 实施与验收](implementation/orchestrator-delivery-2026-12-15.md)，早期阶段见 [V1.0 实施记录](implementation/orchestrator-v1-2026-12-14.md)。本文细化 [需求中的多 Agent 协作](agent-hub-requirements-v1.1.md) 和 [详细设计](detailed-design-v0.1.md)。发布范围、完成状态与排期仍以 [当前工作清单](CURRENT_WORK.md) 为准。
 
 **用户说清项目、目标和分工，DogCodes 负责把工作安排到正确的主机、工作区和 Agent，并告诉用户交付了什么、如何验证、还缺哪个决定。** 首版优先打通两类完整流程，允许自然语言自由指定执行者和依赖。用户无需创建 Bot 或学习工作流语法。
 

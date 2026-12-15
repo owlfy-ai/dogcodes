@@ -14,6 +14,12 @@ export interface WorkflowNode {
   inputs: string[];
 }
 export interface Plan {
+  supervision?: {
+    executor: ExecutorRef; model: string | null; maxTurns:number; maxMinutes:number; stallMinutes:number; maxStarts:number;
+    criteria:{label:string;kind:"behavior"|"ui"|"contract"|"regression"}[];
+    watchPr?:{repository:string; number:number; trigger:"feedback"|"green"|"settled"} | null;
+    delayMinutes:number; companions:{id:string;plan:Plan}[]; parent?:string|null;
+  };
   delivery?: {base:string; maxReworks:number; candidates:boolean; checks:string[]};
   revision: number;
   projectId: string;
@@ -56,7 +62,20 @@ export interface Attempt {
   terminalSequence: number | null;
 }
 export type WorkflowStatus = "active" | "paused" | "needs_attention" | "cancelling" | "cancelled" | "completed";
+interface Wake {
+  ticket:number;
+  revision:number;
+  signal:{kind:string;node?:string;text?:string};
+}
 export interface Workflow {
+  desk?: {
+    deadline:number; startAt:number; pending:Wake|null; attention:string|null; turns:number; approved:string|null;
+    imports:{id:string; head:string; summary:string}[]; observation?:{state:string; details:string}|null;
+    history:{at:number; wake:Wake; decision:{
+      summary:string;action:string; owners:string[]; messages:Record<string,string>;
+      evidence:{label:string;evidence:string}[]; edits:{id:string;before?:string;template:string; instruction:string}[];
+    }}[];
+  };
   delivery?: {
     head: string;
     directory: string;
@@ -68,7 +87,7 @@ export interface Workflow {
     feedback: string[];
     issue: string | null;
     revisions: {node:string; attempt:number; base:string; source:string; before:string; result:string; files:string[]}[];
-    checks: {round:number; check:string; head:string; at:number; command:string; environment:string; definition:string; exit:number|null; output:string}[];
+    checks: {cases?:string;round:number; check:string; head:string; at:number; command:string; environment:string; definition:string; exit:number|null; output:string}[];
   };
   id: string;
   version: number;

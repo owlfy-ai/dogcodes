@@ -396,6 +396,9 @@ export function BotHome({
     const target = projects.find((p) => p.projectId === plan.projectId);
     return (
       <BotRun
+        projects={projects}
+        workflows={workflows}
+        openProjectRun={open}
         key={id}
         id={id}
         plan={plan}

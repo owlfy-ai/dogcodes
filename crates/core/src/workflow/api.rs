@@ -23,6 +23,15 @@ use std::sync::Arc;
     deny_unknown_fields
 )]
 pub enum WorkflowCall {
+    Recheck {
+        id: WorkflowId,
+        version: u64,
+    },
+    Answer {
+        id: WorkflowId,
+        version: u64,
+        reply: String,
+    },
     Bot {
         request: super::BotCall,
     },
@@ -119,6 +128,39 @@ impl Core {
             return Err(invalid("workflow requires an authenticated user"));
         }
         Ok(match call {
+            WorkflowCall::Recheck { id, version } => {
+                if actor != ActorRef::LocalUser {
+                    return Err(invalid("local action required"));
+                }
+                let w = self.workflow(&id).await?;
+                self.authorize_delivery(&w.plan, &actor).await?;
+                self.record_workflow(
+                    &id,
+                    version,
+                    super::Change::Coordination {
+                        event: super::coordinator::Event::Recheck,
+                    },
+                    None,
+                )
+                .await?;
+                json!(self.workflow(&id).await?)
+            }
+            WorkflowCall::Answer { id, version, reply } => {
+                if actor != ActorRef::LocalUser {
+                    return Err(invalid("local action required"));
+                }
+                self.check_bot_text(&reply)?;
+                self.record_workflow(
+                    &id,
+                    version,
+                    super::Change::Coordination {
+                        event: super::coordinator::Event::Resolve { reply },
+                    },
+                    None,
+                )
+                .await?;
+                json!(self.workflow(&id).await?)
+            }
             WorkflowCall::Bot { request } => {
                 if actor != ActorRef::LocalUser {
                     return Err(invalid("desktop bot access required"));

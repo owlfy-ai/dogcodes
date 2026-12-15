@@ -162,6 +162,7 @@ it("only announces the verified delivery once and opens its workflow on click", 
   const ready = event("workflow.ready", "wfl_points", { step: { candidates:false } });
   ready.stream.streamType = "workflow";
   await send({...ready, eventType:"workflow.checked"});
+  await send({...ready, payload:{step:{prerequisite:true}}});
   expect(notifications()).toHaveLength(0);
   await send(ready);
   await send(ready);
@@ -169,4 +170,16 @@ it("only announces the verified delivery once and opens its workflow on click", 
   eventApi.handler?.({payload:"wfl_points"});
   expect(open).toHaveBeenCalledWith("wfl_points");
   expect(onOpen).not.toHaveBeenCalled();
+});
+
+it("notifies once per distinct coordination question without alerting on automatic decisions",async()=>{
+  await show([]);
+  const question=event("workflow.question","wfl_question");
+  question.stream.streamType="workflow";
+  await send({...question,eventType:"workflow.coordinated"});
+  expect(notifications()).toHaveLength(0);
+  await send({...question,sequence:4});
+  await send({...question,sequence:4});
+  await send({...question,sequence:9});
+  expect(notifications()).toHaveLength(2);
 });

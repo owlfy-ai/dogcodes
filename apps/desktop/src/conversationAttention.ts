@@ -95,17 +95,20 @@ export function useConversationAttention({ client, tasks, viewingTaskId, onOpen,
   const handleEvent = useRef((_: EventEnvelope) => {});
   const onEvent = useCallback((event: EventEnvelope) => handleEvent.current(event), []);
   handleEvent.current = (event: EventEnvelope) => {
-    if (event.stream.streamType === "workflow" && (event.eventType === "workflow.ready" || event.eventType === "workflow.blocked")) {
+    if (event.stream.streamType === "workflow" && ["workflow.ready", "workflow.blocked", "workflow.question", "workflow.escalated"].includes(event.eventType)) {
       if (!latest.current.notifications || !isTauri()) return;
       const id = event.stream.streamId;
+      const step = (event.payload as {step?:{prerequisite?:boolean;candidates?:boolean}})?.step;
+      if (event.eventType === "workflow.ready" && step?.prerequisite) return;
       const key = "dogcodes.workflow.notification." + id;
       try {
-        if (localStorage.getItem(key) === event.eventType) return;
-        localStorage.setItem(key, event.eventType);
+        const stamp = event.eventType === "workflow.ready" ? event.eventType : event.eventType + "." + event.sequence;
+        if (localStorage.getItem(key) === stamp) return;
+        localStorage.setItem(key, stamp);
       } catch { /* The event cursor still deduplicates this session. */ }
       const copy = deliveryCopy(getGlobalResolvedLanguage());
-      const candidates = (event.payload as {step?:{candidates?:boolean}})?.step?.candidates;
-      const body = event.eventType === "workflow.blocked" ? copy.blocked : candidates ? copy.candidates : copy.ready;
+      const candidates = step?.candidates;
+      const body = event.eventType !== "workflow.ready" ? copy.blocked : candidates ? copy.candidates : copy.ready;
       void invoke("notify_attention", { taskId:id, title:"dog.codes", body }).catch(() => {});
       return;
     }

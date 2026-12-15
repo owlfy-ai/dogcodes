@@ -89,7 +89,7 @@ fn fingerprint(data: &Value) -> String {
 }
 
 impl Core {
-    async fn bot_profile(&self) -> Result<(u64, BotProfile), CoreError> {
+    pub(super) async fn bot_profile(&self) -> Result<(u64, BotProfile), CoreError> {
         let Some(e) = self.repository.bot_events(true, None, None, 1).await?.pop() else {
             return Ok((0, BotProfile::default()));
         };

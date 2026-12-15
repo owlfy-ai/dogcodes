@@ -519,6 +519,7 @@ function inlineRun(join: boolean, otherIds: string[] = []) {
       flow.status = status[action];
       return structuredClone(flow);
     }
+    if (call.type === "answer") return structuredClone(flow);
     if (call.type === "report") return "## 完整核查\n\n**完成**";
     if (call.type !== "bot") throw Error(String(call.type));
     const req = call.request as { action: string };
@@ -809,4 +810,27 @@ it("requires explicit confirmation before applying a verified revision from the 
     .find((b) => b.textContent?.includes("采纳到原项目"));
   await click(action!);
   expect(api).toHaveBeenCalledWith({ type:"adopt_delivery", id:flow.id, version:flow.version, head });
+});
+
+it("shows decisions and submits a versioned answer from the inline team card",async()=>{
+  const {flow,add,render,api}=inlineRun(true);
+  flow.status="needs_attention";
+  flow.plan.revision=2;
+  flow.plan.delivery={base:"0".repeat(40),maxReworks:2,candidates:false,checks:["node","acceptance"]};
+  flow.plan.supervision={executor:flow.plan.nodes[0].executor,model:null,criteria:[{kind:"contract",label:"积分余额"}],
+    maxTurns:24,maxStarts:32,maxMinutes:240,stallMinutes:10,companions:[],delayMinutes:0};
+  flow.desk={deadline:Date.now()+60000,startAt:1,pending:null,attention:"余额要保留小数吗？",turns:2,imports:[],approved:null,
+    history:[{at:10,wake:{ticket:1,revision:1,signal:{kind:"reports"}},decision:{summary:"补充分录",action:"proceed",
+      owners:[],messages:{n0:"使用 balance"},evidence:[],edits:[{id:"ledger",template:"n0",before:"n1",instruction:"新增流水"}]}}]};
+  add("workflow.started",{workflowId:flow.id});
+  await render();
+  const panel=host.querySelector(".br-team")!;
+  expect(panel.textContent).toContain("余额要保留小数吗？");
+  expect(panel.textContent).toContain("补充分录");
+  expect(panel.textContent).toContain("使用 balance");
+  expect(panel.textContent).toContain("DC01");
+  expect(panel.textContent).not.toContain("待验收");
+  await enterText("只保留整数",".br-team-answer input");
+  await click(buttonNamed("回复并继续"));
+  expect(api).toHaveBeenCalledWith({type:"answer",id:flow.id,version:flow.version,reply:"只保留整数"});
 });

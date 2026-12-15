@@ -7,7 +7,7 @@ use tokio::process::Command;
 
 type Result<T> = std::result::Result<T, &'static str>;
 
-pub(super) async fn run(dir: &Path, args: &[&str]) -> Result<String> {
+pub(in crate::workflow) async fn run(dir: &Path, args: &[&str]) -> Result<String> {
     let mut cmd = Command::new("git");
     cmd.current_dir(dir)
         .env_clear()
@@ -104,6 +104,12 @@ pub(super) async fn baseline(path: &Path) -> Result<String> {
 pub(super) async fn init(root: &Path, project: &str, base: &str) -> Result<()> {
     run(root, &["init", "--bare", "objects.git"]).await?;
     let db = root.join("objects.git");
+    tokio::fs::write(
+        db.join("info/exclude"),
+        b"/.dogcodes-mail-*.json\n/.dogcodes-ask-*.json\n",
+    )
+    .await
+    .map_err(|_| "workspace_missing")?;
     run(
         &db,
         &[
@@ -123,7 +129,7 @@ pub(super) async fn init(root: &Path, project: &str, base: &str) -> Result<()> {
 pub(super) fn db(d: &Delivery) -> PathBuf {
     Path::new(&d.directory).join("objects.git")
 }
-pub(super) fn task(d: &Delivery, a: &Attempt) -> PathBuf {
+pub(in crate::workflow) fn task(d: &Delivery, a: &Attempt) -> PathBuf {
     Path::new(&d.directory).join(a.task_id.as_str())
 }
 pub(super) fn candidate(d: &Delivery) -> PathBuf {
@@ -197,7 +203,8 @@ fn protected(path: &str) -> bool {
                 | ".vscode"
                 | "node_modules"
         )
-    }) || file.starts_with(".env")
+    }) || file.starts_with(".dogcodes-")
+        || file.starts_with(".env")
         || matches!(
             Path::new(file).extension().and_then(|s| s.to_str()),
             Some("pem" | "key" | "sh")

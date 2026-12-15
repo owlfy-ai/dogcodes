@@ -14,7 +14,8 @@ use std::{
     sync::Arc,
 };
 
-mod git;
+mod acceptance;
+pub(super) mod git;
 mod verify;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -39,6 +40,8 @@ pub enum Step {
     },
     Ready {
         head: String,
+        #[serde(default)]
+        prerequisite: bool,
         candidates: bool,
     },
 }
@@ -137,14 +140,22 @@ fn integrated(w: &Workflow) -> bool {
         .all(|n| incorporated(w, &n.id))
 }
 
-fn passed(policy: &DeliveryPolicy, d: &Delivery) -> bool {
+fn valid_definition(v: &Verification, plan: &Plan) -> bool {
+    let expected = if v.check == agent_protocol::workflow::Check::Acceptance {
+        acceptance::definition(plan, &v.head, &v.environment)
+    } else {
+        verify::definition(v.check, &v.head, &v.environment)
+    };
+    v.definition == expected
+}
+fn passed(policy: &DeliveryPolicy, d: &Delivery, plan: &Plan) -> bool {
     policy.checks.iter().all(|check| {
         d.checks.iter().any(|v| {
             v.check == *check
                 && v.round == d.round
                 && v.head == d.head
                 && v.exit == Some(0)
-                && v.definition == verify::definition(*check, &d.head, &v.environment)
+                && valid_definition(v, plan)
         })
     })
 }
@@ -156,7 +167,7 @@ pub(super) fn held(w: &Workflow, node: &Node) -> bool {
     let Some(d) = &w.delivery else { return true };
     d.issue.is_some()
         || d.checking
-        || (node.kind == NodeKind::Review && !passed(policy, d))
+        || (node.kind == NodeKind::Review && !passed(policy, d, &w.plan))
         || node.inputs.iter().chain(&node.after).any(|dep| {
             w.plan
                 .nodes
@@ -246,13 +257,15 @@ pub(super) fn apply(w: &mut Workflow, step: Step) -> Result<(), CoreError> {
             }
             d.revisions.push(revision);
         }
-        Step::Checking if complete && !d.checking && !passed(policy, d) => d.checking = true,
+        Step::Checking if complete && !d.checking && !passed(policy, d, &w.plan) => {
+            d.checking = true;
+        }
         Step::Checked { evidence: v }
             if d.checking
                 && v.head == d.head
                 && v.round == d.round
                 && policy.checks.contains(&v.check)
-                && v.definition == verify::definition(v.check, &d.head, &v.environment)
+                && valid_definition(&v, &w.plan)
                 && !d
                     .checks
                     .iter()
@@ -303,13 +316,29 @@ pub(super) fn apply(w: &mut Workflow, step: Step) -> Result<(), CoreError> {
             d.checking = false;
             d.issue = Some(reason);
         }
-        Step::Ready { head, candidates }
-            if candidates == policy.candidates
-                && terminal
-                && complete
-                && head == d.head
-                && !d.checking
-                && passed(policy, d) =>
+        Step::Ready {
+            head,
+            candidates,
+            prerequisite,
+        } if w.desk.as_ref().is_none_or(|desk| {
+            desk.approved.as_ref() == Some(&head)
+                && (w
+                    .plan
+                    .supervision
+                    .as_ref()
+                    .is_none_or(|s| s.watch_pr.is_none())
+                    || desk.pr_verified)
+        }) && prerequisite
+            == w.plan
+                .supervision
+                .as_ref()
+                .is_some_and(|s| s.parent.is_some())
+            && candidates == policy.candidates
+            && terminal
+            && complete
+            && head == d.head
+            && !d.checking
+            && passed(policy, d, &w.plan) =>
         {
             d.ready = true;
         }
@@ -322,6 +351,7 @@ pub(super) async fn policy_for(
     project: &agent_protocol::ProjectSummary,
     candidates: bool,
     max_reworks: u16,
+    criteria: &[agent_protocol::workflow::Criterion],
 ) -> Result<DeliveryPolicy, &'static str> {
     if project.target_id.is_some() || !project.additional_directories.is_empty() {
         return Err("single_local_repository_required");
@@ -335,7 +365,9 @@ pub(super) async fn policy_for(
         checks: if candidates {
             vec![]
         } else {
-            verify::detect(path)
+            let mut checks = verify::detect(path);
+            acceptance::extend(&mut checks, path, criteria);
+            checks
         },
     })
 }
@@ -376,7 +408,7 @@ struct ReviewDecision {
 }
 
 impl Core {
-    async fn delivery_project(&self, plan: &Plan) -> Result<String, CoreError> {
+    pub(super) async fn delivery_project(&self, plan: &Plan) -> Result<String, CoreError> {
         let project = self
             .repository
             .bootstrap()
@@ -389,9 +421,16 @@ impl Core {
             .delivery
             .as_ref()
             .ok_or_else(|| invalid("missing delivery"))?;
-        if &policy_for(&project, policy.candidates, policy.max_reworks)
-            .await
-            .map_err(invalid)?
+        if &policy_for(
+            &project,
+            policy.candidates,
+            policy.max_reworks,
+            plan.supervision
+                .as_ref()
+                .map_or(&[], |s| s.criteria.as_slice()),
+        )
+        .await
+        .map_err(invalid)?
             != policy
         {
             return Err(invalid("project_changed"));
@@ -547,6 +586,11 @@ impl Core {
             return Ok(blocked("workspace_changed"));
         }
         Ok(Step::Ready {
+            prerequisite: w
+                .plan
+                .supervision
+                .as_ref()
+                .is_some_and(|s| s.parent.is_some()),
             head: d.head.clone(),
             candidates: policy.candidates,
         })
@@ -631,7 +675,7 @@ impl Core {
                 ),
             )));
         }
-        if !passed(policy, d) {
+        if !passed(policy, d, &w.plan) {
             if self.delivery_project(&w.plan).await.is_err() {
                 return Ok(Some(blocked("project_changed")));
             }
@@ -661,6 +705,10 @@ impl Core {
         let Some(step) = self.delivery_step(w, policy).await? else {
             return Ok(false);
         };
+        if let Some(event) = super::coordinator::intercept(w, &step) {
+            self.record_coordination(w, event).await?;
+            return Ok(true);
+        }
         if !matches!(step, Step::Checking) {
             self.record_workflow(&w.id, w.version, Change::Delivery { step }, None)
                 .await?;
@@ -688,16 +736,25 @@ impl Core {
         running.insert(w.id.clone());
         let core = self.clone();
         let id = w.id.clone();
+        let plan = w.plan.clone();
         tokio::spawn(async move {
             let mut events = core.events.subscribe();
-            let verify = verify::execute(&d, check);
+            let verify = async {
+                if check == agent_protocol::workflow::Check::Acceptance {
+                    acceptance::execute(&core, &d, &plan).await
+                } else {
+                    verify::execute(&d, check).await
+                }
+            };
             tokio::pin!(verify);
             let step = loop {
-                if !core
-                    .workflow(&id)
-                    .await
-                    .is_ok_and(|flow| !flow.finished() && flow.status != Status::Cancelling)
-                {
+                if !core.workflow(&id).await.is_ok_and(|flow| {
+                    !flow.finished()
+                        && flow.status != Status::Cancelling
+                        && flow.desk.as_ref().is_none_or(|desk| {
+                            chrono::Utc::now().timestamp_millis() < desk.deadline
+                        })
+                }) {
                     break None;
                 }
                 tokio::select! {
@@ -800,7 +857,7 @@ pub(super) fn adoptable(w: &Workflow, head: &str) -> bool {
         && if policy.candidates {
             d.revisions.iter().any(|r| r.source == head)
         } else {
-            d.head == head && passed(policy, d)
+            d.head == head && passed(policy, d, &w.plan)
         }
 }
 
