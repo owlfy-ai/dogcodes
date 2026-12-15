@@ -118,11 +118,12 @@ impl crate::Core {
     pub(super) async fn bot_projects(
         &self,
         scope: Option<&ProjectId>,
+        owner: Option<&str>,
     ) -> Result<Vec<BotProject>, crate::CoreError> {
         let mut projects = self.repository.bootstrap().await?.projects;
         projects.retain(|p| p.display_name != agent_domain::SCRATCH_PROJECT_NAME);
         projects.sort_by(|a, b| a.project_id.cmp(&b.project_id));
-        let mut aliases = self.repository.workflow_aliases().await?;
+        let mut aliases = self.repository.workflow_aliases(owner).await?;
         let mut directory = tokio::task::spawn_blocking(move || {
             projects
                 .into_iter()

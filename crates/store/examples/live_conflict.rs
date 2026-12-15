@@ -118,6 +118,8 @@ fn node(
     instruction: &str,
 ) -> Node {
     Node {
+        pinned: false,
+        routing: None,
         id: id.into(),
         kind,
         executor: executor.clone(),
@@ -299,6 +301,9 @@ async fn main() -> Result<(), Error> {
         nodes[1].permission_mode = "desktop-approvals".into();
     }
     let plan = Plan {
+        schedule: None,
+        bot_id: None,
+        full_access: false,
         project_id,
         project_version: 1,
         revision: 1,
@@ -312,6 +317,7 @@ async fn main() -> Result<(), Error> {
         memories: vec![],
         nodes,
         delivery: Some(DeliveryPolicy {
+            shadow: None,
             source_head: None,
             ui_runtime: None,
             base: base.clone(),

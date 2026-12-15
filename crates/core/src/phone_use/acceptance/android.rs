@@ -310,7 +310,11 @@ disk.dataPartition.size=3G
     async fn steps(&self, driver: &Driver, case: &Case, app: &str) -> Result<String, String> {
         let mut history = vec![];
         let exploring = case.steps.is_empty();
-        for index in 0..if exploring { 6 } else { case.steps.len() } {
+        for index in 0..if exploring {
+            crate::workflow::exploration::MAX_ACTIONS
+        } else {
+            case.steps.len()
+        } {
             let selected;
             let step = if exploring {
                 let until = Instant::now() + Duration::from_secs(30);

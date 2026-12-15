@@ -150,8 +150,14 @@ export function quotaWindowHasReset(window: QuotaWindow, nowUnixMs = Date.now())
 /** A provider-reported account window at 0% stays exhausted until its reset.
  *  Cache TTL only drops a window with no reset time, so a failed refresh cannot
  *  block forever. A known future reset still shows exhausted after the TTL. */
+/** Credits the plan spends once its windows run out, such as Codex's, keep the agent working. */
+function hasCreditsLeft(quota: QuotaSnapshot): boolean {
+  const credits = quota.credits;
+  return Boolean(credits && (credits.unlimited || (credits.balance != null && credits.balance > 0)));
+}
+
 export function quotaIsExhausted(quota: QuotaSnapshot | null | undefined, nowUnixMs = Date.now()): boolean {
-  if (!quota || quota.confidence !== "provider_reported") return false;
+  if (!quota || quota.confidence !== "provider_reported" || hasCreditsLeft(quota)) return false;
   const stale = quotaIsStale(quota.staleAfterUnixMs, nowUnixMs);
   return quota.windows.some((window) => {
     if (window.scope) return false;

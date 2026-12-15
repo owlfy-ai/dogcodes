@@ -6,6 +6,8 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+tar = "0.4.46"
+flate2 = "1"
 uuid.workspace = true
 tempfile = "3.27.0"
 async-trait.workspace = true

@@ -1,0 +1,47 @@
+{
+  "win32-x64": {
+    "name": "dugite-native-v2.56.1-43cd244-windows-x64.tar.gz",
+    "url": "https://github.com/desktop/dugite-native/releases/download/v2.56.1-1/dugite-native-v2.56.1-43cd244-windows-x64.tar.gz",
+    "checksum": "1f5d4b9bea63233fdf76edd66b5b9555da12e5ca6769fc5bed2937a7d9bd4725"
+  },
+  "win32-ia32": {
+    "name": "dugite-native-v2.56.1-43cd244-windows-x86.tar.gz",
+    "url": "https://github.com/desktop/dugite-native/releases/download/v2.56.1-1/dugite-native-v2.56.1-43cd244-windows-x86.tar.gz",
+    "checksum": "d68b468bcf8cbdf0e96a606334a33e7dc90a6b484159298b4a5bc1d2423754c6"
+  },
+  "win32-arm64": {
+    "name": "dugite-native-v2.56.1-43cd244-windows-arm64.tar.gz",
+    "url": "https://github.com/desktop/dugite-native/releases/download/v2.56.1-1/dugite-native-v2.56.1-43cd244-windows-arm64.tar.gz",
+    "checksum": "81ca7b488dd09fa1a6d034130ed567f9ab59f3bfbf3006a0f383f43d37641a09"
+  },
+  "darwin-x64": {
+    "name": "dugite-native-v2.56.1-43cd244-macOS-x64.tar.gz",
+    "url": "https://github.com/desktop/dugite-native/releases/download/v2.56.1-1/dugite-native-v2.56.1-43cd244-macOS-x64.tar.gz",
+    "checksum": "4522e2bdcc52c8f205f5fe561d337a24fa0a16d190ac47eb85fcc09a5fdb9da4"
+  },
+  "darwin-arm64": {
+    "name": "dugite-native-v2.56.1-43cd244-macOS-arm64.tar.gz",
+    "url": "https://github.com/desktop/dugite-native/releases/download/v2.56.1-1/dugite-native-v2.56.1-43cd244-macOS-arm64.tar.gz",
+    "checksum": "50d3cc0c2370304a137f52083912607b458fd05b2e1fed323379a8d264b5582a"
+  },
+  "linux-x64": {
+    "name": "dugite-native-v2.56.1-43cd244-ubuntu-x64.tar.gz",
+    "url": "https://github.com/desktop/dugite-native/releases/download/v2.56.1-1/dugite-native-v2.56.1-43cd244-ubuntu-x64.tar.gz",
+    "checksum": "ec5d29407d0cf0a0cbd00bbd89b79a91a8213c03581893fcc5e3709387c9ca19"
+  },
+  "linux-ia32": {
+    "name": "dugite-native-v2.56.1-43cd244-ubuntu-x86.tar.gz",
+    "url": "https://github.com/desktop/dugite-native/releases/download/v2.56.1-1/dugite-native-v2.56.1-43cd244-ubuntu-x86.tar.gz",
+    "checksum": "16f72e6a921c37cb1dbeada6b535fd0ac92729da265bd6c666e55f13dacd291c"
+  },
+  "linux-arm": {
+    "name": "dugite-native-v2.56.1-43cd244-ubuntu-arm.tar.gz",
+    "url": "https://github.com/desktop/dugite-native/releases/download/v2.56.1-1/dugite-native-v2.56.1-43cd244-ubuntu-arm.tar.gz",
+    "checksum": "ddad0b6022eddc2998902344b8cecc9b41f320f02e9db8ade95de4b28246a6a8"
+  },
+  "linux-arm64": {
+    "name": "dugite-native-v2.56.1-43cd244-ubuntu-arm64.tar.gz",
+    "url": "https://github.com/desktop/dugite-native/releases/download/v2.56.1-1/dugite-native-v2.56.1-43cd244-ubuntu-arm64.tar.gz",
+    "checksum": "6b6ee4dd181bc513d4a5b63be9ddfd11c629c870a6bcd4fa5485ab9348f6e8be"
+  }
+}

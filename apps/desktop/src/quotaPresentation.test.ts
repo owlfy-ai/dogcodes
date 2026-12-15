@@ -34,6 +34,16 @@ describe("quota presentation", () => {
     expect(formatProviderBalance(0, "USD")).toContain("0.00");
     expect(formatProviderBalance(0.0000001, "USD")).toBe("USD <0.000001");
   });
+  it("keeps Codex working on credits once its windows are used up", () => {
+    const q = { windows: [
+      { id: "primary", windowMinutes: 300, usedPercent: 100, resetsAtUnix: 1_900_000_000 },
+      { id: "secondary", windowMinutes: 10080, usedPercent: 100, resetsAtUnix: 1_900_000_000 },
+    ], collectedAtUnixMs: 1000, staleAfterUnixMs: 2000, source: "native_push", confidence: "provider_reported", parserVersion: "test" };
+    expect(quotaIsExhausted(q, 1500)).toBe(true);
+    expect(quotaIsExhausted({ ...q, credits: { balance: 0, unlimited: false } }, 1500)).toBe(true);
+    expect(quotaIsExhausted({ ...q, credits: { balance: 120, unlimited: false } }, 1500)).toBe(false);
+    expect(quotaIsExhausted({ ...q, credits: { balance: null, unlimited: true } }, 1500)).toBe(false);
+  });
   it("shows Kiro's included allowance without blocking bonus or paid usage", () => {
     // The reset year follows the current one so the same-year display never
     // flips the year on; the exact date shape is the OS locale's choice.

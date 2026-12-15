@@ -3,6 +3,8 @@ import type { ExecutorRef } from "@dogcodes/protocol";
 export type NodeKind = "research" | "propose" | "evaluate" | "plan" | "implement" | "test" | "review";
 export type WorkflowAccess = "read_only" | "supervised" | "write";
 export interface WorkflowNode {
+  pinned?: boolean;
+  routing?: {candidates:number;active:number;successes:number;failures:number;remainingPercent:number|null;meanCostMicros:number|null;sameProject:boolean};
   devices?: ("browser" | "computer" | "phone")[];
   id: string;
   kind: NodeKind;
@@ -15,6 +17,9 @@ export interface WorkflowNode {
   inputs: string[];
 }
 export interface Plan {
+  botId?: string;
+  schedule?: {firstAt:string;everyMinutes:number;count:number};
+  fullAccess?: boolean;
   supervision?: {
     backupExecutor?: ExecutorRef; executor: ExecutorRef; model: string | null; maxTurns:number; maxMinutes:number; stallMinutes:number; maxStarts:number;
     criteria:{label:string;kind:"behavior"|"explore"|"ui"|"contract"|"regression"}[];
@@ -22,7 +27,7 @@ export interface Plan {
     patrolMinutes?: number; patrolCount?: number;
     delayMinutes:number; companions:{id:string;plan:Plan}[]; parent?:string|null;
   };
-  delivery?: {uiRuntime?:"static"|"node_start"|"next"|"vite"|"electron"|"android"|"ios";base:string; sourceHead?:string; maxReworks:number; candidates:boolean; checks:string[]};
+  delivery?: {uiRuntime?:"static"|"node_start"|"next"|"vite"|"electron"|"android"|"ios";base:string; shadow?:"folder"|"unborn"; sourceHead?:string; maxReworks:number; candidates:boolean; checks:string[]};
   revision: number;
   projectId: string;
   projectVersion: number;
@@ -55,6 +60,7 @@ export type Phase =
   | { state: "unknown"; reason: string }
   | { state: "cancelled" };
 export interface Attempt {
+  resumeTree?: string;
   executor?: ExecutorRef;
   number: number;
   taskId: string;
@@ -69,9 +75,12 @@ interface Wake {
   coordinator?: ExecutorRef;
   ticket:number;
   revision:number;
-  signal:{kind:string;node?:string;text?:string};
+  signal:{kind:string;node?:string;to?:string;purpose?:string;text?:string;review?:boolean;tasks?:Record<string,string>};
 }
+export type MessageState = "queued" | "native" | "accepted" | "mailbox" | "handoff" | "expired" | "rejected" | "unconfirmed";
 export interface Workflow {
+  clock?: {nextAt:number|null;slot:number;runs:number;offsets:Record<string,number>};
+  messages?: {id:string;ticket:number|null;node:string;attempt:number;task:string|null;text:string;status:MessageState;at:number}[];
   desk?: {
     quotaBlocks?: {executor: ExecutorRef; at: number; until: number; ticket: number}[];
     publication?: {head:string;branch:string;repository?:string|null;pullRequest?:number|null};
@@ -91,6 +100,7 @@ export interface Workflow {
     ready: boolean;
     adopted?: string;
     checking: boolean;
+    reworkOwners?: string[];
     feedback: string[];
     issue: string | null;
     revisions: {node:string; attempt:number; base:string; source:string; before:string; result:string; files:string[]}[];
@@ -106,6 +116,7 @@ export interface Workflow {
 }
 export type WorkflowControl = { action: "pause" | "resume" | "cancel" } | { action: "retry"; nodeId: string };
 export interface MemoryEntry {
+  meta?: { source: "inferred" | "manual" | "conversation"; expiresAt: number | null; requestId?: string };
   id: string;
   projectId: string | null;
   kind: "note" | "alias";

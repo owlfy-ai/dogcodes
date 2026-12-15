@@ -8,6 +8,7 @@ import { parseSigningConfig } from './signing-config.mjs';
 import { checkMacKeychain, buildMacKeychainPackage, runBuild } from './signing-macos.mjs';
 import { prepareComputerUse } from './prepare-computer-use.mjs';
 import { hostWindowsTarget, prepareOpenSsh } from './prepare-openssh.mjs';
+import { prepareGit } from './prepare-git.mjs';
 import { prepareShims } from './prepare-shims.mjs';
 import { renameReleaseInstallers } from './release-names.mjs';
 import { runLocalTests } from './test-local.mjs';
@@ -189,7 +190,9 @@ async function main() {
     signingIdentity: signed ? env.APPLE_SIGNING_IDENTITY || config.bundle.macOS?.signingIdentity || '-' : '-',
     requireSigningIdentity: signed && process.platform === 'darwin' });
   const openssh = await prepareOpenSsh({ target: target ?? hostWindowsTarget() });
-  config.bundle.resources = { '../../../LICENSE': 'licenses/dogcodes-LICENSE.txt', '../src/assets/licenses/': 'licenses/agent-icons/', ...(computerUse ? { [computerUse]: 'computer-use/' } : {}), [shims]: 'shim/', ...(openssh ? { [openssh]: 'openssh/' } : {}) };
+  const portableGit = await prepareGit({ target,
+    signingIdentity: signed ? env.APPLE_SIGNING_IDENTITY || config.bundle.macOS?.signingIdentity || '-' : '-' });
+  config.bundle.resources = { [portableGit]: 'workflow-git/', '../../../LICENSE': 'licenses/dogcodes-LICENSE.txt', '../src/assets/licenses/': 'licenses/agent-icons/', ...(computerUse ? { [computerUse]: 'computer-use/' } : {}), [shims]: 'shim/', ...(openssh ? { [openssh]: 'openssh/' } : {}) };
   // Keep merged signing settings (including provider commands) out of argv.
   let stage;
   try {

@@ -415,7 +415,6 @@ export const ja: TranslationDict = {
     selectAgent: "Coding Agent を選択",
     nextRoundAgent: "次のターンの Agent を選択",
     currentAgent: "現在の Agent: {name}",
-    quotaExhausted: "利用枠上限に達したため送信できません",
     tooltipShortcuts: "Enter で送信 · Shift / Ctrl + Enter で改行",
     quotaOut: "{agent} のクォータを使い切りました。",
     quotaNoOtherAgent: "他に利用できる Agent はありません。",

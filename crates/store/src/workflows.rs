@@ -264,16 +264,23 @@ pub(super) fn memories(
     db: &Connection,
     project: Option<&ProjectId>,
 ) -> Result<Vec<MemoryEntry>, RepositoryError> {
+    // Old stores are read without schema changes. Metadata appears on first edit.
+    let meta = meta_expr(db)?;
     let mut query = db
-        .prepare(
-            "SELECT id,project_id,kind,text,version,author,updated_at FROM workflow_memory
+        .prepare(&format!(
+            "SELECT id,project_id,kind,text,version,author,updated_at,{meta} FROM workflow_memory
         WHERE deleted=0 AND (project_id IS NULL OR project_id=?1)
-        ORDER BY updated_at DESC,id",
-        )
+        ORDER BY updated_at DESC,id"
+        ))
         .map_err(storage_error)?;
     let rows = query
         .query_map([project.map(ProjectId::as_str)], |row| {
             Ok(MemoryEntry {
+                meta: row
+                    .get::<_, Option<String>>(7)?
+                    .map(|raw| serde_json::from_str(&raw).map_err(super::sql_json_error))
+                    .transpose()?
+                    .flatten(),
                 id: super::parse_id(row.get(0)?)?,
                 project_id: row
                     .get::<_, Option<String>>(1)?
@@ -290,6 +297,17 @@ pub(super) fn memories(
         })
         .map_err(storage_error)?;
     rows.collect::<Result<Vec<_>, _>>().map_err(storage_error)
+}
+
+pub(super) fn meta_expr(db: &Connection) -> Result<&'static str, RepositoryError> {
+    Ok(if has_meta(db)? {
+        "(SELECT metadata FROM workflow_memory_meta WHERE memory_id=workflow_memory.id)"
+    } else {
+        "NULL"
+    })
+}
+fn has_meta(db: &Connection) -> Result<bool, RepositoryError> {
+    db.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='workflow_memory_meta')",[],|r|r.get(0)).map_err(storage_error)
 }
 
 pub(super) fn edit_memory(
@@ -324,9 +342,11 @@ pub(super) fn edit_memory(
         tx.execute("INSERT OR IGNORE INTO workflow_memory(id,project_id,kind,text,version,author,updated_at)
             VALUES(?1,?2,?3,?4,1,?5,?6)",params![id,project,kind,entry.text,author,entry.updated_at])
     }else{
-        tx.execute("UPDATE workflow_memory SET text=?4,version=version+1,author=?5,updated_at=?6,deleted=?7
-            WHERE id=?1 AND project_id IS ?2 AND kind=?3 AND version=?8 AND deleted=0",
-            params![id,project,kind,if delete {""}else{&entry.text},author,entry.updated_at,delete,expected])
+        let meta=meta_expr(&tx)?;
+        let owner=entry.meta.as_ref().and_then(|m|m.bot_id.as_deref());
+        tx.execute(&format!("UPDATE workflow_memory SET text=?4,version=version+1,author=?5,updated_at=?6,deleted=?7
+            WHERE id=?1 AND project_id IS ?2 AND kind=?3 AND version=?8 AND deleted=0 AND json_extract({meta},'$.botId') IS ?9"),
+            params![id,project,kind,if delete {""}else{&entry.text},author,entry.updated_at,delete,expected,owner])
     }.map_err(storage_error)?;
     if changed != 1 {
         let actual = tx
@@ -343,14 +363,26 @@ pub(super) fn edit_memory(
             actual,
         });
     }
+    tx.execute_batch("CREATE TABLE IF NOT EXISTS workflow_memory_meta(memory_id TEXT PRIMARY KEY,metadata TEXT NOT NULL)").map_err(storage_error)?;
+    if delete {
+        tx.execute("DELETE FROM workflow_memory_meta WHERE memory_id=?1", [id])
+            .map_err(storage_error)?;
+    } else {
+        tx.execute(
+            "INSERT OR REPLACE INTO workflow_memory_meta VALUES(?1,?2)",
+            params![id, serde_json::to_string(&entry.meta).map_err(json_error)?],
+        )
+        .map_err(storage_error)?;
+    }
     tx.commit().map_err(storage_error)
 }
 
 fn check_memories(db: &Connection, plan: &Plan) -> Result<(), RepositoryError> {
     for reference in &plan.memories {
-        let valid:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM workflow_memory WHERE id=?1 AND version=?2 AND deleted=0
-            AND (project_id IS NULL OR project_id=?3) AND kind=?4)",
-            params![reference.id.as_str(),to_i64(reference.version)?,plan.project_id.as_str(),serde_json::to_string(&MemoryKind::Note).map_err(json_error)?],|r|r.get(0)).map_err(storage_error)?;
+        let meta = meta_expr(db)?;
+        let valid:bool=db.query_row(&format!("SELECT EXISTS(SELECT 1 FROM workflow_memory WHERE id=?1 AND version=?2 AND deleted=0
+            AND (project_id IS NULL OR project_id=?3) AND kind=?4 AND json_extract({meta},'$.botId') IS ?5 AND COALESCE(json_extract({meta},'$.expiresAt') > ?6,1))"),
+            params![reference.id.as_str(),to_i64(reference.version)?,plan.project_id.as_str(),serde_json::to_string(&MemoryKind::Note).map_err(json_error)?,plan.bot_id,chrono::Utc::now().timestamp_millis()],|r|r.get(0)).map_err(storage_error)?;
         if !valid {
             return Err(refuse("workflow memory changed"));
         }

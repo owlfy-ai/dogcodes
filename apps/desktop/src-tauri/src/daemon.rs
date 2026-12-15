@@ -2122,6 +2122,11 @@ async fn run_service(directory: PathBuf, owned: bool) -> Result<(), String> {
     let (store, scratch) = prepare_desktop_storage(&directory)
         .map_err(|code| format!("service storage unavailable: {code:?}"))?;
     drop(storage);
+    for dir in crate::computer_use::resource_directories("workflow-git") {
+        if agent_core::workflow::delivery::configure_git(&dir) {
+            break;
+        }
+    }
     let core = Arc::new(crate::computer_use::configure(
         Core::with_workspace_context(
             Arc::new(store),

@@ -109,6 +109,30 @@ async fn draft(repo: &str, branch: &str, head: &str) -> Result<u32> {
         .ok_or_else(|| invalid("invalid draft URL"))
 }
 
+async fn ensure_branch(db: &Path, origin: &str, branch: &str, head: &str) -> Result<()> {
+    let target = format!("refs/heads/{branch}");
+    let remote = git::run(db, &["ls-remote", "--refs", origin, &target])
+        .await
+        .map_err(invalid)?;
+    if remote.is_empty() {
+        git::run(
+            db,
+            &[
+                "push",
+                "--porcelain",
+                &format!("--force-with-lease={target}:"),
+                origin,
+                &format!("{head}:{target}"),
+            ],
+        )
+        .await
+        .map_err(invalid)?;
+    } else if remote != format!("{head}\t{target}") {
+        return Err(invalid("remote branch changed"));
+    }
+    Ok(())
+}
+
 impl Core {
     pub(super) async fn publication_target(
         &self,
@@ -121,7 +145,7 @@ impl Core {
             || w.plan
                 .delivery
                 .as_ref()
-                .is_some_and(|p| p.source_head.is_some())
+                .is_some_and(|p| p.source_head.is_some() || p.shadow.is_some())
             || w.version != version
             || !adoptable(&w, head)
             || w.desk.as_ref().and_then(|d| d.approved.as_deref()) != Some(head)
@@ -191,26 +215,7 @@ impl Core {
             .ok_or_else(|| invalid("missing workspace"))?;
         let db = git::db(d);
         let branch = format!("codex/dogcodes-{id}");
-        let target = format!("refs/heads/{branch}");
-        let remote = git::run(&db, &["ls-remote", "--refs", origin, &target])
-            .await
-            .map_err(invalid)?;
-        if remote.is_empty() {
-            git::run(
-                &db,
-                &[
-                    "push",
-                    "--porcelain",
-                    &format!("--force-with-lease={target}:"),
-                    origin,
-                    &format!("{head}:{target}"),
-                ],
-            )
-            .await
-            .map_err(invalid)?;
-        } else if remote != format!("{head}\t{target}") {
-            return Err(invalid("remote branch changed"));
-        }
+        ensure_branch(&db, origin, &branch, head).await?;
         let pull_request = if open_pr {
             Some(
                 draft(
@@ -234,6 +239,51 @@ impl Core {
 
 #[cfg(test)]
 mod tests {
+    #[tokio::test]
+    #[ignore = "requires a pre-existing authorized GitHub test draft and gh"]
+    async fn replay_existing_draft() {
+        use agent_protocol::workflow::{PrTarget, Trigger};
+        let var = |k| std::env::var(k).unwrap();
+        let repo = var("DOGCODES_TEST_REPO");
+        let branch = var("DOGCODES_TEST_BRANCH");
+        let head = var("DOGCODES_TEST_HEAD");
+        let number = var("DOGCODES_TEST_PR").parse().unwrap();
+        let pr = PrTarget {
+            repository: repo.clone(),
+            number,
+            trigger: Trigger::Settled,
+        };
+        let origin = format!("https://github.com/{repo}.git");
+        assert_eq!(super::github(&origin), Some(repo.as_str()));
+        assert!(
+            branch.starts_with("codex/")
+                && head.len() == 40
+                && head.bytes().all(|b| b.is_ascii_hexdigit())
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let reference = format!("refs/heads/{branch}");
+        assert_eq!(
+            super::git::run(dir.path(), &["ls-remote", "--refs", &origin, &reference])
+                .await
+                .unwrap(),
+            format!("{head}\t{reference}")
+        );
+        for _ in 0..2 {
+            super::ensure_branch(dir.path(), &origin, &branch, &head)
+                .await
+                .unwrap();
+            assert_eq!(super::draft(&repo, &branch, &head).await.unwrap(), number);
+        }
+        let state = crate::workflow::coordinator::github::fetch_mode(&pr, &head, true)
+            .await
+            .unwrap();
+        assert_eq!(state.state, "green", "{}", state.details);
+        let previous = crate::workflow::coordinator::github::fetch_mode(&pr, &"0".repeat(40), true)
+            .await
+            .unwrap();
+        assert_eq!(previous.state, "pr_head_changed");
+    }
+
     #[test]
     fn destinations_are_exact() {
         assert_eq!(

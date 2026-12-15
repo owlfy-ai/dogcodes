@@ -13,13 +13,19 @@ pub(crate) mod exploration;
 mod handoff;
 pub mod intent;
 pub(crate) mod journey;
+mod memory;
+mod messaging;
+mod metrics;
 mod orchestrate;
 mod planner;
 mod profile;
 pub mod project;
 mod publish;
+mod routing;
 mod runtime;
+mod schedule;
 pub mod scheduler;
+mod storage;
 mod tools;
 
 use crate::CoreError;
@@ -44,6 +50,9 @@ fn invalid(message: &str) -> CoreError {
     deny_unknown_fields
 )]
 pub enum Change {
+    Tick {
+        slot: i64,
+    },
     Coordination {
         event: coordinator::Event,
     },
@@ -69,6 +78,8 @@ pub enum Change {
         manual: bool,
     },
     Created {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        resume_tree: Option<String>,
         node: String,
         number: u16,
         task_version: u64,
@@ -84,6 +95,16 @@ pub enum Change {
         number: u16,
         source_sequence: Option<u64>,
         outcome: Outcome,
+    },
+    Message {
+        id: agent_domain::CommandId,
+        node: String,
+        text: String,
+        task: TaskId,
+    },
+    Receipt {
+        id: agent_domain::CommandId,
+        status: agent_protocol::workflow::MailStatus,
     },
     Amended {
         node: String,
@@ -125,6 +146,7 @@ impl Change {
     #[must_use]
     pub fn event_type(&self) -> &'static str {
         match self {
+            Self::Tick { .. } => "workflow.tick",
             Self::Published { .. } => "workflow.published",
             Self::Adopted { .. } => "workflow.adopted",
             Self::Coordination { event } => event.name(),
@@ -134,6 +156,7 @@ impl Change {
             Self::Created { .. } => "workflow.created",
             Self::Bound { .. } => "workflow.bound",
             Self::Settled { .. } => "workflow.settled",
+            Self::Message { .. } | Self::Receipt { .. } => "workflow.message",
             Self::Amended { .. } => "workflow.amended",
             Self::Paused => "workflow.paused",
             Self::Resumed => "workflow.resumed",
@@ -161,6 +184,8 @@ pub fn apply(
             return Err(invalid("workflow requires a user"));
         }
         return Ok(Workflow {
+            clock: schedule::initial(&plan)?,
+            messages: vec![],
             desk: plan
                 .supervision
                 .as_ref()
@@ -212,6 +237,7 @@ pub fn apply(
     }
     let cancelling = state.status == Status::Cancelling;
     match change {
+        Change::Tick { slot } => schedule::tick(&mut state, slot, at)?,
         Change::Delivery { step } => {
             if matches!(step, delivery::Step::Prepared { .. })
                 && !coordinator::can_prepare(&state, at)
@@ -224,6 +250,23 @@ pub fn apply(
         Change::Published { .. } | Change::Adopted { .. } | Change::Started { .. } => {
             return Err(invalid("unexpected workflow change"));
         }
+        Change::Message {
+            id,
+            node,
+            text,
+            task,
+        } => {
+            if state.actor != ActorRef::LocalUser
+                || state.status != Status::Active
+                || state
+                    .current(&node)
+                    .is_none_or(|a| a.task_id != task || !matches!(a.phase, Phase::Running))
+            {
+                return Err(invalid("stale message target"));
+            }
+            messaging::enqueue(&mut state, id, None, &node, &text, at)?;
+        }
+        Change::Receipt { id, status } => messaging::receipt(&mut state, &id, status)?,
         Change::Amended { node, instruction } => {
             if cancelling
                 || state.current(&node).is_some()
@@ -248,7 +291,10 @@ pub fn apply(
             state.status = Status::Paused;
         }
         Change::Resumed if state.status == Status::Paused => state.status = Status::Active,
-        Change::CancelRequested if !cancelling => state.status = Status::Cancelling,
+        Change::CancelRequested if !cancelling => {
+            state.status = Status::Cancelling;
+            state.messages.iter_mut().for_each(messaging::expire);
+        }
         Change::Paused | Change::Resumed | Change::CancelRequested => {
             return Err(invalid("invalid workflow control"));
         }
@@ -289,7 +335,11 @@ pub fn apply(
                         .attempts
                         .get(&node)
                         .map_or(1, |h| h.last().map_or(1, |a| a.number.saturating_add(1)))
-                || number > state.plan.max_attempts
+                || number
+                    > state
+                        .plan
+                        .max_attempts
+                        .saturating_add(state.attempt_offset(&node))
                 || state.occupied() >= usize::from(state.plan.max_parallel)
                 || create_fingerprint.is_empty()
                 || inputs != scheduler::inputs(&state, spec)?
@@ -306,6 +356,7 @@ pub fn apply(
                 delivery.pending.remove(&node);
             }
             state.attempts.entry(node).or_default().push(Attempt {
+                resume_tree: None,
                 quota_reset_at: None,
                 executor: Some(spec.executor.clone()),
                 base: state.delivery.as_ref().map(|d| d.head.clone()),
@@ -319,6 +370,7 @@ pub fn apply(
             });
         }
         Change::Created {
+            resume_tree,
             node,
             number,
             task_version,
@@ -329,6 +381,7 @@ pub fn apply(
             {
                 return Err(invalid("unexpected task receipt"));
             }
+            attempt.resume_tree = resume_tree;
             attempt.phase = Phase::Created {
                 task_version,
                 submit_fingerprint,
@@ -345,6 +398,15 @@ pub fn apply(
             }
             attempt.binding = Some(binding);
             attempt.phase = Phase::Running;
+            let task = attempt.task_id.clone();
+            for m in state
+                .messages
+                .iter_mut()
+                .filter(|m| m.node == node && m.attempt == number && m.task.is_none())
+            {
+                m.task = Some(task.clone());
+                m.status = agent_protocol::workflow::MailStatus::Handoff;
+            }
         }
         Change::Settled {
             node,
@@ -352,7 +414,8 @@ pub fn apply(
             source_sequence,
             outcome,
         } => {
-            let retry = number < state.plan.max_attempts && !cancelling;
+            let in_round = number.saturating_sub(state.attempt_offset(&node));
+            let retry = in_round < state.plan.max_attempts && !cancelling;
             let reset = match &outcome {
                 Outcome::Quota { resets_at_unix } => coordinator::reset_time(*resets_at_unix, at),
                 _ => None,
@@ -393,13 +456,14 @@ pub fn apply(
                 },
                 Outcome::Refused { reason } if attempt.binding.is_none() => Phase::Failed {
                     reason,
-                    retry_at: retry.then(|| at.saturating_add(1000_i64 << (number - 1))),
+                    retry_at: retry.then(|| at.saturating_add(1000_i64 << (in_round - 1))),
                 },
                 Outcome::Unknown { reason } => Phase::Unknown { reason },
                 Outcome::Cancelled if cancelling => Phase::Cancelled,
                 _ => return Err(invalid("invalid workflow outcome")),
             };
             attempt.terminal_sequence = source_sequence;
+            messaging::settle(&mut state, &node, number);
         }
     }
     coordinator::restore_workers(&mut state, at);
@@ -407,6 +471,22 @@ pub fn apply(
     state.updated_at = at;
     refresh(&mut state);
     Ok(state)
+}
+
+// Skip refused dispatches, but never restore a successful contribution on
+// top of a new repair round. Only interrupted work on the same node qualifies.
+fn retry_source<'a>(
+    w: &'a Workflow,
+    node: &agent_protocol::workflow::Node,
+    a: &Attempt,
+) -> Option<&'a Attempt> {
+    let prev = w
+        .attempts
+        .get(&node.id)?
+        .iter()
+        .rev()
+        .find(|old| old.number < a.number && old.binding.is_some())?;
+    matches!(prev.phase, Phase::Failed { .. } | Phase::Unknown { .. }).then_some(prev)
 }
 
 fn active<'a>(w: &'a mut Workflow, node: &str, number: u16) -> Result<&'a mut Attempt, CoreError> {
@@ -441,16 +521,24 @@ fn refresh(w: &mut Workflow) {
                 )
             })
     {
-        w.status = Status::Completed;
+        if !schedule::wait_next(w) {
+            w.status = Status::Completed;
+        }
     } else if w.status != Status::Paused {
         w.status = if unknown
             || w.desk.as_ref().is_some_and(|d| d.attention.is_some())
             || w.delivery.as_ref().is_some_and(|d| d.issue.is_some())
-            || w.attempts
-                .values()
-                .filter_map(|h| h.last())
-                .any(|a| matches!(a.phase, Phase::Failed { retry_at: None, .. }))
-        {
+            || w.plan
+                .nodes
+                .iter()
+                .filter_map(|node| w.current(&node.id).map(|a|(node,a)))
+                .any(|(node,a)| {
+                    matches!(a.phase, Phase::Failed { retry_at: None, .. }) &&
+                (a.phase.requires_manual_retry() || a.number.saturating_sub(w.attempt_offset(&node.id)) >= w.plan.max_attempts ||
+                    w.desk.as_ref().is_none_or(|desk|desk.seen.contains(&a.task_id) ||
+                        (!matches!(&a.phase,Phase::Failed{reason,..} if reason=="quota_exhausted")
+                            && desk.pending.is_none())))
+                }) {
             Status::NeedsAttention
         } else {
             Status::Active

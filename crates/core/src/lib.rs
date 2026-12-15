@@ -232,8 +232,12 @@ pub struct TaskWorkspace {
 
 #[async_trait]
 pub trait CoreRepository: Send + Sync {
+    async fn bot_names(&self) -> Result<Vec<(String, String)>, RepositoryError> {
+        Ok(vec![])
+    }
     async fn bot_events(
         &self,
+        _owner: Option<&str>,
         _profile: bool,
         _before: Option<u64>,
         _after: Option<u64>,
@@ -245,6 +249,7 @@ pub trait CoreRepository: Send + Sync {
     }
     async fn workflow_aliases(
         &self,
+        _owner: Option<&str>,
     ) -> Result<std::collections::BTreeMap<agent_domain::ProjectId, Vec<String>>, RepositoryError>
     {
         Ok(std::collections::BTreeMap::new())
@@ -350,6 +355,15 @@ pub trait CoreRepository: Send + Sync {
         idempotency_key: &str,
     ) -> Result<Option<CommandAck>, RepositoryError>;
     async fn append(&self, request: AppendRequest) -> Result<AppendOutcome, RepositoryError>;
+    /// Group adoption receipts must commit together or none may be visible.
+    async fn append_adoptions(
+        &self,
+        _requests: Vec<AppendRequest>,
+    ) -> Result<Vec<EventEnvelope>, RepositoryError> {
+        Err(RepositoryError::Unavailable(
+            "atomic adoption unavailable".into(),
+        ))
+    }
     async fn bootstrap(&self) -> Result<BootstrapSnapshot, RepositoryError>;
     async fn installations(
         &self,
@@ -755,7 +769,8 @@ pub struct Core {
     active_reviews: tokio::sync::Mutex<turn_review::ActiveReviews>,
     // Orders availability changes with new work admission, not live execution.
     agent_admission: tokio::sync::RwLock<()>,
-    bot_turn: Arc<tokio::sync::Mutex<()>>,
+    bot_turn:
+        tokio::sync::Mutex<std::collections::BTreeMap<Option<String>, Arc<tokio::sync::Mutex<()>>>>,
     workflow_launch: tokio::sync::Mutex<()>,
     workflow_devices: workflow::devices::Pool,
     workflow_adoption: tokio::sync::Mutex<()>,
@@ -994,7 +1009,7 @@ impl Core {
             catalogs: Arc::default(),
             active_reviews: tokio::sync::Mutex::default(),
             agent_admission: tokio::sync::RwLock::default(),
-            bot_turn: Arc::default(),
+            bot_turn: tokio::sync::Mutex::default(),
             workflow_launch: tokio::sync::Mutex::default(),
             workflow_devices: workflow::devices::Pool::default(),
             workflow_adoption: tokio::sync::Mutex::default(),
@@ -1763,10 +1778,21 @@ impl Core {
             }
             _ => (vec![], vec![self.command_event(&envelope).await?]),
         };
+        if matches!(&envelope.payload, CoreCommand::CancelTurn(_)) {
+            // Preserve who requested the stop even if a deadline or stall races the receipt.
+            events[0].payload["reason"] = if workflow_id.is_some() {
+                json!("workflow_interrupt")
+            } else {
+                json!("user_stop")
+            };
+        }
         if let (Some(id), CoreCommand::CreateTask(task)) = (&workflow_id, &envelope.payload)
-            && let Some(path) = self.workflow_directory(id, &task.task_id).await?
+            && let Some((path, resume_tree)) = self.workflow_directory(id, &task.task_id).await?
         {
             events[0].payload["workingDirectory"] = json!(path);
+            if let Some(tree) = resume_tree {
+                events[0].payload["resumeTree"] = json!(tree);
+            }
         }
         // Resolve the exact queued executor before accepting, while availability
         // changes are excluded. A replacement registered later cannot own this run.
@@ -5913,6 +5939,7 @@ mod tests {
             preferred_executor: ex.clone(),
             stream_version: 1,
             active_primary_run: Some(agent_protocol::ActiveRunSummary {
+                permission_mode: None,
                 supports_steering: false,
                 run_id: RunId::new(),
                 turn_id: TurnId::new(),
@@ -5954,6 +5981,7 @@ mod tests {
             preferred_executor: ex.clone(),
             stream_version: 1,
             active_primary_run: Some(agent_protocol::ActiveRunSummary {
+                permission_mode: None,
                 supports_steering: false,
                 run_id: run.clone(),
                 turn_id: TurnId::new(),
@@ -6012,6 +6040,7 @@ mod tests {
             preferred_executor: executor.clone(),
             stream_version: 1,
             active_primary_run: Some(agent_protocol::ActiveRunSummary {
+                permission_mode: None,
                 supports_steering: false,
                 run_id: run_id.clone(),
                 turn_id: TurnId::new(),

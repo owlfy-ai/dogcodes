@@ -112,8 +112,8 @@ impl Core {
 
     /// Refresh on every recording. Slow or unavailable providers must not
     /// prevent the rest of the local vocabulary from reaching the recognizer.
-    pub(super) async fn voice_vocabulary(&self) -> Vec<String> {
-        let projects = self.bot_projects(None).await.unwrap_or_default();
+    pub(super) async fn voice_vocabulary(&self, owner: Option<&str>) -> Vec<String> {
+        let projects = self.bot_projects(None, owner).await.unwrap_or_default();
         let agents = self.bot_agents(&projects).await.unwrap_or_default();
         let catalogs = join_all(agents.iter().map(|agent| {
             tokio::time::timeout(Duration::from_millis(1500), self.bot_models(agent))

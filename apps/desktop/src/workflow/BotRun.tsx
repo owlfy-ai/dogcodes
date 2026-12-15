@@ -1,5 +1,6 @@
-import { Fragment, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import type { ProjectSummary, TaskSummary } from "@dogcodes/protocol";
+import { permissionKind } from "../permissionPresentation";
 import { executorKey } from "../agentOptions";
 import { AgentIcon, providerLabel } from "../agentPresentation";
 import { t, useI18n } from "../i18n";
@@ -12,7 +13,9 @@ import { MarkdownMessage } from "../MarkdownMessage";
 import type { Item } from "./BotHome";
 import type { Plan, Workflow, WorkflowControl, WorkflowRequest } from "./types";
 import { analyzeWorkflow, pendingAction, type NodeInfo } from "./workflowGraph";
+import { latestRework, ReworkLinks } from "./ReworkLinks";
 import { RunLinks, routeWorkflow } from "./RunLinks";
+import { RunHistorySummary } from "./RunHistorySummary";
 import { DeliveryPanel } from "./DeliveryPanel";
 import { deliveryIssue, deliveryLabel } from "../i18n/delivery";
 import "./BotRun.css";
@@ -199,6 +202,7 @@ function RunControls({
   );
 }
 
+type ApprovalNote = {node:string;attempt:number;at:number;state:"pending"|"resolved"|"expired"};
 interface RunProps {
   allowPublish?: boolean;
   projects?:ProjectSummary[];
@@ -248,7 +252,20 @@ export function BotRun({
     c = runCopy(lang),
     d = pickCopy(lang),
     a = assistantCopy(lang);
-  const infos = useMemo(() => analyzeWorkflow({ plan, delivery: flow?.delivery, attempts: flow?.attempts ?? {} }), [plan, flow]);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [approvals, setApprovals] = useState<ApprovalNote[] | null>([]);
+  const loadHistory = useRef(request);
+  loadHistory.current = request;
+  useEffect(() => {
+    if (!historyOpen || !flow?.id) return;
+    let disposed = false;
+    void loadHistory.current<ApprovalNote[]>({type:"approval_history",id:flow.id})
+      .then(rows => { if (!disposed) setApprovals(Array.isArray(rows) ? rows : []); })
+      .catch(() => { if (!disposed) setApprovals(null); });
+    return () => { disposed = true; };
+  }, [historyOpen, flow?.id, flow?.version]);
+  const infos = useMemo(() => analyzeWorkflow({ plan, delivery: flow?.delivery, attempts: flow?.attempts ?? {}, clock: flow?.clock }), [plan, flow]);
+  const repair = latestRework(flow);
   const stages: NodeInfo[][] = [];
   for (const info of infos) (stages[info.depth] ??= []).push(info);
   const output = infos.filter(
@@ -296,15 +313,23 @@ export function BotRun({
     : authorize
     ? c.proposed
     : b.expired;
-  const write = plan.nodes.some((n) => n.access === "write");
-  const deviceGrants = [plan, ...(plan.supervision?.companions ?? []).map((child) => child.plan)]
-    .flatMap((scope) => scope.nodes.flatMap((node) => {
-      if (!node.devices?.length) return [];
-      const title = projects?.find((p) => p.projectId === scope.projectId)?.displayName ?? scope.goal;
+  const scopes = [plan, ...(plan.supervision?.companions ?? []).map((child) => child.plan)];
+  const write = scopes.some((scope) => scope.nodes.some((node) => node.access === "write"));
+  const supervised = scopes.some((scope) => scope.nodes.some((node) => node.access === "supervised"));
+  const deviceGrants = scopes.flatMap((scope) => {
+    const title = projects?.find((p) => p.projectId === scope.projectId)?.displayName ?? scope.goal;
+    const grants = new Map<string, Set<string>>();
+    for (const node of scope.nodes) {
+      if (!node.devices?.length) continue;
       const agent = providerLabel(node.executor.providerId, lang);
-      return [`${title} · ${agent} (${node.id}) → ${node.devices.map((device) => c.devices[device]).join(" + ")}`];
-    }));
-  const supervised = plan.nodes.some((n) => n.access === "supervised");
+      const devices = grants.get(agent) ?? new Set<string>();
+      for (const device of node.devices) devices.add(c.devices[device]);
+      grants.set(agent, devices);
+    }
+    return Array.from(grants, ([agent, devices]) =>
+      (scopes.length > 1 ? title + " · " : "") + c.deviceGrant(agent, [...devices].join(lang.startsWith("zh") ? "、" : ", "))
+    );
+  });
   const parallel = (size: number) => size > 1 && (plan.maxParallel ?? size) >= size;
   const { gaps, rails } = routeWorkflow(stages, output);
   const layered = stages.length > 1;
@@ -345,8 +370,13 @@ export function BotRun({
   }
   function executionLog() {
     const blocks = desk?.quotaBlocks;
-    if (!desk || !blocks?.length || !primary) return events;
-    const log: (Item | { at: number; key: string; note: string })[] = [...events];
+    const log: (Item | { at: number; key: string; note: string })[] = events.filter(e=>e.event!=="workflow.message");
+    for (const m of flow?.messages ?? []) {
+      const signal = desk?.history.find(h=>h.wake.ticket===m.ticket)?.wake.signal;
+      const from = m.ticket === null ? c.mailUser : signal?.to===m.node && signal.node ? names([signal.node]) : b.coordinatorLabel;
+      log.push({key:m.id, at:m.at, note:from+" → "+names([m.node])+" · "+d.attemptN.replace("{n}",String(m.attempt))+" · "+c.mail[m.status]});
+    }
+    if (!desk || !blocks?.length || !primary) return log.sort((a,b)=>a.at-b.at);
     for (const block of blocks) {
       log.push({
         key: "quota-" + block.ticket,
@@ -382,11 +412,11 @@ export function BotRun({
     const canRetry =
       error !== null &&
       latest &&
-      latest.number < plan.maxAttempts &&
+      latest.number - (flow?.clock?.offsets[node.id] ?? 0) < plan.maxAttempts &&
       (live || flow?.status === "needs_attention");
     const cancelled = !latest && flow?.status === "cancelled";
     const running = state === "running" && !action;
-    const label = action
+    const label = error === "user_stopped" ? c.stopped : action
       ? d.statusLabel.needs_attention
       : cancelled
       ? d.nodeState.cancelled
@@ -414,6 +444,9 @@ export function BotRun({
           .filter(Boolean)
           .join(" · ");
     const provider = node.executor.providerId;
+    const unrestricted = plan.fullAccess && ["full", "bypass"].includes(permissionKind(provider, {
+      id: node.permissionMode, dangerous: false, label: "", description: "",
+    }));
     const previous = info.attempts.at(-2);
     const depleted = previous?.phase.state === "failed" && previous.phase.reason === "quota_exhausted"
       ? previous.executor?.providerId
@@ -447,9 +480,13 @@ export function BotRun({
             <span className="br-meta">
               <span>
                 {layered && <b className="br-level">{sequence(info.depth)}</b>}
-                {kind} · {node.devices?.length && node.access === "read_only" ? c.fileReadOnly : d.accessLabel[node.access]}
+                {kind} · {unrestricted ? b.fullAccess : node.devices?.length && node.access === "read_only" ? c.fileReadOnly : d.accessLabel[node.access]}
                 {!!node.devices?.length && <> · {node.devices.map((device) => c.devices[device]).join(" + ")}</>}
                 {upstream && <> · {upstream}</>}
+                {latest?.resumeTree && <span className="br-switch"> · {c.resumed}</span>}
+                {previous?.phase.state === "failed" && previous.phase.reason === "interrupted" && (
+                  <span className="br-switch"> · {c.retrying}</span>
+                )}
                 {depleted && depleted === provider && (running || state === "succeeded") && (
                   <> · <span className="br-switch">{b.resumedStep}</span></>
                 )}
@@ -484,7 +521,16 @@ export function BotRun({
               </span>
             )}
             <span className="br-instruction">{node.instruction}</span>
+            {flow?.messages?.filter(m=>m.node===node.id && m.ticket===null && ["unconfirmed","expired","rejected"].includes(m.status)).slice(-1).map(m=>
+              <span className="br-gate-issue" key={m.id}>{c.mail[m.status]}</span>
+            )}
           </summary>
+          {flow?.messages?.filter(m=>m.node===node.id).map(m=>(
+            <div className="br-meta" key={m.id}>
+              {m.ticket===null ? c.mailUser : b.coordinatorLabel} · {d.attemptN.replace("{n}",String(m.attempt))} · {c.mail[m.status]}
+              <p>{m.text}</p>
+            </div>
+          ))}
           {node.model && (
             <div className="br-meta">
               {d.model} · {node.model}
@@ -502,6 +548,17 @@ export function BotRun({
             </button>
           )}
         </details>
+        {repair?.owners.includes(node.id) && (
+          <details className="br-rework" key={repair.round}>
+            <summary>
+              <strong>↶ {c.rework(repair.round)}</strong>
+              <span>{repair.reason}</span>
+              <Icon name="down" />
+            </summary>
+            <p>{repair.sources.length ? names(repair.sources) : c.acceptance} → {providerLabel(provider, lang)}</p>
+            <p>{repair.reason}</p>
+          </details>
+        )}
         {intermediate && report(info, undefined, true)}
         {action && latest && (
           <button type="button" onClick={() => onOpenTask(latest.taskId)}>
@@ -509,9 +566,10 @@ export function BotRun({
             <Icon name="next" />
           </button>
         )}
-        {error !== null && (
+        {error !== null && (error !== "user_stopped" || canRetry) && (
           <div className="br-error">
-            {error === "quota_exhausted" ? t("agentUi.exhausted", undefined, lang) : error}{" "}
+            {error === "user_stopped" ? c.stopNote : error === "resume_conflict" ? c.resumeConflict :
+              error === "quota_exhausted" ? t("agentUi.exhausted", undefined, lang) : error}{" "}
             {canRetry && (
               <button type="button" disabled={busy} onClick={() => onRetry(node.id)}>
                 {d.retry}
@@ -539,6 +597,13 @@ export function BotRun({
             {status}
           </span>
         </div>
+        {plan.schedule && <div className="br-project">
+          <span>{lang.startsWith("zh") ? "定时巡检" : "Scheduled inspection"} · {flow?.clock?.runs ?? 0}/{plan.schedule.count}
+          {" · "}{plan.schedule.everyMinutes}{lang.startsWith("zh") ? " 分钟一次" : " min interval"}</span>
+          {(!flow || flow.clock?.nextAt != null) && <time>
+            {lang.startsWith("zh") ? "下次 " : "Next "}{new Date(flow?.clock?.nextAt ?? plan.schedule.firstAt).toLocaleString(lang)}
+          </time>}
+        </div>}
         <div className="br-project">
           <Icon name="folder" />
           <span data-tooltip={project?.path}>
@@ -555,6 +620,7 @@ export function BotRun({
         </div>
       </header>
       <div className="br-map" data-dense={stages.length >= 4 || undefined}>
+        {repair && <ReworkLinks repair={repair} />}
         <div className="br-hub">
           {hubProvider ? <AgentIcon providerId={hubProvider} size="small" /> : <Icon name="branch" />}
           {coordinatorLabel ?? <>{planner && providerLabel(planner, lang)} {c.planned}</>}
@@ -593,11 +659,20 @@ export function BotRun({
       )}
       {flow && (
         <footer className="br-footer">
-          <details className="br-history">
+          <details className="br-history" onToggle={e => setHistoryOpen(e.currentTarget.open)}>
             <summary>
               {c.log}
               <Icon name="down" />
             </summary>
+            {historyOpen && <RunHistorySummary key={flow.id} flow={flow} request={request} />}
+            {approvals === null && <div>{c.historyError}</div>}
+            {approvals?.map(({at,node,attempt,state}, i) => {
+              const agent = flow.attempts[node]?.find(a => a.number === attempt)?.executor;
+              return <div key={i}>
+                <time>{new Date(at).toLocaleTimeString(lang, {hour:"2-digit",minute:"2-digit"})}</time>
+                <span>{agent ? providerLabel(agent.providerId,lang) : names([node])} · {node} · {d.attemptN.replace("{n}",String(attempt))} · {c.approvalState[state]}</span>
+              </div>;
+            })}
             {executionLog().map((entry) => {
               if ("note" in entry) {
                 return <div key={entry.key}>
@@ -646,14 +721,16 @@ export function BotRun({
       {authorize && (
         <div className="br-permission">
           <div>
+            {plan.fullAccess ? (
+              <p className="br-full"><strong>{b.fullAccess}</strong> · {b.fullWarning}</p>
+            ) : <strong>{b.autonomous}</strong>}
             {deviceGrants.length > 0 && (
               <div className="br-device-grants">
-                <strong>{c.deviceGrant}</strong>
                 {deviceGrants.map((grant, i) => <p key={i}>{grant}</p>)}
               </div>
             )}
-            {write && <p>{b.editPermission}</p>}
-            {supervised && <p>{a.privacy}</p>}
+            {write && !plan.delivery && <p>{b.editPermission}</p>}
+            {supervised && !plan.fullAccess && <p className="br-supervised">{write ? c.supervised : a.privacy}</p>}
           </div>
           <button
             type="button"
@@ -661,7 +738,7 @@ export function BotRun({
             disabled={busy || !ready || !project}
             onClick={authorize}
           >
-            {write ? b.allowEdit : b.allow}
+            {plan.fullAccess ? b.allowFull : write ? b.allowEdit : b.allow}
             <Icon name="next" />
           </button>
         </div>

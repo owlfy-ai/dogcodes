@@ -5,6 +5,18 @@ use agent_protocol::workflow::{Attempt, Node, NodeKind};
 use std::{process::Stdio, time::Duration};
 use tokio::process::Command;
 
+static RUNTIME: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// Register a trusted application resource, never a path supplied by a project.
+pub fn configure_git(root: &Path) -> bool {
+    let binary = root.join(if cfg!(windows) {
+        "cmd/git.exe"
+    } else {
+        "bin/git"
+    });
+    binary.is_absolute() && binary.is_file() && RUNTIME.set(binary).is_ok()
+}
+
 type Result<T> = std::result::Result<T, &'static str>;
 
 pub(in crate::workflow) async fn run(dir: &Path, args: &[&str]) -> Result<String> {
@@ -16,7 +28,8 @@ pub(super) async fn run_with(
     args: &[&str],
     env: &[(&str, &std::ffi::OsStr)],
 ) -> Result<String> {
-    let mut cmd = Command::new("git");
+    let binary = RUNTIME.get().map_or(Path::new("git"), PathBuf::as_path);
+    let mut cmd = Command::new(binary);
     cmd.current_dir(dir)
         .env_clear()
         .env("GIT_CONFIG_NOSYSTEM", "1")
@@ -29,6 +42,19 @@ pub(super) async fn run_with(
     for var in ["PATH", "SystemRoot", "TMPDIR", "TEMP", "TMP"] {
         if let Some(v) = std::env::var_os(var) {
             cmd.env(var, v);
+        }
+    }
+    if let Some(bin) = RUNTIME.get().and_then(|p| p.parent()) {
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        cmd.env(
+            "PATH",
+            std::env::join_paths(
+                std::iter::once(bin.to_owned()).chain(std::env::split_paths(&path)),
+            )
+            .map_err(|_| "git_unavailable")?,
+        );
+        if !cfg!(windows) {
+            cmd.env("GIT_EXEC_PATH", bin.join("../libexec/git-core"));
         }
     }
     cmd.envs(env.iter().copied())
@@ -114,14 +140,22 @@ pub(super) async fn init_db(root: &Path, head: &str) -> Result<PathBuf> {
     Ok(root.join("objects.git"))
 }
 
-pub(super) async fn init(root: &Path, project: &str, base: &str) -> Result<()> {
+pub(super) async fn private_db(root: &Path, base: &str) -> Result<PathBuf> {
     let db = init_db(root, base).await?;
+    tokio::fs::create_dir_all(db.join("info"))
+        .await
+        .map_err(|_| "workspace_missing")?;
     tokio::fs::write(
         db.join("info/exclude"),
         b"/.dogcodes-mail-*.json\n/.dogcodes-ask-*.json\n",
     )
     .await
     .map_err(|_| "workspace_missing")?;
+    Ok(db)
+}
+
+pub(super) async fn init(root: &Path, project: &str, base: &str) -> Result<()> {
+    let db = private_db(root, base).await?;
     run(
         &db,
         &[
@@ -200,6 +234,9 @@ pub(in crate::workflow) async fn checkout(d: &Delivery, path: &Path, base: &str)
 }
 
 fn protected(path: &str) -> bool {
+    if super::snapshot::sensitive(path) {
+        return true;
+    }
     let lower = path.to_ascii_lowercase();
     let file = lower.rsplit('/').next().unwrap_or("");
     lower.split('/').any(|p| {
@@ -253,22 +290,16 @@ fn protected(path: &str) -> bool {
         || file.contains(".config.")
 }
 
-pub(super) async fn integrate(
-    w: &Workflow,
-    d: &Delivery,
+async fn validate_files(
+    path: &Path,
+    base: &str,
+    tree: &str,
     n: &Node,
-    a: &Attempt,
-) -> Result<Revision> {
-    let path = task(d, a);
-    let base = a.base.as_deref().ok_or("workspace_missing")?;
-    verify_tree(d, &path, base).await?;
-    // Only touch the index in this private task worktree. Materialize the
-    // exact tree, including newly created files, without using agent commits.
-    run(&path, &["add", "-A", "--", "."]).await?;
-    let tree = run(&path, &["write-tree"]).await?;
+    ui: bool,
+) -> Result<Vec<String>> {
     let files = run(
-        &path,
-        &["diff", "--no-renames", "--name-only", "-z", base, &tree],
+        path,
+        &["diff", "--no-renames", "--name-only", "-z", base, tree],
     )
     .await?
     .split_terminator('\0')
@@ -278,10 +309,7 @@ pub(super) async fn integrate(
         return Err("sensitive_changes");
     }
     if n.kind != NodeKind::Test
-        && w.plan
-            .delivery
-            .as_ref()
-            .is_some_and(|p| p.ui_runtime.is_some())
+        && ui
         && files
             .iter()
             .any(|f| f.eq_ignore_ascii_case("tests/dogcodes-ui.json"))
@@ -302,7 +330,7 @@ pub(super) async fn integrate(
     {
         return Err("test_scope_changed");
     }
-    let raw = run(&path, &["diff", "--raw", "--no-renames", "-z", base, &tree]).await?;
+    let raw = run(path, &["diff", "--raw", "--no-renames", "-z", base, tree]).await?;
     if raw
         .split_terminator('\0')
         .step_by(2)
@@ -310,6 +338,97 @@ pub(super) async fn integrate(
     {
         return Err("sensitive_changes");
     }
+    Ok(files)
+}
+
+async fn working_commit(d: &Delivery, path: &Path, base: &str) -> Result<String> {
+    verify_tree(d, path, base).await?;
+    Ok(super::snapshot::Snapshot::capture(path, Some(&db(d)))
+        .await?
+        .base)
+}
+
+pub(super) async fn matches_checkpoint(d: &Delivery, path: &Path, base: &str, tree: &str) -> bool {
+    let Ok(commit) = working_commit(d, path, base).await else {
+        return false;
+    };
+    run(path, &["rev-parse", &format!("{commit}^{{tree}}")])
+        .await
+        .is_ok_and(|actual| actual == tree)
+}
+
+// The old attempt remains intact. Replay its tracked edits, deletions and
+// non-ignored files only into the new private checkout. A concurrent integration
+// requires a clean three-way merge. Never silently fall back to a blank retry.
+pub(super) async fn resume(
+    d: &Delivery,
+    old: &Attempt,
+    path: &Path,
+    base: &str,
+    node: &Node,
+) -> Result<Option<String>> {
+    let prior = old.base.as_deref().ok_or("workspace_missing")?;
+    let source = working_commit(d, &task(d, old), prior).await?;
+    if source == prior {
+        checkout(d, path, base).await?;
+        return Ok(None);
+    }
+    let repo = db(d);
+    let tree = if prior == base {
+        run(&repo, &["rev-parse", &format!("{source}^{{tree}}")]).await?
+    } else {
+        run(&repo, &["merge-tree", "--write-tree", base, &source]).await?
+    };
+    if !oid(&tree) {
+        return Err("merge_conflict");
+    }
+    validate_files(&repo, base, &tree, node, true).await?;
+    if !matches_checkpoint(d, path, base, &tree).await {
+        checkout(d, path, base).await?;
+        run(
+            path,
+            &[
+                "restore",
+                "--source",
+                &tree,
+                "--staged",
+                "--worktree",
+                "--",
+                ".",
+            ],
+        )
+        .await?;
+        if !matches_checkpoint(d, path, base, &tree).await {
+            return Err("workspace_changed");
+        }
+    }
+    Ok(Some(tree))
+}
+
+pub(super) async fn integrate(
+    w: &Workflow,
+    d: &Delivery,
+    n: &Node,
+    a: &Attempt,
+) -> Result<Revision> {
+    let path = task(d, a);
+    let base = a.base.as_deref().ok_or("workspace_missing")?;
+    verify_tree(d, &path, base).await?;
+    // Only touch the index in this private task worktree. Materialize the
+    // exact tree, including newly created files, without using agent commits.
+    run(&path, &["add", "-A", "--", "."]).await?;
+    let tree = run(&path, &["write-tree"]).await?;
+    let files = validate_files(
+        &path,
+        base,
+        &tree,
+        n,
+        w.plan
+            .delivery
+            .as_ref()
+            .is_some_and(|p| p.ui_runtime.is_some()),
+    )
+    .await?;
     if files.is_empty() && n.kind == NodeKind::Implement && d.round == 1 {
         return Err("missing_changes");
     }
@@ -386,4 +505,103 @@ pub(super) async fn integrate(
         result,
         files,
     })
+}
+
+#[cfg(test)]
+mod retry_tests {
+    use super::*;
+    use agent_protocol::workflow::{Access, Phase};
+
+    #[tokio::test]
+    async fn checkpoint_preserves_edits_without_touching_previous_or_original_worktrees() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let source = root.join("project");
+        let private = root.join("delivery");
+        std::fs::create_dir_all(&source).unwrap();
+        std::fs::create_dir_all(&private).unwrap();
+        run(&source, &["init"]).await.unwrap();
+        std::fs::write(source.join("old"), "v1").unwrap();
+        std::fs::write(source.join("remove"), "unused").unwrap();
+        run(&source, &["add", "."]).await.unwrap();
+        run(&source, &["commit", "-m", "base"]).await.unwrap();
+        let base = source_head(&source).await.unwrap();
+        init(&private, source.to_str().unwrap(), &base)
+            .await
+            .unwrap();
+        let d = Delivery {
+            test_profile: None,
+            directory: private.to_string_lossy().into(),
+            head: base.clone(),
+            adopted: None,
+            round: 1,
+            revisions: vec![],
+            pending: std::collections::BTreeSet::new(),
+            checks: vec![],
+            checking: false,
+            rework_owners: std::collections::BTreeSet::new(),
+            feedback: vec![],
+            issue: None,
+            ready: false,
+        };
+        let old = Attempt {
+            task_id: agent_domain::TaskId::new(),
+            base: Some(base.clone()),
+            executor: None,
+            phase: Phase::Failed {
+                reason: "interrupted".into(),
+                retry_at: None,
+            },
+            inputs: vec![],
+            quota_reset_at: None,
+            binding: None,
+            terminal_sequence: None,
+            create_fingerprint: String::new(),
+            number: 1,
+            resume_tree: None,
+        };
+        let mut node = crate::workflow::tests::plan().nodes.remove(0);
+        node.kind = NodeKind::Implement;
+        node.access = Access::Write;
+        let prior = task(&d, &old);
+        checkout(&d, &prior, &base).await.unwrap();
+        std::fs::write(prior.join("old"), "v2").unwrap();
+        std::fs::write(prior.join("new"), "created").unwrap();
+        std::fs::remove_file(prior.join("remove")).unwrap();
+        let next = private.join("retry");
+        let tree = resume(&d, &old, &next, &base, &node)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            resume(&d, &old, &next, &base, &node)
+                .await
+                .unwrap()
+                .unwrap(),
+            tree
+        );
+        assert_eq!(std::fs::read_to_string(next.join("old")).unwrap(), "v2");
+        assert_eq!(
+            std::fs::read_to_string(next.join("new")).unwrap(),
+            "created"
+        );
+        assert!(!next.join("remove").exists());
+        assert_eq!(source_head(&next).await.unwrap(), base);
+        assert_eq!(std::fs::read_to_string(source.join("old")).unwrap(), "v1");
+        assert!(
+            run(&prior, &["diff", "--cached", "--name-only"])
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        std::fs::write(next.join("new"), "external change").unwrap();
+        assert!(!matches_checkpoint(&d, &next, &base, &tree).await);
+        assert!(resume(&d, &old, &next, &base, &node).await.is_err());
+        std::fs::write(prior.join(".env"), "private").unwrap();
+        assert!(
+            resume(&d, &old, &private.join("unsafe"), &base, &node)
+                .await
+                .is_err()
+        );
+    }
 }

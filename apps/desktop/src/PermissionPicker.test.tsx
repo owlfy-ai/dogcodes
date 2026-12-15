@@ -107,3 +107,15 @@ it("says which policy is in force to assistive technology and in its tooltip",as
  expect(trigger.getAttribute("aria-label")).toContain(trigger.querySelector(".composer-control-label")!.textContent!);
  expect(trigger.dataset.tooltip!.split("\n")).toHaveLength(2);
 });
+
+it("shows the active turn's actual permission without overwriting the next-turn preference", async () => {
+ const client={permissionCatalog:vi.fn(async()=>catalog)} as unknown as CoreClient;
+ const key="dogcodes.permissions:tsk_a:claude:ins_a";
+ localStorage.setItem(key,"bypass");
+ const run:ActiveRunSummary={executor,runId:"run_1",turnId:"trn_1",state:"running",startedAt:"2026-12-15T00:00:00Z",permissionMode:"default"};
+ await act(async()=>root.render(<PermissionPicker client={client} executor={executor} taskId="tsk_a" run={run} disabled={false} onChange={vi.fn()}/>));
+ expect(host.querySelector(".permission-trigger")?.textContent).toContain("操作前确认");
+ expect(localStorage.getItem(key)).toBe("bypass");
+ await act(async()=>root.render(<PermissionPicker client={client} executor={executor} taskId="tsk_a" run={{...run,permissionMode:undefined}} disabled={false} onChange={vi.fn()}/>));
+ expect(host.querySelector(".permission-trigger")?.textContent).not.toContain("完全访问");
+});

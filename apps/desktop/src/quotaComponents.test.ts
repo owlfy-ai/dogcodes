@@ -348,10 +348,11 @@ describe("quota components", () => {
       onSelect: vi.fn(),
       onCancel: vi.fn(),
     }));
-    expect(footer).toContain("额度已用尽，暂时无法发送");
-    expect(footer).toContain("额度已用尽");
     // Check visible labels, not coincidental numbers inside the Agent SVG path.
     expect(footer.replace(/<[^>]*>/g, "")).not.toContain("1.0");
-    expect(footer).toContain("disabled");
+    // Shown, never enforced: the reading can miss credits or pay-as-you-go.
+    const submit = footer.match(/<button[^>]*composer-submit[^>]*>/)?.[0];
+    expect(submit).toBeDefined();
+    expect(submit).not.toContain("disabled");
   });
 });

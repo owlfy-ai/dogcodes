@@ -167,7 +167,9 @@ fn classify(tool: &str, args: &Value) -> (ActivityMode, bool) {
         if args["steps"].as_array().is_some_and(|steps| {
             steps.iter().any(|step| {
                 if step.get("tool").is_some() {
-                    foreground(&step["args"])
+                    // Cua also accepts flat steps, `{tool, delivery_mode, ...}`,
+                    // whose arguments sit beside `tool` instead of in `args`.
+                    foreground(&step["args"]) || foreground(step)
                 } else {
                     step.as_object()
                         .is_some_and(|object| object.values().any(foreground))
@@ -203,6 +205,8 @@ mod tests {
         }
         for step in [
             json!({"tool":"hotkey","args":{"delivery_mode":"foreground"}}),
+            json!({"tool":"hotkey","delivery_mode":"foreground","keys":["cmd","v"]}),
+            json!({"tool":"scroll","scope":"desktop","direction":"down"}),
             json!({"hotkey":{"delivery_mode":"foreground"}}),
         ] {
             assert_eq!(

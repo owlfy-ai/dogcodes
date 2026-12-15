@@ -349,7 +349,11 @@ impl Session {
         let window = self.window(pid).await?;
         let exploring = case.steps.is_empty();
         let mut history = vec![];
-        for index in 0..if exploring { 6 } else { case.steps.len() } {
+        for index in 0..if exploring {
+            crate::workflow::exploration::MAX_ACTIONS
+        } else {
+            case.steps.len()
+        } {
             let selected;
             let step = if exploring {
                 tokio::time::sleep(Duration::from_millis(if index == 0 { 1600 } else { 500 }))
@@ -423,7 +427,7 @@ impl Session {
                 selected = match action.as_str() {
                     "fill" => Step::Fill {
                         text,
-                        value: "00000000000".into(),
+                        value: crate::workflow::journey::search(),
                     },
                     "click" => Step::Click { text },
                     _ => Step::Expect { text },

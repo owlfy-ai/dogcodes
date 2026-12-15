@@ -11,6 +11,7 @@ use std::{
 type Result<T> = std::result::Result<T, &'static str>;
 
 pub(in crate::workflow) struct Snapshot {
+    pub shadow: Option<agent_protocol::workflow::ShadowSource>,
     pub base: String,
     pub source_head: Option<String>,
     repo: PathBuf,
@@ -18,13 +19,21 @@ pub(in crate::workflow) struct Snapshot {
     _scratch: Option<tempfile::TempDir>,
 }
 
-fn sensitive(path: &str) -> bool {
+pub(super) fn sensitive(path: &str) -> bool {
     let lower = path.to_ascii_lowercase();
     let file = lower.rsplit('/').next().unwrap_or("");
     lower.split('/').any(|part| {
         matches!(
             part,
-            ".git" | ".ssh" | ".aws" | ".gnupg" | ".kube" | "node_modules"
+            ".git"
+                | ".ssh"
+                | ".aws"
+                | ".gnupg"
+                | ".kube"
+                | ".docker"
+                | ".azure"
+                | ".secrets"
+                | "node_modules"
         )
     }) || file.starts_with(".env")
         || file.starts_with(".dogcodes-")
@@ -32,7 +41,16 @@ fn sensitive(path: &str) -> bool {
         || file.contains("private_key")
         || matches!(
             file,
-            ".gitmodules" | ".npmrc" | ".netrc" | "id_rsa" | "id_ed25519"
+            ".gitmodules"
+                | ".gitconfig"
+                | ".pypirc"
+                | ".npmrc"
+                | "secrets.json"
+                | "auth.json"
+                | ".yarnrc.yml"
+                | ".netrc"
+                | "id_rsa"
+                | "id_ed25519"
         )
         || matches!(
             file.rsplit_once('.').map(|(_, ext)| ext),
@@ -95,10 +113,26 @@ async fn changes(path: &Path) -> Result<BTreeSet<String>> {
 
 impl Snapshot {
     pub(in crate::workflow) async fn capture(path: &Path, db: Option<&Path>) -> Result<Self> {
+        if db.is_none()
+            && let Some(kind) = super::shadow::classify(path).await?
+        {
+            let scratch = tempfile::tempdir().map_err(|_| "snapshot_unavailable")?;
+            let repo = git::init_db(scratch.path(), "").await?;
+            let base = super::shadow::capture(path, &repo, &kind).await?;
+            return Ok(Self {
+                shadow: Some(kind),
+                base,
+                source_head: None,
+                repo,
+                alternate: None,
+                _scratch: Some(scratch),
+            });
+        }
         let head = git::source_head(path).await?;
         let files = changes(path).await?;
         if files.is_empty() {
             return Ok(Self {
+                shadow: None,
                 base: head,
                 source_head: None,
                 repo: path.into(),
@@ -212,6 +246,7 @@ impl Snapshot {
         }
         Ok(Self {
             base,
+            shadow: None,
             source_head: Some(head),
             repo,
             alternate,

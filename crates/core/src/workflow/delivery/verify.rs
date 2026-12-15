@@ -392,6 +392,7 @@ mod tests {
             .unwrap();
         git::init(tmp.path(), &source, &head).await.unwrap();
         let delivery = Delivery {
+            test_profile: None,
             directory: tmp
                 .path()
                 .canonicalize()
@@ -405,6 +406,7 @@ mod tests {
             pending: std::collections::BTreeSet::new(),
             checks: vec![],
             checking: true,
+            rework_owners: std::collections::BTreeSet::new(),
             feedback: vec![],
             issue: None,
             ready: false,
@@ -480,6 +482,7 @@ mod tests {
             .await
             .unwrap();
         let delivery = Delivery {
+            test_profile: None,
             directory: tmp
                 .path()
                 .canonicalize()
@@ -493,6 +496,7 @@ mod tests {
             pending: std::collections::BTreeSet::new(),
             checks: vec![],
             checking: true,
+            rework_owners: std::collections::BTreeSet::new(),
             feedback: vec![],
             issue: None,
             ready: false,

@@ -38,7 +38,7 @@ beforeEach(async () => {
 });
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
-it("lets a conversation move on from an agent that's out of quota, keeping what was typed", async () => {
+it("lets a conversation send to an agent that looks out of quota, or move on keeping what was typed", async () => {
   const notice = () => host.querySelector(".quota-switch-notice");
   expect(notice()?.textContent).toContain("Codex");
   expect(host.querySelector<HTMLButtonElement>(".composer-submit")!.disabled).toBe(true);
@@ -47,6 +47,9 @@ it("lets a conversation move on from an agent that's out of quota, keeping what 
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(input, "keep me");
     input.dispatchEvent(new Event("input", { bubbles: true }));
   });
+  // The notice only advises: quota readings can miss credits or pay-as-you-go, so sending stays open.
+  expect(notice()).not.toBeNull();
+  expect(host.querySelector<HTMLButtonElement>(".composer-submit")!.disabled).toBe(false);
   await act(async () => notice()!.querySelector("button")!.click());
   await settle();
   expect(notice()).toBeNull();

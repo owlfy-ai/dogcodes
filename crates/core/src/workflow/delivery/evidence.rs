@@ -267,6 +267,7 @@ mod tests {
         let file = file_for(&parent, &hash);
         assert_eq!(image::image_dimensions(&file).unwrap().0, 1600);
         let d = Delivery {
+            test_profile: None,
             directory: parent.to_string_lossy().into_owned(),
             adopted: None,
             head: "a".repeat(40),
@@ -275,6 +276,7 @@ mod tests {
             pending: std::collections::BTreeSet::new(),
             checks: vec![],
             checking: false,
+            rework_owners: std::collections::BTreeSet::new(),
             feedback: vec![],
             issue: None,
             ready: false,

@@ -95,6 +95,8 @@ fn node(
     instruction: &str,
 ) -> Node {
     Node {
+        pinned: false,
+        routing: None,
         id: id.into(),
         kind,
         executor: executor.clone(),
@@ -245,6 +247,9 @@ async fn plan(
         ),
     ];
     Ok(Plan {
+        schedule: None,
+        bot_id: None,
+        full_access: false,
         project_id,
         project_version: 1,
         target_id: None,
@@ -258,6 +263,7 @@ async fn plan(
         memories: vec![],
         nodes,
         delivery: Some(DeliveryPolicy {
+            shadow: None,
             source_head: None,
             ui_runtime: None,
             base: git(dir, &["rev-parse", "HEAD"])?,

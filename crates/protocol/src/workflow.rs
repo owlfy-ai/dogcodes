@@ -20,7 +20,31 @@ pub use coordination::*;
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Schedule {
+    pub first_at: String,
+    pub every_minutes: u32,
+    pub count: u16,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScheduleState {
+    pub next_at: Option<i64>,
+    pub slot: i64,
+    pub runs: u16,
+    pub offsets: BTreeMap<String, u16>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Plan {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub schedule: Option<Schedule>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bot_id: Option<String>,
+    /// Only a local user can opt into unrestricted native worker modes.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub full_access: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub supervision: Option<Box<Supervision>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -55,7 +79,24 @@ impl Plan {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RouteEvidence {
+    pub candidates: u16,
+    pub active: u16,
+    pub successes: u16,
+    pub failures: u16,
+    pub remaining_percent: Option<u8>,
+    pub mean_cost_micros: Option<u64>,
+    pub same_project: bool,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Node {
+    /// An explicit user selection survives later plan revisions and quota failures.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pinned: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub routing: Option<RouteEvidence>,
     /// Explicit per-role device grants. Absent on old plans and ordinary coding work.
     #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
     pub devices: std::collections::BTreeSet<Device>,
@@ -147,6 +188,11 @@ pub enum Phase {
 
 impl Phase {
     #[must_use]
+    pub fn requires_manual_retry(&self) -> bool {
+        matches!(self, Self::Failed { reason, .. } if matches!(reason.as_str(), "user_stopped" | "resume_conflict"))
+    }
+
+    #[must_use]
     pub fn active(&self) -> bool {
         matches!(self, Self::Claimed | Self::Created { .. } | Self::Running)
     }
@@ -155,6 +201,9 @@ impl Phase {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Attempt {
+    /// Exact private working tree restored for this attempt. Never the project HEAD.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resume_tree: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub quota_reset_at: Option<i64>,
     /// Keep the original identity when a later plan revision changes the executor.
@@ -186,6 +235,10 @@ pub enum Status {
 #[serde(rename_all = "camelCase")]
 pub struct Workflow {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clock: Option<ScheduleState>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub messages: Vec<WorkflowMessage>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub desk: Option<Desk>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delivery: Option<Delivery>,
@@ -200,6 +253,14 @@ pub struct Workflow {
 
 impl Workflow {
     #[must_use]
+    pub fn attempt_offset(&self, node: &str) -> u16 {
+        self.clock
+            .as_ref()
+            .and_then(|s| s.offsets.get(node))
+            .copied()
+            .unwrap_or(0)
+    }
+    #[must_use]
     pub fn current(&self, node: &str) -> Option<&Attempt> {
         if self
             .delivery
@@ -208,7 +269,10 @@ impl Workflow {
         {
             return None;
         }
-        self.attempts.get(node)?.last()
+        self.attempts
+            .get(node)?
+            .last()
+            .filter(|a| a.number > self.attempt_offset(node))
     }
 
     #[must_use]
@@ -243,6 +307,8 @@ pub enum Control {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MemoryEntry {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub meta: Option<MemoryMeta>,
     pub id: agent_domain::MemoryId,
     pub project_id: Option<ProjectId>,
     pub kind: MemoryKind,
@@ -250,6 +316,23 @@ pub struct MemoryEntry {
     pub version: u64,
     pub updated_at: i64,
     pub author: ActorRef,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MemorySource {
+    Manual,
+    Conversation,
+    Inferred,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MemoryMeta {
+    pub source: MemorySource,
+    pub expires_at: Option<i64>,
+    pub request_id: Option<agent_domain::CommandId>,
+    pub bot_id: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -308,6 +391,9 @@ pub enum UiRuntime {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DeliveryPolicy {
+    /// A private root commit, never a commit or a ref in the selected folder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shadow: Option<ShadowSource>,
     /// For a private worktree snapshot, the actual project commit that parents
     /// `base`. The snapshot must never become part of a published branch.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -319,6 +405,13 @@ pub struct DeliveryPolicy {
     pub candidates: bool,
     pub max_reworks: u16,
     pub checks: Vec<Check>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ShadowSource {
+    Folder,
+    Unborn,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -353,8 +446,19 @@ pub struct Verification {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TestProfile {
+    pub project_id: ProjectId,
+    pub account: String,
+    pub dataset: String,
+    pub search: String,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Delivery {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub test_profile: Option<TestProfile>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub adopted: Option<String>,
     pub directory: String,
@@ -364,6 +468,9 @@ pub struct Delivery {
     pub pending: std::collections::BTreeSet<String>,
     pub checks: Vec<Verification>,
     pub checking: bool,
+    /// Direct repair recipients before scheduling their downstream dependants.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub rework_owners: std::collections::BTreeSet<String>,
     pub feedback: Vec<String>,
     pub issue: Option<String>,
     pub ready: bool,

@@ -10,6 +10,56 @@ use serde_json::{Value, json};
 
 use super::directory::AgentEntry;
 
+// Native auto modes retain the provider's own protection for exceptional
+// operations. Never convert arbitrary tool text into an approval.
+pub(super) fn worker_mode(
+    provider: &str,
+    catalog: &driver_api::PermissionCatalog,
+    workspace_write: bool,
+    devices: bool,
+    full_access: bool,
+) -> Option<String> {
+    if full_access && let Some(mode) = catalog.most_permissive_mode() {
+        return Some(mode);
+    }
+    let safe = |id: &str| {
+        catalog
+            .modes
+            .iter()
+            .any(|m| m.id == id && !m.dangerous && !scheduler::requires_full_access(provider, id))
+    };
+    if workspace_write {
+        // UI probes may build and launch the app in their disposable copy.
+        for id in [
+            "auto",
+            "acceptEdits",
+            "edit",
+            "onRequest",
+            "yolo",
+            "default",
+            "off",
+            "ask",
+            "desktop-approvals",
+            "promptUnmatched",
+            "configured",
+            "build",
+        ] {
+            if safe(id) {
+                return Some(id.into());
+            }
+        }
+        if !devices {
+            return None;
+        }
+    }
+    let mode = if devices {
+        catalog.device_analysis_mode()
+    } else {
+        catalog.analysis_mode()
+    };
+    mode.ok().flatten().filter(|id| safe(id))
+}
+
 impl Core {
     pub(super) async fn dispatch_bot_work(
         &self,
@@ -20,20 +70,31 @@ impl Core {
         delivery: (
             Option<super::tools::DeliveryRequest>,
             Option<agent_protocol::workflow::Supervision>,
+            &super::BotProfile,
+            Option<agent_protocol::workflow::Schedule>,
         ),
         read_private_context: bool,
     ) -> Value {
         let Ok(intent) = planner::validate(intent, text, true) else {
             return json!({"error":"invalid_dispatch"});
         };
+        let (delivery, supervision, profile, schedule) = delivery;
         let mut plan = match self
-            .bind_dispatch(&intent, project, agents, delivery.0)
+            .bind_dispatch(
+                &intent,
+                project,
+                agents,
+                delivery,
+                profile,
+                schedule.is_some(),
+            )
             .await
         {
             Ok(plan) => plan,
             Err(error) => return error,
         };
-        plan.supervision = delivery.1.map(Box::new);
+        plan.schedule = schedule;
+        plan.supervision = supervision.map(Box::new);
         let id = WorkflowId::new();
         if let Some(s) = &mut plan.supervision {
             for partner in &mut s.companions {
@@ -48,7 +109,9 @@ impl Core {
 
         // No history replay can enter here. Automatic execution is restricted
         // to native enforced read-only access and an explicitly scoped request.
-        let auto = project.selected
+        let auto = plan.schedule.is_none()
+            && !plan.full_access
+            && project.selected
             && !read_private_context
             && !plan.requires_devices()
             && plan.nodes.iter().all(|n| n.access == Access::ReadOnly)
@@ -86,7 +149,10 @@ impl Core {
         selected: &BotProject,
         agents: &[AgentEntry],
         delivery: Option<super::tools::DeliveryRequest>,
+        profile: &super::BotProfile,
+        recurring: bool,
     ) -> Result<Plan, Value> {
+        let full_access = profile.full_access && !recurring;
         let project_id = &selected.id;
         let unavailable = || json!({"error":"unavailable"});
         let project = self
@@ -107,11 +173,33 @@ impl Core {
             .await
             .map_err(|_| unavailable())?;
         let mut nodes = Vec::new();
+        let routing = if intent.nodes.iter().any(|n| n.agent == "auto") {
+            Some(
+                self.routing_pool(selected, agents, &candidates, profile.bot_id.as_deref())
+                    .await,
+            )
+        } else {
+            None
+        };
         for step in &intent.nodes {
-            let agent = agents
-                .iter()
-                .find(|a| a.key == step.agent)
-                .ok_or_else(|| json!({"error":"agent_required"}))?;
+            let (agent, automatic_model, evidence) = if step.agent == "auto" {
+                let (agent, model, evidence) = routing
+                    .as_ref()
+                    .and_then(|pool| {
+                        pool.pick(step, &nodes, delivery.is_some(), full_access, recurring)
+                    })
+                    .ok_or_else(|| json!({"error":"agent_required"}))?;
+                (agent, model, Some(evidence))
+            } else {
+                (
+                    agents
+                        .iter()
+                        .find(|a| a.key == step.agent)
+                        .ok_or_else(|| json!({"error":"agent_required"}))?,
+                    None,
+                    None,
+                )
+            };
             let problem = || json!({"error":"agent_required","agent":agent.provider});
             let executor = &agent.executor;
             if !step.devices.is_subset(&agent.devices)
@@ -129,32 +217,14 @@ impl Core {
                 .cached_permission_catalog(executor, None, false)
                 .await
                 .map_err(|_| problem())?;
-            let mode = if write {
-                [
-                    "default",
-                    "ask",
-                    "desktop-approvals",
-                    "promptUnmatched",
-                    "configured",
-                    "build",
-                ]
-                .into_iter()
-                .find(|id| {
-                    permissions
-                        .modes
-                        .iter()
-                        .any(|m| m.id == *id && !m.dangerous)
-                })
-                .map(String::from)
-            } else if !step.devices.is_empty() {
-                permissions.device_analysis_mode().ok().flatten()
-            } else {
-                permissions.analysis_mode().ok().flatten()
-            }
+            let mode = worker_mode(
+                executor.provider_id.as_str(),
+                &permissions,
+                write || (delivery.is_some() && !step.devices.is_empty()),
+                !step.devices.is_empty(),
+                full_access,
+            )
             .ok_or_else(problem)?;
-            if driver_api::permissions::is_dangerous_mode_id(&mode) {
-                return Err(problem());
-            }
             let access = if write {
                 Access::Write
             } else if mode == "read-only" {
@@ -183,9 +253,11 @@ impl Core {
                 }
                 Some(chosen.clone())
             } else {
-                None
+                automatic_model
             };
             nodes.push(Node {
+                pinned: evidence.is_none(),
+                routing: evidence,
                 devices: step.devices.clone(),
                 id: step.id.clone(),
                 kind: step.kind,
@@ -200,7 +272,14 @@ impl Core {
         }
         let independent = nodes.len() > 1 && nodes.iter().all(|n| n.inputs.is_empty());
         let writers = nodes.iter().filter(|n| n.access == Access::Write).count();
+        let shadow_writer = writers == 1
+            && project.target_id.is_none()
+            && super::delivery::shadow::classify(std::path::Path::new(&project.path))
+                .await
+                .map_err(|reason| json!({"error":"delivery_unavailable","reason":reason}))?
+                .is_some();
         let delivery = if writers > 1
+            || shadow_writer
             || nodes.iter().any(|n| n.kind == NodeKind::Test)
             || delivery.is_some()
         {
@@ -219,6 +298,9 @@ impl Core {
             None
         };
         let plan = Plan {
+            schedule: None,
+            bot_id: profile.bot_id.clone(),
+            full_access,
             supervision: None,
             revision: 1,
             project_id: project.project_id,
@@ -243,5 +325,77 @@ impl Core {
         };
         scheduler::validate(&plan).map_err(|_| json!({"error":"invalid_dispatch"}))?;
         Ok(plan)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::worker_mode;
+    use driver_api::permissions::{claude_for, codex, grok};
+    #[test]
+    fn execution_policy_is_native_and_opt_in() {
+        for (provider, catalog, auto, full) in [
+            ("codex", codex(), "default", "full-access"),
+            (
+                "claude-code",
+                claude_for(true, true),
+                "auto",
+                "bypassPermissions",
+            ),
+            (
+                "claude-code",
+                claude_for(false, true),
+                "acceptEdits",
+                "bypassPermissions",
+            ),
+            ("grok", grok(), "auto", "always-approve"),
+            (
+                "kimi",
+                driver_api::PermissionCatalog::new(
+                    "default",
+                    &[
+                        ("default", "", "", false),
+                        ("auto", "", "", true),
+                        ("yolo", "", "", false),
+                    ],
+                ),
+                "yolo",
+                "auto",
+            ),
+            (
+                "kiro",
+                driver_api::PermissionCatalog::new(
+                    "off",
+                    &[("off", "", "", false), ("on", "", "", true)],
+                ),
+                "off",
+                "on",
+            ),
+        ] {
+            assert_eq!(
+                worker_mode(provider, &catalog, true, false, false).as_deref(),
+                Some(auto)
+            );
+            assert_eq!(
+                worker_mode(provider, &catalog, true, true, false).as_deref(),
+                Some(auto)
+            );
+            assert_eq!(
+                worker_mode(provider, &catalog, true, true, true).as_deref(),
+                Some(full)
+            );
+        }
+        assert_eq!(
+            worker_mode("codex", &codex(), false, false, false).as_deref(),
+            Some("read-only")
+        );
+        assert_eq!(
+            worker_mode("codex", &codex(), false, true, false).as_deref(),
+            Some("read-only")
+        );
+        assert_eq!(
+            worker_mode("claude-code", &claude_for(true, false), true, false, true).as_deref(),
+            Some("auto")
+        );
     }
 }

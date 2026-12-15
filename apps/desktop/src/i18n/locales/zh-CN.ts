@@ -147,7 +147,6 @@ export const zhCN: TranslationDict = {
     selectAgent: "选择 Coding Agent",
     nextRoundAgent: "选择下一轮 Agent",
     currentAgent: "当前 Agent：{name}",
-    quotaExhausted: "额度已用尽，暂时无法发送",
     tooltipShortcuts: "Enter 发送 · Shift / Ctrl + Enter 换行",
     quotaOut: "{agent} 额度已用尽。",
     quotaNoOtherAgent: "没有其他可用的 Agent。",

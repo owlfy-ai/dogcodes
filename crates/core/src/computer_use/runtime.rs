@@ -36,6 +36,7 @@ pub(super) struct Driver {
     output: BufReader<process_scope::ProcessOutput>,
     next_id: u64,
     catalog: Value,
+    revisions: super::revision::Revisions,
 }
 
 impl Driver {
@@ -52,12 +53,17 @@ impl Driver {
             .stderr(Stdio::null())
             .env("DO_NOT_TRACK", "1")
             .env("CUA_DRIVER_RS_TELEMETRY_ENABLED", "0")
+            // `mcp` starts a GitHub release lookup that DO_NOT_TRACK does not
+            // cover and that would carry an inherited GH_TOKEN/GITHUB_TOKEN.
+            // The bundled driver is pinned; updates ship with dog.codes.
+            .env("CUA_DRIVER_RS_UPDATE_CHECK", "0")
             .env("CUA_DRIVER_RS_HOME", home)
             // The global switch authorizes ordinary host-desktop work. Do not inherit
             // a user's unrelated Cua manifest, recording or browser configuration.
             .env("CUA_DRIVER_PERMISSION_MODE", "standard")
             .env_remove("CUA_DRIVER_ALLOW_BRIEF_FOREGROUND")
             .env_remove("CUA_DRIVER_CAPABILITY_MANIFEST_FILE")
+            .env_remove("CUA_DRIVER_CAPABILITY_MANIFEST_APPROVED")
             .env_remove("CUA_DRIVER_SESSION_POLICY_FILE")
             .env_remove("CUA_DRIVER_POLICY_FILE")
             .env_remove("CUA_DRIVER_DANGEROUSLY_BYPASS_APPROVALS");
@@ -83,6 +89,7 @@ impl Driver {
             output,
             next_id: 1,
             catalog: Value::Null,
+            revisions: super::revision::Revisions::default(),
         };
         let initialized = async {
             driver.request("initialize", json!({"protocolVersion":"2025-03-26", "capabilities":{},"clientInfo":{"name":"dogcodes","version":"1"}})).await?;
@@ -121,9 +128,27 @@ impl Driver {
         let mut args = params.get("arguments").cloned().unwrap_or(json!({}));
         validate_call(name, &args)?;
         keep_images_in_result(name, &mut args);
+        let attached = self.revisions.attach(name, &mut args);
         let mut result = self
-            .request(method, json!({"name":name,"arguments":args}))
+            .request(method, json!({"name":name,"arguments":args.clone()}))
             .await?;
+        if let Some(revision) = attached {
+            match super::revision::refusal(&result) {
+                Some("changed") => super::revision::explain(&mut result, revision),
+                // The driver forgot the window or snapshot. That is not evidence
+                // of change, and a revision refusal precedes any input delivery.
+                Some(_) => {
+                    if let Some(object) = args.as_object_mut() {
+                        object.remove(super::revision::ARG);
+                    }
+                    result = self
+                        .request(method, json!({"name":name,"arguments":args}))
+                        .await?;
+                }
+                None => {}
+            }
+        }
+        self.revisions.observe(name, &result);
         describe_images(&mut result);
         describe_recovery(&mut result);
         Ok(result)

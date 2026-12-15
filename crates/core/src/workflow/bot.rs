@@ -1,11 +1,10 @@
-//! Single desktop assistant. The durable conversation is independent of any
+//! Independent desktop assistants. The durable conversation is independent of any
 //! provider session. Only user actions can submit or modify work.
 use super::{Change, invalid};
 use crate::{AppendRequest, Core, CoreError, command_identity};
 use agent_domain::{CommandId, ExecutorRef, MemoryId, ProjectId, WorkflowId};
 use agent_protocol::{
-    ActorRef, CommandEnvelope, CoreCommand, EventEnvelope, NewEvent, SteerTurn, StreamRef,
-    StreamType,
+    ActorRef, EventEnvelope, NewEvent, StreamRef, StreamType,
     workflow::{MemoryEntry, MemoryKind, Phase, Status, Workflow},
 };
 use serde::{Deserialize, Serialize};
@@ -36,6 +35,11 @@ impl Autonomy {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct BotProfile {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bot_id: Option<String>,
+    /// Only a local user can opt into unrestricted native worker modes.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub full_access: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub backup_executor: Option<ExecutorRef>,
     pub name: String,
     pub persona: String,
@@ -53,6 +57,8 @@ pub struct BotProfile {
 impl Default for BotProfile {
     fn default() -> Self {
         Self {
+            bot_id: None,
+            full_access: false,
             name: "DogCodes".into(),
             persona: String::new(),
             system_prompt: String::new(),
@@ -109,10 +115,184 @@ fn fingerprint(data: &Value) -> String {
     hex::encode(Sha256::digest(data.to_string().as_bytes()))
 }
 
+pub(super) fn desktop_only(plan: &agent_protocol::workflow::Plan) -> bool {
+    use agent_protocol::workflow::Requirement;
+    // Acceptance also covers ordinary test cases without UI interaction.
+    plan.full_access
+        || plan.requires_devices()
+        || plan
+            .delivery
+            .as_ref()
+            .is_some_and(|d| d.ui_runtime.is_some())
+        || plan.supervision.as_ref().is_some_and(|s| {
+            s.criteria
+                .iter()
+                .any(|item| matches!(item.kind, Requirement::Ui | Requirement::Explore))
+                || s.companions.iter().any(|c| desktop_only(&c.plan))
+        })
+}
+
+fn scoped(key: &str, owner: Option<&str>) -> String {
+    owner.map_or_else(|| key.to_owned(), |id| format!("{key}:{id}"))
+}
+
 impl Core {
-    pub(super) async fn bot_profile(&self) -> Result<(u64, BotProfile), CoreError> {
-        let Some(e) = self.repository.bot_events(true, None, None, 1).await?.pop() else {
-            return Ok((0, BotProfile::default()));
+    // A phone can approve only the exact answer addressed to its authenticated
+    // device. Never accept a client-constructed write plan or a desktop grant.
+    pub(super) async fn phone_proposal(
+        &self,
+        owner: Option<&str>,
+        actor: ActorRef,
+        request: &CommandId,
+        confirm: Option<&str>,
+    ) -> Result<Value, CoreError> {
+        use agent_protocol::workflow::{Access, Plan};
+        if !matches!(actor, ActorRef::PairedDevice(_)) {
+            return Err(invalid("paired device required"));
+        }
+        let key = scoped(&format!("bot:reply:{request}"), owner);
+        let Some(receipt) = self.repository.command_ack(&key).await? else {
+            if confirm.is_some() {
+                return Err(invalid("unknown reply"));
+            }
+            return Ok(json!({"pending":true}));
+        };
+        let seq = receipt
+            .first_sequence
+            .ok_or_else(|| invalid("reply unavailable"))?;
+        let ev = self
+            .repository
+            .sync_events(seq.saturating_sub(1), 1)
+            .await?
+            .into_iter()
+            .next()
+            .filter(|e| {
+                e.sequence == seq
+                    && e.event_type == "bot.reply"
+                    && e.stream.stream_id == scoped(CHAT, owner)
+                    && e.payload["author"] == json!(actor)
+                    && e.payload["requestId"] == json!(request)
+            })
+            .ok_or_else(|| invalid("reply unavailable"))?;
+        let answer = &ev.payload["response"];
+        let Some(dispatch) = answer.get("dispatch") else {
+            return Ok(
+                json!({"text":answer["text"],"error":answer["error"],"saved":answer["saved"].is_object(),"decision":answer["decision"].is_object()}),
+            );
+        };
+        let id: WorkflowId = serde_json::from_value(dispatch["id"].clone())
+            .map_err(|_| invalid("invalid proposal"))?;
+        let plan: Plan = serde_json::from_value(dispatch["plan"].clone())
+            .map_err(|_| invalid("invalid proposal"))?;
+        if plan.bot_id.as_deref() != owner {
+            return Err(invalid("wrong scope"));
+        }
+        if self.repository.workflow(&id).await?.is_some() {
+            return Ok(json!({"started":id}));
+        }
+        // Profile updates and resets cannot race a phone confirmation.
+        let lock = self
+            .bot_turn
+            .lock()
+            .await
+            .entry(owner.map(str::to_owned))
+            .or_default()
+            .clone();
+        let _guard = lock.lock().await;
+        let mut cursor = seq;
+        loop {
+            let page = self
+                .repository
+                .bot_events(owner, false, None, Some(cursor), PAGE)
+                .await?;
+            if page
+                .iter()
+                .any(|event| matches!(event.event_type.as_str(), "bot.reset" | "bot.user"))
+            {
+                return Err(invalid("proposal expired"));
+            }
+            if page.len() < PAGE {
+                break;
+            }
+            cursor = page
+                .iter()
+                .map(|e| e.sequence)
+                .max()
+                .filter(|n| *n > cursor)
+                .ok_or_else(|| invalid("invalid chat cursor"))?;
+        }
+        let pinned = fingerprint(&ev.payload);
+        let expired = chrono::Utc::now()
+            .timestamp_millis()
+            .saturating_sub(ev.recorded_at.timestamp_millis())
+            > 30 * 60 * 1000;
+        let (version, _) = self.bot_profile(owner).await?;
+        if expired || ev.payload["profileVersion"] != version {
+            return Err(invalid("proposal expired"));
+        }
+        let projects = self.repository.bootstrap().await?.projects;
+        let mut cards = vec![];
+        let mut writes = false;
+        for task in std::iter::once(&plan).chain(
+            plan.supervision
+                .iter()
+                .flat_map(|s| s.companions.iter().map(|c| &c.plan)),
+        ) {
+            let project = projects
+                .iter()
+                .find(|p| {
+                    p.project_id == task.project_id
+                        && p.target_id == task.target_id
+                        && p.stream_version == task.project_version
+                })
+                .ok_or_else(|| invalid("project changed"))?;
+            let steps = task
+                .nodes
+                .iter()
+                .map(|n| {
+                    json!({
+                        "provider":n.executor.provider_id,"kind":n.kind,"instruction":n.instruction,
+                        "access":n.access,"inputs":n.inputs,"id":n.id
+                    })
+                })
+                .collect::<Vec<_>>();
+            let can_edit = task.nodes.iter().any(|n| n.access != Access::ReadOnly);
+            writes |= can_edit;
+            cards.push(json!({
+                "name":project.display_name,"path":project.path,"target":project.target_id,
+                "goal":task.goal,"steps":steps,"isolated":task.delivery.is_some(),"writes":can_edit,
+                "checks":task.delivery.as_ref().map(|d|&d.checks)
+            }));
+        }
+        if let Some(token) = confirm {
+            if token != pinned || desktop_only(&plan) {
+                return Err(invalid("desktop or current proposal required"));
+            }
+            self.start_confirmed(&id, actor, plan).await?;
+            return Ok(json!({"started":id}));
+        }
+        Ok(
+            json!({"projects":cards,"writes":writes,"schedule":plan.schedule,"desktop":desktop_only(&plan),"token":(!desktop_only(&plan)).then_some(pinned)}),
+        )
+    }
+
+    pub(super) async fn bot_profile(
+        &self,
+        owner: Option<&str>,
+    ) -> Result<(u64, BotProfile), CoreError> {
+        let Some(e) = self
+            .repository
+            .bot_events(owner, true, None, None, 1)
+            .await?
+            .pop()
+        else {
+            return Ok((
+                0,
+                BotProfile {
+                    bot_id: owner.map(str::to_owned),
+                    ..Default::default()
+                },
+            ));
         };
         Ok((
             e.stream_version,
@@ -122,6 +302,7 @@ impl Core {
 
     async fn append_bot(
         &self,
+        owner: Option<&str>,
         event: &str,
         key: String,
         payload: Value,
@@ -129,14 +310,14 @@ impl Core {
     ) -> Result<bool, CoreError> {
         let stream = StreamRef {
             stream_type: StreamType::System,
-            stream_id: if version.is_some() { SETTINGS } else { CHAT }.into(),
+            stream_id: scoped(if version.is_some() { SETTINGS } else { CHAT }, owner),
         };
         let result = self
             .repository
             .append(AppendRequest {
                 request_fingerprint: Some(fingerprint(&payload)),
                 command_id: CommandId::new(),
-                idempotency_key: key,
+                idempotency_key: scoped(&key, owner),
                 expected_stream_version: version,
                 artifacts: vec![],
                 events: vec![NewEvent::hub(stream, event, payload)],
@@ -146,19 +327,36 @@ impl Core {
         Ok(!result.duplicate)
     }
 
-    pub(super) async fn bot_call(self: &Arc<Self>, request: BotCall) -> Result<Value, CoreError> {
+    pub(super) async fn bot_call(
+        self: &Arc<Self>,
+        bot_id: Option<String>,
+        request: BotCall,
+        actor: ActorRef,
+    ) -> Result<Value, CoreError> {
+        let owner = bot_id.as_deref();
+        let turn = self
+            .bot_turn
+            .lock()
+            .await
+            .entry(bot_id.clone())
+            .or_default()
+            .clone();
         match request {
             BotCall::Runtimes {} => {
                 let choices = self.orchestrator_candidates().await?;
                 Ok(json!({"automatic":super::runtime::automatic(&choices),"choices":choices}))
             }
-            BotCall::VoiceVocabulary {} => Ok(json!(self.voice_vocabulary().await)),
+            BotCall::VoiceVocabulary {} => Ok(json!(self.voice_vocabulary(owner).await)),
             BotCall::Profile {} => {
-                let (version, profile) = self.bot_profile().await?;
+                let (version, profile) = self.bot_profile(owner).await?;
                 Ok(json!({"version":version,"profile":profile}))
             }
-            BotCall::Save { version, profile } => {
-                let _guard = self.bot_turn.try_lock().map_err(|_| invalid("bot busy"))?;
+            BotCall::Save {
+                version,
+                mut profile,
+            } => {
+                profile.bot_id = bot_id.clone();
+                let _guard = turn.try_lock().map_err(|_| invalid("bot busy"))?;
                 if profile.name.trim().is_empty()
                     || profile.name.len() > 120
                     || profile.persona.len() > 2048
@@ -197,13 +395,14 @@ impl Core {
                 }
                 let payload = json!(profile);
                 self.append_bot(
+                    owner,
                     "bot.profile",
                     format!("bot:profile:{version}:{}", fingerprint(&payload)),
                     payload,
                     Some(version),
                 )
                 .await?;
-                let (version, profile) = self.bot_profile().await?;
+                let (version, profile) = self.bot_profile(owner).await?;
                 Ok(json!({"version":version,"profile":profile}))
             }
             BotCall::Inbox { before, after } => {
@@ -215,7 +414,7 @@ impl Core {
                 }
                 let mut events = self
                     .repository
-                    .bot_events(false, before, after, PAGE + 1)
+                    .bot_events(owner, false, before, after, PAGE + 1)
                     .await?;
                 let more = events.len() > PAGE;
                 events.truncate(PAGE);
@@ -223,7 +422,7 @@ impl Core {
                     events.reverse();
                 }
                 let cursor = events.first().map_or(after.unwrap_or(0), |e| e.sequence);
-                let pending = self.bot_turn.try_lock().is_err();
+                let pending = turn.try_lock().is_err();
                 let mut items = vec![];
                 let mut remaining = 12;
                 for event in events {
@@ -247,8 +446,9 @@ impl Core {
                 Ok(json!({"cursor":cursor,"pending":pending,"items":items,"more":more}))
             }
             BotCall::Reset { request_id } => {
-                let _guard = self.bot_turn.try_lock().map_err(|_| invalid("bot busy"))?;
+                let _guard = turn.try_lock().map_err(|_| invalid("bot busy"))?;
                 self.append_bot(
+                    owner,
                     "bot.reset",
                     format!("bot:reset:{request_id}"),
                     json!({}),
@@ -266,19 +466,21 @@ impl Core {
             } => {
                 let text = text.trim().to_owned();
                 self.check_bot_text(&text)?;
-                let payload = json!({"requestId":request_id,"version":version,"projectId":project_id,"workflowId":workflow_id,"text":text});
+                let mut payload = json!({"requestId":request_id,"version":version,"projectId":project_id,"workflowId":workflow_id,"text":text});
+                if actor != ActorRef::LocalUser {
+                    payload["author"] = json!(actor);
+                }
                 let key = format!("bot:send:{request_id}");
-                if let Some(ack) = self.repository.command_ack(&key).await? {
+                if let Some(ack) = self.repository.command_ack(&scoped(&key, owner)).await? {
                     command_identity::verify(&ack, &fingerprint(&payload))?;
                     return Ok(json!({"requestId":request_id}));
                 }
-                let guard = self
-                    .bot_turn
+                let guard = turn
                     .clone()
                     .try_lock_owned()
                     .map_err(|_| invalid("bot busy"))?;
-                let (current, profile) = self.bot_profile().await?;
-                if version != current {
+                let (current, profile) = self.bot_profile(owner).await?;
+                if version != current || (current == 0 && owner.is_some()) {
                     return Err(CoreError::Conflict("bot profile changed".into()));
                 }
                 if let Some(id) = &project_id
@@ -290,6 +492,9 @@ impl Core {
                 }
                 let workflow = if let Some(id) = workflow_id {
                     let w = self.workflow(&id).await?;
+                    if w.plan.bot_id != bot_id {
+                        return Err(invalid("bot task mismatch"));
+                    }
                     if Some(&w.plan.project_id) != project_id.as_ref() {
                         return Err(invalid("bot project mismatch"));
                     }
@@ -297,20 +502,30 @@ impl Core {
                 } else {
                     None
                 };
-                if self.append_bot("bot.user", key, payload, None).await? {
+                if self
+                    .append_bot(owner, "bot.user", key, payload, None)
+                    .await?
+                {
                     let core = self.clone();
                     let request_id = request_id.clone();
                     tokio::spawn(async move {
                         let _guard = guard;
                         let result = core
-                            .bot_answer(&profile, project_id.as_ref(), workflow.as_ref(), &text)
+                            .bot_answer(
+                                &profile,
+                                project_id.as_ref(),
+                                workflow.as_ref(),
+                                &text,
+                                &request_id,
+                                &actor,
+                            )
                             .await;
                         let response = match result {
                             Ok(answer) => answer,
                             Err(_) => json!({"error":"unavailable"}),
                         };
-                        let _=core.append_bot("bot.reply",format!("bot:reply:{request_id}"),
-                            json!({"requestId":request_id,"name":profile.name,"projectId":project_id,"workflowId":workflow.map(|w|w.id),"response":response}),None).await;
+                        let _=core.append_bot(profile.bot_id.as_deref(),"bot.reply",format!("bot:reply:{request_id}"),
+                            json!({"requestId":request_id,"author":actor,"profileVersion":version,"name":profile.name,"projectId":project_id,"workflowId":workflow.map(|w|w.id),"response":response}),None).await;
                     });
                 }
                 Ok(json!({"requestId":request_id}))
@@ -325,37 +540,36 @@ impl Core {
                 self.check_bot_text(&text)?;
                 let order = self.workflow_launch.lock().await;
                 let w = self.workflow(&id).await?;
+                if w.plan.bot_id != bot_id {
+                    return Err(invalid("bot task mismatch"));
+                }
+                if let Some(m) = w.messages.iter().find(|m| m.id == request_id) {
+                    if m.ticket.is_none() && m.node == node_id && m.text == text {
+                        return Ok(json!(w));
+                    }
+                    return Err(invalid("message id already used"));
+                }
                 if w.version != version || w.finished() || w.status == Status::Cancelling {
                     return Err(CoreError::Conflict("workflow changed".into()));
                 }
                 if let Some(a) = w.current(&node_id) {
-                    let b = a
-                        .binding
-                        .as_ref()
-                        .filter(|_| matches!(a.phase, Phase::Running))
-                        .ok_or_else(|| invalid("step is not running"))?;
-                    let task = self.require_task(&a.task_id).await?;
-                    if self
-                        .owned_run_control(&b.run_id)
-                        .is_none_or(|c| c.steering.get().is_none())
-                        || !task.active_primary_run.is_some_and(|r| {
-                            r.turn_id == b.turn_id && r.run_id == b.run_id && r.supports_steering
-                        })
-                    {
-                        return Err(invalid("live steering unavailable"));
+                    let task = a.task_id.clone();
+                    if !matches!(a.phase, Phase::Running) || a.binding.is_none() {
+                        return Err(invalid("step is not running"));
                     }
-                    let mut command = CommandEnvelope::local(CoreCommand::SteerTurn(SteerTurn {
-                        task_id: a.task_id.clone(),
-                        turn_id: b.turn_id.clone(),
-                        run_id: b.run_id.clone(),
-                        text: text.clone(),
-                    }));
-                    command.command_id = request_id.clone();
-                    command.idempotency_key = format!("bot:steer:{request_id}");
+                    self.record_workflow(
+                        &id,
+                        version,
+                        Change::Message {
+                            id: request_id,
+                            node: node_id,
+                            task,
+                            text,
+                        },
+                        None,
+                    )
+                    .await?;
                     drop(order);
-                    self.execute_internal(command, None, Some(id.clone()))
-                        .await?;
-                    self.append_bot("bot.steered",format!("bot:steered:{request_id}"),json!({"workflowId":id,"projectId":w.plan.project_id,"node":node_id,"text":text}),None).await?;
                 } else {
                     self.record_workflow(
                         &id,
@@ -388,8 +602,14 @@ impl Core {
         scope: Option<&ProjectId>,
         workflow: Option<&Workflow>,
         text: &str,
+        request: &CommandId,
+        actor: &ActorRef,
     ) -> Result<Value, CoreError> {
-        let notes = self.repository.workflow_memories(scope).await?;
+        let mut notes = self.repository.workflow_memories(scope).await?;
+        notes.retain(|n| {
+            super::memory::owned(n, profile.bot_id.as_deref())
+                && super::memory::current(n, scope, chrono::Utc::now().timestamp_millis())
+        });
         let mut saved = None;
         let explicit = text.starts_with("记住")
             || text.starts_with("请记住")
@@ -401,15 +621,38 @@ impl Core {
             let id = if let Some(existing) = notes.iter().find(|n| {
                 n.project_id == project_id && n.kind == MemoryKind::Note && n.text == fact
             }) {
+                if explicit
+                    && existing
+                        .meta
+                        .as_ref()
+                        .is_some_and(|m| m.expires_at.is_some())
+                {
+                    let confirmed = MemoryEntry {
+                        meta: Some(agent_protocol::workflow::MemoryMeta {
+                            bot_id: profile.bot_id.clone(),
+                            ..super::memory::learned(true, request)
+                        }),
+                        updated_at: chrono::Utc::now().timestamp_millis(),
+                        author: actor.clone(),
+                        ..existing.clone()
+                    };
+                    self.repository
+                        .edit_workflow_memory(&confirmed, false)
+                        .await?;
+                }
                 existing.id.clone()
             } else {
                 let entry = MemoryEntry {
+                    meta: Some(agent_protocol::workflow::MemoryMeta {
+                        bot_id: profile.bot_id.clone(),
+                        ..super::memory::learned(explicit, request)
+                    }),
                     id: MemoryId::new(),
                     project_id: project_id.clone(),
                     kind: MemoryKind::Note,
                     text: fact.to_owned(),
                     version: 0,
-                    author: ActorRef::LocalUser,
+                    author: actor.clone(),
                     updated_at: chrono::Utc::now().timestamp_millis(),
                 };
                 self.repository.edit_workflow_memory(&entry, false).await?;
@@ -425,34 +668,23 @@ impl Core {
                 json!({"error":"not_saved"})
             });
         }
-        let mut references = vec![];
-        let mut memory = vec![];
-        if profile.recall {
-            let mut candidates: Vec<_> = notes
-                .iter()
-                .filter(|n| {
-                    n.kind == MemoryKind::Note
-                        && (n.project_id.is_none() || n.project_id.as_ref() == scope)
-                })
-                .collect();
-            candidates.sort_by_key(|n| {
-                std::cmp::Reverse((
-                    relevance(text, &n.text),
-                    n.project_id.is_some(),
-                    n.updated_at,
-                ))
-            });
-            for n in candidates.into_iter().take(8) {
-                references.push(json!({"id":n.id,"version":n.version}));
-                memory.push(json!({"scope":if n.project_id.is_none(){"global"}else{"project"},"text":clip(&n.text,800)}));
-            }
-        }
-        let events = self.repository.bot_events(false, None, None, 160).await?;
+        let selected = if profile.recall {
+            self.recall_notes(profile, text, &notes, scope).await?
+        } else {
+            Vec::new()
+        };
+        let mut references = super::memory::references(&selected);
+        let memory = super::memory::context(&selected);
+        let events = self
+            .repository
+            .bot_events(profile.bot_id.as_deref(), false, None, None, 160)
+            .await?;
         let history = conversation(&events, scope, if profile.recall { &notes } else { &[] });
         let context = workflow.map(|w| super::tools::summary(w, "selected"));
-        let projects = self.bot_projects(scope).await?;
+        let projects = self.bot_projects(scope, profile.bot_id.as_deref()).await?;
         let agents = self.bot_agents(&projects).await?;
         let prompt = json!({
+            "currentTime": chrono::Local::now().to_rfc3339(),
             "autonomy": profile.autonomy,
             "projects": projects,
             "agents": agents,
@@ -469,6 +701,7 @@ impl Core {
             super::tools::CONTRACT
         );
         let turn = super::tools::Turn {
+            paired: actor != &ActorRef::LocalUser,
             projects: &projects,
             agents,
             selected: workflow,
@@ -481,6 +714,9 @@ impl Core {
             .await
             .unwrap_or_else(|_| json!({"error":"unavailable"}));
         answer["saved"] = json!(saved);
+        if let Some(other) = answer["recalled"].as_array() {
+            references.extend(other.iter().cloned());
+        }
         answer["recalled"] = json!(references);
         Ok(answer)
     }
@@ -643,15 +879,6 @@ fn extract_fact(text: &str, has_project: bool) -> Option<(bool, &str)> {
     let body = body.trim();
     (!body.is_empty()).then_some((global, body))
 }
-fn relevance(query: &str, note: &str) -> usize {
-    let lower = note.to_lowercase();
-    let chars: Vec<_> = query.to_lowercase().chars().take(128).collect();
-    chars
-        .windows(2)
-        .filter(|pair| lower.contains(&pair.iter().collect::<String>()))
-        .count()
-}
-
 fn feed_item(e: EventEnvelope) -> Value {
     let p = &e.payload;
     let data = if e.stream.stream_type == StreamType::Workflow {
@@ -696,6 +923,7 @@ mod tests {
     fn context_respects_scope_reset_and_revoked_notes() {
         let project = ProjectId::new();
         let mut note = MemoryEntry {
+            meta: None,
             id: MemoryId::new(),
             version: 1,
             text: "pref".into(),

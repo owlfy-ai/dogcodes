@@ -415,7 +415,6 @@ export const zhTW: TranslationDict = {
     selectAgent: "選擇 Coding Agent",
     nextRoundAgent: "選擇下一輪 Agent",
     currentAgent: "目前 Agent：{name}",
-    quotaExhausted: "額度已用盡，暫時無法送出",
     tooltipShortcuts: "Enter 送出 · Shift / Ctrl + Enter 換行",
     quotaOut: "{agent} 額度已用盡。",
     quotaNoOtherAgent: "沒有其他可用的 Agent。",

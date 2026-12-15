@@ -3,7 +3,7 @@ use super::*;
 use agent_domain::{ArtifactId, ExecutorRef, ProjectId, ProviderId, RunId, TurnId};
 use agent_protocol::workflow::{Access, Node, NodeKind};
 
-fn plan() -> Plan {
+pub(super) fn plan() -> Plan {
     let mut nodes = vec![];
     for (id, provider) in [
         ("a", "claude"),
@@ -13,6 +13,8 @@ fn plan() -> Plan {
     ] {
         let judge = id == "judge";
         nodes.push(Node {
+            pinned: false,
+            routing: None,
             devices: std::collections::BTreeSet::new(),
             id: id.into(),
             kind: if judge {
@@ -42,6 +44,9 @@ fn plan() -> Plan {
         });
     }
     Plan {
+        schedule: None,
+        bot_id: None,
+        full_access: false,
         supervision: None,
         memories: vec![],
         revision: 1,
@@ -80,7 +85,9 @@ fn claim(w: &Workflow, id: &str) -> Change {
     let node = w.plan.nodes.iter().find(|n| n.id == id).unwrap();
     Change::Claimed {
         node: id.into(),
-        number: w.current(id).map_or(1, |a| a.number + 1),
+        number: w
+            .current(id)
+            .map_or_else(|| w.attempt_offset(id) + 1, |a| a.number + 1),
         task_id: TaskId::new(),
         inputs: scheduler::inputs(w, node).unwrap(),
         create_fingerprint: "bound".into(),
@@ -94,6 +101,7 @@ fn launch(w: &mut Workflow, id: &str) {
     step(
         w,
         Change::Created {
+            resume_tree: None,
             node: id.into(),
             number,
             task_version: 1,
@@ -328,6 +336,7 @@ fn integration_rejects_stale_evidence_and_interrupted_checks_hold_review() {
     let base = "a".repeat(40);
     let head = "b".repeat(40);
     p.delivery = Some(DeliveryPolicy {
+        shadow: None,
         source_head: None,
         ui_runtime: None,
         base: base.clone(),
@@ -409,6 +418,7 @@ fn supervised() -> Plan {
     p.nodes[1].inputs = vec!["a".into()];
     p.deliverable = "b".into();
     p.delivery = Some(DeliveryPolicy {
+        shadow: None,
         source_head: None,
         ui_runtime: None,
         base: "a".repeat(40),
@@ -438,6 +448,34 @@ fn supervised() -> Plan {
 }
 
 #[test]
+fn phone_write_excludes_full_access_and_all_device_surfaces() {
+    use agent_protocol::workflow::{Check, Device, UiRuntime};
+    let mut p = supervised();
+    p.delivery.as_mut().unwrap().checks.push(Check::Acceptance);
+    assert!(!bot::desktop_only(&p));
+    p.full_access = true;
+    assert!(bot::desktop_only(&p));
+    p.full_access = false;
+    for device in [Device::Browser, Device::Computer, Device::Phone] {
+        p.nodes[0].devices.insert(device);
+        assert!(bot::desktop_only(&p));
+        p.nodes[0].devices.clear();
+    }
+    p.delivery.as_mut().unwrap().ui_runtime = Some(UiRuntime::Electron);
+    assert!(bot::desktop_only(&p));
+    let mut root = supervised();
+    root.supervision
+        .as_mut()
+        .unwrap()
+        .companions
+        .push(agent_protocol::workflow::Companion {
+            id: WorkflowId::new(),
+            plan: p,
+        });
+    assert!(bot::desktop_only(&root));
+}
+
+#[test]
 fn coordinator_recovery_fences_old_tickets_and_caps_turns() {
     use agent_protocol::workflow::{Directive, Signal};
     use coordinator::Event;
@@ -446,7 +484,11 @@ fn coordinator_recovery_fences_old_tickets_and_caps_turns() {
         let decision: Directive =
             serde_json::from_value(serde_json::json!({"action":action,"summary":"是否需要取整？"}))
                 .unwrap();
-        change(Event::Decide { ticket, decision })
+        change(Event::Decide {
+            ticket,
+            decision,
+            message_ids: std::collections::BTreeMap::new(),
+        })
     };
     let mut w = start(supervised());
     let wake = || {
@@ -526,7 +568,11 @@ fn coordinator_rejects_cycles_and_permission_escalation() {
         if let Ok(decision) = serde_json::from_value::<Directive>(
             serde_json::json!({"action":"proceed","summary":"revise","edits":[edit]}),
         ) {
-            let event = Event::Decide { ticket, decision };
+            let event = Event::Decide {
+                ticket,
+                decision,
+                message_ids: std::collections::BTreeMap::new(),
+            };
             assert!(
                 apply(
                     Some(w.clone()),
@@ -661,6 +707,86 @@ fn stalled_worker_interrupt_is_attempt_scoped_and_requires_a_terminal_receipt() 
     };
     step(&mut w, failed);
     assert_eq!(w.status, Status::NeedsAttention);
+}
+
+#[test]
+fn coordinator_cannot_restart_a_manually_stopped_worker() {
+    use agent_protocol::workflow::Signal;
+    use coordinator::Event;
+    let mut w = start(supervised());
+    step(
+        &mut w,
+        Change::Delivery {
+            step: delivery::Step::Prepared {
+                directory: std::env::temp_dir().to_string_lossy().into_owned(),
+            },
+        },
+    );
+    launch(&mut w, "a");
+    let task = w.current("a").unwrap().task_id.clone();
+    step(
+        &mut w,
+        Change::Settled {
+            node: "a".into(),
+            number: 1,
+            source_sequence: Some(1000),
+            outcome: Outcome::Failed {
+                reason: "user_stopped".into(),
+            },
+        },
+    );
+    assert_eq!(decide(&w, 2000, 3)["a"], Decision::NeedsAttention);
+    assert!(
+        apply(
+            Some(w.clone()),
+            w.id.clone(),
+            Change::Delivery {
+                step: delivery::Step::Rework {
+                    owners: std::collections::BTreeSet::from(["a".into()]),
+                    feedback: "retry".into()
+                }
+            },
+            2
+        )
+        .is_err()
+    );
+    // Even a replayed wake or an in-flight model decision must not bypass the stop.
+    step(
+        &mut w,
+        Change::Coordination {
+            event: Event::Wake {
+                signal: Signal::Failed {
+                    node: "a".into(),
+                    task,
+                    reason: "interrupted".into(),
+                },
+            },
+        },
+    );
+    let ticket = w.version;
+    step(
+        &mut w,
+        Change::Coordination {
+            event: Event::Lease,
+        },
+    );
+    let decision =
+        serde_json::from_value(serde_json::json!({"action":"retry","summary":"resume"})).unwrap();
+    assert!(
+        apply(
+            Some(w.clone()),
+            w.id.clone(),
+            Change::Coordination {
+                event: Event::Decide {
+                    ticket,
+                    decision,
+                    message_ids: std::collections::BTreeMap::new()
+                }
+            },
+            2
+        )
+        .is_err()
+    );
 }
 
 #[test]
@@ -896,6 +1022,9 @@ fn quota_reassignment_retains_attempt_identity_across_replay() {
         },
     );
     let failed = w.plan.nodes[0].clone();
+    let mut pinned = failed.clone();
+    pinned.pinned = true;
+    assert!(coordinator::quota_alternates(&w, &pinned).is_empty());
     let eligible = |w: &Workflow| coordinator::quota_alternates(w, &failed).len();
     assert_eq!(eligible(&w), 1);
     let mut unsafe_plan = w.clone();
@@ -929,7 +1058,11 @@ fn quota_reassignment_retains_attempt_identity_across_replay() {
     }))
     .unwrap();
     let change = Change::Coordination {
-        event: Event::Decide { ticket, decision },
+        event: Event::Decide {
+            ticket,
+            decision,
+            message_ids: std::collections::BTreeMap::new(),
+        },
     };
     step(&mut w, change.clone());
     let mut restored: Workflow = serde_json::from_slice(&serde_json::to_vec(&w).unwrap()).unwrap();
@@ -1102,4 +1235,240 @@ fn lone_worker_quota_waits_without_claiming_capacity() {
     assert_eq!(decide(&restored, 65_000, 1)["a"], Decision::Claim);
     step(&mut w, Change::Paused);
     assert_eq!(decide(&w, 65_000, 1)["a"], Decision::Paused);
+}
+
+#[test]
+fn workflow_test_fixture_requires_own_project_and_a_live_login_block() {
+    use agent_protocol::workflow::{Criterion, Requirement, TestProfile};
+    let mut w = start(supervised());
+    w.plan
+        .supervision
+        .as_mut()
+        .unwrap()
+        .criteria
+        .push(Criterion {
+            label: "Explore".into(),
+            kind: Requirement::Explore,
+        });
+    step(
+        &mut w,
+        Change::Delivery {
+            step: delivery::Step::Prepared {
+                directory: std::env::temp_dir().to_string_lossy().into_owned(),
+            },
+        },
+    );
+    let mut profile = TestProfile {
+        project_id: w.plan.project_id.clone(),
+        account: "test-a".into(),
+        dataset: "test-catalog".into(),
+        search: "42".into(),
+    };
+    let resume = |p: &TestProfile| Change::Coordination {
+        event: coordinator::Event::ResumeTest { profile: p.clone() },
+    };
+    assert!(apply(Some(w.clone()), w.id.clone(), resume(&profile), 2).is_err());
+    step(
+        &mut w,
+        Change::Delivery {
+            step: delivery::Step::Blocked {
+                reason: "explorer_needs_user".into(),
+            },
+        },
+    );
+    let valid = profile.clone();
+    profile.account = "test-../../data".into();
+    assert!(apply(Some(w.clone()), w.id.clone(), resume(&profile), 2).is_err());
+    profile = valid.clone();
+    profile.project_id = agent_domain::ProjectId::new();
+    assert!(apply(Some(w.clone()), w.id.clone(), resume(&profile), 2).is_err());
+    step(&mut w, resume(&valid));
+    assert_eq!(w.status, Status::Active);
+    assert_eq!(
+        w.delivery.as_ref().unwrap().test_profile.as_ref(),
+        Some(&valid)
+    );
+    assert!(apply(Some(w.clone()), w.id.clone(), resume(&valid), 2).is_err());
+}
+
+#[test]
+fn workflow_mail_routes_peers_and_allows_only_authorized_subtasks() {
+    use agent_protocol::workflow::{Directive, MailPurpose, MailStatus, Signal};
+    use coordinator::Event;
+    let mut p = supervised();
+    let mut second = p.nodes[0].clone();
+    second.id = "peer".into();
+    p.nodes[1].inputs.push(second.id.clone());
+    p.nodes.insert(1, second);
+    let mut w = start(p);
+    step(
+        &mut w,
+        Change::Delivery {
+            step: delivery::Step::Prepared {
+                directory: std::env::temp_dir().to_string_lossy().into_owned(),
+            },
+        },
+    );
+    launch(&mut w, "a");
+    launch(&mut w, "peer");
+    let task = w.current("a").unwrap().task_id.clone();
+    let question = |w: &mut Workflow, serial, purpose, to| {
+        step(
+            w,
+            Change::Coordination {
+                event: Event::Wake {
+                    signal: Signal::Question {
+                        node: "a".into(),
+                        task: task.clone(),
+                        serial,
+                        text: "help".into(),
+                        purpose: Some(purpose),
+                        to,
+                    },
+                },
+            },
+        );
+        step(
+            w,
+            Change::Coordination {
+                event: Event::Lease,
+            },
+        );
+    };
+    let decision = |w: &Workflow, messages: serde_json::Value, edits: serde_json::Value| {
+        let ticket = w.desk.as_ref().unwrap().pending.as_ref().unwrap().ticket;
+        let d: Directive=serde_json::from_value(serde_json::json!({"action":"proceed","summary":"routed","messages":messages,"edits":edits})).unwrap();
+        Change::Coordination {
+            event: coordinator::checked_decision(w, ticket, Some(d), 2),
+        }
+    };
+    question(&mut w, 1, MailPurpose::Question, Some("peer".into()));
+    let route = decision(
+        &w,
+        serde_json::json!({"a":"relayed","peer":"format?"}),
+        serde_json::json!([]),
+    );
+    step(&mut w, route);
+    assert_eq!(w.messages.len(), 2);
+    let msg = w.messages[0].clone();
+    let send = Change::Receipt {
+        id: msg.id,
+        status: MailStatus::Mailbox,
+    };
+    step(&mut w, send.clone());
+    assert!(apply(Some(w.clone()), w.id.clone(), send, 2).is_err());
+    assert!(
+        apply(
+            Some(w.clone()),
+            w.id.clone(),
+            Change::Message {
+                id: agent_domain::CommandId::new(),
+                task: TaskId::new(),
+                node: "peer".into(),
+                text: "stale".into()
+            },
+            2
+        )
+        .is_err()
+    );
+    question(&mut w, 2, MailPurpose::Subtask, None);
+    let helper = |template: &str| serde_json::json!([{"id":"helper","template":template,"before":"b","inputs":["a"],"instruction":"extra work"}]);
+    let messages = serde_json::json!({"a":"requested"});
+    let invalid = decision(&w, messages.clone(), helper("unapproved"));
+    assert!(matches!(
+        invalid,
+        Change::Coordination {
+            event: Event::RetryConsult
+        }
+    ));
+    let mut spent = w.clone();
+    let attempts = spent.attempts.get_mut("a").unwrap();
+    let mut prior = attempts[0].clone();
+    prior.task_id = TaskId::new();
+    prior.phase = Phase::Cancelled;
+    attempts[0].number = 2;
+    attempts.insert(0, prior);
+    assert!(matches!(
+        decision(&spent, messages.clone(), helper("peer")),
+        Change::Coordination {
+            event: Event::RetryConsult
+        }
+    ));
+    let valid = decision(&w, messages, helper("peer"));
+    step(&mut w, valid);
+    assert_eq!(w.plan.revision, 2);
+    assert_eq!(w.plan.nodes[2].id, "helper");
+    assert!(w.plan.nodes[3].inputs.contains(&"helper".to_owned()));
+    assert_eq!(w.current("a").unwrap().task_id, task);
+    question(&mut w, 3, MailPurpose::Subtask, None);
+    let decline = decision(
+        &w,
+        serde_json::json!({"a":"outside scope"}),
+        serde_json::json!([]),
+    );
+    step(&mut w, decline);
+    assert_eq!(w.plan.revision, 2);
+    assert_eq!(w.messages.last().unwrap().text, "outside scope");
+    let id = w.messages.last().unwrap().id.clone();
+    step(
+        &mut w,
+        Change::Receipt {
+            id: id.clone(),
+            status: MailStatus::Native,
+        },
+    );
+    step(&mut w, Change::CancelRequested);
+    assert_eq!(w.messages[0].status, MailStatus::Mailbox);
+    assert_eq!(w.messages[1].status, MailStatus::Expired);
+    assert_eq!(w.messages.last().unwrap().status, MailStatus::Unconfirmed);
+    assert!(
+        apply(
+            Some(w.clone()),
+            w.id.clone(),
+            Change::Receipt {
+                id,
+                status: MailStatus::Accepted
+            },
+            2
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn recurring_inspection_coalesces_offline_slots_and_replays_without_duplicate_claims() {
+    let mut p = plan();
+    p.nodes.truncate(1);
+    p.deliverable = "a".into();
+    p.schedule = Some(agent_protocol::workflow::Schedule {
+        first_at: "1970-01-01T08:00:00+08:00".into(),
+        every_minutes: 1440,
+        count: 3,
+    });
+    let mut w = start(p.clone());
+    p.schedule.as_mut().unwrap().first_at = "1970-01-01T00:00:00Z".into();
+    assert_eq!(w.clock, start(p.clone()).clock);
+    let day = 86_400_000;
+    step(&mut w, Change::Paused);
+    assert_eq!(schedule::due(&w, day), None);
+    step(&mut w, Change::Resumed);
+    for i in 1..=3 {
+        let now = day * (i + 2) + 1;
+        let slot = schedule::due(&w, now).unwrap();
+        assert_eq!(slot, now - 1);
+        let tick = Change::Tick { slot };
+        w = apply(Some(w.clone()), w.id.clone(), tick.clone(), now).unwrap();
+        assert!(apply(Some(w.clone()), w.id.clone(), tick, now).is_err());
+        assert!(w.current("a").is_none());
+        launch(&mut w, "a");
+        assert_eq!(schedule::due(&w, now + day), None);
+        let done = success(&w, "a");
+        step(&mut w, done);
+        w = serde_json::from_value(serde_json::to_value(&w).unwrap()).unwrap();
+        assert_eq!(w.finished(), i == 3);
+        assert_eq!(schedule::due(&w, now), None);
+    }
+    assert_eq!(w.attempts["a"].len(), 3);
+    p.full_access = true;
+    assert!(scheduler::validate(&p).is_err());
 }

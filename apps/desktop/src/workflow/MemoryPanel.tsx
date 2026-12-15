@@ -73,7 +73,13 @@ export function MemoryPanel({
           <div className="wf-memory-row" key={m.id}>
             <label>
               <span>
-                <small>{m.kind === "alias" ? c.alias : m.projectId ? c.scoped : c.global}</small>
+                <small>{m.kind === "alias" ? c.alias : m.projectId ? c.scoped : c.global}
+                  {" · v"}{m.version}{" · "}{new Date(m.updatedAt).toLocaleDateString(resolvedLanguage)}
+                  {m.meta?.source === "inferred" && (resolvedLanguage.startsWith("zh") ? " · 推断" : " · Inferred")}
+                  {m.meta?.expiresAt && (m.meta.expiresAt <= Date.now()
+                    ? (resolvedLanguage.startsWith("zh") ? " · 已过期" : " · Expired")
+                    : " → " + new Date(m.meta.expiresAt).toLocaleDateString(resolvedLanguage))}
+                </small>
                 {m.text}
               </span>
             </label>

@@ -183,6 +183,10 @@ pub enum Signal {
         tasks: BTreeMap<String, TaskId>,
     },
     Question {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        to: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        purpose: Option<MailPurpose>,
         node: String,
         task: TaskId,
         serial: u16,
@@ -257,4 +261,38 @@ pub struct Edit {
     pub before: Option<String>,
     pub inputs: Vec<String>,
     pub instruction: String,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MailPurpose {
+    Question,
+    Answer,
+    Subtask,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MailStatus {
+    Queued,
+    Native,
+    Accepted,
+    Mailbox,
+    Handoff,
+    Expired,
+    Rejected,
+    Unconfirmed,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkflowMessage {
+    pub id: agent_domain::CommandId,
+    pub ticket: Option<u64>,
+    pub node: String,
+    pub attempt: u16,
+    pub task: Option<TaskId>,
+    pub text: String,
+    pub status: MailStatus,
+    pub at: i64,
 }

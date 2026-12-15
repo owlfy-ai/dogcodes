@@ -43,7 +43,9 @@ impl Core {
             }
         }
         for c in &s.companions {
-            if &c.id == id
+            if c.plan.bot_id != plan.bot_id
+                || c.plan.full_access != plan.full_access
+                || &c.id == id
                 || c.plan.supervision.as_ref().and_then(|p| p.parent.as_ref()) != Some(id)
                 || self.repository.workflow(&c.id).await?.is_some()
             {
@@ -55,7 +57,8 @@ impl Core {
                 self.require_available_executor(&n.executor).await?;
                 self.require_executor_on_project_target(&c.plan.project_id, &n.executor)
                     .await?;
-                self.validate_node_settings(n, None).await?;
+                self.validate_node_settings(n, None, plan.full_access)
+                    .await?;
             }
         }
         Ok(())
@@ -142,7 +145,7 @@ impl Core {
                     return Ok(Some(false));
                 }
                 if self
-                    .start_workflow(&c.id, ActorRef::LocalUser, c.plan.clone())
+                    .start_confirmed(&c.id, w.actor.clone(), c.plan.clone())
                     .await
                     .is_err()
                 {

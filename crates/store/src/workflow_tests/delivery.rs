@@ -1,8 +1,10 @@
 use super::*;
+use agent_protocol::workflow::MailStatus;
 use driver_api::{
     AgentDriver, DriverError, DriverEvent, DriverEventStream, PermissionCatalog, PromptRequest,
     SessionHandle, SessionRequest,
 };
+use futures::StreamExt;
 use serde_json::{Value, json};
 use std::{fs, path::Path, process::Command};
 
@@ -28,6 +30,116 @@ fn git(path: &Path, args: &[&str]) -> String {
 
 const REQUEST: &str = "帮我在钵钵虾中实现会员积分系统，Claude 负责后端，Gemini 负责前端，GPT 负责测试，Kimi 负责审查。你自行协调他们，发现问题就安排返工，直到功能开发完成、测试通过，再通知我验收。";
 struct Worker(agent_domain::ExecutorRef);
+struct Steering(std::path::PathBuf);
+#[async_trait::async_trait]
+impl driver_api::TurnSteering for Steering {
+    async fn send(&self, id: &str, text: &str) -> Result<driver_api::SteerDelivery, DriverError> {
+        assert_eq!(text, "Do not change other files");
+        let target = self.0.join(".dogcodes-ask-native.json");
+        assert!(!target.exists(), "duplicate steering");
+        fs::write(target, id).unwrap();
+        Ok(driver_api::SteerDelivery::Accepted)
+    }
+}
+
+const DESKTOP_REQUEST: &str = "检查钵钵虾订单列表页面的 UI 和 UX，实际打开软件体验操作流程，找出最值得改进的三个问题，完成优化并重新打开软件验证效果。";
+
+// Synthetic metadata and files only. No actual device or worker runs before approval.
+async fn desktop_proposal(live: bool) {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path().join("client");
+    fs::create_dir_all(dir.join("src")).unwrap();
+    git(&dir, &["init"]);
+    fs::write(dir.join("package.json"), r#"{"name":"demo-store","scripts":{"test":"node --test"},"devDependencies":{"electron":"45"}}"#).unwrap();
+    fs::write(
+        dir.join("src/Orders.tsx"),
+        "export const Orders = () => <h1>订单列表</h1>",
+    )
+    .unwrap();
+    git(&dir, &["add", "."]);
+    git(&dir, &["commit", "-m", "synthetic desktop fixture"]);
+    fs::write(
+        dir.join("src/Orders.tsx"),
+        "export const Orders = () => <main><h1>订单列表</h1><button>筛选</button></main>",
+    )
+    .unwrap();
+    let store = Arc::new(SqliteStore::open_in_memory().unwrap());
+    let core = Arc::new(Core::new(store.clone()).with_computer_use(
+        temp.path().join("no-proxy"),
+        temp.path().join("no-driver"),
+        temp.path().join("cua"),
+    ));
+    let planner: Arc<dyn AgentDriver> = if live {
+        local_bot_driver(
+            "codex",
+            std::env::var_os("DOGCODES_BOT_BIN").unwrap().into(),
+            std::env::var("DOGCODES_BOT_VERSION").unwrap(),
+            None,
+        )
+        .await
+    } else {
+        Arc::new(Worker(executor("fake")))
+    };
+    register(&core, store.as_ref(), planner).await;
+    for id in ["claude-code", "kimi"] {
+        register(&core, store.as_ref(), Arc::new(Worker(executor(id)))).await;
+    }
+    test_plan(&core, dir.to_str().unwrap()).await;
+    bot(&core,json!({"action":"send","requestId":agent_domain::CommandId::new(),"version":0,"text":DESKTOP_REQUEST})).await.unwrap();
+    let inbox = wait_bot(&core).await;
+    let reply = &inbox["items"][0]["data"]["response"];
+    println!(
+        "trace={} error={} reason={} correction={}",
+        reply["tools"], reply["error"], reply["reason"], reply["correctionReason"]
+    );
+    let plan: Plan = serde_json::from_value(reply["dispatch"]["plan"].clone())
+        .unwrap_or_else(|e| panic!("{e}: {reply}"));
+    assert_eq!(reply["tools"][0], "inspect_project");
+    assert!(plan.delivery.as_ref().unwrap().source_head.is_some());
+    assert_eq!(
+        reply["dispatch"]["plan"]["delivery"]["uiRuntime"],
+        "electron"
+    );
+    assert!(
+        plan.nodes
+            .iter()
+            .any(|node| node.kind == NodeKind::Implement)
+    );
+    assert!(plan.nodes.iter().any(|node| node.kind == NodeKind::Test));
+    assert!(plan.nodes.iter().any(|node| node.kind == NodeKind::Review));
+    assert!(core.workflows(false).await.unwrap().is_empty());
+    assert!(core.bootstrap().await.unwrap().tasks.is_empty());
+    if !live {
+        assert_eq!(reply["correctionReason"], "delivery_schema");
+        assert_eq!(reply["tools"], json!(["inspect_project", "dispatch"]));
+        assert!(!reply.to_string().contains("REJECTED_FIELD"));
+        for (text, reason) in [
+            ("重复错误依赖", "invalid_graph"),
+            ("纠错时切换工具", "unsupported_tool"),
+        ] {
+            bot(&core, json!({"action":"send","requestId":agent_domain::CommandId::new(),"version":0,"text":text})).await.unwrap();
+            let inbox = wait_bot(&core).await;
+            let response = &inbox["items"][0]["data"]["response"];
+            assert_eq!(response["error"], "invalid_dispatch");
+            assert_eq!(response["correctionReason"], "invalid_graph");
+            assert_eq!(response["reason"], reason);
+            assert!(response["decision"].is_null());
+            assert!(response["dispatch"].is_null());
+            assert!(core.workflows(false).await.unwrap().is_empty());
+        }
+    }
+}
+
+#[tokio::test]
+async fn workflow_corrects_desktop_plan_after_inspection_without_dispatching() {
+    desktop_proposal(false).await;
+}
+
+#[tokio::test]
+#[ignore = "real Codex planning only, requires DOGCODES_BOT_BIN and DOGCODES_BOT_VERSION"]
+async fn workflow_live_codex_desktop_proposal() {
+    desktop_proposal(true).await;
+}
 
 #[async_trait::async_trait]
 impl AgentDriver for Worker {
@@ -46,13 +158,16 @@ impl AgentDriver for Worker {
         _: Option<&str>,
         system: Option<&str>,
     ) -> Result<SessionHandle, DriverError> {
-        assert!(system.unwrap().contains("maxReworks"));
+        assert!(
+            system.is_some_and(|v| v.contains("maxReworks") || v.contains("independent UI tester"))
+        );
         Ok(SessionHandle::new("bot".into()))
     }
     async fn permission_catalog(&self, _: Option<&str>) -> Result<PermissionCatalog, DriverError> {
         Ok(PermissionCatalog::new(
             "default",
             &[
+                ("full-access", "Full", "test only", true),
                 ("default", "Default", "supervised", false),
                 ("read-only", "Read only", "read only", false),
             ],
@@ -70,8 +185,77 @@ impl AgentDriver for Worker {
         let provider = self.0.provider_id.as_str();
         let text = if provider == "fake" {
             let input: Value = serde_json::from_str(&r.prompt).unwrap();
-            if let Some(kind) = input["signal"]["kind"].as_str() {
+            if input["goal"] == "fixture-navigation" {
+                assert!(
+                    !r.prompt.contains("test-reader")
+                        && !r.prompt.contains("test-books")
+                        && !r.prompt.contains("private-cookie")
+                );
+                let labels = [
+                    "Search",
+                    "Filter",
+                    "Next",
+                    "Details",
+                    "Back",
+                    "Next",
+                    "Details",
+                    "Visible result",
+                ];
+                let chosen = labels[input["history"].as_array().unwrap().len()];
+                let options = input["options"].as_array().unwrap();
+                let index = options
+                    .iter()
+                    .position(|o| o["label"] == chosen)
+                    .unwrap_or_else(|| panic!("{chosen} missing from {options:?}"));
+                json!({"index":index}).to_string()
+            } else if input["user"] == DESKTOP_REQUEST {
+                let key = &input["projects"][0]["key"];
+                if input["toolResults"][0].is_null() {
+                    json!({"tool":"inspect_project","arguments":{"projectKey":key,"paths":["src/Orders.tsx"]}}).to_string()
+                } else {
+                    let profile = &input["toolResults"][0]["result"];
+                    assert_eq!(profile["dirty"], true);
+                    assert!(
+                        profile["snippets"]["src/Orders.tsx"]
+                            .as_str()
+                            .unwrap()
+                            .contains("筛选")
+                    );
+                    let mut call = json!({"tool":"dispatch","arguments":{"projectKey":key,"goal":"优化订单列表并验证",
+                        "nodes":[
+                            {"id":"observe","agent":"a1","kind":"research","devices":["computer"],"instruction":"实际检查订单列表","inputs":[]},
+                            {"id":"edit","agent":"a1","kind":"implement","instruction":"优化三个问题","inputs":["observe"]},
+                            {"id":"verify","agent":"a2","kind":"test","instruction":"补回归测试","inputs":["edit"]},
+                            {"id":"review","agent":"a2","kind":"review","instruction":"复核截图","inputs":["verify"]}],
+                        "delivery":{"autonomous":true,"maxReworks":2,"criteria":[{"kind":"explore","label":"重新打开订单列表后可使用筛选"}]}}});
+                    if input["planCorrection"].is_null() {
+                        call["arguments"]["delivery"]["criteria"][0]["steps"] =
+                            json!(["REJECTED_FIELD"]);
+                    } else {
+                        assert!(!r.prompt.contains("REJECTED_FIELD"));
+                        assert_eq!(input["planCorrection"]["reason"], "delivery_schema");
+                        assert_eq!(input["toolResults"].as_array().unwrap().len(), 1);
+                    }
+                    call.to_string()
+                }
+            } else if matches!(
+                input["user"].as_str(),
+                Some("重复错误依赖" | "纠错时切换工具")
+            ) {
+                if input["user"] == "纠错时切换工具" && !input["planCorrection"].is_null() {
+                    json!({"tool":"control_workflow","arguments":{"workflow":"selected","control":{"action":"pause"}}}).to_string()
+                } else {
+                    json!({"tool":"dispatch","arguments":{"projectKey":input["projects"][0]["key"],"goal":"审查",
+                        "nodes":[{"id":"r","agent":"a1","kind":"review","instruction":"检查","inputs":["missing"]}]}}).to_string()
+                }
+            } else if let Some(kind) = input["signal"]["kind"].as_str() {
                 match kind {
+                    "failed"=>{
+                        assert_eq!(input["signal"]["node"],"ledger");
+                        assert_eq!(input["signal"]["reason"],"quota_exhausted");
+                        assert_eq!(input["quotaAlternates"],json!(["ui"]));
+                        json!({"action":"retry","summary":"交接未完成的积分流水","edits":[{"id":"ledger","template":"ui","inputs":[],"instruction":"保留原任务"}]})
+                    }
                     "triggered"=>{
                         assert!(input["verifiedProjects"][0]["summary"].as_str().unwrap().contains("points.test.js"));
                         json!({"action":"proceed","summary":"已核对关联项目的验收证据"})
@@ -129,7 +313,29 @@ impl AgentDriver for Worker {
             assert!(r.prompt.contains(&head));
             assert!(r.additional_directories.is_empty());
             match provider {
-                "claude-code" if r.prompt.contains("\"node\":\"ledger\"") => {
+                _ if r.prompt.contains("\"node\":\"ledger\"") => {
+                    if r.prompt.contains("quota fixture") && !dir.join("ledger.js").exists() {
+                        assert_eq!(provider, "claude-code");
+                        fs::write(dir.join("ledger.js"), "// partial").unwrap();
+                        return Ok(Box::pin(futures::stream::iter([
+                            Ok(DriverEvent::TurnStarted {
+                                native_turn_id: None,
+                            }),
+                            Ok(DriverEvent::TextDelta {
+                                item_id: "partial".into(),
+                                text: "partial ledger checkpoint".into(),
+                            }),
+                            Ok(DriverEvent::TurnQuotaExhausted {
+                                resets_at_unix: None,
+                            }),
+                        ])));
+                    }
+                    if r.prompt.contains("quota fixture")
+                        && fs::read_to_string(dir.join("ledger.js")).unwrap() == "// partial"
+                    {
+                        assert_eq!(provider, "antigravity");
+                        assert!(r.prompt.contains("partial ledger checkpoint"));
+                    }
                     assert!(dir.join("api.js").exists());
                     fs::write(dir.join("ledger.js"), "module.exports = []").unwrap();
                     "流水已完成".into()
@@ -140,6 +346,41 @@ impl AgentDriver for Worker {
                 _ if r.prompt.contains("gate fixture") => {
                     fs::write(dir.join("feature.js"), "module.exports = 1;").unwrap();
                     "done".into()
+                }
+                _ if r.prompt.contains("resume fixture") => {
+                    assert_eq!(r.permission_mode.as_deref(), Some("full-access"));
+                    if dir.join("draft.js").exists() {
+                        assert_eq!(fs::read_to_string(dir.join("draft.js")).unwrap(), "draft");
+                        assert!(r.prompt.contains("checkpoint progress"), "missing handoff");
+                        assert!(r.prompt.contains("Do not change other files"));
+                        fs::write(dir.join("draft.js"), "finished").unwrap();
+                        "done".into()
+                    } else {
+                        fs::write(dir.join("draft.js"), "draft").unwrap();
+                        let path = dir.join(".dogcodes-ask-stop.json");
+                        return Ok(Box::pin(
+                            futures::stream::iter([
+                                Ok(DriverEvent::TurnStarted {
+                                    native_turn_id: None,
+                                }),
+                                Ok(DriverEvent::TextDelta {
+                                    item_id: "progress".into(),
+                                    text: "checkpoint progress".into(),
+                                }),
+                            ])
+                            .chain(futures::stream::once(
+                                async move {
+                                    while !path.exists() {
+                                        tokio::time::sleep(std::time::Duration::from_millis(10))
+                                            .await;
+                                    }
+                                    Ok(DriverEvent::TurnInterrupted {
+                                        summary: "cancelled".into(),
+                                    })
+                                },
+                            )),
+                        ));
+                    }
                 }
                 _ if r.prompt.contains("parallel fixture") => {
                     fs::write(dir.join("same.txt"), provider).unwrap();
@@ -255,7 +496,19 @@ impl AgentDriver for Worker {
             }),
         ])))
     }
-    async fn interrupt(&self, _: &SessionHandle) -> Result<(), DriverError> {
+    async fn turn_steering(&self, h: &SessionHandle) -> Option<Arc<dyn driver_api::TurnSteering>> {
+        let path = Path::new(&h.native_session_id);
+        if path.join("draft.js").exists() {
+            Some(Arc::new(Steering(path.to_owned())))
+        } else {
+            None
+        }
+    }
+    async fn interrupt(&self, h: &SessionHandle) -> Result<(), DriverError> {
+        let path = Path::new(&h.native_session_id);
+        if path.join("draft.js").is_file() {
+            fs::write(path.join(".dogcodes-ask-stop.json"), "{}").unwrap();
+        }
         Ok(())
     }
     async fn shutdown(&self, _: SessionHandle) -> Result<(), DriverError> {
@@ -265,35 +518,46 @@ impl AgentDriver for Worker {
 
 #[tokio::test]
 async fn points_delivery_requires_real_green_tests_and_current_review() {
-    points(false, false).await;
+    points(false, false, false).await;
 }
 #[tokio::test]
 async fn points_workflow_snapshot_preserves_drafts_and_applies_only_agent_changes() {
-    points(false, true).await;
+    points(false, true, false).await;
 }
 #[tokio::test]
 async fn points_group_waits_for_verified_import_and_replays() {
-    points(true, false).await;
+    points(true, false, false).await;
 }
-async fn points(group: bool, dirty: bool) {
+#[tokio::test]
+async fn workflow_shadow_points_delivery_preserves_user_files() {
+    points(false, false, true).await;
+}
+async fn points(group: bool, dirty: bool, folder: bool) {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path().join("shop");
     fs::create_dir(&dir).unwrap();
-    git(&dir, &["init"]);
+
     fs::write(dir.join("member.js"), "module.exports=id=>id").unwrap();
     fs::write(dir.join("package.json"), "{}").unwrap();
-    git(&dir, &["add", "."]);
-    git(&dir, &["commit", "-m", "base"]);
-    let base = git(&dir, &["rev-parse", "HEAD"]);
+    let base = if folder {
+        fs::write(dir.join(".env"), "private").unwrap();
+        String::new()
+    } else {
+        git(&dir, &["init"]);
+        git(&dir, &["add", "."]);
+        git(&dir, &["commit", "-m", "base"]);
+        git(&dir, &["rev-parse", "HEAD"])
+    };
     if dirty {
         fs::write(dir.join("member.js"), "module.exports=id=>id // staged").unwrap();
         git(&dir, &["add", "member.js"]);
         fs::write(dir.join("member.js"), "module.exports=id=>id // current").unwrap();
         fs::write(dir.join("新增.tsx"), "local draft").unwrap();
     }
-    let original = git(&dir, &["status", "--porcelain"]);
-    let store = Arc::new(SqliteStore::open_in_memory().unwrap());
-    let core =
+    let original = (!folder).then(|| git(&dir, &["status", "--porcelain"]));
+    let db = temp.path().join("history.db");
+    let mut store = Arc::new(SqliteStore::open(&db).unwrap());
+    let mut core =
         Arc::new(Core::new(store.clone()).with_conversation_drafts(temp.path().join("scratch")));
     for id in ["fake", "claude-code", "antigravity", "codex", "kimi"] {
         register(&core, store.as_ref(), Arc::new(Worker(executor(id)))).await;
@@ -309,15 +573,29 @@ async fn points(group: bool, dirty: bool) {
     } else {
         REQUEST.into()
     };
-    bot(
+    let phone = ActorRef::PairedDevice(agent_domain::DeviceId::new());
+    let request_id = agent_domain::CommandId::new();
+    if group {
+        core.workflow_call(
+            phone.clone(),
+            WorkflowCall::PhoneAsk {
+                request_id: request_id.clone(),
+                text,
+            },
+        )
+        .await
+        .unwrap();
+    } else {
+        bot(
         &core,
         json!({"action":"send","requestId":agent_domain::CommandId::new(),"version":0,"text":text}),
     )
     .await
     .unwrap();
+    }
     let inbox = wait_bot(&core).await;
     let response = &inbox["items"][0]["data"]["response"];
-    let plan: Plan = serde_json::from_value(response["dispatch"]["plan"].clone())
+    let mut plan: Plan = serde_json::from_value(response["dispatch"]["plan"].clone())
         .unwrap_or_else(|e| panic!("{e} {response}"));
     assert!(core.workflows(false).await.unwrap().is_empty());
     let id: WorkflowId = serde_json::from_value(response["dispatch"]["id"].clone()).unwrap();
@@ -330,6 +608,7 @@ async fn points(group: bool, dirty: bool) {
         plan.supervision.as_ref().unwrap().companions.len(),
         usize::from(group)
     );
+    assert_eq!(plan.delivery.as_ref().unwrap().shadow.is_some(), folder);
     if dirty {
         let policy = plan.delivery.as_ref().unwrap();
         assert_eq!(policy.source_head.as_ref(), Some(&base));
@@ -342,15 +621,78 @@ async fn points(group: bool, dirty: bool) {
         );
         fs::write(dir.join("新增.tsx"), "local draft").unwrap();
     }
-    core.start_workflow(&id, ActorRef::LocalUser, plan)
-        .await
-        .unwrap();
+    if folder {
+        plan.goal.push_str(" quota fixture");
+    }
+    if group {
+        let proposal = |confirm| WorkflowCall::PhoneProposal {
+            request_id: request_id.clone(),
+            confirm,
+        };
+        let other = ActorRef::PairedDevice(agent_domain::DeviceId::new());
+        assert!(core.workflow_call(other, proposal(None)).await.is_err());
+        let preview = core
+            .workflow_call(phone.clone(), proposal(None))
+            .await
+            .unwrap();
+        assert_eq!(preview["writes"], true);
+        assert_eq!(preview["projects"].as_array().unwrap().len(), 2);
+        assert!(
+            core.workflow_call(phone.clone(), proposal(Some("stale".into())))
+                .await
+                .is_err()
+        );
+        assert!(
+            core.start_workflow(&id, phone.clone(), plan.clone())
+                .await
+                .is_err()
+        );
+        let token = preview["token"].as_str().unwrap().to_owned();
+        for _ in 0..2 {
+            let result = core
+                .workflow_call(phone.clone(), proposal(Some(token.clone())))
+                .await
+                .unwrap();
+            assert_eq!(result["started"], id.as_str());
+        }
+        assert_eq!(core.workflow(&id).await.unwrap().actor, phone);
+    } else {
+        core.start_workflow(&id, ActorRef::LocalUser, plan)
+            .await
+            .unwrap();
+    }
+    let mut before_restart = false;
+    if folder {
+        tokio::time::timeout(std::time::Duration::from_secs(75),async {
+            loop {
+                core.reconcile_workflows().await.unwrap();
+                let w=core.workflow(&id).await.unwrap();
+                before_restart |= w.occupied() >= 2;
+                if matches!(w.current("ledger").map(|a|&a.phase),Some(Phase::Failed { reason,.. }) if reason=="quota_exhausted") {
+                    break;
+                }
+                assert!(!w.finished() && w.status!=Status::NeedsAttention, "{w:?}");
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        }).await.unwrap();
+        drop(core);
+        drop(store);
+        store = Arc::new(SqliteStore::open(&db).unwrap());
+        store.rebuild_projections().unwrap();
+        core = Arc::new(
+            Core::new(store.clone()).with_conversation_drafts(temp.path().join("scratch")),
+        );
+        for provider in ["fake", "claude-code", "antigravity", "codex", "kimi"] {
+            core.register_driver(Arc::new(Worker(executor(provider))))
+                .await;
+        }
+    }
     let (w, parallel) = wait_delivery(&core, &id).await;
     assert_eq!(w.status, Status::Completed, "{w:?}");
     store.rebuild_projections().unwrap();
     assert_eq!(core.workflow(&id).await.unwrap(), w);
     let d = w.delivery.as_ref().unwrap();
-    assert!(d.ready && parallel);
+    assert!(d.ready && (parallel || before_restart));
     assert_eq!(d.checks.first().unwrap().round, 0);
     assert_eq!(d.checks[4].cases, "DC01 DC02 DC03");
     assert_eq!(d.round, 3);
@@ -364,8 +706,14 @@ async fn points(group: bool, dirty: bool) {
     );
     assert_eq!(w.attempts["api"].len(), 2);
     assert_eq!(w.attempts["ui"].len(), 2);
-    assert_eq!(w.attempts["ledger"].len(), 2);
-    assert_eq!(w.plan.revision, 2);
+    assert_eq!(w.attempts["ledger"].len(), 2 + usize::from(folder));
+    if folder {
+        let attempts = &w.attempts["ledger"];
+        assert!(attempts[1].resume_tree.is_some());
+        assert_eq!(attempts[1].inputs, attempts[0].inputs);
+        assert_eq!(attempts[1].executor, Some(executor("antigravity")));
+    }
+    assert_eq!(w.plan.revision, if folder { 3 } else { 2 });
     let desk = w.desk.as_ref().unwrap();
     if group {
         let child = core.workflow(&desk.imports[0].id).await.unwrap();
@@ -390,6 +738,10 @@ async fn points(group: bool, dirty: bool) {
             .iter()
             .all(|r| r.files.iter().all(|f| !f.starts_with(".dogcodes-")))
     );
+    assert_eq!(
+        d.rework_owners,
+        std::collections::BTreeSet::from(["ui".to_string()])
+    );
     assert_eq!(w.attempts["tests"].len(), 3);
     assert_eq!(w.attempts["audit"].len(), 2);
     let candidate = Path::new(&d.directory).join(format!("integration-{}", d.head));
@@ -399,7 +751,11 @@ async fn points(group: bool, dirty: bool) {
             .unwrap()
             .contains("积分")
     );
-    assert_eq!(git(&dir, &["status", "--porcelain"]), original);
+    if let Some(original) = original {
+        assert_eq!(git(&dir, &["status", "--porcelain"]), original);
+    } else {
+        assert!(!candidate.join(".env").exists());
+    }
     if dirty {
         assert_eq!(
             fs::read_to_string(candidate.join("新增.tsx")).unwrap(),
@@ -444,7 +800,11 @@ async fn points(group: bool, dirty: bool) {
             .count(),
         1
     );
-    assert_eq!(git(&dir, &["rev-parse", "HEAD"]), base);
+    if folder {
+        assert!(!dir.join(".git").exists());
+    } else {
+        assert_eq!(git(&dir, &["rev-parse", "HEAD"]), base);
+    }
     assert!(!dir.join("api.js").exists());
     let mut version = w.version;
     if dirty {
@@ -458,7 +818,7 @@ async fn points(group: bool, dirty: bool) {
                 .is_err()
         );
         assert!(git(&remote, &["for-each-ref"]).is_empty());
-    } else if !group {
+    } else if !group && !folder {
         git(temp.path(), &["init", "--bare", "export.git"]);
         let remote = temp.path().join("export.git").canonicalize().unwrap();
         let origin = remote.to_str().unwrap();
@@ -508,12 +868,55 @@ async fn points(group: bool, dirty: bool) {
         assert_eq!(restored.desk.unwrap().publication.unwrap().head, d.head);
         version = restored.version;
     }
-    let adopt = || WorkflowCall::AdoptDelivery {
-        id: id.clone(),
-        version,
-        head: d.head.clone(),
+    let adopt = || {
+        if group {
+            WorkflowCall::AdoptGroup {
+                id: id.clone(),
+                version,
+                head: d.head.clone(),
+            }
+        } else {
+            WorkflowCall::AdoptDelivery {
+                id: id.clone(),
+                version,
+                head: d.head.clone(),
+            }
+        }
     };
-    let conflict = dir.join(if dirty { "ui.js" } else { "local.txt" });
+    if group {
+        let conn = store.connection.lock().unwrap();
+        conn.execute_batch("CREATE TEMP TRIGGER fail_receipt BEFORE INSERT ON events WHEN NEW.event_type='workflow.adopted' AND EXISTS(SELECT 1 FROM events WHERE event_type='workflow.adopted') BEGIN SELECT RAISE(ABORT,'synthetic second receipt failure'); END;").unwrap();
+    }
+    if group {
+        assert!(
+            core.workflow_call(ActorRef::LocalUser, adopt())
+                .await
+                .is_err()
+        );
+        store
+            .connection
+            .lock()
+            .unwrap()
+            .execute_batch("DROP TRIGGER fail_receipt;")
+            .unwrap();
+        for path in [&dir, &temp.path().join("service")] {
+            assert_eq!(git(path, &["status", "--porcelain"]), "");
+        }
+        assert!(
+            core.workflow(&desk.imports[0].id)
+                .await
+                .unwrap()
+                .delivery
+                .unwrap()
+                .adopted
+                .is_none()
+        );
+    }
+    let conflict = dir.join(if dirty || folder {
+        "ui.js"
+    } else {
+        "local.txt"
+    });
     fs::write(&conflict, "local").unwrap();
     assert!(
         core.workflow_call(ActorRef::LocalUser, adopt())
@@ -523,7 +926,7 @@ async fn points(group: bool, dirty: bool) {
     assert!(!dir.join("api.js").exists());
     assert_eq!(fs::read_to_string(&conflict).unwrap(), "local");
     fs::remove_file(&conflict).unwrap();
-    if dirty {
+    if dirty || folder {
         fs::write(dir.join("新增.tsx"), "new unrelated edit").unwrap();
     }
     let adopted = core
@@ -531,7 +934,30 @@ async fn points(group: bool, dirty: bool) {
         .await
         .unwrap();
     assert_eq!(adopted["delivery"]["adopted"], d.head);
-    assert_eq!(git(&dir, &["rev-parse", "HEAD"]), base);
+    if group {
+        assert_eq!(
+            core.workflow_call(ActorRef::LocalUser, adopt())
+                .await
+                .unwrap(),
+            adopted
+        );
+        assert_eq!(
+            core.workflow(&desk.imports[0].id)
+                .await
+                .unwrap()
+                .delivery
+                .unwrap()
+                .adopted
+                .as_ref(),
+            Some(&desk.imports[0].head)
+        );
+        assert!(temp.path().join("service/api.js").exists());
+    }
+    if folder {
+        assert!(!dir.join(".git").exists());
+    } else {
+        assert_eq!(git(&dir, &["rev-parse", "HEAD"]), base);
+    }
     if dirty {
         assert_eq!(
             fs::read_to_string(dir.join("新增.tsx")).unwrap(),
@@ -546,10 +972,18 @@ async fn points(group: bool, dirty: bool) {
             "module.exports=id=>id // staged"
         );
     }
-    assert_eq!(
-        git(&dir, &["diff", "--cached", "--name-only"]),
-        if dirty { "member.js" } else { "" }
-    );
+    if folder {
+        assert_eq!(
+            fs::read_to_string(dir.join("新增.tsx")).unwrap(),
+            "new unrelated edit"
+        );
+        assert_eq!(fs::read_to_string(dir.join(".env")).unwrap(), "private");
+    } else {
+        assert_eq!(
+            git(&dir, &["diff", "--cached", "--name-only"]),
+            if dirty { "member.js" } else { "" }
+        );
+    }
     assert_eq!(
         fs::read(dir.join("api.js")).unwrap(),
         fs::read(candidate.join("api.js")).unwrap()
@@ -591,6 +1025,7 @@ async fn candidates_stay_separate_and_conflicts_or_control_files_cannot_pass() {
         node.permission_mode = "default".into();
     }
     plan.delivery = Some(DeliveryPolicy {
+        shadow: None,
         source_head: None,
         ui_runtime: None,
         base: base.clone(),
@@ -622,6 +1057,7 @@ async fn candidates_stay_separate_and_conflicts_or_control_files_cannot_pass() {
             .all(|r| r.base == base && r.source == r.result)
     );
     plan.delivery = Some(DeliveryPolicy {
+        shadow: None,
         source_head: None,
         ui_runtime: None,
         base: base.clone(),
@@ -710,6 +1146,7 @@ async fn passing_claims_empty_tests_stale_reviews_and_exhaustion_never_notify_re
         git(&dir, &["add", "."]);
         git(&dir, &["commit", "-m", "test version"]);
         plan.delivery = Some(DeliveryPolicy {
+            shadow: None,
             source_head: None,
             ui_runtime: None,
             base: git(&dir, &["rev-parse", "HEAD"]),
@@ -739,5 +1176,236 @@ async fn passing_claims_empty_tests_stale_reviews_and_exhaustion_never_notify_re
             .unwrap()
             .iter()
             .any(|item| item["event"] == "workflow.ready")
+    );
+}
+
+#[tokio::test]
+async fn workflow_stop_requires_manual_retry_and_restores_work_and_context() {
+    use agent_protocol::workflow::{Check, DeliveryPolicy};
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    git(dir, &["init"]);
+    fs::write(dir.join("package.json"), "{}").unwrap();
+    fs::write(
+        dir.join("base.test.js"),
+        "require('node:test')('base',()=>{});",
+    )
+    .unwrap();
+    git(dir, &["add", "."]);
+    git(dir, &["commit", "-m", "fixture"]);
+    let store = Arc::new(SqliteStore::open_in_memory().unwrap());
+    let scratch = tempfile::tempdir().unwrap();
+    let core =
+        Arc::new(Core::new(store.clone()).with_conversation_drafts(scratch.path().join("drafts")));
+    register(
+        &core,
+        store.as_ref(),
+        Arc::new(Worker(executor("claude-code"))),
+    )
+    .await;
+    let id = WorkflowId::new();
+    let mut plan = test_plan(&core, dir.to_str().unwrap()).await;
+    plan.nodes.truncate(1);
+    plan.deliverable = "a".into();
+    let node = &mut plan.nodes[0];
+    node.kind = NodeKind::Implement;
+    node.instruction = "resume fixture".into();
+    node.executor = executor("claude-code");
+    node.access = Access::Write;
+    node.permission_mode = "full-access".into();
+    plan.delivery = Some(DeliveryPolicy {
+        shadow: None,
+        base: git(dir, &["rev-parse", "HEAD"]),
+        source_head: None,
+        ui_runtime: None,
+        checks: vec![Check::Node],
+        max_reworks: 0,
+        candidates: false,
+    });
+    assert!(
+        core.start_workflow(&id, ActorRef::LocalUser, plan.clone())
+            .await
+            .is_err()
+    );
+    plan.full_access = true;
+    assert!(
+        core.start_workflow(&id, ActorRef::LocalUser, plan.clone())
+            .await
+            .is_err()
+    );
+    let mut profile = bot(&core, json!({"action":"profile"})).await.unwrap()["profile"].clone();
+    profile["fullAccess"] = json!(true);
+    bot(
+        &core,
+        json!({"action":"save","version":0,"profile":profile}),
+    )
+    .await
+    .unwrap();
+    core.start_workflow(&id, ActorRef::LocalUser, plan)
+        .await
+        .unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(25), async {
+        loop {
+            core.reconcile_workflows().await.unwrap();
+            if let Some(task) = core.bootstrap().await.unwrap().tasks.into_iter().next()
+                && let Some(run) = task.active_primary_run
+                && run.state == agent_domain::RunState::Running
+                && !crate::CoreRepository::task_events_of_types(
+                    store.as_ref(),
+                    &task.task_id,
+                    0,
+                    i64::MAX as u64,
+                    &["message.delta"],
+                    1,
+                )
+                .await
+                .unwrap()
+                .is_empty()
+            {
+                assert_eq!(run.permission_mode.as_deref(), Some("full-access"));
+                let live=core.workflow(&id).await.unwrap();
+                if live.messages.is_empty(){
+                    if live.current("a").is_none_or(|a|a.binding.is_none()) {continue;}
+                    let instruction=json!({"action":"instruct","id":id,"version":live.version,"nodeId":"a","text":"Do not change other files","requestId":agent_domain::CommandId::new()});
+                    bot(&core,instruction.clone()).await.unwrap();
+                    bot(&core,instruction).await.unwrap();
+                    continue;
+                }
+                assert_eq!(live.messages.len(),1);
+                match live.messages[0].status{
+                    MailStatus::Queued|MailStatus::Native=>{tokio::time::sleep(std::time::Duration::from_millis(10)).await;continue;},
+                    MailStatus::Accepted=>(),
+                    status=>panic!("unexpected receipt {status:?}"),
+                }
+                let mut cmd =
+                    CommandEnvelope::local(CoreCommand::CancelTurn(agent_protocol::CancelTurn {
+                        task_id: task.task_id,
+                        turn_id: run.turn_id,
+                        run_id: run.run_id,
+                    }));
+                cmd.expected_stream_version = Some(task.stream_version);
+                if core.execute(cmd).await.is_ok() {
+                    break;
+                }
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let stopped = finish(&core, &id).await;
+    assert!(
+        matches!(&stopped.current("a").unwrap().phase,Phase::Failed{reason,retry_at:None} if reason=="user_stopped")
+    );
+    assert_eq!(core.reconcile_workflows().await.unwrap(), 0);
+    core.control_workflow(
+        &id,
+        stopped.version,
+        Control::Retry {
+            node_id: "a".into(),
+        },
+    )
+    .await
+    .unwrap();
+    let (done, _) = wait_delivery(&core, &id).await;
+    assert_eq!(done.status, Status::Completed, "{:?}", done.current("a"));
+    assert!(done.current("a").unwrap().resume_tree.is_some());
+    assert!(!dir.join("draft.js").exists());
+    store.rebuild_projections().unwrap();
+    assert_eq!(done, core.workflow(&id).await.unwrap());
+}
+
+#[cfg(feature = "live-probes")]
+#[tokio::test]
+#[ignore = "local headless Chromium and loopback fixture only"]
+async fn workflow_fixture_navigation_headless() {
+    use agent_protocol::workflow::{Criterion, Requirement, Supervision, TestProfile};
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().canonicalize().unwrap();
+    fs::create_dir(dir.join("tests")).unwrap();
+    fs::create_dir(dir.join(".dogcodes-evidence")).unwrap();
+    fs::write(
+        dir.join("tests/dogcodes-ui.json"),
+        r#"[{"id":"DC01","steps":[]}]"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.join("package.json"),
+        r#"{"scripts":{"start":"node server.cjs"}}"#,
+    )
+    .unwrap();
+    fs::write(dir.join("server.cjs"),r#"
+const {HOST,PORT,DOGCODES_TEST_ACCOUNT:account,DOGCODES_TEST_DATASET:data,DOGCODES_TEST_ID:id}=process.env;
+require('http').createServer((req,res)=>{
+  res.setHeader('Content-Type','text/html');
+  if(account!=='test-reader'||data!=='test-books') return res.end('<h1>Sign in</h1>');
+  const cookie='private-cookie='+id;
+  if(req.url==='/result') return res.end(req.headers.cookie===cookie?'Visible result':'Sign in');
+  res.setHeader('Set-Cookie',cookie+'; HttpOnly; SameSite=Strict');
+  res.end(`<main><input type="search" oninput="if(this.value==='42') next()"></main>
+  <script>let i=0;function next(){
+    let label=['Filter','Next','Details','Back','Next','Details'][i++];
+    document.querySelector('main').innerHTML=label?'<button aria-pressed="false" onclick="next()">'+label+'</button>':'<output>Pending</output>';
+    if(!label) fetch('/result').then(r=>r.text()).then(t=>document.querySelector('output').textContent=t)
+  }</script>`);
+}).listen(+PORT,HOST);
+"#).unwrap();
+    let store = Arc::new(SqliteStore::open_in_memory().unwrap());
+    let core = Arc::new(Core::new(store.clone()));
+    register(&core, store.as_ref(), Arc::new(Worker(executor("fake")))).await;
+    let mut plan = test_plan(&core, dir.to_str().unwrap()).await;
+    plan.supervision = Some(Box::new(Supervision {
+        executor: executor("fake"),
+        backup_executor: None,
+        model: None,
+        thinking: None,
+        criteria: vec![Criterion {
+            label: "fixture-navigation".into(),
+            kind: Requirement::Explore,
+        }],
+        max_minutes: 10,
+        max_starts: 5,
+        max_turns: 5,
+        stall_minutes: 1,
+        recall: false,
+        delay_minutes: 0,
+        patrol_minutes: 0,
+        patrol_count: 0,
+        watch_pr: None,
+        parent: None,
+        companions: vec![],
+    }));
+    let mut fixture = TestProfile {
+        project_id: ProjectId::new(),
+        account: "test-reader".into(),
+        dataset: "test-books".into(),
+        search: "42".into(),
+    };
+    assert!(
+        core.probe_test_session(&dir, &plan, Some(&fixture))
+            .await
+            .unwrap_err()
+            .contains("invalid test profile")
+    );
+    let reason = core
+        .probe_test_session(&dir, &plan, None)
+        .await
+        .unwrap_err();
+    assert!(reason.contains("explorer needs user"), "{reason}");
+    fs::rename(
+        dir.join(".dogcodes-evidence/DC01.png"),
+        dir.join("before.png"),
+    )
+    .unwrap();
+    fixture.project_id = plan.project_id.clone();
+    let trace = core
+        .probe_test_session(&dir, &plan, Some(&fixture))
+        .await
+        .unwrap();
+    assert!(trace[0].contains("fill Search → click Filter → click Next → click Details → click Back → click Next → click Details → expect Visible result"));
+    assert!(!trace.join("").contains("private-cookie"));
+    assert_ne!(
+        fs::read(dir.join("before.png")).unwrap(),
+        fs::read(dir.join(".dogcodes-evidence/DC01.png")).unwrap()
     );
 }

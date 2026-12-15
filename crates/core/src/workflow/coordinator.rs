@@ -36,6 +36,8 @@ pub enum Event {
         signal: Signal,
     },
     Decide {
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        message_ids: BTreeMap<String, agent_domain::CommandId>,
         ticket: u64,
         decision: Directive,
     },
@@ -53,6 +55,9 @@ pub enum Event {
     },
     RecoverCheck,
     Recheck,
+    ResumeTest {
+        profile: agent_protocol::workflow::TestProfile,
+    },
 }
 impl Event {
     pub(super) fn name(&self) -> &'static str {
@@ -75,7 +80,7 @@ impl Event {
             Self::Resolve { .. } => "workflow.answered",
             Self::Patrol => "workflow.patrol",
             Self::CoordinatorQuota { .. } | Self::RetryConsult => "workflow.retry_consult",
-            Self::RecoverCheck | Self::Recheck => "workflow.recheck",
+            Self::RecoverCheck | Self::Recheck | Self::ResumeTest { .. } => "workflow.recheck",
         }
     }
 }
@@ -220,7 +225,8 @@ pub(super) fn quota_alternates<'a>(w: &'a Workflow, failed: &Node) -> Vec<&'a st
         .nodes
         .iter()
         .filter(|n| {
-            failed.devices.is_empty()
+            !failed.pinned
+                && failed.devices.is_empty()
                 && n.devices.is_empty()
                 && n.kind == failed.kind
                 && n.access == failed.access
@@ -286,7 +292,12 @@ fn edit(w: &mut Workflow, edits: &[Edit]) -> Result<()> {
             && quota_alternates(w,n).contains(&e.template.as_str()))
         && w.attempts.get(&e.id).and_then(|a|a.last()).is_some_and(|a|
             matches!(&a.phase,Phase::Failed{reason,..} if reason == "quota_exhausted")));
-    if w.occupied() != 0
+    if (w.occupied() != 0
+        && (!edits.iter().all(|e| e.before.is_some())
+            || w.attempts
+                .values()
+                .filter_map(|h| h.last())
+                .any(|a| a.phase.active() && a.binding.is_none())))
         || w.delivery
             .as_ref()
             .is_some_and(|d| !reviewer_switch && d.checks.iter().any(|v| v.round == d.round))
@@ -327,6 +338,9 @@ fn edit(w: &mut Workflow, edits: &[Edit]) -> Result<()> {
                 .iter()
                 .position(|old| &old.id == target)
                 .ok_or_else(|| invalid("unknown consumer"))?;
+            // Newly proposed roles have no user-specified identity.
+            n.pinned = false;
+            n.routing = None;
             w.plan.nodes[index].inputs.push(n.id.clone());
             w.plan.nodes.insert(index, n);
         } else {
@@ -336,6 +350,11 @@ fn edit(w: &mut Workflow, edits: &[Edit]) -> Result<()> {
                 .iter_mut()
                 .find(|old| old.id == e.id)
                 .ok_or_else(|| invalid("unknown task"))?;
+            if old.pinned && (old.executor != n.executor || old.model != n.model) {
+                return Err(invalid("explicit agent or model required"));
+            }
+            n.pinned = old.pinned;
+            n.routing.clone_from(&old.routing);
             if old.kind != n.kind || old.access != n.access {
                 return Err(invalid("role escalation"));
             }
@@ -400,8 +419,27 @@ fn decide(w: &mut Workflow, wake: &Wake, decision: &Directive) -> Result<()> {
                 .seen
                 .extend(tasks.values().cloned());
         }
-        (Signal::Question { node, .. }, Action::Proceed)
-            if decision.messages.contains_key(node) && decision.edits.is_empty() => {}
+        (
+            Signal::Question {
+                node,
+                task,
+                purpose,
+                to,
+                ..
+            },
+            Action::Proceed,
+        ) if decision.messages.contains_key(node)
+            && w.current(node)
+                .is_some_and(|a| &a.task_id == task && a.phase.active())
+            && to
+                .as_ref()
+                .is_none_or(|peer| peer != node && decision.messages.contains_key(peer))
+            && (decision.edits.is_empty()
+                || (matches!(
+                    purpose,
+                    Some(agent_protocol::workflow::MailPurpose::Subtask)
+                ) && matches!(decision.edits.as_slice(),[edit] if edit.before.is_some() && edit.inputs.contains(node)))) =>
+            {}
         (
             Signal::Stalled {
                 node,
@@ -421,6 +459,7 @@ fn decide(w: &mut Workflow, wake: &Wake, decision: &Directive) -> Result<()> {
                 .filter(|a| {
                     &a.task_id == task
                         && matches!(a.phase, Phase::Failed { retry_at: None, .. })
+                        && !a.phase.requires_manual_retry()
                         && a.number < w.plan.max_attempts
                 })
                 .ok_or_else(bad)?;
@@ -548,6 +587,26 @@ pub(super) fn apply(w: &mut Workflow, event: Event, at: i64) -> Result<()> {
         d.checking = false;
         return Ok(());
     }
+    if let Event::ResumeTest { profile } = event {
+        if w.status != Status::NeedsAttention
+            || w.plan.project_id != profile.project_id
+            || !super::journey::valid(&profile)
+            || w.delivery.as_ref().and_then(|d| d.issue.as_deref()) != Some("explorer_needs_user")
+            || !w.plan.supervision.as_ref().is_some_and(|s| {
+                s.criteria
+                    .iter()
+                    .any(|c| c.kind == agent_protocol::workflow::Requirement::Explore)
+            })
+            || w.desk.as_ref().is_none_or(|desk| {
+                desk.deadline <= at || desk.attention.is_some() || desk.pending.is_some()
+            })
+        {
+            return Err(bad());
+        }
+        apply(w, Event::Recheck, at)?;
+        w.delivery.as_mut().ok_or_else(bad)?.test_profile = Some(profile);
+        return Ok(());
+    }
     if matches!(event, Event::Recheck) {
         let occupied = w.occupied();
         let d = w.delivery.as_mut().ok_or_else(bad)?;
@@ -599,8 +658,11 @@ pub(super) fn apply(w: &mut Workflow, event: Event, at: i64) -> Result<()> {
         }
         if let Some(desk) = w.desk.as_mut() {
             desk.approved = None;
-            desk.discarded_checks
-                .extend(d.checks.extract_if(.., |v| v.round == d.round));
+            desk.discarded_checks.extend(d.checks.extract_if(.., |v| {
+                v.round == d.round
+                    && (reason.as_deref() != Some("explorer_needs_user")
+                        || v.check == agent_protocol::workflow::Check::Acceptance)
+            }));
         } else {
             d.checks.retain(|v| v.round != d.round);
         }
@@ -771,11 +833,14 @@ pub(super) fn apply(w: &mut Workflow, event: Event, at: i64) -> Result<()> {
             });
             desk.turns += 1;
         }
-        Event::Decide { ticket, decision }
-            if desk.leased
-                && desk.retry_consult_at.is_none()
-                && desk.attention.is_none()
-                && at < desk.deadline =>
+        Event::Decide {
+            ticket,
+            decision,
+            message_ids,
+        } if desk.leased
+            && desk.retry_consult_at.is_none()
+            && desk.attention.is_none()
+            && at < desk.deadline =>
         {
             let wake = desk
                 .pending
@@ -786,6 +851,10 @@ pub(super) fn apply(w: &mut Workflow, event: Event, at: i64) -> Result<()> {
                 && desk.patrols < policy.patrol_count)
                 .then(|| at.saturating_add(i64::from(policy.patrol_minutes) * 60_000));
             decide(w, &wake, &decision)?;
+            for (node, id) in message_ids {
+                let text = decision.messages.get(&node).ok_or_else(bad)?;
+                super::messaging::enqueue(w, id, Some(ticket), &node, text, at)?;
+            }
             let desk = w.desk.as_mut().ok_or_else(bad)?;
             desk.leased = false;
             desk.consult_failures = 0;

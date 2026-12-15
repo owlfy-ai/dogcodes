@@ -80,6 +80,9 @@ async fn run() -> Result<(), Error> {
                 .ok_or("no safe mode for verification")?;
             let id = WorkflowId::new();
             let plan = Plan {
+                schedule: None,
+                bot_id: None,
+                full_access: false,
                 project_id: project,
                 project_version: 1,
                 revision: 1,
@@ -94,6 +97,8 @@ async fn run() -> Result<(), Error> {
                 max_attempts: 1,
                 memories: vec![],
                 nodes: vec![Node {
+                    pinned: false,
+                    routing: None,
                     id: "probe".into(),
                     kind: NodeKind::Research,
                     devices: [Device::Browser, Device::Phone, Device::Computer].into(),

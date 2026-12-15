@@ -415,7 +415,6 @@ export const ko: TranslationDict = {
     selectAgent: "Coding Agent 선택",
     nextRoundAgent: "다음 턴 Agent 선택",
     currentAgent: "현재 Agent: {name}",
-    quotaExhausted: "할당량이 모두 소진되어 전송할 수 없습니다",
     tooltipShortcuts: "Enter 전송 · Shift / Ctrl + Enter 줄바꿈",
     quotaOut: "{agent} 할당량을 모두 사용했습니다.",
     quotaNoOtherAgent: "사용 가능한 다른 Agent가 없습니다.",

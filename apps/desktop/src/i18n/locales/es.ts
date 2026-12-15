@@ -415,7 +415,6 @@ export const es: TranslationDict = {
     selectAgent: "Seleccionar Coding Agent",
     nextRoundAgent: "Seleccionar Agent del siguiente turno",
     currentAgent: "Agent actual: {name}",
-    quotaExhausted: "Cuota agotada, envío deshabilitado temporalmente",
     tooltipShortcuts: "Enter para enviar · Mayús / Ctrl + Enter para salto de línea",
     quotaOut: "{agent} se ha quedado sin cuota.",
     quotaNoOtherAgent: "No hay otro agente disponible.",

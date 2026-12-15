@@ -415,7 +415,6 @@ export const ru: TranslationDict = {
     selectAgent: "Выбрать Coding Agent",
     nextRoundAgent: "Выбрать Agent для следующего шага",
     currentAgent: "Текущий Agent: {name}",
-    quotaExhausted: "Лимит исчерпан, отправка временно недоступна",
     tooltipShortcuts: "Enter — отправить · Shift / Ctrl + Enter — перенос строки",
     quotaOut: "У {agent} закончилась квота.",
     quotaNoOtherAgent: "Других доступных агентов нет.",

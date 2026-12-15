@@ -220,21 +220,270 @@ fn rebuild_in_transaction(transaction: &Transaction<'_>) -> Result<(), Repositor
     Ok(())
 }
 
+impl SqliteStore {
+    fn append_tx(
+        transaction: &rusqlite::Transaction<'_>,
+        request: AppendRequest,
+    ) -> Result<AppendOutcome, RepositoryError> {
+        if let Some(ack_json) = transaction
+            .query_row(
+                "SELECT ack_json FROM command_dedup WHERE idempotency_key = ?1",
+                [&request.idempotency_key],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()
+            .map_err(storage_error)?
+        {
+            let ack: CommandAck = serde_json::from_str(&ack_json).map_err(json_error)?;
+            // Admission and identity comparison must share the same transaction.
+            // Both absent preserves legacy/internal append behavior, but a bound
+            // Core command cannot collide with an unbound internal operation.
+            if ack.request_fingerprint != request.request_fingerprint {
+                return Err(RepositoryError::Unavailable(
+                    "backendText.requestIdConflict".into(),
+                ));
+            }
+            return Ok(AppendOutcome {
+                ack,
+                events: vec![],
+                duplicate: true,
+            });
+        }
+
+        if request.events.is_empty() {
+            return Err(RepositoryError::Unavailable(
+                "an append must contain at least one event".into(),
+            ));
+        }
+        let first_stream = &request.events[0].stream;
+        if request
+            .events
+            .iter()
+            .any(|event| event.stream != *first_stream)
+        {
+            return Err(RepositoryError::Unavailable(
+                "one append may only target a single stream".into(),
+            ));
+        }
+
+        let actual_version = current_stream_version(transaction, first_stream)?;
+        if let Some(expected) = request.expected_stream_version
+            && expected != actual_version
+        {
+            // Streaming output advances the task version. A stop stays valid when
+            // this exact run was already active at the frozen version and still is.
+            // An older version, from before the run started, remains a conflict.
+            let matching_stop = if let [event] = request.events.as_slice()
+                && expected < actual_version
+                && first_stream.stream_type == StreamType::Task
+                && event.event_type == "turn.cancel_requested"
+                && event.payload["taskId"].as_str() == Some(first_stream.stream_id.as_str())
+            {
+                let expected_version = to_i64(expected)?;
+                transaction
+                    .query_row(
+                        "SELECT EXISTS(SELECT 1 FROM tasks WHERE task_id=?1 AND active_turn_id=?2
+                     AND active_run_id=?3 AND active_run_state!='interrupting'
+                     AND EXISTS(SELECT 1 FROM events WHERE stream_type='task' AND stream_id=?1
+                       AND event_type IN ('turn.queued','turn.autonomous.started')
+                       AND json_extract(payload_json,'$.turnId')=?2
+                       AND json_extract(payload_json,'$.runId')=?3
+                       AND stream_version<=?4))",
+                        params![
+                            &first_stream.stream_id,
+                            event.payload["turnId"].as_str(),
+                            event.payload["runId"].as_str(),
+                            expected_version,
+                        ],
+                        |row| row.get::<_, bool>(0),
+                    )
+                    .map_err(storage_error)?
+            } else {
+                false
+            };
+            if !matching_stop {
+                return Err(RepositoryError::Conflict {
+                    expected,
+                    actual: actual_version,
+                });
+            }
+        }
+
+        task_lifecycle::validate_append(transaction, &request)?;
+        workflows::admit(transaction, &request)?;
+        for event in &request.events {
+            if event.event_type == "project.updated" {
+                let project: RegisterProject =
+                    serde_json::from_value(event.payload.clone()).map_err(json_error)?;
+                let directories =
+                    serde_json::to_string(&project.additional_directories).map_err(json_error)?;
+                let roots_changed = transaction.query_row(
+                    "SELECT path<>?2 OR additional_directories_json<>?3 FROM projects WHERE project_id=?1",
+                    params![project.project_id.as_str(), project.path, directories], |row| row.get::<_, bool>(0),
+                ).map_err(storage_error)?;
+                if roots_changed {
+                    let active = transaction.query_row(
+                        "SELECT EXISTS(SELECT 1 FROM tasks WHERE project_id=?1 AND active_run_id IS NOT NULL)
+                         OR EXISTS(SELECT 1 FROM events WHERE sequence IN (
+                           SELECT MAX(e.sequence) FROM events e JOIN tasks t ON t.task_id=e.stream_id
+                           WHERE t.project_id=?1 AND e.event_type IN ('review.started','review.updated')
+                           GROUP BY json_extract(e.payload_json,'$.review.request.runId'))
+                         AND json_extract(payload_json,'$.review.status') IN ('queued','running','cancelling'))",
+                        [project.project_id.as_str()], |row| row.get::<_, bool>(0),
+                    ).map_err(storage_error)?;
+                    if active {
+                        return Err(RepositoryError::Unavailable(
+                            "backendText.stopBeforeChangingDirectory".into(),
+                        ));
+                    }
+                }
+            }
+        }
+
+        for artifact in &request.artifacts {
+            validate_artifact(artifact)?;
+            transaction
+                .execute(
+                    "INSERT INTO artifact_blobs(payload_sha256, byte_length, content)
+                     VALUES (?1, ?2, ?3)
+                     ON CONFLICT(payload_sha256) DO NOTHING",
+                    params![
+                        artifact.metadata.payload_sha256,
+                        to_i64(artifact.metadata.byte_length)?,
+                        artifact.content,
+                    ],
+                )
+                .map_err(storage_error)?;
+            transaction
+                .execute(
+                    "INSERT INTO artifacts(
+                        artifact_id, payload_sha256, media_type,
+                        redaction_ruleset_version, redaction_count, created_at
+                     ) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                    params![
+                        artifact.metadata.artifact_id.to_string(),
+                        artifact.metadata.payload_sha256,
+                        artifact.metadata.media_type,
+                        i64::from(artifact.metadata.redaction_ruleset_version),
+                        i64::from(artifact.metadata.redaction_count),
+                        artifact.metadata.created_at.timestamp_millis(),
+                    ],
+                )
+                .map_err(storage_error)?;
+        }
+
+        let mut recorded = Vec::with_capacity(request.events.len());
+        let recorded_at = Utc::now();
+        for (index, event) in request.events.into_iter().enumerate() {
+            let stream_version = actual_version + index as u64 + 1;
+            transaction
+                .execute(
+                    "INSERT INTO events(
+                        event_id, stream_type, stream_id, stream_version, event_type,
+                        schema_version, occurred_at, recorded_at, correlation_id,
+                        causation_id, source_json, payload_json, extensions_json
+                     ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+                    params![
+                        event.event_id.to_string(),
+                        event.stream.stream_type.as_str(),
+                        event.stream.stream_id,
+                        to_i64(stream_version)?,
+                        event.event_type,
+                        i64::from(SCHEMA_VERSION),
+                        event.occurred_at.timestamp_millis(),
+                        recorded_at.timestamp_millis(),
+                        event.correlation_id.to_string(),
+                        event.causation_id,
+                        serde_json::to_string(&event.source).map_err(json_error)?,
+                        serde_json::to_string(&event.payload).map_err(json_error)?,
+                        event
+                            .vendor_extensions
+                            .as_ref()
+                            .map(serde_json::to_string)
+                            .transpose()
+                            .map_err(json_error)?,
+                    ],
+                )
+                .map_err(storage_error)?;
+            let sequence = u64::try_from(transaction.last_insert_rowid()).map_err(|error| {
+                RepositoryError::Unavailable(format!("invalid event sequence: {error}"))
+            })?;
+            let envelope = EventEnvelope {
+                schema_version: SCHEMA_VERSION,
+                sequence,
+                event_id: event.event_id,
+                stream: event.stream,
+                stream_version,
+                event_type: event.event_type,
+                occurred_at: event.occurred_at,
+                recorded_at,
+                correlation_id: event.correlation_id,
+                causation_id: event.causation_id,
+                source: event.source,
+                payload: event.payload,
+                vendor_extensions: event.vendor_extensions,
+            };
+            apply_projection(transaction, &envelope)?;
+            recorded.push(envelope);
+        }
+
+        let ack = CommandAck {
+            request_fingerprint: request.request_fingerprint,
+            command_id: request.command_id,
+            accepted: true,
+            first_sequence: recorded.first().map(|event| event.sequence),
+            last_sequence: recorded.last().map(|event| event.sequence),
+        };
+        transaction
+            .execute(
+                "INSERT INTO command_dedup(idempotency_key, command_id, ack_json, created_at)
+                 VALUES (?1, ?2, ?3, ?4)",
+                params![
+                    request.idempotency_key,
+                    ack.command_id.to_string(),
+                    serde_json::to_string(&ack).map_err(json_error)?,
+                    recorded_at.timestamp_millis(),
+                ],
+            )
+            .map_err(storage_error)?;
+        Ok(AppendOutcome {
+            ack,
+            events: recorded,
+            duplicate: false,
+        })
+    }
+}
+
 #[async_trait]
 impl CoreRepository for SqliteStore {
+    async fn bot_names(&self) -> Result<Vec<(String, String)>, RepositoryError> {
+        let db = self.connection.lock().map_err(poison_error)?;
+        let mut q=db.prepare("SELECT json_extract(payload_json,'$.botId'),json_extract(payload_json,'$.name') FROM events WHERE sequence IN (SELECT MAX(sequence) FROM events WHERE stream_type='system' AND stream_id LIKE 'global-bot-profile:%' AND event_type='bot.profile' GROUP BY stream_id) ORDER BY sequence").map_err(storage_error)?;
+        q.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .map_err(storage_error)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(storage_error)
+    }
     async fn bot_events(
         &self,
+        owner: Option<&str>,
         profile: bool,
         before: Option<u64>,
         after: Option<u64>,
         limit: usize,
     ) -> Result<Vec<EventEnvelope>, RepositoryError> {
         let db = self.connection.lock().map_err(poison_error)?;
-        let filter = if profile {
-            "stream_type='system' AND stream_id='global-bot-profile'"
+        let prefix = if profile {
+            "global-bot-profile"
         } else {
-            "(stream_type='system' AND stream_id='global-bot-chat')
-            OR (stream_type='workflow' AND event_type IN ('workflow.started','workflow.settled','workflow.paused','workflow.resumed','workflow.cancel_requested','workflow.amended','workflow.prepared','workflow.integrated','workflow.checking','workflow.checked','workflow.rework','workflow.blocked','workflow.ready','workflow.adopted','workflow.published','workflow.wake','workflow.question','workflow.coordinated','workflow.answered','workflow.escalated','workflow.recheck','workflow.patrol','workflow.retry_consult','workflow.consulting','workflow.interrupting','workflow.imported','workflow.observed'))"
+            "global-bot-chat"
+        };
+        let stream = owner.map_or_else(|| prefix.to_owned(), |id| format!("{prefix}:{id}"));
+        let filter = if profile {
+            "stream_type='system' AND stream_id=?4 AND json_extract(payload_json,'$.botId') IS ?5"
+        } else {
+            "(stream_type='system' AND stream_id=?4)
+            OR (stream_type='workflow' AND EXISTS (SELECT 1 FROM workflows w WHERE w.id=events.stream_id AND json_extract(w.state_json,'$.plan.botId') IS ?5) AND event_type IN ('workflow.started','workflow.tick','workflow.settled','workflow.paused','workflow.resumed','workflow.cancel_requested','workflow.amended','workflow.message','workflow.prepared','workflow.integrated','workflow.checking','workflow.checked','workflow.rework','workflow.blocked','workflow.ready','workflow.adopted','workflow.published','workflow.wake','workflow.question','workflow.coordinated','workflow.answered','workflow.escalated','workflow.recheck','workflow.patrol','workflow.retry_consult','workflow.consulting','workflow.interrupting','workflow.imported','workflow.observed'))"
         };
         let order = if after.is_some() { "ASC" } else { "DESC" };
         let mut stmt=db.prepare(&format!("SELECT sequence,event_id,stream_type,stream_id,stream_version,
@@ -244,7 +493,9 @@ impl CoreRepository for SqliteStore {
             params![
                 before.map(to_i64).transpose()?.unwrap_or(i64::MAX),
                 to_i64(limit.min(200) as u64)?,
-                to_i64(after.unwrap_or(0))?
+                to_i64(after.unwrap_or(0))?,
+                stream,
+                owner
             ],
             row_to_event,
         )
@@ -254,15 +505,19 @@ impl CoreRepository for SqliteStore {
     }
     async fn workflow_aliases(
         &self,
+        owner: Option<&str>,
     ) -> Result<std::collections::BTreeMap<agent_domain::ProjectId, Vec<String>>, RepositoryError>
     {
         let db = self.connection.lock().map_err(poison_error)?;
-        let mut stmt = db.prepare("SELECT project_id,text FROM workflow_memory WHERE deleted=0 AND project_id IS NOT NULL AND kind=?1 ORDER BY project_id,id").map_err(storage_error)?;
+        let meta = workflows::meta_expr(&db)?;
+        let mut stmt = db.prepare(&format!("SELECT project_id,text FROM workflow_memory WHERE deleted=0 AND project_id IS NOT NULL AND kind=?1 AND json_extract({meta},'$.botId') IS ?2 ORDER BY project_id,id")).map_err(storage_error)?;
         let mut aliases = std::collections::BTreeMap::<agent_domain::ProjectId, Vec<String>>::new();
         let kind = serde_json::to_string(&agent_protocol::workflow::MemoryKind::Alias)
             .map_err(|e| RepositoryError::Unavailable(e.to_string()))?;
         let rows = stmt
-            .query_map([kind], |r| Ok((parse_id(r.get(0)?)?, r.get(1)?)))
+            .query_map(params![kind, owner], |r| {
+                Ok((parse_id(r.get(0)?)?, r.get(1)?))
+            })
             .map_err(storage_error)?;
         for row in rows {
             let (id, name) = row.map_err(storage_error)?;
@@ -444,235 +699,35 @@ impl CoreRepository for SqliteStore {
         let writes = agent_core::turn_timing::startup_stage("sqlite_append_transaction");
         let transaction = connection.transaction().map_err(storage_error)?;
 
-        if let Some(ack_json) = transaction
-            .query_row(
-                "SELECT ack_json FROM command_dedup WHERE idempotency_key = ?1",
-                [&request.idempotency_key],
-                |row| row.get::<_, String>(0),
-            )
-            .optional()
-            .map_err(storage_error)?
-        {
-            let ack: CommandAck = serde_json::from_str(&ack_json).map_err(json_error)?;
-            // Admission and identity comparison must share the same transaction.
-            // Both absent preserves legacy/internal append behavior, but a bound
-            // Core command cannot collide with an unbound internal operation.
-            if ack.request_fingerprint != request.request_fingerprint {
-                return Err(RepositoryError::Unavailable(
-                    "backendText.requestIdConflict".into(),
-                ));
-            }
-            return Ok(AppendOutcome {
-                ack,
-                events: vec![],
-                duplicate: true,
-            });
-        }
-
-        if request.events.is_empty() {
-            return Err(RepositoryError::Unavailable(
-                "an append must contain at least one event".into(),
-            ));
-        }
-        let first_stream = &request.events[0].stream;
-        if request
-            .events
-            .iter()
-            .any(|event| event.stream != *first_stream)
-        {
-            return Err(RepositoryError::Unavailable(
-                "one append may only target a single stream".into(),
-            ));
-        }
-
-        let actual_version = current_stream_version(&transaction, first_stream)?;
-        if let Some(expected) = request.expected_stream_version
-            && expected != actual_version
-        {
-            // Streaming output advances the task version. A stop stays valid when
-            // this exact run was already active at the frozen version and still is.
-            // An older version, from before the run started, remains a conflict.
-            let matching_stop = if let [event] = request.events.as_slice()
-                && expected < actual_version
-                && first_stream.stream_type == StreamType::Task
-                && event.event_type == "turn.cancel_requested"
-                && event.payload["taskId"].as_str() == Some(first_stream.stream_id.as_str())
-            {
-                let expected_version = to_i64(expected)?;
-                transaction
-                    .query_row(
-                        "SELECT EXISTS(SELECT 1 FROM tasks WHERE task_id=?1 AND active_turn_id=?2
-                     AND active_run_id=?3 AND active_run_state!='interrupting'
-                     AND EXISTS(SELECT 1 FROM events WHERE stream_type='task' AND stream_id=?1
-                       AND event_type IN ('turn.queued','turn.autonomous.started')
-                       AND json_extract(payload_json,'$.turnId')=?2
-                       AND json_extract(payload_json,'$.runId')=?3
-                       AND stream_version<=?4))",
-                        params![
-                            &first_stream.stream_id,
-                            event.payload["turnId"].as_str(),
-                            event.payload["runId"].as_str(),
-                            expected_version,
-                        ],
-                        |row| row.get::<_, bool>(0),
-                    )
-                    .map_err(storage_error)?
-            } else {
-                false
-            };
-            if !matching_stop {
-                return Err(RepositoryError::Conflict {
-                    expected,
-                    actual: actual_version,
-                });
-            }
-        }
-
-        task_lifecycle::validate_append(&transaction, &request)?;
-        workflows::admit(&transaction, &request)?;
-        for event in &request.events {
-            if event.event_type == "project.updated" {
-                let project: RegisterProject =
-                    serde_json::from_value(event.payload.clone()).map_err(json_error)?;
-                let directories =
-                    serde_json::to_string(&project.additional_directories).map_err(json_error)?;
-                let roots_changed = transaction.query_row(
-                    "SELECT path<>?2 OR additional_directories_json<>?3 FROM projects WHERE project_id=?1",
-                    params![project.project_id.as_str(), project.path, directories], |row| row.get::<_, bool>(0),
-                ).map_err(storage_error)?;
-                if roots_changed {
-                    let active = transaction.query_row(
-                        "SELECT EXISTS(SELECT 1 FROM tasks WHERE project_id=?1 AND active_run_id IS NOT NULL)
-                         OR EXISTS(SELECT 1 FROM events WHERE sequence IN (
-                           SELECT MAX(e.sequence) FROM events e JOIN tasks t ON t.task_id=e.stream_id
-                           WHERE t.project_id=?1 AND e.event_type IN ('review.started','review.updated')
-                           GROUP BY json_extract(e.payload_json,'$.review.request.runId'))
-                         AND json_extract(payload_json,'$.review.status') IN ('queued','running','cancelling'))",
-                        [project.project_id.as_str()], |row| row.get::<_, bool>(0),
-                    ).map_err(storage_error)?;
-                    if active {
-                        return Err(RepositoryError::Unavailable(
-                            "backendText.stopBeforeChangingDirectory".into(),
-                        ));
-                    }
-                }
-            }
-        }
-
-        for artifact in &request.artifacts {
-            validate_artifact(artifact)?;
-            transaction
-                .execute(
-                    "INSERT INTO artifact_blobs(payload_sha256, byte_length, content)
-                     VALUES (?1, ?2, ?3)
-                     ON CONFLICT(payload_sha256) DO NOTHING",
-                    params![
-                        artifact.metadata.payload_sha256,
-                        to_i64(artifact.metadata.byte_length)?,
-                        artifact.content,
-                    ],
-                )
-                .map_err(storage_error)?;
-            transaction
-                .execute(
-                    "INSERT INTO artifacts(
-                        artifact_id, payload_sha256, media_type,
-                        redaction_ruleset_version, redaction_count, created_at
-                     ) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                    params![
-                        artifact.metadata.artifact_id.to_string(),
-                        artifact.metadata.payload_sha256,
-                        artifact.metadata.media_type,
-                        i64::from(artifact.metadata.redaction_ruleset_version),
-                        i64::from(artifact.metadata.redaction_count),
-                        artifact.metadata.created_at.timestamp_millis(),
-                    ],
-                )
-                .map_err(storage_error)?;
-        }
-
-        let mut recorded = Vec::with_capacity(request.events.len());
-        let recorded_at = Utc::now();
-        for (index, event) in request.events.into_iter().enumerate() {
-            let stream_version = actual_version + index as u64 + 1;
-            transaction
-                .execute(
-                    "INSERT INTO events(
-                        event_id, stream_type, stream_id, stream_version, event_type,
-                        schema_version, occurred_at, recorded_at, correlation_id,
-                        causation_id, source_json, payload_json, extensions_json
-                     ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
-                    params![
-                        event.event_id.to_string(),
-                        event.stream.stream_type.as_str(),
-                        event.stream.stream_id,
-                        to_i64(stream_version)?,
-                        event.event_type,
-                        i64::from(SCHEMA_VERSION),
-                        event.occurred_at.timestamp_millis(),
-                        recorded_at.timestamp_millis(),
-                        event.correlation_id.to_string(),
-                        event.causation_id,
-                        serde_json::to_string(&event.source).map_err(json_error)?,
-                        serde_json::to_string(&event.payload).map_err(json_error)?,
-                        event
-                            .vendor_extensions
-                            .as_ref()
-                            .map(serde_json::to_string)
-                            .transpose()
-                            .map_err(json_error)?,
-                    ],
-                )
-                .map_err(storage_error)?;
-            let sequence = u64::try_from(transaction.last_insert_rowid()).map_err(|error| {
-                RepositoryError::Unavailable(format!("invalid event sequence: {error}"))
-            })?;
-            let envelope = EventEnvelope {
-                schema_version: SCHEMA_VERSION,
-                sequence,
-                event_id: event.event_id,
-                stream: event.stream,
-                stream_version,
-                event_type: event.event_type,
-                occurred_at: event.occurred_at,
-                recorded_at,
-                correlation_id: event.correlation_id,
-                causation_id: event.causation_id,
-                source: event.source,
-                payload: event.payload,
-                vendor_extensions: event.vendor_extensions,
-            };
-            apply_projection(&transaction, &envelope)?;
-            recorded.push(envelope);
-        }
-
-        let ack = CommandAck {
-            request_fingerprint: request.request_fingerprint,
-            command_id: request.command_id,
-            accepted: true,
-            first_sequence: recorded.first().map(|event| event.sequence),
-            last_sequence: recorded.last().map(|event| event.sequence),
-        };
-        transaction
-            .execute(
-                "INSERT INTO command_dedup(idempotency_key, command_id, ack_json, created_at)
-                 VALUES (?1, ?2, ?3, ?4)",
-                params![
-                    request.idempotency_key,
-                    ack.command_id.to_string(),
-                    serde_json::to_string(&ack).map_err(json_error)?,
-                    recorded_at.timestamp_millis(),
-                ],
-            )
-            .map_err(storage_error)?;
+        let outcome = Self::append_tx(&transaction, request)?;
         drop(writes);
         let _commit = agent_core::turn_timing::startup_stage("sqlite_commit");
         transaction.commit().map_err(storage_error)?;
-        Ok(AppendOutcome {
-            ack,
-            events: recorded,
-            duplicate: false,
-        })
+        Ok(outcome)
+    }
+
+    async fn append_adoptions(
+        &self,
+        requests: Vec<AppendRequest>,
+    ) -> Result<Vec<EventEnvelope>, RepositoryError> {
+        let mut db = self.connection.lock().map_err(poison_error)?;
+        let tx = db
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(storage_error)?;
+        let mut events = vec![];
+        for request in requests {
+            if !matches!(request.events.as_slice(),[event] if event.stream.stream_type==StreamType::Workflow && event.event_type=="workflow.adopted")
+            {
+                return Err(RepositoryError::Unavailable("expected adoption".into()));
+            }
+            let outcome = Self::append_tx(&tx, request)?;
+            if outcome.duplicate {
+                return Err(RepositoryError::Unavailable("adoption changed".into()));
+            }
+            events.extend(outcome.events);
+        }
+        tx.commit().map_err(storage_error)?;
+        Ok(events)
     }
 
     async fn installations(&self) -> Result<Vec<InstallationSummary>, RepositoryError> {
@@ -2981,7 +3036,12 @@ fn load_tasks(
                        SELECT 1 FROM events WHERE stream_type='task' AND stream_id=tasks.task_id
                        AND event_type='history.native_prompt_accepted'
                        AND json_extract(payload_json,'$.turnId')=tasks.active_turn_id
-                       AND json_extract(payload_json,'$.supportsSteering')=1) ELSE 0 END
+                       AND json_extract(payload_json,'$.supportsSteering')=1) ELSE 0 END,
+                    CASE WHEN active_run_id IS NOT NULL THEN (
+                       SELECT json_extract(payload_json,'$.permissionMode') FROM events
+                       WHERE stream_type='task' AND stream_id=tasks.task_id AND event_type='turn.queued'
+                       AND json_extract(payload_json,'$.runId')=tasks.active_run_id
+                       ORDER BY sequence DESC LIMIT 1) END
              FROM tasks WHERE (?1 IS NULL OR task_id = ?1) ORDER BY rowid",
         )
         .map_err(storage_error)?;
@@ -2992,6 +3052,7 @@ fn load_tasks(
                 let executor_json = row.get::<_, String>(6)?;
                 Some(ActiveRunSummary {
                     supports_steering: row.get(15)?,
+                    permission_mode: row.get(16)?,
                     run_id: parse_id(run_id)?,
                     turn_id: parse_id(row.get::<_, String>(5)?)?,
                     executor: serde_json::from_str(&executor_json).map_err(sql_json_error)?,

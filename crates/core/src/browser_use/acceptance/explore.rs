@@ -19,22 +19,24 @@ struct Target {
 // command buttons. Limit exploration to disclosure, tabs and selection controls.
 const OBSERVE: &str = r"(() => {
     const result = [];
-    const nodes = document.querySelectorAll('button,summary,[role=tab],h1,h2,h3,p,output,[role=status],[role=alert]');
+    const nodes = document.querySelectorAll('input[type=search],button,summary,[role=tab],h1,h2,h3,p,output,[role=status],[role=alert]');
     for (let i = 0; i < Math.min(nodes.length, 1024) && result.length < 48; i++) {
         const el = nodes[i];
         if (el.isContentEditable || el.closest('form,a,[inert],[hidden],[aria-hidden=true],[aria-disabled=true],button:disabled')
             || el.querySelector('a,input,textarea,select,[contenteditable]') || el.form) continue;
+        const search = el.matches('input[type=search]:enabled:not([readonly])') && !el.value && !el.autocomplete.includes('password');
+        if (el.matches('input') && !search) continue;
         const control = el.matches('button,summary,[role=tab]');
-        if (control && !el.matches('summary,[role=tab],[role=menuitemradio],button[aria-expanded],button[aria-pressed],button[aria-haspopup]')) continue;
+        if (control && !el.matches('summary,[role=tab],[role=menuitemradio],button[aria-expanded],button[aria-pressed],button[aria-haspopup],button[data-dogcodes-navigation]')) continue;
         const r = el.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
         if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight || !r.height || !r.width ||
             !el.checkVisibility({opacityProperty:true, visibilityProperty:true}) ||
             !el.contains(document.elementFromPoint(x,y))) continue;
         const text = el.innerText?.trim().replace(/\s+/g, ' ');
-        const hint = control && el.getAttribute('aria-label')?.trim();
+        const hint = search ? 'Search' : control && el.getAttribute('aria-label')?.trim();
         const label = hint && hint !== text ? [hint, text].filter(Boolean).join(' · ') : text;
         if (!label || label.length > 180) continue;
-        result.push({action: control ? 'click' : 'expect', label, ordinal: i, x, y});
+        result.push({action: search ? 'fill' : control ? 'click' : 'expect', label, ordinal: i, x, y});
     }
     return result;
 })()";
@@ -92,7 +94,7 @@ pub(super) async fn run(
     id: &str,
 ) -> Result<String, String> {
     let mut history = Vec::new();
-    for index in 0..6 {
+    for index in 0..exploration::MAX_ACTIONS {
         tokio::time::sleep(Duration::from_millis(if index == 0 { 1000 } else { 500 })).await;
         let targets = observe(task, browser, url).await?;
         let options: Vec<_> = targets
@@ -115,7 +117,7 @@ pub(super) async fn run(
                     history.join(" → ")
                 ));
             }
-            "click" => {
+            "click" | "fill" => {
                 for kind in ["mousePressed", "mouseReleased"] {
                     browser
                         .call(
@@ -123,6 +125,28 @@ pub(super) async fn run(
                             json!({"type":kind,"x":x,"y":y,"button":"left","clickCount":1}),
                         )
                         .await?;
+                }
+                if item.action == "fill" {
+                    // Never type into a stale target, login field or keyboard shortcut.
+                    let frame = browser.call("Page.getFrameTree", json!({})).await?;
+                    let frame = &frame["frameTree"]["frame"];
+                    if !frame["url"].as_str().is_some_and(|s| s.starts_with(url)) {
+                        return Err("unavailable: Page left preview".into());
+                    }
+                    let world = browser
+                        .call(
+                            "Page.createIsolatedWorld",
+                            json!({"frameId":frame["id"],"worldName":"dogcodes-acceptance"}),
+                        )
+                        .await?;
+                    let value = crate::workflow::journey::search();
+                    let expression = format!(
+                        "(() => {{const el=document.activeElement; if(!el?.matches('input[type=search]:enabled:not([readonly])') || el.form || el.value) return false; el.value='{value}'; el.dispatchEvent(new Event('input',{{bubbles:true}}));return true;}})()"
+                    );
+                    let result=browser.call("Runtime.evaluate",json!({"expression":expression,"contextId":world["executionContextId"],"returnByValue":true})).await?;
+                    if result["result"]["value"] != true {
+                        return Err("unavailable: search target changed".into());
+                    }
                 }
             }
             _ => return Err("Invalid navigation action".into()),

@@ -33,7 +33,30 @@ impl Core {
         actor: ActorRef,
         plan: Plan,
     ) -> Result<Workflow, CoreError> {
+        if matches!(actor, ActorRef::PairedDevice(_))
+            && (plan.delivery.is_some()
+                || plan.supervision.is_some()
+                || plan
+                    .nodes
+                    .iter()
+                    .any(|n| n.access != Access::ReadOnly || n.permission_mode != "read-only"))
+        {
+            return Err(invalid("paired writes require a confirmed Bot proposal"));
+        }
+        self.start_confirmed(id, actor, plan).await
+    }
+
+    /// Callers must supply an immutable stored proposal for paired writes.
+    pub(super) async fn start_confirmed(
+        &self,
+        id: &WorkflowId,
+        actor: ActorRef,
+        plan: Plan,
+    ) -> Result<Workflow, CoreError> {
         scheduler::validate(&plan)?;
+        if matches!(actor, ActorRef::PairedDevice(_)) && super::bot::desktop_only(&plan) {
+            return Err(invalid("desktop confirmation required"));
+        }
         if let Some(existing) = self.repository.workflow(id).await? {
             return if existing.plan == plan && existing.actor == actor {
                 Ok(existing)
@@ -47,7 +70,21 @@ impl Core {
         if plan.requires_devices() && actor != ActorRef::LocalUser {
             return Err(invalid("device access requires desktop confirmation"));
         }
-        self.authorize_delivery(&plan, &actor).await?;
+        if plan.full_access
+            && (actor != ActorRef::LocalUser
+                || !self
+                    .bot_profile(plan.bot_id.as_deref())
+                    .await?
+                    .1
+                    .full_access)
+        {
+            return Err(invalid("full access requires local opt-in"));
+        }
+        if matches!(actor, ActorRef::PairedDevice(_)) && plan.delivery.is_some() {
+            self.delivery_project(&plan).await?;
+        } else {
+            self.authorize_delivery(&plan, &actor).await?;
+        }
         self.authorize_group(id, &plan).await?;
         if let Some(s) = &plan.supervision {
             super::runtime::OrchestratorRuntime::resolve(
@@ -77,7 +114,8 @@ impl Core {
             self.require_available_executor(&node.executor).await?;
             self.require_executor_on_project_target(&plan.project_id, &node.executor)
                 .await?;
-            self.validate_node_settings(node, None).await?;
+            self.validate_node_settings(node, None, plan.full_access)
+                .await?;
         }
         self.record_workflow(id, 0, Change::Started { plan, actor }, None)
             .await?;
@@ -88,6 +126,7 @@ impl Core {
         &self,
         node: &Node,
         task: Option<&TaskId>,
+        full_access: bool,
     ) -> Result<(), CoreError> {
         if !node.devices.is_empty()
             && !node
@@ -104,7 +143,7 @@ impl Core {
             .iter()
             .find(|m| m.id == node.permission_mode)
             .ok_or_else(|| invalid("permission mode unavailable"))?;
-        if mode.dangerous && node.access != Access::Write {
+        if mode.dangerous && (!full_access || node.access == Access::ReadOnly) {
             return Err(invalid("workflow permission mismatch"));
         }
         if let Some(requested) = &node.model {
@@ -151,13 +190,12 @@ impl Core {
         self.workflow(id).await
     }
 
-    pub(super) async fn record_workflow(
-        &self,
+    pub(super) fn workflow_request(
         id: &WorkflowId,
         version: u64,
         change: Change,
         artifact: Option<NewArtifact>,
-    ) -> Result<(), CoreError> {
+    ) -> Result<AppendRequest, CoreError> {
         let payload =
             serde_json::to_value(&change).map_err(|e| CoreError::Internal(e.to_string()))?;
         let hash = hex::encode(Sha256::digest(payload.to_string().as_bytes()));
@@ -169,16 +207,25 @@ impl Core {
             change.event_type(),
             payload,
         );
+        Ok(AppendRequest {
+            request_fingerprint: Some(hash.clone()),
+            command_id: CommandId::new(),
+            idempotency_key: format!("workflow-event:{id}:{version}:{hash}"),
+            expected_stream_version: Some(version),
+            artifacts: artifact.into_iter().collect(),
+            events: vec![event],
+        })
+    }
+    pub(super) async fn record_workflow(
+        &self,
+        id: &WorkflowId,
+        version: u64,
+        change: Change,
+        artifact: Option<NewArtifact>,
+    ) -> Result<(), CoreError> {
         let outcome = self
             .repository
-            .append(AppendRequest {
-                request_fingerprint: Some(hash.clone()),
-                command_id: CommandId::new(),
-                idempotency_key: format!("workflow-event:{id}:{version}:{hash}"),
-                expected_stream_version: Some(version),
-                artifacts: artifact.into_iter().collect(),
-                events: vec![event],
-            })
+            .append(Self::workflow_request(id, version, change, artifact)?)
             .await?;
         self.publish(&outcome.events);
         Ok(())
@@ -217,6 +264,17 @@ impl Core {
         w: &Workflow,
         available: usize,
     ) -> Result<Option<bool>, CoreError> {
+        if w.clock.as_ref().is_some_and(|s| s.next_at.is_some()) && w.status != Status::Cancelling {
+            if let Some(slot) = super::schedule::due(w, Utc::now().timestamp_millis()) {
+                self.record_workflow(&w.id, w.version, Change::Tick { slot }, None)
+                    .await?;
+                return Ok(Some(false));
+            }
+            return Ok(None);
+        }
+        if self.route_message(w).await? {
+            return Ok(Some(false));
+        }
         let gate = match self.parent_hold(w).await? {
             Some(progress) => Some(progress),
             None => self.coordinate(w).await?,
@@ -337,7 +395,8 @@ impl Core {
                     return Err(invalid("workflow command changed"));
                 }
                 if action == "submit" {
-                    self.validate_node_settings(node, Some(&a.task_id)).await?;
+                    self.validate_node_settings(node, Some(&a.task_id), w.plan.full_access)
+                        .await?;
                 }
                 self.execute_internal(command, None, Some(w.id.clone()))
                     .await
@@ -350,55 +409,59 @@ impl Core {
                         command_identity::verify(&ack, expected)?;
                         ack
                     } else {
-                        let outcome =
-                            match error {
-                                CoreError::Repository(RepositoryError::Unavailable(
-                                    ref message,
-                                )) if message == "workflow memory changed" => Outcome::Failed {
+                        let outcome = match error {
+                            CoreError::Repository(RepositoryError::Unavailable(ref message))
+                                if message == "workflow memory changed" =>
+                            {
+                                Outcome::Failed {
                                     reason: "memory_changed".into(),
-                                },
-                                CoreError::Repository(RepositoryError::Unavailable(_)) => {
-                                    // Reconcile changed authorization/cancellation against a
-                                    // fresh stream. A storage error is not proof of refusal.
-                                    let latest = self.workflow(&w.id).await?;
-                                    if latest.version != w.version {
-                                        return Ok(None);
-                                    }
-                                    let project = self
-                                        .repository
-                                        .bootstrap()
-                                        .await?
-                                        .projects
-                                        .into_iter()
-                                        .find(|p| p.project_id == w.plan.project_id);
-                                    if project.is_some_and(|p| {
-                                        p.stream_version == w.plan.project_version
-                                            && p.target_id == w.plan.target_id
-                                    }) {
-                                        return Err(error);
-                                    }
-                                    Outcome::Failed {
-                                        reason: "project_changed".into(),
-                                    }
                                 }
-                                CoreError::DriverUnavailable(_) => Outcome::Refused {
-                                    reason: "executor_unavailable".into(),
-                                },
-                                CoreError::Driver(_) | CoreError::CapabilityUnavailable(_) => {
-                                    Outcome::Failed {
-                                        reason: "capability_unavailable".into(),
-                                    }
+                            }
+                            CoreError::Repository(RepositoryError::Unavailable(_)) => {
+                                // Reconcile changed authorization/cancellation against a
+                                // fresh stream. A storage error is not proof of refusal.
+                                let latest = self.workflow(&w.id).await?;
+                                if latest.version != w.version {
+                                    return Ok(None);
                                 }
-                                CoreError::Conflict(_)
-                                | CoreError::Repository(RepositoryError::Conflict { .. }) => {
-                                    Outcome::Failed {
-                                        reason: "child_changed".into(),
-                                    }
+                                let project = self
+                                    .repository
+                                    .bootstrap()
+                                    .await?
+                                    .projects
+                                    .into_iter()
+                                    .find(|p| p.project_id == w.plan.project_id);
+                                if project.is_some_and(|p| {
+                                    p.stream_version == w.plan.project_version
+                                        && p.target_id == w.plan.target_id
+                                }) {
+                                    return Err(error);
                                 }
-                                _ => Outcome::Failed {
-                                    reason: "dispatch_not_accepted".into(),
-                                },
-                            };
+                                Outcome::Failed {
+                                    reason: "project_changed".into(),
+                                }
+                            }
+                            CoreError::InvalidArgument(reason) if reason == "resume_conflict" => {
+                                Outcome::Failed { reason }
+                            }
+                            CoreError::DriverUnavailable(_) => Outcome::Refused {
+                                reason: "executor_unavailable".into(),
+                            },
+                            CoreError::Driver(_) | CoreError::CapabilityUnavailable(_) => {
+                                Outcome::Failed {
+                                    reason: "capability_unavailable".into(),
+                                }
+                            }
+                            CoreError::Conflict(_)
+                            | CoreError::Repository(RepositoryError::Conflict { .. }) => {
+                                Outcome::Failed {
+                                    reason: "child_changed".into(),
+                                }
+                            }
+                            _ => Outcome::Failed {
+                                reason: "dispatch_not_accepted".into(),
+                            },
+                        };
                         return Ok(settled(outcome));
                     }
                 }
@@ -427,6 +490,7 @@ impl Core {
                 }
             };
             Change::Created {
+                resume_tree: event.payload["resumeTree"].as_str().map(str::to_owned),
                 node: node.id.clone(),
                 number,
                 task_version: version,
@@ -570,9 +634,16 @@ impl Core {
                 return false;
             };
             if !w.plan.memories.iter().all(|reference| {
-                notes
-                    .iter()
-                    .any(|note| note.id == reference.id && note.version == reference.version)
+                notes.iter().any(|note| {
+                    note.id == reference.id
+                        && note.version == reference.version
+                        && super::memory::owned(note, w.plan.bot_id.as_deref())
+                        && super::memory::current(
+                            note,
+                            Some(&w.plan.project_id),
+                            chrono::Utc::now().timestamp_millis(),
+                        )
+                })
             }) {
                 return false;
             }

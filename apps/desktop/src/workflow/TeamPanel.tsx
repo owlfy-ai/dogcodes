@@ -36,12 +36,13 @@ function Respond({ flow, request }: { flow: Workflow; request: WorkflowRequest }
   const { resolvedLanguage: lang } = useI18n();
   const t = (key: string) => teamLabel(lang, key);
   const [reply, setReply] = useState("");
+  const [fixture, setFixture] = useState({account:"test-demo",dataset:"test-demo",search:"00000000000"});
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const question = flow.desk?.attention;
   const check = flow.delivery?.issue;
   const active = flow.status === "needs_attention";
-  async function send(type: "answer" | "recheck") {
+  async function send(type: "answer" | "recheck" | "resume_test") {
     if (busy) return;
     setBusy(true);
     setFailed(false);
@@ -50,6 +51,7 @@ function Respond({ flow, request }: { flow: Workflow; request: WorkflowRequest }
         type,
         id: flow.id,
         version: flow.version,
+        ...(type === "resume_test" ? {profile: {projectId:flow.plan.projectId, ...fixture}} : {}),
         ...(type === "answer" ? { reply: reply.trim() } : {}),
       });
       setReply("");
@@ -89,6 +91,24 @@ function Respond({ flow, request }: { flow: Workflow; request: WorkflowRequest }
               </form>
             )}
         </>
+      ) : check === "explorer_needs_user" ? (
+        <div>
+          <p>{t("sessionHint")}</p>
+          <button type="button" disabled={busy} onClick={() => void send("recheck")}>{t("continueTest")}</button>
+          <details>
+            <summary>{t("useFixture")}</summary>
+            <p>{t("fixtureHint")}</p>
+            <form onSubmit={e=>{e.preventDefault(); void send("resume_test");}}>
+              {(["account","dataset","search"] as const).map(field =>
+                <label key={field}>{t(field)}
+                  <input required disabled={busy} value={fixture[field]} maxLength={field==="search"?16:32}
+                    pattern={field==="search"?"[0-9]{1,16}":"test-[a-zA-Z0-9\\-]{1,27}"}
+                    autoComplete="off" onChange={e=>setFixture({...fixture,[field]:e.target.value})} />
+                </label>)}
+              <button type="submit" disabled={busy}>{t("applyFixture")}</button>
+            </form>
+          </details>
+        </div>
       ) : (
         <button type="button" disabled={busy} onClick={() => void send("recheck")}>
           {t("recheck")}
@@ -96,6 +116,31 @@ function Respond({ flow, request }: { flow: Workflow; request: WorkflowRequest }
       )}
       {failed && <p role="alert">{t("failedAction")}</p>}
     </div>
+  );
+}
+
+export function TeamLimits({ plan, flow }: { plan: Plan; flow?: Workflow }) {
+  const { resolvedLanguage: lang } = useI18n();
+  const t = (key: string) => teamLabel(lang, key);
+  const s = plan.supervision;
+  const desk = flow?.desk;
+  if (!s) return null;
+  const starts = Object.values(flow?.attempts ?? {}).reduce((n, h) => n + h.length, 0);
+  return (
+    <>
+      <div className="br-gate-heading">
+        <strong>
+          {t("team")} · {providerLabel(s.executor.providerId, lang)} {s.model}
+        </strong>
+        <span>
+          {t("revision")} {plan.revision}
+        </span>
+      </div>
+      <p>
+        {t("budget")} · {desk?.turns ?? 0}/{s.maxTurns} {t("turns")} · {starts}/{s.maxStarts} {t("starts")} ·{" "}
+        {s.maxMinutes} {t("minutes")}
+      </p>
+    </>
   );
 }
 
@@ -125,21 +170,8 @@ export function TeamPanel({
     flow?.delivery?.ready && desk?.approved === flow.delivery.head
       ? desk?.history.at(-1)?.decision.evidence
       : undefined;
-  const starts = Object.values(flow?.attempts ?? {}).reduce((n, h) => n + h.length, 0);
   return (
     <div className="br-team">
-      <div className="br-gate-heading">
-        <strong>
-          {t("team")} · {providerLabel(s.executor.providerId, lang)} {s.model}
-        </strong>
-        <span>
-          {t("revision")} {plan.revision}
-        </span>
-      </div>
-      <p>
-        {t("budget")} · {desk?.turns ?? 0}/{s.maxTurns} {t("turns")} · {starts}/{s.maxStarts} {t("starts")} ·{" "}
-        {s.maxMinutes} {t("minutes")}
-      </p>
       {!!s.patrolCount && <p>{t("patrol")} · {desk?.patrols ?? 0}/{s.patrolCount} · {s.patrolMinutes} {t("minutes")}
         {desk?.patrolAt && <> · {new Date(desk.patrolAt).toLocaleString(lang)}</>}</p>}
       {!!desk?.retryConsultAt && <p>{t("retryConsult")} · {new Date(desk.retryConsultAt).toLocaleString(lang)}</p>}
@@ -170,13 +202,11 @@ export function TeamPanel({
             <strong>
               {project?.displayName ?? child.projectId} · {child.goal}
             </strong>
-            <code>
-              {project?.path} · {child.delivery?.base.slice(0, 8)}
-            </code>
             <details>
               <summary>
                 {child.nodes.map((n) => providerLabel(n.executor.providerId, lang)).join(" · ")}
               </summary>
+              <code>{project?.path} · {child.delivery?.base.slice(0, 8)}</code>
               {child.nodes.map((n) => (
                 <p key={n.id}>
                   {n.id} · {n.permissionMode} · {n.instruction}
@@ -198,8 +228,8 @@ export function TeamPanel({
           </div>
         );
       })}
-      {s.criteria.length > 0 && (
-        <details open={!flow || !!proof}>
+      {flow && s.criteria.length > 0 && (
+        <details open={!!proof}>
           <summary>
             {t("criteria")} · {s.criteria.length}
           </summary>

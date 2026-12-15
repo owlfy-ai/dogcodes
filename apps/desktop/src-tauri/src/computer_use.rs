@@ -107,7 +107,7 @@ fn verified(directory: &Path) -> bool {
         "aarch64" => "arm64",
         other => other,
     };
-    if manifest["version"] != "0.38.0"
+    if manifest["version"] != "0.76.3"
         || manifest["platform"] != platform
         || !(manifest["arch"] == arch || (platform == "darwin" && manifest["arch"] == "universal"))
     {

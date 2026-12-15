@@ -46,7 +46,8 @@ import { SidebarWindowControls } from "./SidebarWindowControls";
 import { isWindowsPlatform, WindowsBrand, WindowsCaptionButtons } from "./WindowsTitleBar";
 import { ComposerInput } from "./ComposerInput";
 export { ComposerInput } from "./ComposerInput";
-import { BotEntry } from "./workflow/BotNavigation";
+import { BotSettings } from "./workflow/BotSettings";
+import { BotEntry, botRequest } from "./workflow/BotNavigation";
 import { WorkflowAssistant } from "./workflow/WorkflowAssistant";
 import { assistantCopy } from "./i18n/workflowAssistant";
 import { SidebarNavIcon } from "./SidebarNavIcon";
@@ -118,7 +119,7 @@ import { QUOTA_CONTINUE_PROMPT, REVIEW_REPAIR_PROMPT, displayBackendText } from 
 import { sendSteering } from "./steering";
 import { timelineItemRole } from "./timelinePresentation";
 import { RequestEpoch, changeSelection } from "./requestEpoch";
-import { formatResetTime, formatProviderBalance, providerBalanceLabel, balanceKey, quotaScopeLabel, quotaPlanLabel, quotaNativeResetLabel, nativeResetDisplay, nativeDateEndsPeriod, antigravityQuotaForModel, ringQuotaWindow, quotaColor, quotaIsExhausted, quotaIsStale, quotaWindowHasReset, quotaWindowLabel, remainingPercent } from "./quotaPresentation";
+import { formatResetTime, formatProviderBalance, providerBalanceLabel, balanceKey, quotaScopeLabel, quotaPlanLabel, quotaNativeResetLabel, nativeResetDisplay, nativeDateEndsPeriod, antigravityQuotaForModel, ringQuotaWindow, quotaColor, quotaIsStale, quotaWindowHasReset, quotaWindowLabel, remainingPercent } from "./quotaPresentation";
 import { createQuotaRefresh, type AgentRefreshProgress } from "./quotaRefresh";
 import { useLoadingVisibility } from "./useLoadingVisibility";
 import { accountQuotaReading, quotaShowsLastReading } from "./quotaFallback";
@@ -466,6 +467,8 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
     await refresh();
     refreshQuotas.current();
   };
+  const [botId,setBotId] = useState<string | null>(null);
+  const [creatingBot,setCreatingBot] = useState<string | null>(null);
   const [botName,setBotName] = useState("DogCodes");
   const [botTools,setBotTools] = useState<HTMLDivElement | null>(null);
   const [botPage, setBotPage] = useState(0);
@@ -826,7 +829,11 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
     };
   }, [selectedTaskId, loadConversation]);
 
-  const { attention, onEvent: onAttentionEvent, notifications, setNotifications } = useConversationAttention({ client, tasks: snapshot?.tasks, viewingTaskId: activeView === "conversation" ? selectedTaskId : null, onOpen: taskId => selectHistoryTask(taskId), onOpenWorkflow: id => { setDeliveryFocus({id}); setActiveView("workflow"); } });
+  const { attention, onEvent: onAttentionEvent, notifications, setNotifications } = useConversationAttention({ client, tasks: snapshot?.tasks, viewingTaskId: activeView === "conversation" ? selectedTaskId : null, onOpen: taskId => selectHistoryTask(taskId), onOpenWorkflow: id => {
+    void client.workflow?.<string | null>({ type: "workflow_owner", id }).then(owner => {
+      setCreatingBot(null); setBotId(owner); setDeliveryFocus({id}); setActiveView("workflow");
+    }).catch(() => setActiveView("workflow"));
+  } });
   const conversationRun = useMemo(() => snapshot?.tasks.find(task => task.taskId === selectedTaskId)?.activePrimaryRun, [snapshot?.tasks, selectedTaskId]);
   const conversationStatus = `${conversationRun?.turnId ?? ""}:${conversationRun?.state ?? ""}:${pendingSubmission?.taskId === selectedTaskId ? pendingSubmission.providerId : ""}`;
 
@@ -1180,10 +1187,9 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
     () => latestTurnQuotaExhausted(timeline, selectedTask?.preferredExecutor.providerId),
     [selectedTask?.preferredExecutor.providerId, timeline],
   );
-  const quotaSendingBlocked = quotaIsExhausted(selectedQuota);
   const [quotaClock, setQuotaClock] = useState(0);
   useEffect(() => {
-    // Re-evaluate the gate at reset/TTL boundaries even if native polling hangs.
+    // Re-evaluate the quota notice at reset/TTL boundaries even if native polling hangs.
     const now = Date.now();
     const deadlines = quotaViews.flatMap(view => view.quota ? [
       view.quota.staleAfterUnixMs,
@@ -1298,7 +1304,7 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
       }
       return;
     }
-    if (!selectedTask || submissionPending || (!prompt && !attachments.items.length) || attachments.pending > 0 || modelSelectionBlocked || sending || creatingTask || switchBusy.current || selectedTask.activePrimaryRun || quotaSendingBlocked || agentPreferences.disabled.includes(selectedTask.preferredExecutor.providerId) || (agentPreferences.disabled.length > 0 && !executorOptions.length)) return;
+    if (!selectedTask || submissionPending || (!prompt && !attachments.items.length) || attachments.pending > 0 || modelSelectionBlocked || sending || creatingTask || switchBusy.current || selectedTask.activePrimaryRun || agentPreferences.disabled.includes(selectedTask.preferredExecutor.providerId) || (agentPreferences.disabled.length > 0 && !executorOptions.length)) return;
     const originContext = composerContext.current;
     const scope = selectedTaskId ? `task:${selectedTaskId}` : newDraftScope.current;
     switchBusy.current = true;
@@ -1552,8 +1558,9 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
             data-tooltip={`${t("nav.newConversation", undefined, resolvedLang)} ${shortcutLabel("N")}`} disabled={sending || creatingTask || snapshot.projects.length === 0} onClick={startConversation}>
             <SidebarNavIcon kind="compose" />
           </button></>}>
-        {client.workflow && <BotEntry client={client} active={activeView === "workflow"} name={botName} onName={setBotName}
-          open={() => { setBotPage(page => page + 1); setActiveView("workflow"); }} />}
+        {client.workflow && <BotEntry client={client} active={activeView === "workflow" && !creatingBot} name={botName} selected={botId} onName={setBotName}
+          create={() => { setCreatingBot(crypto.randomUUID()); setActiveView("workflow"); }}
+          open={bot => { setCreatingBot(null); setBotId(bot.id); setBotName(bot.name); setBotPage(page => page + 1); setActiveView("workflow"); }} />}
         <MemoConversationHistory onRevealProject={revealLocalProject} onCreateProjectConversation={createProjectConversation} createConversationDisabled={sending || creatingTask}
           onEditProject={client.updateProject ? setEditingProject : undefined} projects={snapshot.projects} tasks={snapshot.tasks} projectFilter={filteredProject?.projectId ?? null} selectedTaskId={selectedTaskId}
           activeReviewTasks={activeReviewTasks} selectionVisible={activeView === "conversation"} onDelete={client.deleteTask ? deleteHistoryTask : undefined}
@@ -1597,7 +1604,10 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
       {selectedTaskId && <GitCredentialPrompt taskId={selectedTaskId} />}
       {isTauri() && <AppUpdateNotice running={Boolean(snapshot?.tasks.some(task => task.activePrimaryRun))} />}
       {activeView === "workflow" && client.workflow ? (
-        <WorkflowAssistant client={client} focus={deliveryFocus} onFocused={() => setDeliveryFocus(undefined)} page={botPage} tools={botTools} onName={setBotName} onOpenFolder={openProjectFolder} projects={snapshot.projects.filter(p=>p.displayName!==SCRATCH_PROJECT_NAME)}
+        creatingBot ? <BotSettings key={creatingBot} client={client} request={botRequest(client, creatingBot)}
+          initial={{version:0, profile:{name:"", persona:"", systemPrompt:"", executor:null, model:null, learn:true, recall:true}}}
+          onClose={saved => { if (saved) { setBotId(creatingBot); setBotName(saved.profile.name); } setCreatingBot(null); }} /> :
+        <WorkflowAssistant key={botId ?? "default"} botId={botId} client={client} focus={deliveryFocus} onFocused={() => setDeliveryFocus(undefined)} page={botPage} tools={botTools} onName={setBotName} onOpenFolder={openProjectFolder} projects={snapshot.projects.filter(p=>p.displayName!==SCRATCH_PROJECT_NAME)}
           tasks={snapshot.tasks}
           onOpenTask={taskId => { void refresh().then(() => selectHistoryTask(taskId as TaskId)); }} />
       ) : activeView === "quota" ? (
@@ -2032,7 +2042,6 @@ export function ComposerFooter({
   onSelect: (executor: ExecutorRef) => void;
   onCancel: () => void;
 }) {
-  const quotaBlocked = quotaIsExhausted(selectedQuota);
   const currentReading = executorOptions.find(option => sameExecutor(option.executor, selectedTask.preferredExecutor));
   const preferences = useAgentPreferences();
   const agentDisabled = preferences.disabled.includes(selectedTask.preferredExecutor.providerId) || (preferences.disabled.length > 0 && !executorOptions.length);
@@ -2074,9 +2083,9 @@ export function ComposerFooter({
         <button
           className="send composer-submit"
           type="submit"
-          aria-label={showRunningSend ? runningSendLabel : quotaBlocked ? t("composer.quotaExhausted", undefined, lang) : t("composer.send", undefined, lang)}
-          data-tooltip={showRunningSend ? runningSendLabel : agentDisabled ? t("composer.enableInManagement", undefined, lang) : quotaBlocked ? t("composer.quotaExhausted", undefined, lang) : t("composer.tooltipShortcuts", undefined, lang)}
-          disabled={!showRunningSend && (!draft.trim() || sending || submissionPending || quotaBlocked || modelSelectionPending || agentDisabled)}
+          aria-label={showRunningSend ? runningSendLabel : t("composer.send", undefined, lang)}
+          data-tooltip={showRunningSend ? runningSendLabel : agentDisabled ? t("composer.enableInManagement", undefined, lang) : t("composer.tooltipShortcuts", undefined, lang)}
+          disabled={!showRunningSend && (!draft.trim() || sending || submissionPending || modelSelectionPending || agentDisabled)}
         >
           {sending ? "…" : <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 16V4m-5 5 5-5 5 5" /></svg>}
         </button>

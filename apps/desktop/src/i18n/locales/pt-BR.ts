@@ -415,7 +415,6 @@ export const ptBR: TranslationDict = {
     selectAgent: "Selecionar Coding Agent",
     nextRoundAgent: "Selecionar Agent da próxima rodada",
     currentAgent: "Agent atual: {name}",
-    quotaExhausted: "Cota esgotada, envio temporariamente indisponível",
     tooltipShortcuts: "Enter para enviar · Shift / Ctrl + Enter para nova linha",
     quotaOut: "{agent} está sem cota.",
     quotaNoOtherAgent: "Nenhum outro agente disponível.",

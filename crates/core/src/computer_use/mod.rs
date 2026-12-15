@@ -3,6 +3,7 @@ pub(crate) mod acceptance;
 mod activity;
 mod namespace;
 mod preview;
+mod revision;
 mod runtime;
 pub use activity::{ActivityMode, ComputerActivity};
 pub use preview::{ComputerPreview, PreviewMarker};

@@ -12,7 +12,7 @@ import { MarkdownMessage } from "../MarkdownMessage";
 import { useLoadingVisibility } from "../useLoadingVisibility";
 import { useI18n } from "../i18n";
 import { runCopy } from "../i18n/botRun";
-import { botCopy } from "../i18n/bot";
+import { botCopy, dispatchIssue } from "../i18n/bot";
 import { assistantCopy } from "../i18n/workflowAssistant";
 import { pickCopy } from "../i18n/workflowDetail";
 import { AgentIcon, providerLabel } from "../agentPresentation";
@@ -507,7 +507,7 @@ export function BotHome({
                 ? c.toolLimit
                 : reply.error === "delivery_unavailable" ? deliveryIssue(resolvedLanguage, reply.reason)
                 : reply.error === "invalid_dispatch"
-                ? c.invalidDispatch
+                ? dispatchIssue(resolvedLanguage, reply.reason)
                 : c.unavailable}
             </p>
           )}
@@ -548,11 +548,11 @@ export function BotHome({
   const confirmationValid =
     !!confirm && byId.get(confirm.flow.id)?.version === confirm.flow.version;
   const liveStep = selected?.action === "instruct" && confirm?.flow.attempts[selected.nodeId]?.at(-1);
-  const activeRun = liveStep && tasks?.find((t) => t.taskId === liveStep.taskId)?.activePrimaryRun;
+  const activeRun = liveStep ? tasks?.find((t) => t.taskId === liveStep.taskId)?.activePrimaryRun : undefined;
   const canSteer =
     !liveStep ||
     (activeRun &&
-      activeRun.supportsSteering &&
+      (activeRun.supportsSteering || !!confirm?.flow.delivery) &&
       activeRun.state === "running" &&
       activeRun.runId === liveStep.binding?.runId &&
       activeRun.turnId === liveStep.binding?.turnId);
@@ -763,7 +763,7 @@ export function BotHome({
           ) : selected.action === "instruct" ? (
             <>
               <p>{selected.text}</p>
-              <p>{confirm.flow.attempts[selected.nodeId]?.length ? c.live : c.later}</p>
+              <p>{liveStep ? activeRun?.supportsSteering ? c.live : c.mailbox : c.later}</p>
             </>
           ) : (
             <p>

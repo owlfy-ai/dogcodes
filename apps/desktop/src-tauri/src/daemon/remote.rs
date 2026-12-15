@@ -1442,6 +1442,54 @@ mod tests {
         assert_eq!(fresh.unwrap_err(), "phone.serviceNotConfigured");
     }
     #[tokio::test]
+    async fn paired_workflow_rpc_pins_the_answer_to_the_requesting_phone() {
+        let directory = tempfile::tempdir().unwrap();
+        let core = Arc::new(Core::new(Arc::new(
+            agent_store::SqliteStore::open_in_memory().unwrap(),
+        )));
+        let control = ServiceControl::new(directory.path());
+        let actor = ActorRef::PairedDevice(agent_domain::DeviceId::new());
+        let request = agent_domain::CommandId::new();
+        let send =
+            json!({"type":"phone_ask","requestId":request,"text":"记住全局：示例项目使用合成数据"});
+        let query = json!({"type":"phone_proposal","requestId":request});
+        for _ in 0..2 {
+            let ack = remote_call(&core, &control, "workflow", send.clone(), actor.clone())
+                .await
+                .unwrap();
+            assert_eq!(ack["requestId"], json!(request));
+        }
+        let answer = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let response =
+                    remote_call(&core, &control, "workflow", query.clone(), actor.clone())
+                        .await
+                        .unwrap();
+                if response["pending"] != true {
+                    break response;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(answer["saved"], true);
+        assert!(answer["token"].is_null());
+        let other = ActorRef::PairedDevice(agent_domain::DeviceId::new());
+        assert!(
+            remote_call(&core, &control, "workflow", query, other)
+                .await
+                .is_err()
+        );
+        let forged = json!({"type":"phone_proposal","requestId":request,"plan":{}});
+        assert!(
+            remote_call(&core, &control, "workflow", forged, actor)
+                .await
+                .is_err()
+        );
+    }
+
+    #[tokio::test]
     async fn paired_workflow_rpc_uses_connection_identity_and_requires_version() {
         let directory = tempfile::tempdir().unwrap();
         let core = Arc::new(Core::new(Arc::new(

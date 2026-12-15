@@ -10,7 +10,18 @@ pub const MAX_NODES: usize = 32;
 pub const MAX_PARALLEL: u16 = 8;
 pub const MAX_ATTEMPTS: u16 = 5;
 
+// Kimi's current ACP driver explicitly classifies yolo as Ask When Needed
+// and auto as Never Ask. The live catalog's dangerous flag is checked as well.
+pub(super) fn requires_full_access(provider: &str, mode: &str) -> bool {
+    match (provider, mode) {
+        ("kimi", "yolo") => false,
+        ("kimi", "auto") | ("kiro", "on") => true,
+        _ => driver_api::permissions::is_dangerous_mode_id(mode),
+    }
+}
+
 pub fn validate(plan: &Plan) -> Result<(), CoreError> {
+    super::schedule::initial(plan)?;
     if plan.revision == 0
         || plan.project_version == 0
         || plan.memories.len() > 12
@@ -55,8 +66,8 @@ pub fn validate(plan: &Plan) -> Result<(), CoreError> {
             || (node.access == Access::Write
                 && ((plan.delivery.is_none() && (has_writer || node.kind == NodeKind::Test))
                     || matches!(node.permission_mode.as_str(), "read-only" | "plan")))
-            || (node.access != Access::Write
-                && driver_api::permissions::is_dangerous_mode_id(&node.permission_mode))
+            || (!plan.full_access
+                && requires_full_access(node.executor.provider_id.as_str(), &node.permission_mode))
             || (node.access == Access::ReadOnly && node.permission_mode != "read-only")
         {
             return Err(invalid("incompatible workflow access or multiple writers"));
@@ -170,12 +181,19 @@ pub fn decide(workflow: &Workflow, now: i64, available: usize) -> BTreeMap<Strin
 }
 
 fn candidate(workflow: &Workflow, node: &Node, now: i64) -> Decision {
+    if let Some(at) = workflow.clock.as_ref().and_then(|s| s.next_at) {
+        return Decision::Backoff(at);
+    }
     if let Some(attempt) = workflow.current(&node.id) {
         match attempt.phase {
             Phase::Succeeded { .. } | Phase::Cancelled => return Decision::Done,
             Phase::Failed {
                 retry_at: Some(at), ..
-            } if attempt.number < workflow.plan.max_attempts => {
+            } if attempt
+                .number
+                .saturating_sub(workflow.attempt_offset(&node.id))
+                < workflow.plan.max_attempts =>
+            {
                 if at > now {
                     return Decision::Backoff(at);
                 }

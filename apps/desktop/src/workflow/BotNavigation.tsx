@@ -7,7 +7,7 @@ import { assistantCopy } from "../i18n/workflowAssistant";
 import { pickCopy } from "../i18n/workflowDetail";
 import { FloatingPopover } from "../FloatingPopover";
 import type { Workflow } from "./types";
-import type { Settings } from "./BotSettings";
+import type { WorkflowRequest } from "./types";
 
 export const botLogo = new URL("../../src-tauri/icons/128x128.png", import.meta.url).href;
 const paths = {
@@ -41,18 +41,50 @@ export function BotTools({ target, children }: { target?: HTMLElement | null; ch
   return target ? createPortal(content, target) : content;
 }
 
-export function BotEntry({
-  client,
-  active,
-  name,
-  onName,
-  open,
-}: {
+type Identity = { id: string | null; name: string };
+
+export function botRequest(client: CoreClient, botId?: string | null): WorkflowRequest {
+  return <T,>(call: Record<string, unknown>) =>
+    client.workflow!<T>(botId ? { type: "as_bot", botId, call } : call);
+}
+
+export function BotEntry({ client, active, name, onName, selected, open, create }: {
   client: CoreClient;
   active: boolean;
   name: string;
+  selected: string | null;
   onName: (name: string) => void;
-  open: () => void;
+  open: (bot: Identity) => void;
+  create: () => void;
+}) {
+  const { resolvedLanguage } = useI18n();
+  const c = botCopy(resolvedLanguage);
+  const [bots, setBots] = useState<Identity[]>([{ id: null, name: "DogCodes" }]);
+  useEffect(() => {
+    let alive = true;
+    void client.workflow?.<Identity[]>({ type: "bots" }).then((rows) => {
+      if (!alive || !Array.isArray(rows) || !rows.length) return;
+      setBots(rows);
+      const current = rows.find((row) => row.id === selected);
+      if (current) onName(current.name);
+    }).catch(() => {});
+    return () => { alive = false; };
+  }, [client, selected, name, onName]);
+  return (
+    <section className="history-section bot-section" aria-label={c.bots}>
+      <header className="history-section-header">
+        <h2 className="history-section-label">{c.bots}</h2>
+        <button type="button" className="bot-plain" data-tooltip={c.addBot} aria-label={c.addBot} onClick={create}>＋</button>
+      </header>
+      {bots.map((bot) => <BotRow key={bot.id ?? "default"} client={client} botId={bot.id}
+        active={active && selected === bot.id} name={selected === bot.id ? name : bot.name}
+        open={() => open(bot)} />)}
+    </section>
+  );
+}
+
+function BotRow({ client, active, botId, name, open }: {
+  client: CoreClient; active: boolean; botId: string | null; name: string; open: () => void;
 }) {
   const { resolvedLanguage } = useI18n(),
     c = botCopy(resolvedLanguage),
@@ -64,16 +96,11 @@ export function BotEntry({
       timer: ReturnType<typeof setTimeout>;
     let cursor = 0;
     const states = new Map<string, Workflow["status"]>();
-    void client
-      .workflow<Settings>({ type: "bot", request: { action: "profile" } })
-      .then((data) => {
-        if (alive && data?.profile) onName(data.profile.name);
-      })
-      .catch(() => {});
+    const request = botRequest(client, botId);
     async function refresh() {
       let delay = active ? 4000 : 15000;
       try {
-        const page = await client.workflow!<{ cursor: number; rows: Workflow[]; more: boolean }>({
+        const page = await request<{ cursor: number; rows: Workflow[]; more: boolean }>({
           type: "changes",
           after: cursor,
         });
@@ -98,12 +125,8 @@ export function BotEntry({
       alive = false;
       clearTimeout(timer);
     };
-  }, [client, onName, active]);
+  }, [client, botId, active]);
   return (
-    <section className="history-section bot-section" aria-label={c.bots}>
-      <header className="history-section-header">
-        <h2 className="history-section-label">{c.bots}</h2>
-      </header>
       <button type="button" className="bot-entry" aria-current={active ? "page" : undefined} onClick={open}>
         <img src={botLogo} alt="" />
         <span>
@@ -119,7 +142,6 @@ export function BotEntry({
         {status.attention > 0 && <i />}
         <BotIcon name="next" />
       </button>
-    </section>
   );
 }
 

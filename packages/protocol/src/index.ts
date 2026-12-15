@@ -98,6 +98,7 @@ export type RunState =
   | "reconnecting";
 
 export interface ActiveRunSummary {
+  permissionMode?: string | null;
   supportsSteering?: boolean;
   runId: RunId;
   turnId: TurnId;

@@ -9,7 +9,7 @@ of the desktop app (Rust targets: x86_64-pc-windows-msvc, aarch64-apple-darwin, 
 
 ## Bundled computer-use sidecar
 
-Windows x64 builds additionally include Cua Driver 0.38.0 and its UIA helper,
+Windows x64 builds additionally include Cua Driver 0.76.3 and its UIA helper,
 from https://github.com/trycua/cua (MIT, Copyright (c) 2025 Cua AI, Inc.).
 The exact upstream license is preserved in `scripts/licenses/cua-driver-MIT.txt`
 and distributed as `computer-use/LICENSE.txt`. The pinned release archive and

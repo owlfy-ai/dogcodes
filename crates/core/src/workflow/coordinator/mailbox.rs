@@ -5,47 +5,28 @@ use super::{Result, invalid, valid};
 use crate::{Core, workflow::delivery::git};
 use agent_protocol::workflow::{Action, Attempt, Delivery, Desk, Signal, Workflow};
 use serde::Deserialize;
-use std::path::Path;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Letter {
     text: String,
+    to: Option<String>,
+    purpose: Option<agent_protocol::workflow::MailPurpose>,
 }
 
-fn materialize(dir: &Path, desk: &Desk, node: &str, a: &Attempt) -> Result<u16> {
-    let mut serial = 1u16;
-    for r in &desk.history {
-        if r.decision.action == Action::AskUser {
-            continue;
-        }
-        let Some(body) = r.decision.messages.get(node) else {
-            continue;
-        };
-        let answer = match &r.wake.signal {
-            Signal::Question {
-                task, serial: s, ..
-            } if task == &a.task_id => {
-                serial = s + 1;
-                Some(*s)
+fn next_serial(desk: &Desk, a: &Attempt) -> u16 {
+    desk.history
+        .iter()
+        .rev()
+        .find_map(|r| match &r.wake.signal {
+            Signal::Question { task, serial, .. }
+                if task == &a.task_id && r.decision.action == Action::Proceed =>
+            {
+                Some(serial.saturating_add(1))
             }
             _ => None,
-        };
-        let file = dir.join(format!(".dogcodes-mail-{}.json", r.wake.ticket));
-        if file.symlink_metadata().is_ok() {
-            continue;
-        }
-        let msg = serde_json::json!({"ticket":r.wake.ticket,"replyTo":answer,"message":body});
-        let mut tmp =
-            tempfile::NamedTempFile::new_in(dir).map_err(|_| invalid("mailbox unavailable"))?;
-        serde_json::to_writer(&mut tmp, &msg).map_err(|_| invalid("mailbox write failed"))?;
-        if let Err(e) = tmp.persist_noclobber(file)
-            && e.error.kind() != std::io::ErrorKind::AlreadyExists
-        {
-            return Err(invalid("mailbox delivery failed"));
-        }
-    }
-    Ok(serial)
+        })
+        .unwrap_or(1)
 }
 
 fn exchange(d: &Delivery, desk: &Desk, node: &str, a: &Attempt) -> Result<Option<Signal>> {
@@ -53,7 +34,7 @@ fn exchange(d: &Delivery, desk: &Desk, node: &str, a: &Attempt) -> Result<Option
     if path.canonicalize().ok().as_ref() != Some(&path) {
         return Err(invalid("invalid task workspace"));
     }
-    let serial = materialize(&path, desk, node, a)?;
+    let serial = next_serial(desk, a);
     let out = path.join(format!(".dogcodes-ask-{serial}.json"));
     if !out
         .symlink_metadata()
@@ -69,6 +50,8 @@ fn exchange(d: &Delivery, desk: &Desk, node: &str, a: &Attempt) -> Result<Option
         return Ok(None);
     };
     Ok(Some(Signal::Question {
+        purpose: letter.purpose,
+        to: letter.to,
         node: node.into(),
         task: a.task_id.clone(),
         serial,
@@ -86,7 +69,14 @@ pub(super) async fn poll(core: &Core, w: &Workflow, now: i64) -> Result<Option<S
         };
         let Some(binding) = &a.binding else { continue };
         if let Some(mut signal) = exchange(d, desk, &n.id, a)? {
-            if let Signal::Question { text, .. } = &mut signal {
+            if let Signal::Question { text, to, .. } = &mut signal {
+                if to.as_ref().is_some_and(|peer| {
+                    peer == &n.id
+                        || !w.plan.nodes.iter().any(|n| n.id == *peer)
+                        || w.current(peer).is_some_and(|a| !a.phase.active())
+                }) {
+                    return Err(invalid("unknown or inactive peer"));
+                }
                 *text = core.redactor.redact(text).text;
             }
             return Ok(Some(signal));

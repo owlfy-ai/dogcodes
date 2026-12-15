@@ -59,6 +59,14 @@ commits(last:1){nodes{commit{oid statusCheckRollup{state contexts(first:50){node
 }}}";
 
 pub(in crate::workflow) async fn fetch(pr: &PrTarget, head: &str) -> Option<Observation> {
+    fetch_mode(pr, head, false).await
+}
+/// A draft may have completed CI even though it cannot trigger a watched workflow.
+pub(in crate::workflow) async fn fetch_mode(
+    pr: &PrTarget,
+    head: &str,
+    include_drafts: bool,
+) -> Option<Observation> {
     let (owner, name) = pr.repository.split_once('/')?;
     let mut cmd = tokio::process::Command::new("gh");
     cmd.args([
@@ -99,10 +107,18 @@ pub(in crate::workflow) async fn fetch(pr: &PrTarget, head: &str) -> Option<Obse
     if !data["errors"].is_null() {
         return None;
     }
-    parse(&data["data"]["repository"]["pullRequest"], head)
+    parse_mode(
+        &data["data"]["repository"]["pullRequest"],
+        head,
+        include_drafts,
+    )
 }
 
+#[cfg(test)]
 fn parse(pr: &Value, base: &str) -> Option<Observation> {
+    parse_mode(pr, base, false)
+}
+fn parse_mode(pr: &Value, base: &str, include_drafts: bool) -> Option<Observation> {
     let head = pr["headRefOid"].as_str()?;
     let commit = &pr["commits"]["nodes"][0]["commit"];
     if commit["oid"] != head {
@@ -154,7 +170,7 @@ fn parse(pr: &Value, base: &str) -> Option<Observation> {
         "pr_head_changed"
     } else if pr["state"].as_str()? != "OPEN" {
         "pr_closed"
-    } else if pr["isDraft"].as_bool()? {
+    } else if pr["isDraft"].as_bool()? && !include_drafts {
         "pending"
     } else if feedback || failed || !cancelled && matches!(status, "ERROR" | "FAILURE") {
         "feedback"
@@ -190,6 +206,10 @@ mod tests {
         assert!(matches(&target, &parse(&pr, "abc").unwrap()));
         pr["isDraft"] = json!(true);
         assert!(!matches(&target, &parse(&pr, "abc").unwrap()));
+        assert_eq!(
+            super::parse_mode(&pr, "abc", true).unwrap().state,
+            "feedback"
+        );
         pr["isDraft"] = json!(false);
         pr["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["contexts"] =
             json!({"nodes":[{"name":"lint","conclusion":"CANCELLED"}]});

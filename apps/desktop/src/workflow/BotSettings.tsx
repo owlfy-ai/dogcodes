@@ -21,6 +21,7 @@ export interface Settings {
     backupExecutor?: ExecutorRef | null;
     model: string | null;
     thinking?: string | null;
+    fullAccess?: boolean;
     autonomy?: "suggest" | "collaborate" | "develop" | "deliver";
     learn: boolean;
     recall: boolean;
@@ -85,6 +86,7 @@ export function BotSettings({
   const backups = enabled.filter((e) => !primary || executorKey(e) !== executorKey(primary));
   const backupKey = profile.backupExecutor ? executorKey(profile.backupExecutor) : "";
   const backup = backups.find((e) => executorKey(e) === backupKey);
+  const legacy = profile.autonomy === "suggest" || profile.autonomy === "collaborate";
   const invalid =
     (!!backupKey && !backup) ||
     (!!profile.thinking && !efforts.some((e) => e.id === profile.thinking)) ||
@@ -184,16 +186,25 @@ export function BotSettings({
         </>
       )}
       {invalid && !loading && (!executor || !!models) && <p role="alert">{c.runtimeUnavailable}</p>}
-      <div className="bot-autonomy" role="radiogroup" aria-label={c.autonomy}>
-        <strong>{c.autonomy}</strong>
-        {Object.entries(c.modes).map(([id, label]) => (
-          <label key={id}>
-            <input type="radio" name="bot-autonomy" value={id} checked={(profile.autonomy ?? "develop") === id}
-              onChange={() => set({ ...profile, autonomy: id as Settings["profile"]["autonomy"] })} />
-            {label}
+      <div className="bot-autonomy" role="radiogroup" aria-label={c.executionPermission}>
+        <strong>{c.executionPermission}</strong>
+        {[false, true].map((full) => (
+          <label key={String(full)}>
+            <input type="radio" name="bot-execution-permission" checked={!legacy && !!profile.fullAccess === full}
+              onChange={() => set({ ...profile, fullAccess: full, autonomy: profile.autonomy === "deliver" ? "deliver" : "develop" })} />
+            <span>{full ? c.fullAccess : c.autonomous}
+              <small>{full ? c.fullWarning : c.autoHint}</small>
+            </span>
           </label>
         ))}
       </div>
+      {legacy ? <small>{c.legacyAccess}</small> : (
+        <label>
+          <input type="checkbox" name="bot-publish" checked={profile.autonomy === "deliver"}
+            onChange={(e) => set({ ...profile, autonomy: e.target.checked ? "deliver" : "develop" })} />
+          {c.publishOption}
+        </label>
+      )}
       <label>
         {c.persona}
         <textarea rows={2} value={profile.persona} onChange={(e) => set({ ...profile, persona: e.target.value })} />

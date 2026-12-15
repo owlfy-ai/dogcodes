@@ -32,6 +32,8 @@ async fn test_plan(core: &Arc<Core>, path: &str) -> Plan {
     .await
     .unwrap();
     let nodes = ["a", "b", "c", "judge"].map(|id| Node {
+        pinned: false,
+        routing: None,
         devices: std::collections::BTreeSet::new(),
         id: id.into(),
         kind: if id == "judge" {
@@ -52,6 +54,9 @@ async fn test_plan(core: &Arc<Core>, path: &str) -> Plan {
         },
     });
     Plan {
+        schedule: None,
+        bot_id: None,
+        full_access: false,
         supervision: None,
         memories: vec![],
         revision: 1,
@@ -82,6 +87,57 @@ async fn finish(core: &Arc<Core>, id: &WorkflowId) -> Workflow {
     })
     .await
     .unwrap()
+}
+
+#[tokio::test]
+async fn workflow_offline_schedule_reopens_and_claims_once() {
+    let temp = tempfile::tempdir().unwrap();
+    let db = temp.path().join("clock.sqlite");
+    let id = WorkflowId::new();
+    {
+        let store = Arc::new(SqliteStore::open(&db).unwrap());
+        let (core, _, mut p) = setup(&store).await;
+        p.nodes.truncate(1);
+        p.deliverable = "a".into();
+        let first = chrono::Utc::now() - chrono::Duration::hours(49);
+        p.schedule = Some(agent_protocol::workflow::Schedule {
+            first_at: first.to_rfc3339(),
+            every_minutes: 1440,
+            count: 2,
+        });
+        core.start_workflow(&id, ActorRef::LocalUser, p)
+            .await
+            .unwrap();
+    }
+    let store = Arc::new(SqliteStore::open(&db).unwrap());
+    store.rebuild_projections().unwrap();
+    let core = Arc::new(Core::new(store.clone()));
+    let driver = Arc::new(FakeDriver::with_executor(executor("fake")));
+    core.register_driver(driver.clone()).await;
+    let (a, b) = tokio::join!(core.reconcile_workflows(), core.reconcile_workflows());
+    a.unwrap();
+    b.unwrap();
+    let w = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        loop {
+            core.reconcile_workflows().await.unwrap();
+            let w = core.workflow(&id).await.unwrap();
+            let clock = w.clock.as_ref().unwrap();
+            if clock.runs == 1 && clock.next_at.is_some() {
+                break w;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(w.status, Status::Active);
+    store.rebuild_projections().unwrap();
+    core.reconcile_workflows().await.unwrap();
+    assert_eq!(core.workflow(&id).await.unwrap(), w);
+    assert_eq!(driver.received_requests().await.len(), 1);
+    core.control_workflow(&id, w.version, Control::Cancel)
+        .await
+        .unwrap();
 }
 
 #[tokio::test]
@@ -617,6 +673,198 @@ async fn wait_bot(core: &Arc<Core>) -> serde_json::Value {
     })
     .await
     .unwrap()
+}
+
+#[tokio::test]
+async fn workflow_paired_monitor_races_desktop_and_reconnects() {
+    let store = Arc::new(SqliteStore::open_in_memory().unwrap());
+    let (core, _, plan) = setup(&store).await;
+    let id = WorkflowId::new();
+    let phone = ActorRef::PairedDevice(agent_domain::DeviceId::new());
+    let w = core
+        .start_workflow(&id, ActorRef::LocalUser, plan)
+        .await
+        .unwrap();
+    let feed = |after| core.workflow_call(phone.clone(), WorkflowCall::Monitor { after });
+    let first = feed(0).await.unwrap();
+    assert_eq!(first["rows"][0]["version"], w.version);
+    assert!(!first.to_string().contains("installationId"));
+    let pause = || WorkflowCall::Control {
+        id: id.clone(),
+        version: w.version,
+        control: Control::Pause,
+    };
+    let (a, b) = tokio::join!(
+        core.workflow_call(phone.clone(), pause()),
+        core.workflow_call(ActorRef::LocalUser, pause())
+    );
+    assert_ne!(a.is_ok(), b.is_ok());
+    let page = feed(first["cursor"].as_u64().unwrap()).await.unwrap();
+    assert_eq!(page["rows"][0]["status"], "paused");
+    assert!(
+        feed(page["cursor"].as_u64().unwrap()).await.unwrap()["rows"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        core.workflow_call(
+            phone.clone(),
+            WorkflowCall::Control {
+                id: id.clone(),
+                version: w.version,
+                control: Control::Resume
+            }
+        )
+        .await
+        .is_err()
+    );
+    assert!(
+        core.workflow_call(
+            phone.clone(),
+            WorkflowCall::AdoptGroup {
+                id: id.clone(),
+                version: w.version + 1,
+                head: String::new()
+            }
+        )
+        .await
+        .is_err()
+    );
+    assert_eq!(
+        core.workflow_call(
+            phone,
+            WorkflowCall::Control {
+                id,
+                version: w.version + 1,
+                control: Control::Resume
+            }
+        )
+        .await
+        .unwrap()["status"],
+        "active"
+    );
+}
+
+#[tokio::test]
+async fn scoped_bot_isolates_profiles_history_tasks_and_memory_writes() {
+    use serde_json::json;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("profiles.db");
+    let store = Arc::new(SqliteStore::open(&path).unwrap());
+    let (core, _, mut plan) = setup(&store).await;
+    let id = "bb42a522-c37f-46ec-a061-d4ad4352cd23";
+    let scoped = |call| WorkflowCall::AsBot {
+        bot_id: id.into(),
+        call: Box::new(call),
+    };
+    let local = ActorRef::LocalUser;
+    let profile = bot(&core, json!({"action":"profile"})).await.unwrap()["profile"].clone();
+    let mut other = profile.clone();
+    other["name"] = json!("Planner");
+    other["fullAccess"] = json!(true);
+    let save = serde_json::from_value(
+        json!({"type":"bot","request":{"action":"save","profile":other,"version":0}}),
+    )
+    .unwrap();
+    core.workflow_call(local.clone(), scoped(save))
+        .await
+        .unwrap();
+    assert_eq!(
+        bot(&core, json!({"action":"profile"})).await.unwrap()["profile"],
+        profile
+    );
+    let send = json!({"action":"send","requestId":agent_domain::CommandId::new(),"version":1,"text":"记住全局：使用暗色模式"});
+    core.workflow_call(
+        local.clone(),
+        scoped(serde_json::from_value(json!({"type":"bot","request":send})).unwrap()),
+    )
+    .await
+    .unwrap();
+    let inbox = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            let data = core
+                .workflow_call(
+                    local.clone(),
+                    scoped(
+                        serde_json::from_value(json!({"type":"bot","request":{"action":"inbox"}}))
+                            .unwrap(),
+                    ),
+                )
+                .await
+                .unwrap();
+            if data["pending"] == false {
+                break data;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(inbox["items"].as_array().unwrap().len(), 2);
+    assert_eq!(wait_bot(&core).await["items"], json!([]));
+    let list = || WorkflowCall::Memories { project_id: None };
+    assert_eq!(
+        core.workflow_call(local.clone(), list()).await.unwrap(),
+        json!([])
+    );
+    let notes = core
+        .workflow_call(local.clone(), scoped(list()))
+        .await
+        .unwrap();
+    assert_eq!(notes[0]["meta"]["botId"], id);
+    let delete = || {
+        serde_json::from_value(
+            json!({"type":"delete_memory","id":notes[0]["id"],"kind":"note","version":1}),
+        )
+        .unwrap()
+    };
+    assert!(core.workflow_call(local.clone(), delete()).await.is_err());
+    plan.bot_id = Some(id.to_owned());
+    let wid = WorkflowId::new();
+    core.workflow_call(
+        local.clone(),
+        scoped(WorkflowCall::Start {
+            id: wid.clone(),
+            plan,
+        }),
+    )
+    .await
+    .unwrap();
+    assert!(
+        core.workflow_call(local.clone(), WorkflowCall::Get { id: wid.clone() })
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        core.workflow_call(local.clone(), WorkflowCall::Changes { after: 0 })
+            .await
+            .unwrap()["rows"],
+        json!([])
+    );
+    let reopened = Arc::new(Core::new(Arc::new(SqliteStore::open(&path).unwrap())));
+    assert_eq!(
+        reopened
+            .workflow_call(local.clone(), WorkflowCall::Bots {})
+            .await
+            .unwrap()[1],
+        json!({"name":"Planner","id":id})
+    );
+    assert_eq!(
+        reopened
+            .workflow_call(local.clone(), scoped(list()))
+            .await
+            .unwrap(),
+        notes
+    );
+    reopened
+        .workflow_call(local.clone(), scoped(delete()))
+        .await
+        .unwrap();
+    assert_eq!(
+        reopened.workflow_call(local, scoped(list())).await.unwrap(),
+        json!([])
+    );
 }
 
 #[tokio::test]
@@ -1266,7 +1514,29 @@ async fn bot_message_routes_through_one_model_turn_to_two_real_scheduler_claims(
                 entry["key"].clone()
             };
             let results = input["toolResults"].as_array().unwrap();
-            let reply = if input["user"] == "刚才检查出来了什么" {
+            let reply = if matches!(input["user"].as_str(), Some("single" | "fixed" | "auto")) {
+                let mode = input["user"].as_str().unwrap();
+                let agent = |name| {
+                    if mode == "auto" {
+                        json!("auto")
+                    } else {
+                        input["agents"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .find(|a| a["provider"] == name)
+                            .unwrap()["key"]
+                            .clone()
+                    }
+                };
+                let mut nodes = vec![
+                    json!({"id":"a","agent":agent("claude-code"),"kind":"research","instruction":if mode=="single"{"核查现有功能及退款流程"}else{"核查现有功能"},"inputs":[]}),
+                ];
+                if mode != "single" {
+                    nodes.push(json!({"id":"b","agent":agent("kimi"),"kind":"research","instruction":"核查退款流程","inputs":[]}));
+                }
+                json!({"tool":"dispatch","arguments":{"projectKey":key,"goal":"检查功能缺口和退款流程","nodes":nodes}}).to_string()
+            } else if input["user"] == "刚才检查出来了什么" {
                 match results.len() {
                     0 => {
                         json!({"tool":"list_workflows","arguments":{"projectKey":key}}).to_string()
@@ -1475,6 +1745,76 @@ async fn bot_message_routes_through_one_model_turn_to_two_real_scheduler_claims(
         assert_eq!(decision["version"], pending.version);
         assert_eq!(decision["control"]["action"], action);
         assert_eq!(core.workflow(&pending_id).await.unwrap(), pending);
+    }
+    // Compare the same two required observations with fresh history for each strategy.
+    for strategy in ["single", "fixed", "auto"] {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(SqliteStore::open_in_memory().unwrap());
+        let core = Arc::new(Core::new(store.clone()));
+        register(&core, store.as_ref(), Arc::new(Router(executor("fake")))).await;
+        for provider in ["claude-code", "kimi"] {
+            register(
+                &core,
+                store.as_ref(),
+                Arc::new(FakeDriver::with_executor(executor(provider))),
+            )
+            .await;
+        }
+        let shop = directory_fixture(&core, dir.path()).await;
+        let start = std::time::Instant::now();
+        let send = json!({"action":"send","requestId":agent_domain::CommandId::new(),"version":0,"projectId":shop,"text":strategy});
+        bot(&core, send.clone()).await.unwrap();
+        let inbox = wait_bot(&core).await;
+        let answer = &inbox["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["event"] == "bot.reply")
+            .unwrap()["data"]["response"];
+        let dispatch = &answer["dispatch"];
+        let id = WorkflowId::parse(
+            dispatch["id"]
+                .as_str()
+                .unwrap_or_else(|| panic!("{strategy}: {answer}")),
+        )
+        .unwrap();
+        let plan: Plan = serde_json::from_value(dispatch["plan"].clone()).unwrap();
+        core.start_workflow(&id, ActorRef::LocalUser, plan)
+            .await
+            .unwrap();
+        bot(&core, send).await.unwrap();
+        let done = finish(&core, &id).await;
+        let mut reports = String::new();
+        for node in &done.plan.nodes {
+            reports.push_str(&core.workflow_report(&id, &node.id, 1).await.unwrap());
+        }
+        let passed = ["现有功能", "退款流程"]
+            .iter()
+            .filter(|term| reports.contains(**term))
+            .count();
+        let metrics = core
+            .workflow_call(
+                ActorRef::LocalUser,
+                WorkflowCall::Metrics { id: id.clone() },
+            )
+            .await
+            .unwrap();
+        println!(
+            "ORCHESTRATOR_REPLAY {}",
+            json!({"strategy":strategy,"driver":"fixture","elapsedMs":start.elapsed().as_millis(),"coverage":passed,"criteria":2,"confirmations":1,"metrics":metrics})
+        );
+        assert_eq!(done.status, Status::Completed);
+        assert_eq!(passed, 2);
+        assert_eq!(metrics["automatic"], if strategy == "auto" { 2 } else { 0 });
+        assert_eq!(metrics["approvals"], 0);
+        assert_eq!(metrics["duplicates"], 0);
+        assert_eq!(
+            metrics["attempts"],
+            if strategy == "single" { 1 } else { 2 }
+        );
+        assert_eq!(core.workflows(false).await.unwrap().len(), 1);
+        store.rebuild_projections().unwrap();
+        assert_eq!(done, core.workflow(&id).await.unwrap());
     }
 }
 

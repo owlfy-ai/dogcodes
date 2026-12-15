@@ -169,7 +169,11 @@ impl Simulator {
                         .map_err(unavailable)?;
                     let mut history = vec![];
                     let exploring = case.steps.is_empty();
-                    for i in 0..if exploring { 6 } else { case.steps.len() } {
+                    for i in 0..if exploring {
+                        crate::workflow::exploration::MAX_ACTIONS
+                    } else {
+                        case.steps.len()
+                    } {
                         let selected;
                         let step = if exploring {
                             let until = Instant::now() + Duration::from_secs(30);

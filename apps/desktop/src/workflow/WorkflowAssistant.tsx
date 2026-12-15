@@ -9,12 +9,12 @@ import { MemoryPanel } from "./MemoryPanel";
 import type { MemoryEntry, Workflow, WorkflowRequest } from "./types";
 import "./assistant.css";
 import { ProjectPicker } from "../ProjectPicker";
-import { BotTools, BotHistory, BotIcon } from "./BotNavigation";
+import { BotTools, BotHistory, BotIcon, botRequest } from "./BotNavigation";
 import { BotHome } from "./BotHome";
 import { botCopy } from "../i18n/bot";
 
 export function WorkflowAssistant({
-  focus, onFocused,
+  focus, onFocused, botId,
   client,
   projects,
   tasks,
@@ -26,6 +26,7 @@ export function WorkflowAssistant({
 }: {
   page?: number;
   focus?: {id:string};
+  botId?: string | null;
   onFocused?: () => void;
   tools?: HTMLElement | null;
   onName?: (name: string) => void;
@@ -39,13 +40,14 @@ export function WorkflowAssistant({
   const c = assistantCopy(resolvedLanguage);
   const b = botCopy(resolvedLanguage);
   const request: WorkflowRequest = useCallback(
-    <T,>(call: Record<string, unknown>) => client.workflow!<T>(call),
-    [client]
+    <T,>(call: Record<string, unknown>) => botRequest(client, botId)<T>(call),
+    [client, botId]
   );
+  const returnKey = botId ? "dogcodes.workflow.return." + botId : "dogcodes.workflow.return";
   const [history, setHistory] = useState<Workflow[]>([]);
   const [id, setId] = useState<string | null>(() => {
     try {
-      return sessionStorage.getItem("dogcodes.workflow.return");
+      return sessionStorage.getItem(returnKey);
     } catch {
       return null;
     }
@@ -53,7 +55,7 @@ export function WorkflowAssistant({
   const [home, setHome] = useState(!id);
   useEffect(() => {
     try {
-      sessionStorage.removeItem("dogcodes.workflow.return");
+      sessionStorage.removeItem(returnKey);
     } catch {
       /* No tab storage. */
     }
@@ -234,7 +236,7 @@ export function WorkflowAssistant({
                 projectName={projects.find((p) => p.projectId === selected.plan.projectId)?.displayName}
                 onOpenTask={(taskId) => {
                   try {
-                    sessionStorage.setItem("dogcodes.workflow.return", selected.id);
+                    sessionStorage.setItem(returnKey, selected.id);
                   } catch {
                     /* History stays available. */
                   }

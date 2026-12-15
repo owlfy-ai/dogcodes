@@ -364,6 +364,7 @@
   border-radius: 8px;
   cursor: pointer;
 }
+.bot-autonomy label small { display: block; margin-top: 3px; line-height: 1.5; }
 .bot-autonomy label:has(:checked) {
   background: color-mix(in srgb, currentColor 7%, transparent);
 }

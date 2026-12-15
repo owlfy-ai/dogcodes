@@ -324,7 +324,7 @@ async fn ui(
             ..Default::default()
         },
         goals,
-        super::super::journey::run(core, p, run),
+        super::super::journey::run(core, p, d.test_profile.as_ref(), run),
     )
     .await;
     let images = stage.collect(d, tags, shots).await;
@@ -370,7 +370,12 @@ pub(super) async fn execute(
         }
         Err(reason) => (Some(1), reason),
     };
-    let environment = verify::environment();
+    let mut environment = verify::environment();
+    if let Some(profile) = &d.test_profile {
+        let bytes = serde_json::to_vec(profile).map_err(|_| "invalid_test_profile")?;
+        environment.push_str(" fixture=");
+        environment.push_str(&hex::encode(Sha256::digest(bytes)));
+    }
     Ok(Verification {
         screenshots,
         round: d.round,

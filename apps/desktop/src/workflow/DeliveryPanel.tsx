@@ -1,4 +1,5 @@
-import { TeamPanel } from "./TeamPanel";
+import { TeamLimits, TeamPanel } from "./TeamPanel";
+import { providerLabel } from "../agentPresentation";
 import type {ProjectSummary} from "@dogcodes/protocol";
 import { ConfirmDialog } from "../AppDialog";
 import { useRef, useState } from "react";
@@ -84,24 +85,27 @@ function Diff({ id, head, request }: { id: string; head: string; request: Workfl
   );
 }
 
-function Adopt({ flow, head, request }: { flow: Workflow; head: string; request: WorkflowRequest }) {
+function Adopt({ flow, head, request, projects }: { flow: Workflow; head: string; request: WorkflowRequest; projects?: ProjectSummary[] }) {
   const c = deliveryCopy(useI18n().resolvedLanguage);
   const [confirm, setConfirm] = useState(false);
   const [pending, setPending] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState("");
   const [saved, setSaved] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
-  const snapshot = flow.plan.delivery?.sourceHead;
+  const [group, setGroup] = useState(false);
+  const imports = flow.desk?.imports ?? [];
+  const snapshot = flow.plan.delivery?.sourceHead || flow.plan.delivery?.shadow;
   if (!flow.delivery?.ready || flow.delivery.adopted) return null;
   async function apply() {
     setPending(true);
-    setFailed(false);
+    setFailed("");
     try {
-      await request<Workflow>({ type: "adopt_delivery", id: flow.id, version: flow.version, head });
+      await request<Workflow>({ type: group ? "adopt_group" : "adopt_delivery", id: flow.id, version: flow.version, head });
       setSaved(true);
       setConfirm(false);
-    } catch {
-      setFailed(true);
+    } catch (error) {
+      setFailed(String(error).includes("rollback_conflict")
+        ? c.rollbackConflict : snapshot ? c.snapshotFailed : c.adoptionFailed);
     } finally {
       setPending(false);
     }
@@ -128,7 +132,19 @@ function Adopt({ flow, head, request }: { flow: Workflow; head: string; request:
             {flow.plan.goal} · <code>{head.slice(0, 8)}</code>
           </p>
           <p>{snapshot ? c.snapshotAdoption : c.adoption}</p>
-          {failed && <p role="alert">{snapshot ? c.snapshotFailed : c.adoptionFailed}</p>}
+          {!!imports.length && <>
+            <label><input type="checkbox" checked={group} disabled={pending} onChange={e => setGroup(e.target.checked)} /> {c.adoptGroup}</label>
+            {group && imports.map(child => {
+              const plan = flow.plan.supervision?.companions.find(row => row.id === child.id)?.plan;
+              const project = projects?.find(row => row.projectId === plan?.projectId);
+              return <div key={child.id}>
+                {project && <strong>{project.displayName} · </strong>}
+                {plan?.goal} · <code>{child.head.slice(0,8)}</code>
+                <Diff id={child.id} head={child.head} request={request} />
+              </div>;
+            })}
+          </>}
+          {failed && <p role="alert">{failed}</p>}
         </ConfirmDialog>
       )}
     </div>
@@ -224,54 +240,83 @@ export function DeliveryPanel({
   const d = flow?.delivery;
   const candidates = policy.candidates;
   const scopes = [plan, ...(plan.supervision?.companions ?? []).map((scope) => scope.plan)];
-  const previews = scopes
-    .flatMap((scope) => {
-      const runtime = scope.delivery?.uiRuntime;
-      if (!runtime || scope.delivery?.candidates) return [];
-      const tool = runtime === "electron" ? "Computer Use" :
-        runtime === "android" || runtime === "ios" ? "Phone Use" : "Browser Use";
-      const project = projects?.find((p) => p.projectId === scope.projectId);
-      const reviewers = scope.nodes.filter((n) => n.kind === "review").map((n) => n.executor.providerId);
-      return [<p key={scope.projectId}>
-        {project?.displayName ?? scope.projectId} · {tool} · {c.runtimes[runtime]}
-        {!!reviewers.length && <> → {reviewers.join(" + ")}</>}
-      </p>];
-    });
+  const previews = scopes.flatMap((scope) => {
+    const runtime = scope.delivery?.uiRuntime;
+    if (!runtime || scope.delivery?.candidates) return [];
+    const mobile = runtime === "android" || runtime === "ios";
+    const target = runtime === "electron" ? c.targets.desktop : mobile ? c.targets[runtime] : c.targets.browser;
+    const tool = runtime === "electron" ? "Computer Use" : mobile ? "Phone Use" : "Browser Use";
+    const name = projects?.find((p) => p.projectId === scope.projectId)?.displayName ?? scope.goal;
+    const reviewers = new Set(scope.nodes.filter((n) => n.kind === "review")
+      .map((n) => providerLabel(n.executor.providerId, lang)));
+    const explore = scope.supervision?.criteria.some((item) => item.kind === "explore") ?? false;
+    return [{ id: scope.projectId, name, tool, target, runtime, explore, reviewers: [...reviewers].join(" + ") }];
+  });
+  const criteria = plan.supervision?.criteria ?? [];
   const title = candidates ? c.compare : c.integrate;
   return (
     <section className="br-gate" aria-label={title}>
-      <div className="br-gate-heading">
-        <strong>{title}</strong>
-        <code data-tooltip={policy.sourceHead ? policy.sourceHead + " → " + policy.base : policy.base}>
-          {policy.sourceHead ? c.snapshot : policy.base.slice(0, 8)}
-        </code>
-        {!candidates && (
-          <span>
-            {c.rework} {d ? d.round - 1 : 0} / {policy.maxReworks}
-          </span>
+      {!flow && (
+        <div className="br-terms">
+          <strong>{candidates ? c.compare : c.files}</strong>
+          <p>
+            {scopes.some((scope) => scope.delivery?.shadow) ? c.folderScope :
+              scopes.some((scope) => scope.delivery?.sourceHead) ? c.snapshotScope : c.isolated}
+            {!candidates && c.approval}
+          </p>
+          {previews.length > 0 && (
+            <>
+              <strong>{c.interaction}</strong>
+              <div>
+                {previews.map(({ id, name, target, reviewers, explore }) => (
+                  <p key={id}>
+                    {scopes.length > 1 && <b>{name} · </b>}
+                    {c.disclosure(target, reviewers, explore)}
+                  </p>
+                ))}
+              </div>
+            </>
+          )}
+        </div>
+      )}
+      <div className="br-options">
+        {d && d.round > 1 && !candidates && <strong>{c.rework} {d.round - 1} / {policy.maxReworks}</strong>}
+        {!flow && criteria.length > 0 && (
+          <details className="br-criteria">
+            <summary>{c.criteria(criteria.length)}</summary>
+            <ol>
+              {criteria.map((item, i) => <li key={i}>{item.label}</li>)}
+            </ol>
+          </details>
         )}
+        <details className="br-technical">
+          <summary>{c.details}</summary>
+          <div className="br-technical-content">
+            <div className="br-gate-heading">
+              <strong>{title}</strong>
+              <code data-tooltip={policy.sourceHead ? policy.sourceHead + " → " + policy.base : policy.base}>
+                {policy.sourceHead || policy.shadow ? c.snapshot : policy.base.slice(0, 8)}
+              </code>
+              {!candidates && <span>{c.rework} {d ? d.round - 1 : 0} / {policy.maxReworks}</span>}
+            </div>
+            <TeamLimits plan={plan} flow={flow} />
+            {previews.map(({ id, name, tool, runtime, reviewers }) => (
+              <p key={id}>
+                {name} · {tool} · {c.runtimes[runtime]}
+                {reviewers && <> → {reviewers}</>}
+              </p>
+            ))}
+            {!d?.ready && !candidates && (
+              <div className="br-gate-commands">
+                {policy.checks.map((check) => (
+                  <code key={check}>{commands[check] ?? deliveryIssue(lang, "missing_test_command")}</code>
+                ))}
+              </div>
+            )}
+          </div>
+        </details>
       </div>
       <TeamPanel plan={plan} flow={flow} projects={projects} workflows={workflows} onOpen={onOpen} request={request} />
-      {previews.length > 0 && (
-        <div className="br-team">
-          <strong>{c.interaction}</strong>
-          {previews}
-          {!flow && <p>{c.disclosure}</p>}
-        </div>
-      )}
-      {!flow && (
-        <p>
-          {scopes.some((scope) => scope.delivery?.sourceHead) ? c.snapshotScope : c.isolated}
-          {!candidates && c.approval}
-        </p>
-      )}
-      {!d?.ready && !candidates && (
-        <div className="br-gate-commands">
-          {policy.checks.map((check) => (
-            <code key={check}>{commands[check] ?? deliveryIssue(lang, "missing_test_command")}</code>
-          ))}
-        </div>
-      )}
       {!!d?.revisions.length && (
         <details>
           <summary>
@@ -288,7 +333,7 @@ export function DeliveryPanel({
               <p>{r.files.join(" · ") || c.noChanges}</p>
               {flow && request && <Diff request={request} id={flow.id} head={r.source} />}
               {candidates && flow && request && (
-                <Adopt key={flow.version} flow={flow} head={r.source} request={request} />
+                <Adopt projects={projects} key={flow.version} flow={flow} head={r.source} request={request} />
               )}
             </div>
           ))}
@@ -341,11 +386,11 @@ export function DeliveryPanel({
         <Diff key={d.head} id={flow.id} head={d.head} request={request} />
       )}
       {flow?.desk?.publication && request && <Published flow={flow} request={request} />}
-      {allowPublish && !policy.sourceHead && flow && !flow.desk?.publication && request && d?.ready && !d.adopted && !candidates && flow.desk?.approved===d.head && (
+      {allowPublish && flow?.actor.kind !== "paired_device" && !policy.sourceHead && !policy.shadow && flow && !flow.desk?.publication && request && d?.ready && !d.adopted && !candidates && flow.desk?.approved===d.head && (
         <Publish key={"publish-" + flow.version} flow={flow} head={d.head} request={request} />
       )}
       {flow && request && d && !candidates && (
-        <Adopt key={flow.version} flow={flow} head={d.head} request={request} />
+        <Adopt projects={projects} key={flow.version} flow={flow} head={d.head} request={request} />
       )}
     </section>
   );

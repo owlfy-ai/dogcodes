@@ -18,16 +18,27 @@ const zh = {
   flowsRead: "查询工作流",
   reportRead: "读取报告",
   toolLimit: "工具查询重复或超出限制，未执行操作。请缩小查询范围。",
-  invalidDispatch: "没能确认这次分工，未派发任务。请补充目标或执行者。",
+  invalidDispatch: "助手生成的计划未通过校验，未派发任务。请重试。",
+  invalidToolFormat: "助手返回的工具调用格式有误，未派发任务。请重试。",
+  invalidDelivery: "助手生成的验收配置有误，未派发任务。请重试。",
+  invalidGraph: "助手生成的任务分工或依赖关系有误，未派发任务。请重试。",
+  sensitiveReply: "助手回复中检测到敏感信息，已拦截，未派发任务。",
   revise: "重新编辑",
   help: "上下文与记忆",
   chat: "主聊天",
+  addBot: "新建 Bot",
   settings: "Bot 设置",
   name: "名称",
   persona: "人格与沟通风格",
   instructions: "系统提示词",
-  autonomy:"自主程度",
-  modes:{suggest:"仅建议 · 不派发任务",collaborate:"协作 · 逐次确认，关闭自动返工",develop:"自主开发 · 授权后自动验收和返工",deliver:"持续交付 · 验收后可确认推送和创建草稿 PR"},
+  executionPermission: "执行权限",
+  autonomous: "自主执行",
+  fullAccess: "完全访问",
+  autoHint: "优先使用 Agent 的自动权限。超出权限时仍需确认。",
+  fullWarning: "允许各 Agent 使用最高可用权限，可能在项目外读写文件、联网和执行命令。仅用于可信项目。",
+  allowFull: "允许完全访问并执行",
+  legacyAccess: "你之前限制了自动派发或返工。选择执行权限并保存后，Bot 才会启用自主调度。",
+  publishOption: "验收通过后显示推送和创建草稿 PR 的选项，发布前单独确认",
   learn: "从我的消息中自动记录明确的偏好和项目约定",
   recall: "聊天时自动召回全局及当前项目记忆",
   scope:
@@ -65,6 +76,7 @@ const zh = {
   adjust: "补充要求",
   step: "指定步骤",
   control: "任务控制",
+  mailbox: "将投递到本次任务的信箱，执行者读取后才能生效。",
   live: "将补充内容发送给运行中的 Agent，原生工具可能立即执行。",
   later: "补充内容会追加到尚未派发的步骤，原有分工和权限不变。",
   changed: "任务状态已变化，请重新核对。",
@@ -125,16 +137,27 @@ const en: typeof zh = {
   flowsRead: "Workflow lookup",
   reportRead: "Report lookup",
   toolLimit: "Tool query repeated or exceeded the limit. No action taken. Narrow your request.",
-  invalidDispatch: "I couldn't confirm the assignments. No tasks started. Please clarify the goal or the agents.",
+  invalidDispatch: "The assistant's plan failed validation. No tasks started. Please try again.",
+  invalidToolFormat: "The assistant returned an invalid tool call. No tasks started. Please try again.",
+  invalidDelivery: "The assistant returned invalid acceptance settings. No tasks started. Please try again.",
+  invalidGraph: "The assistant returned invalid assignments or dependencies. No tasks started. Please try again.",
+  sensitiveReply: "Sensitive information was detected in the assistant's response. No tasks started.",
   revise: "Edit message",
   help: "Context and memory",
   chat: "Main chat",
+  addBot: "New bot",
   settings: "Bot settings",
   name: "Name",
   persona: "Personality and tone",
   instructions: "System prompt",
-  autonomy:"Autonomy",
-  modes:{suggest:"Suggestions only · no dispatch",collaborate:"Collaborate · confirm each run, no automatic repair",develop:"Develop · verify and repair after approval",deliver:"Deliver · confirm push or draft PR after verification"},
+  executionPermission: "Execution permissions",
+  autonomous: "Autonomous",
+  fullAccess: "Full access",
+  autoHint: "Prefer native automatic permissions. Actions outside those permissions still need approval.",
+  fullWarning: "Agents use their highest available permissions and may access files outside the project, use the network and run commands. Use only for trusted projects.",
+  allowFull: "Allow full access and start",
+  legacyAccess: "Your previous limits on dispatch or repair still apply. Choose and save a permission to enable autonomous scheduling.",
+  publishOption: "Show push and draft PR options after verification. Publishing requires separate confirmation.",
   learn: "Remember explicit preferences and project conventions from my messages",
   recall: "Recall global and selected project notes in chat",
   scope:
@@ -173,6 +196,7 @@ const en: typeof zh = {
   adjust: "Add instructions",
   step: "Step",
   control: "Workflow controls",
+  mailbox: "Deliver to this attempt’s inbox. The worker must read it before acting.",
   live: "Send instructions to the running agent. Its tools may act immediately.",
   later: "Append instructions to a step before dispatch. Its assignment and permissions stay the same.",
   changed: "This workflow changed. Review the current state.",
@@ -214,3 +238,18 @@ const en: typeof zh = {
   limit: "Report excerpt. Open the workflow for the full report.",
 };
 export const botCopy = (language: string) => (language.startsWith("zh") ? zh : en);
+
+export function dispatchIssue(language: string, reason?: string) {
+  const copy = botCopy(language);
+  switch (reason) {
+    case "delivery_schema": return copy.invalidDelivery;
+    case "invalid_graph": return copy.invalidGraph;
+    case "sensitive_reply": return copy.sensitiveReply;
+    case "invalid_json":
+    case "tool_schema":
+    case "node_schema":
+    case "inspect_schema":
+    case "unsupported_tool": return copy.invalidToolFormat;
+    default: return copy.invalidDispatch;
+  }
+}

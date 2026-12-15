@@ -110,9 +110,9 @@ impl crate::Core {
             .collect::<std::collections::BTreeSet<_>>();
         let dirty = snapshot.source_head.is_some();
         Ok(
-            json!({"head":head,"dirty":dirty,"trackedSourceCount":files.len(),
+            json!({"head":head,"dirty":dirty,"shadow":snapshot.shadow,"trackedSourceCount":files.len(),
             "roots":roots.iter().take(100).collect::<Vec<_>>(),"files":files.keys().take(400).collect::<Vec<_>>(),
-            "snippets":snippets,"projectChecks":super::delivery::profile_checks(root)}),
+            "snippets":snippets,"projectChecks":super::delivery::profile_checks(root, snapshot.shadow.is_some())}),
         )
     }
 }
