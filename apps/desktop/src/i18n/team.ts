@@ -5,6 +5,7 @@ const labels: Record<string, [string, string]> = {
   behavior: ["功能", "Behavior"],
   contract: ["接口契约", "Contract"],
   ui: ["界面操作", "UI interaction"],
+  explore: ["自主探索 · 协调 Agent 将读取可见控件并操作测试应用", "Explore · coordinator sees visible labels and operates the test app"],
   regression: ["回归", "Regression"],
   reply: ["回复并继续", "Reply and continue"],
   response: ["补充说明", "Reply"],
@@ -19,6 +20,9 @@ const labels: Record<string, [string, string]> = {
   replace: ["重新分配", "Reassigned"],
   scheduled: ["启动时间", "Scheduled for"],
   delay: ["延迟启动", "Start delay"],
+  patrol:["周期复验","Scheduled verification"],
+  retryConsult:["协调 Agent 暂不可用，自动重试时间","Coordinator unavailable. Retrying at"],
+  scenario:["将重启已验收的关联 Node 服务，各端共享临时测试数据。","Approved Node services will restart with shared temporary test data."],
   waiting: ["等待中", "Waiting"],
   linked: [
     "先完成关联项目，再将验收摘要和提交号交给主项目。各项目分别执行测试、验收和采纳。",
@@ -45,6 +49,10 @@ const labels: Record<string, [string, string]> = {
   coordinator_unavailable: [
     "协调助手暂时不可用，请检查登录状态后回复重试。",
     "Check the coordinator login, then reply to retry.",
+  ],
+  coordinator_quota_exhausted: [
+    "编排助手额度已用尽，无法自动续跑。",
+    "The orchestrator is out of quota and cannot resume automatically.",
   ],
   coordination_budget: ["协调次数已用完", "Decision budget reached"],
   coordination_deadline: ["已到授权时间上限", "Time limit reached"],

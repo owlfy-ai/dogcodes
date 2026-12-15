@@ -83,7 +83,9 @@ pub(super) fn read_native(
         "opencode" => opencode(&cwd, id),
         "kimi" => kimi(&cwd, id),
         "grok" => grok(&cwd, id, grok_home),
-        "codebuddy" => super::session_usage::read_native(provider, &cwd, id, grok_home),
+        "codebuddy" | "workbuddy" => {
+            super::session_usage::read_native(provider, &cwd, id, grok_home)
+        }
         _ => None,
     }
 }

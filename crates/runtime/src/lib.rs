@@ -20,8 +20,9 @@ pub use target::{
 };
 
 pub use account::{
-    AccountEnvironment, CLAUDE_ACCOUNT, CODEX_ACCOUNT, GROK_ACCOUNT, account_environment,
-    with_account,
+    AccountEnvironment, CLAUDE_ACCOUNT, CODEX_ACCOUNT, GROK_ACCOUNT, WORKBUDDY_ACCOUNT,
+    WORKBUDDY_PRODUCT, WORKBUDDY_PROFILE, account_environment, as_workbuddy, login_file_path,
+    with_account, workbuddy_directory,
 };
 pub use electron::{electron_node_executable, electron_resources_directory};
 pub use environment::{apply_platform_environment, inherited_variable};

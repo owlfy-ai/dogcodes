@@ -5,7 +5,7 @@ import { QuotaSummary } from "./QuotaPanel";
 import { quotaPlanLabel } from "./quotaPresentation";
 import { AgentIcon, providerLabel } from "./agentPresentation";
 import { t, type ResolvedLanguage } from "./i18n";
-import { composerQuotaWindows, pickerWindowLabel, quotaIsLow, quotaWindowHasReset, remainingPercent } from "./quotaPresentation";
+import { composerQuotaWindows, formatCredits, pickerWindowLabel, quotaIsLow, quotaWindowHasReset, remainingPercent } from "./quotaPresentation";
 import { executorKey } from "./agentOptions";
 import "./composerQuotaBar.css";
 import { shownFigure, useQuotaDisplay } from "./quotaDisplay";
@@ -70,6 +70,17 @@ function useBalanceOnly(read: BarItem[]): ReadonlySet<string> {
   return known.current;
 }
 
+/** Credits and earned resets beside an agent's figure, as Codex reports them. */
+function barExtras(quota: QuotaBarOption["quota"], lang: ResolvedLanguage) {
+  const credits = quota?.credits;
+  const resets = quota?.resetCredits?.available ?? 0;
+  return {
+    credits: credits?.unlimited ? t("agentUi.creditsUnlimited", undefined, lang)
+      : credits?.balance != null ? t("agentUi.quotaBarCredits", { count: formatCredits(credits.balance, lang) }, lang) : null,
+    resets: resets > 0 ? t("agentUi.quotaBarResets", { count: resets }, lang) : null,
+  };
+}
+
 /** One icon and number per agent in the picker, in the window's status bar. */
 export function ComposerQuotaBar({ options, current, disabled, refreshing = false, lang, onSelect, onRefresh }: {
   options: QuotaBarOption[];
@@ -107,8 +118,10 @@ export function ComposerQuotaBar({ options, current, disabled, refreshing = fals
     {shown.length > 0 && <span className="composer-quota-caption">{t(mode === "used" ? "agentUi.used" : "agentUi.remaining", undefined, lang)}</span>}
     {shown.map(({ option, reading, pending }) => {
       const agent = [providerLabel(option.executor.providerId, lang), option.detail].filter(Boolean).join(" · ");
+      const extras = pending ? null : barExtras(option.quota, lang);
       const label = pending || !reading ? t("agentUi.quotaBarItemPending", { agent }, lang)
-        : t(mode === "used" ? "agentUi.quotaBarItemUsed" : "agentUi.quotaBarItem", { agent, window: reading.label, percent: `${percent(reading.remaining)}%` }, lang);
+        : [t(mode === "used" ? "agentUi.quotaBarItemUsed" : "agentUi.quotaBarItem", { agent, window: reading.label, percent: `${percent(reading.remaining)}%` }, lang),
+          extras?.credits, extras?.resets].filter(Boolean).join(lang.startsWith("zh") || lang === "ja" ? "，" : ", ");
       const selected = executorKey(option.executor) === currentKey;
       return <QuotaHover key={option.key} option={option} lang={lang}>{open =>
         <button type="button" className="composer-quota-item" data-selected={selected || undefined}
@@ -116,6 +129,11 @@ export function ComposerQuotaBar({ options, current, disabled, refreshing = fals
           disabled={disabled && !selected} onClick={() => { if (!selected) onSelect(option.executor); }}>
           <AgentIcon providerId={option.executor.providerId} size="small" />
           <span className="composer-quota-value" data-pending={pending || undefined} aria-hidden={pending || undefined}>{reading ? percent(reading.remaining) : "00"}<small>%</small></span>
+          {extras?.credits && <span className="composer-quota-extra" aria-hidden="true">{extras.credits}</span>}
+          {extras?.resets && <span className="composer-quota-extra" data-resets="" aria-hidden="true" data-tooltip={extras.resets}>
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13.2 6.4A5.4 5.4 0 0 0 3.3 4.6M2.8 9.6a5.4 5.4 0 0 0 9.9 1.8" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" /><path d="M3.1 2.2v2.6h2.6M12.9 13.8v-2.6h-2.6" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" /></svg>
+            {option.quota!.resetCredits!.available}
+          </span>}
         </button>}
       </QuotaHover>;
     })}

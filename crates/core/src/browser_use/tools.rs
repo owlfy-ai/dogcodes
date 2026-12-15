@@ -11,7 +11,7 @@ fn schema(name: &str, description: &str, properties: Value, required: &[&str]) -
     }})
 }
 
-fn catalog() -> Value {
+pub(super) fn catalog() -> Value {
     let reference = json!({"type":"integer","minimum":1});
     let string = json!({"type":"string"});
     let point = json!({"type":"number","minimum":0,"maximum":1});

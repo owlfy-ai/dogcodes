@@ -13,8 +13,8 @@ pub(super) fn supported(provider: &str, version: Option<&str>) -> bool {
         "opencode" => "2.5.1",
         // These profiles use explicit CLI options. Incompatible releases
         // reject the launch rather than opening an ordinary coding session.
-        "codebuddy" | "kiro" | "deepseek-harness" | "qoder" | "qoder-cn" | "minimax-code"
-        | "grok" | "muse" => return true,
+        "codebuddy" | "workbuddy" | "kiro" | "deepseek-harness" | "qoder" | "qoder-cn"
+        | "minimax-code" | "grok" | "muse" => return true,
         _ => return false,
     };
     version.is_some_and(|v| agent_management::updates::newer(v, minimum) == Ok(false))
@@ -38,7 +38,9 @@ pub(super) fn prepare(
         permission_mode: match provider {
             "opencode" | "kiro" => Some(NAME.into()),
             "muse" => Some("denyUnmatched".into()),
-            "minimax-code" | "codebuddy" | "qoder" | "qoder-cn" => Some("default".into()),
+            "minimax-code" | "codebuddy" | "workbuddy" | "qoder" | "qoder-cn" => {
+                Some("default".into())
+            }
             _ => None,
         },
     };
@@ -52,7 +54,7 @@ pub(super) fn prepare(
             .to_string(),
         ),
         "deepseek-harness" => ("orchestrator.yml", deepseek_overlay(system)),
-        "codebuddy" | "minimax-code" => {
+        "codebuddy" | "workbuddy" | "minimax-code" => {
             driver_api::orchestrator_instructions(directory, system)?;
             return Ok(request);
         }
@@ -189,7 +191,7 @@ impl Launch {
                     args.extend(["--effort".into(), id.to_owned()]);
                 }
             }
-            "codebuddy" | "qoder" | "qoder-cn" => {
+            "codebuddy" | "workbuddy" | "qoder" | "qoder-cn" => {
                 args.extend(
                     [
                         "--tools",
@@ -202,7 +204,7 @@ impl Launch {
                     ]
                     .map(String::from),
                 );
-                if provider == "codebuddy" {
+                if crate::codebuddy_cli(provider) {
                     args.extend([
                         "--system-prompt-file".into(),
                         path("bot-system.txt"),

@@ -21,12 +21,19 @@ use std::{
 pub struct AccountEnvironment {
     /// The variable naming the directory that holds the agent's login and settings.
     pub directory_variable: &'static str,
+    /// For an agent that keeps its login outside that directory: the variable naming the
+    /// login file, and where in the directory it goes.
+    pub login_file: Option<(&'static str, &'static str)>,
+    /// Variables the account always sets to the same value, whatever the agent inherits.
+    pub fixed: &'static [(&'static str, &'static str)],
     /// Variables that authenticate the agent regardless of that directory.
     pub overriding_credentials: &'static [&'static str],
 }
 
 pub const CLAUDE_ACCOUNT: AccountEnvironment = AccountEnvironment {
     directory_variable: "CLAUDE_CONFIG_DIR",
+    login_file: None,
+    fixed: &[],
     overriding_credentials: &[
         "ANTHROPIC_API_KEY",
         "ANTHROPIC_AUTH_TOKEN",
@@ -37,14 +44,79 @@ pub const CLAUDE_ACCOUNT: AccountEnvironment = AccountEnvironment {
 
 pub const CODEX_ACCOUNT: AccountEnvironment = AccountEnvironment {
     directory_variable: "CODEX_HOME",
+    login_file: None,
+    fixed: &[],
     overriding_credentials: &["OPENAI_API_KEY", "CODEX_API_KEY"],
 };
 
 /// Grok Build keeps its login in `$GROK_HOME/auth.json`.
 pub const GROK_ACCOUNT: AccountEnvironment = AccountEnvironment {
     directory_variable: "GROK_HOME",
+    login_file: None,
+    fixed: &[],
     overriding_credentials: &["XAI_API_KEY", "GROK_DEPLOYMENT_KEY"],
 };
+
+/// `WorkBuddy` is the `CodeBuddy` CLI signed in to a `WorkBuddy` account. The CLI keeps its login
+/// in a folder shared by every profile, so a profile of its own needs its own login file too;
+/// otherwise `WorkBuddy` would run as whoever `CodeBuddy` is signed in as.
+pub const WORKBUDDY_ACCOUNT: AccountEnvironment = AccountEnvironment {
+    directory_variable: "CODEBUDDY_CONFIG_DIR",
+    login_file: Some(("CODEBUDDY_AUTH_FILE_PATH", "auth/workbuddy.info")),
+    fixed: &[("ACC_PRODUCT_CONFIG_V3", WORKBUDDY_PRODUCT)],
+    overriding_credentials: &[
+        "CODEBUDDY_API_KEY",
+        "CODEBUDDY_AUTH_TOKEN",
+        "ACC_PRODUCT_CONFIG_PATH",
+        "ACC_PRODUCT_CONFIG_V2",
+        "ACC_PRODUCT_CONFIG",
+    ],
+};
+
+/// What makes the CLI `WorkBuddy` rather than `CodeBuddy`: `WorkBuddy`'s service in China, and
+/// its login page (`www.workbuddy.cn/login?platform=workbuddy`), as `WorkBuddy`'s own bundled CLI
+/// is configured. The CLI merges this over its built-in configuration, ahead of the region's.
+pub const WORKBUDDY_PRODUCT: &str = r#"{"networkEnvironment":"internal","endpoint":"https://www.workbuddy.cn","authentication":{"attributes":{"platform":"workbuddy"}}}"#;
+
+/// `WorkBuddy`'s CLI profile, inside the home folder of the machine it runs on.
+pub const WORKBUDDY_PROFILE: &str = ".workbuddy-cli";
+
+/// Where `WorkBuddy`'s CLI profile is on the machine that `target` runs processes on.
+#[must_use]
+pub fn workbuddy_directory(target: &dyn ExecutionTarget) -> Option<PathBuf> {
+    let home = target
+        .inherited("HOME")
+        .or_else(|| target.inherited("USERPROFILE"))
+        .filter(|home| !home.is_empty())?;
+    Some(Path::new(&home).join(WORKBUDDY_PROFILE))
+}
+
+/// The `CodeBuddy` CLI as the `WorkBuddy` agent runs it, in `WorkBuddy`'s own profile. Unchanged
+/// when the machine has no home folder to keep that profile in.
+#[must_use]
+pub fn as_workbuddy(executable: TargetExecutable) -> TargetExecutable {
+    match workbuddy_directory(executable.target.as_ref()) {
+        Some(directory) => with_account(executable, WORKBUDDY_ACCOUNT, &directory),
+        None => executable,
+    }
+}
+
+/// `file` inside `directory`, spelled with the separator the directory already uses, since
+/// a remote machine's paths need not follow this one's.
+#[must_use]
+pub fn login_file_path(directory: &OsStr, file: &str) -> OsString {
+    let separator = match directory.to_str() {
+        Some(text) if text.contains('/') => "/",
+        Some(text) if text.contains('\\') => "\\",
+        _ => std::path::MAIN_SEPARATOR_STR,
+    };
+    let mut path = directory.to_owned();
+    for part in file.split('/') {
+        path.push(separator);
+        path.push(part);
+    }
+    path
+}
 
 /// The environment a provider's accounts use, for providers that support them.
 #[must_use]
@@ -73,6 +145,14 @@ impl AccountTarget {
     fn overrides(&self, name: &str) -> Option<Override> {
         if name == self.environment.directory_variable {
             return Some(Override::Set(self.directory.clone()));
+        }
+        if let Some((variable, file)) = self.environment.login_file
+            && name == variable
+        {
+            return Some(Override::Set(login_file_path(&self.directory, file)));
+        }
+        if let Some((_, value)) = self.environment.fixed.iter().find(|(key, _)| *key == name) {
+            return Some(Override::Set(OsString::from(value)));
         }
         // Windows variable names are case-insensitive.
         let hidden = self.environment.overriding_credentials.iter().any(|key| {
@@ -125,6 +205,15 @@ impl ExecutionTarget for AccountTarget {
                 OsString::from(self.environment.directory_variable),
                 self.directory.clone(),
             );
+            if let Some((variable, file)) = self.environment.login_file {
+                environment.insert(
+                    OsString::from(variable),
+                    login_file_path(&self.directory, file),
+                );
+            }
+            for (variable, value) in self.environment.fixed {
+                environment.insert(OsString::from(variable), OsString::from(value));
+            }
         }
         environment
     }
@@ -217,5 +306,55 @@ mod tests {
         );
         assert!(!login.contains_key(OsStr::new("ANTHROPIC_API_KEY")));
         assert_eq!(executable.path, Path::new("/bin/claude"));
+    }
+
+    #[test]
+    fn workbuddy_signs_in_with_its_own_login_file_in_its_own_profile() {
+        let base = Fixed(
+            [
+                ("HOME", "/home/dev"),
+                ("CODEBUDDY_CONFIG_DIR", "/home/dev/.codebuddy"),
+                ("CODEBUDDY_AUTH_FILE_PATH", "/elsewhere.info"),
+                ("CODEBUDDY_API_KEY", "secret"),
+            ]
+            .into_iter()
+            .map(|(k, v)| (k.into(), v.into()))
+            .collect(),
+        );
+        let executable = as_workbuddy(TargetExecutable::new(Arc::new(base), "/bin/codebuddy"));
+        let target = &executable.target;
+        assert_eq!(
+            target.inherited("CODEBUDDY_CONFIG_DIR"),
+            Some("/home/dev/.workbuddy-cli".into())
+        );
+        assert_eq!(
+            target.inherited("CODEBUDDY_AUTH_FILE_PATH"),
+            Some("/home/dev/.workbuddy-cli/auth/workbuddy.info".into())
+        );
+        assert_eq!(target.inherited("CODEBUDDY_API_KEY"), None);
+        assert_eq!(
+            target.inherited("ACC_PRODUCT_CONFIG_V3"),
+            Some(WORKBUDDY_PRODUCT.into())
+        );
+        assert!(WORKBUDDY_PRODUCT.contains(r#""endpoint":"https://www.workbuddy.cn""#));
+        assert!(WORKBUDDY_PRODUCT.contains(r#""platform":"workbuddy""#));
+        let login = target.login_environment();
+        assert_eq!(
+            login.get(OsStr::new("CODEBUDDY_AUTH_FILE_PATH")),
+            Some(&OsString::from(
+                "/home/dev/.workbuddy-cli/auth/workbuddy.info"
+            ))
+        );
+    }
+
+    #[test]
+    fn a_login_file_follows_the_separator_of_its_directory() {
+        assert_eq!(
+            login_file_path(
+                OsStr::new(r"C:\Users\dev\.workbuddy-cli"),
+                "auth/workbuddy.info"
+            ),
+            OsString::from(r"C:\Users\dev\.workbuddy-cli\auth\workbuddy.info")
+        );
     }
 }

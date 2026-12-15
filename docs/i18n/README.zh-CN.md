@@ -17,7 +17,7 @@ dog.codes 把编程 Agent、对话、代码变更和项目运行命令放进同�
 
 ## 支持的 Agent
 
-连接你已经在用的编程助手。以下 15 种 Agent 均已有接入；可用模型、审批、用量数据及恢复能力因 Agent 和安装版本而异。请先通过各 Agent 的官方工具完成安装与登录。
+连接你已经在用的编程助手。以下 16 种 Agent 均已有接入；可用模型、审批、用量数据及恢复能力因 Agent 和安装版本而异。请先通过各 Agent 的官方工具完成安装与登录。
 
 <p align="center">
   <a href="https://developers.openai.com/codex/"><img src="../../docs/images/readme/agents/codex.png" alt="Codex" height="36" /></a>
@@ -29,6 +29,7 @@ dog.codes 把编程 Agent、对话、代码变更和项目运行命令放进同�
   <a href="https://z.ai/"><img src="../../docs/images/readme/agents/zcode.png" alt="ZCode" height="36" /></a>
   <a href="https://antigravity.google/"><img src="../../docs/images/readme/agents/antigravity.png" alt="Antigravity" height="36" /></a>
   <a href="https://www.codebuddy.ai/"><img src="../../docs/images/readme/agents/codebuddy.png" alt="CodeBuddy" height="36" /></a>
+  <a href="https://www.workbuddy.cn/"><img src="../../apps/desktop/src/assets/workbuddy.png" alt="WorkBuddy" height="36" /></a>
   <a href="https://pi.dev/"><img src="../../docs/images/readme/agents/pi.png" alt="Pi" height="36" /></a>
   <a href="https://opencode.ai/"><img src="../../docs/images/readme/agents/opencode.png" alt="OpenCode" height="36" /></a>
   <br />
@@ -59,7 +60,7 @@ dog.codes 把编程 Agent、对话、代码变更和项目运行命令放进同�
 
 ### 随时掌握额度与用量
 
-**集中管理 15 种 Coding Agent 的额度、用量、重置时间与版本。**
+**集中管理 16 种 Coding Agent 的额度、用量、重置时间与版本。**
 
 - 每个 Agent 的剩余额度和重置时间一目了然，方便安排工作，把每一份 token 都用足。
 - 统一管理各 Agent 的版本，一键升级。
@@ -242,6 +243,7 @@ dog.codes 通过本地进程接口连接各个 Agent。ACP 指 Agent Client Prot
 | ZCode | 原生 `app-server`（内置 `zcode.cjs`） | 客户端（内置 CLI） |
 | Antigravity | 原生无界面 `stream-json`（`agy`） | CLI |
 | CodeBuddy | ACP（`codebuddy --acp`） | CLI |
+| WorkBuddy | ACP（`codebuddy --acp`，独立登录） | CLI（CodeBuddy 的） |
 | Pi | 原生 RPC（`pi --mode rpc`） | CLI |
 | OpenCode | ACP（`opencode acp`） | 客户端 + CLI |
 | DeepSeek Harness | ACP（`dsh --profile acp`） | 客户端 + CLI |

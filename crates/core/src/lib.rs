@@ -711,6 +711,7 @@ pub struct EventSubscription {
 }
 
 struct TurnInput {
+    task_id: TaskId,
     workflow_id: Option<agent_domain::WorkflowId>,
     control: Arc<run_control::Control>,
     prompt: String,
@@ -756,6 +757,7 @@ pub struct Core {
     agent_admission: tokio::sync::RwLock<()>,
     bot_turn: Arc<tokio::sync::Mutex<()>>,
     workflow_launch: tokio::sync::Mutex<()>,
+    workflow_devices: workflow::devices::Pool,
     workflow_adoption: tokio::sync::Mutex<()>,
     workflow_checks: tokio::sync::Mutex<std::collections::HashSet<agent_domain::WorkflowId>>,
     coordinating: tokio::sync::Mutex<std::collections::HashSet<agent_domain::WorkflowId>>,
@@ -994,6 +996,7 @@ impl Core {
             agent_admission: tokio::sync::RwLock::default(),
             bot_turn: Arc::default(),
             workflow_launch: tokio::sync::Mutex::default(),
+            workflow_devices: workflow::devices::Pool::default(),
             workflow_adoption: tokio::sync::Mutex::default(),
             workflow_checks: tokio::sync::Mutex::default(),
             coordinating: tokio::sync::Mutex::default(),
@@ -1881,8 +1884,8 @@ impl Core {
                         let _execution = execution;
                         drop(dispatch_timing);
                         core.run_turn(
-                            command.task_id,
                             TurnInput {
+                                task_id: command.task_id,
                                 workflow_id,
                                 control,
                                 prompt,
@@ -3342,12 +3345,8 @@ impl Core {
                 "requestedAtSequence":command.requested_at_sequence,"commandId":command_id,"reason":failure}), EventSource::Hub).await;
     }
 
-    async fn run_turn(
-        self: &Arc<Self>,
-        task_id: TaskId,
-        input: TurnInput,
-        timing: TurnStartupTiming,
-    ) {
+    async fn run_turn(self: &Arc<Self>, input: TurnInput, timing: TurnStartupTiming) {
+        let task_id = input.task_id.clone();
         let control = input.control.clone();
         let _ = control.followup_settings.set(followups::Settings {
             model: input.model.clone(),
@@ -3388,16 +3387,31 @@ impl Core {
             }
         }
         let mut terminal_events = Vec::new();
-        let result = self
-            .run_turn_inner(
-                &task_id,
-                input,
-                &mut terminal_events,
-                &mut capture,
-                workspace_scope.as_ref(),
-                &timing,
-            )
-            .await;
+        let reservation = match &input.workflow_id {
+            Some(id) => tokio::select! {
+                biased;
+                () = control.stop_requested() => Ok(workflow::devices::Reservation::default()),
+                result = self.reserve_workflow_devices(id, &task_id) => result,
+            },
+            None => Ok(workflow::devices::Reservation::default()),
+        };
+        let result = match reservation {
+            Ok(reservation) => {
+                let result = self
+                    .run_turn_inner(
+                        input,
+                        &reservation.grants,
+                        &mut terminal_events,
+                        &mut capture,
+                        workspace_scope.as_ref(),
+                        &timing,
+                    )
+                    .await;
+                self.release_workflow_devices(&task_id, reservation).await;
+                result
+            }
+            Err(error) => Err(error),
+        };
         if result.is_err() {
             self.wait_failed_run_cleanup(&control).await;
         }
@@ -3694,14 +3708,16 @@ impl Core {
 
     async fn run_turn_inner(
         self: &Arc<Self>,
-        task_id: &TaskId,
         input: TurnInput,
+        grants: &workflow::devices::Grants,
         terminal_events: &mut Vec<(String, Value, EventSource)>,
         capture: &mut Option<Result<Box<dyn WorkspaceTurnCapture>, WorkspaceCollectionDiagnostic>>,
         workspace_scope: Option<&TurnWorkspaceScope>,
         timing: &TurnStartupTiming,
     ) -> Result<(), CoreError> {
+        use agent_protocol::workflow::Device;
         let TurnInput {
+            ref task_id,
             workflow_id,
             control,
             prompt,
@@ -3824,9 +3840,7 @@ impl Core {
             })?;
         drop(validation_timing);
         let auxiliary_timing = timing.stage("auxiliary_context");
-        // A frozen workflow grants only the selected project, explicit
-        // memories and upstream reports. Do not expose unrelated conversations
-        // or app-provided device controls through ordinary conversation MCPs.
+        // Child tasks may use only confirmed devices. Never expose unrelated history.
         let interactive = workflow_id.is_none();
         let prompt = if interactive {
             self.auxiliary_turn_context(task_id, prompt).await?
@@ -3845,15 +3859,19 @@ impl Core {
         drop(history_timing);
         let context_timing = timing.stage("session_context");
         // On another machine there is no desktop of ours to operate.
-        let mut computer_lease =
-            if interactive && driver.supports_app_mcp() && driver.runs_on_this_machine() {
-                self.computer_use_lease(task_id, &active.turn_id, &active.executor.provider_id)
-                    .await?
-                    .map(Arc::new)
-            } else {
-                None
-            };
-        let mut browser_lease = if interactive && driver.supports_browser_mcp() {
+        let mut computer_lease = if (interactive || grants.contains(&Device::Computer))
+            && driver.supports_computer_mcp()
+            && driver.runs_on_this_machine()
+        {
+            self.computer_use_lease(task_id, &active.turn_id, &active.executor.provider_id)
+                .await?
+                .map(Arc::new)
+        } else {
+            None
+        };
+        let mut browser_lease = if (interactive || grants.contains(&Device::Browser))
+            && driver.supports_browser_mcp()
+        {
             self.browser_lease(task_id, &active.executor, &project, &task.project_id)
                 .await
                 .ok()
@@ -3861,11 +3879,12 @@ impl Core {
         } else {
             None
         };
-        let mut phone_lease = if interactive && driver.supports_phone_mcp() {
-            self.phone_lease(task_id, &active.executor, &project).await
-        } else {
-            None
-        };
+        let mut phone_lease =
+            if (interactive || grants.contains(&Device::Phone)) && driver.supports_phone_mcp() {
+                self.phone_lease(task_id, &active.executor, &project).await
+            } else {
+                None
+            };
         let mut app_mcps: Vec<_> = history_lease
             .as_ref()
             .map(|lease| lease.descriptor())
@@ -3879,6 +3898,18 @@ impl Core {
             .into_iter()
             .filter_map(|mcp| driver.prepare_app_mcp(mcp).ok())
             .collect();
+        for device in grants {
+            let available = app_mcps.iter().any(|mcp| match device {
+                Device::Computer => mcp.is_computer(),
+                Device::Browser => mcp.name == browser_use::MCP_NAME,
+                Device::Phone => mcp.name == phone_use::MCP_NAME,
+            });
+            if !available {
+                return Err(CoreError::CapabilityUnavailable(format!(
+                    "{device:?} Use unavailable or disabled for this workflow task"
+                )));
+            }
+        }
         let prompt = if let Some(computer) = app_mcps.iter().find(|mcp| mcp.is_computer()) {
             format!(
                 "[dog.codes computer use enabled]\nCurrent computer-use MCP server: {}. Use its currently published tools, not server names copied from earlier conversation history. If a tool is not found, refresh the published tool catalog or report desktop verification as unavailable; do not keep invoking the missing name.\n{}\n[/dog.codes computer use]\n\n{prompt}",
@@ -4489,6 +4520,14 @@ impl Core {
                     computer_lease
                         .as_ref()
                         .and_then(|lease| lease.automatic_approval(&event))
+                })
+                .or_else(|| {
+                    workflow::devices::approval(
+                        active.executor.provider_id.as_str(),
+                        grants,
+                        &app_mcps,
+                        &event,
+                    )
                 })
                 && let DriverEvent::ApprovalRequested {
                     native_request_id, ..
@@ -6559,8 +6598,8 @@ mod tests {
         assert!(core.try_workspace_mutation().is_err());
         let core = Arc::new(core);
         let mut turn = Box::pin(core.run_turn(
-            TaskId::new(),
             TurnInput {
+                task_id: TaskId::new(),
                 workflow_id: None,
                 control: Arc::new(run_control::Control::new(RunId::new())),
                 prompt: "unused".into(),

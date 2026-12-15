@@ -352,3 +352,24 @@
 .bot-composer .composer-controls > button.bot-model {
   flex-shrink: 1;
 }
+.bot-autonomy {
+  display: grid;
+  gap: 6px;
+}
+.bot-autonomy label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+.bot-autonomy label:has(:checked) {
+  background: color-mix(in srgb, currentColor 7%, transparent);
+}
+.bot-autonomy input[type="radio"] {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  margin: 0;
+}

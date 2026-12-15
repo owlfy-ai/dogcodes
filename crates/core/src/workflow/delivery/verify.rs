@@ -55,6 +55,14 @@ pub(super) fn detect(root: &Path) -> Vec<Check> {
 
 fn argv(check: Check) -> &'static [&'static str] {
     match check {
+        Check::Flutter => &[
+            "flutter",
+            "test",
+            "--no-pub",
+            "--concurrency=2",
+            "--reporter",
+            "json",
+        ],
         Check::WebBuild => &["npm", "run", "build"],
         Check::NpmCi => &["npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund"],
         Check::PnpmCi => &["pnpm", "install", "--frozen-lockfile", "--ignore-scripts"],
@@ -103,8 +111,21 @@ pub(super) async fn execute(d: &Delivery, check: Check) -> Result<Verification, 
     }
     let dir = git::candidate(d);
     git::checkout(d, &dir, &d.head).await?;
-    let mut cmd = tokio::process::Command::new(args[0]);
-    cmd.current_dir(&dir)
+    let flutter = if check == Check::Flutter {
+        Some(
+            crate::phone_use::acceptance::flutter_project(&dir)
+                .await
+                .map_err(|_| "dependency_setup_failed")?,
+        )
+    } else {
+        None
+    };
+    let mut cmd = if flutter.is_some() {
+        tokio::process::Command::new(crate::phone_use::acceptance::flutter())
+    } else {
+        tokio::process::Command::new(args[0])
+    };
+    cmd.current_dir(flutter.as_ref().map_or(dir.as_path(), |tmp| tmp.path()))
         .args(&args[1..])
         .env_clear()
         .env("CI", "1")
@@ -125,6 +146,8 @@ pub(super) async fn execute(d: &Delivery, check: Check) -> Result<Verification, 
         "CARGO_HOME",
         "RUSTUP_HOME",
         "PNPM_HOME",
+        "PUB_CACHE",
+        "FLUTTER_ROOT",
     ] {
         if let Some(v) = std::env::var_os(var) {
             cmd.env(var, v);
@@ -149,11 +172,17 @@ pub(super) async fn execute(d: &Delivery, check: Check) -> Result<Verification, 
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
-    if exit == 0 && !has_evidence(check, &text) {
+    let text = if check == Check::Flutter {
+        flutter_results(&text)
+    } else {
+        text
+    };
+    let unverified = exit == 0 && !has_evidence(check, &text);
+    if d.round != 0 && unverified {
         return Err("missing_test_evidence");
     }
-    let tail = text.chars().count().saturating_sub(6000);
     Ok(Verification {
+        screenshots: std::collections::BTreeMap::new(),
         cases: super::acceptance::record_markers(&text),
         round: d.round,
         head: d.head.clone(),
@@ -162,9 +191,73 @@ pub(super) async fn execute(d: &Delivery, check: Check) -> Result<Verification, 
         command: args.join(" "),
         environment: environment(),
         at: chrono::Utc::now().timestamp_millis(),
-        exit: Some(exit),
-        output: text.chars().skip(tail).collect(),
+        exit: (!unverified).then_some(exit),
+        output: diagnostic(&text, exit),
     })
+}
+
+// Keep a failing case even when hundreds of later successes push it out of the tail.
+fn diagnostic(output: &str, exit: i32) -> String {
+    let count = output.chars().count();
+    if count <= 6000 {
+        return output.to_owned();
+    }
+    if exit != 0
+        && let Some(failure) = output
+            .split_inclusive('\n')
+            .scan(0, |offset, line| {
+                let start = *offset;
+                *offset += line.len();
+                Some((start, line.trim_start()))
+            })
+            .find(|(_, s)| {
+                s.starts_with("not ok ")
+                    || s.starts_with("FAIL ")
+                    || s.starts_with("✖ ")
+                    || s.starts_with("FAILED ")
+                    || s.starts_with("error:")
+                    || s.contains("\"type\":\"error\"")
+            })
+            .map(|(start, _)| &output[start..])
+        && failure.chars().count() > 6000
+    {
+        let excerpt: String = failure.chars().take(4000).collect();
+        let tail: String = output.chars().skip(count - 1995).collect();
+        return format!("{excerpt}\n...\n{tail}");
+    }
+    output.chars().skip(count - 6000).collect()
+}
+
+// Dart's JSON reporter separates names, results and skip flags by test id.
+fn flutter_results(output: &str) -> String {
+    let mut names = std::collections::HashMap::new();
+    let mut lines = vec![];
+    for line in output.lines() {
+        let Ok(event) = serde_json::from_str::<serde_json::Value>(line) else {
+            lines.push(format!("log: {line}"));
+            continue;
+        };
+        match event["type"].as_str() {
+            Some("testStart") => {
+                let test = &event["test"];
+                if let (Some(id), Some(name)) = (test["id"].as_u64(), test["name"].as_str()) {
+                    names.insert(id, name.replace(['\n', '\r'], " "));
+                }
+            }
+            Some("testDone")
+                if event["result"] == "success"
+                    && event["hidden"] == false
+                    && event["skipped"] == false =>
+            {
+                if let Some(name) = event["testID"].as_u64().and_then(|id| names.remove(&id)) {
+                    lines.push(format!("✔ {name}"));
+                }
+            }
+            Some("error" | "print") => lines.push(format!("log: {line}")),
+            _ => {}
+        }
+    }
+    lines.join("\n")
 }
 
 // A successful build or a no-op package script is insufficient. For JS
@@ -181,6 +274,7 @@ fn has_evidence(check: Check, output: &str) -> bool {
     match check {
         Check::Missing | Check::Acceptance => false,
         Check::Node | Check::NodeModules => node(),
+        Check::Flutter => output.lines().any(|l| l.starts_with("✔ ")),
         Check::Npm | Check::Pnpm | Check::Yarn | Check::Bun => {
             node()
                 || output.lines().any(|line| {
@@ -227,6 +321,29 @@ mod tests {
     use super::*;
     use std::fs;
     #[test]
+    fn flutter_results_match_only_completed_named_cases() {
+        let results = flutter_results(
+            r#"{"type":"testStart","test":{"id":2,"name":"DC01 preferences"}}
+{"type":"testStart","test":{"id":3,"name":"DC02 skipped"}}
+{"type":"testDone","testID":3,"result":"success","skipped":true,"hidden":false}
+{"type":"testDone","testID":2,"result":"success","skipped":false,"hidden":false}"#,
+        );
+        assert_eq!(results, "✔ DC01 preferences");
+        assert!(has_evidence(Check::Flutter, &results));
+    }
+    #[test]
+    fn retains_an_early_failure_for_rework() {
+        let text = format!(
+            "ok 1 - hello\nnot ok 2 - regression\nexpected 42\n{}# fail 1",
+            "通过\n".repeat(3000)
+        );
+        let result = diagnostic(&text, 1);
+        assert!(result.starts_with("not ok 2"));
+        assert!(result.contains("expected 42"));
+        assert!(result.ends_with("# fail 1"));
+        assert_eq!(result.chars().count(), 6000);
+    }
+    #[test]
     fn requires_real_runner_counters() {
         for text in [
             "all tests passed",
@@ -262,6 +379,54 @@ mod tests {
             detect(path),
             [Check::NpmCi, Check::ElectronTsc, Check::NodeModules]
         );
+    }
+
+    #[tokio::test]
+    #[ignore = "build and run project suites in a private checkout of a trusted local Git HEAD"]
+    async fn real_ui_project_prerequisites() {
+        use agent_protocol::workflow::{Criterion, Requirement};
+        let source = std::env::var("DOGCODES_TEST_PROJECT").unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let head = git::run(Path::new(&source), &["rev-parse", "HEAD"])
+            .await
+            .unwrap();
+        git::init(tmp.path(), &source, &head).await.unwrap();
+        let delivery = Delivery {
+            directory: tmp
+                .path()
+                .canonicalize()
+                .unwrap()
+                .to_string_lossy()
+                .into_owned(),
+            head,
+            round: 1,
+            adopted: None,
+            revisions: vec![],
+            pending: std::collections::BTreeSet::new(),
+            checks: vec![],
+            checking: true,
+            feedback: vec![],
+            issue: None,
+            ready: false,
+        };
+        let root = git::candidate(&delivery);
+        git::checkout(&delivery, &root, &delivery.head)
+            .await
+            .unwrap();
+        let criteria = [Criterion {
+            kind: Requirement::Ui,
+            label: "Open the application".into(),
+        }];
+        let runtime = super::super::runtime::detect(&root, &criteria);
+        let mut checks = detect(&root);
+        super::super::acceptance::extend(&mut checks, &root, &criteria, runtime);
+        println!("{} {runtime:?} {checks:?}", delivery.head);
+        assert_eq!(checks.pop(), Some(Check::Acceptance));
+        for check in checks {
+            let result = execute(&delivery, check).await.unwrap();
+            println!("{}: {:?}", result.command, result.exit);
+            assert_eq!(result.exit, Some(0), "{}", result.output);
+        }
     }
 
     #[tokio::test]
@@ -310,7 +475,7 @@ mod tests {
         git::run(&source, &["init"]).await.unwrap();
         git::run(&source, &["add", "."]).await.unwrap();
         git::run(&source, &["commit", "-qm", "shop"]).await.unwrap();
-        let head = git::baseline(&source).await.unwrap();
+        let head = git::source_head(&source).await.unwrap();
         git::init(tmp.path(), source.to_str().unwrap(), &head)
             .await
             .unwrap();

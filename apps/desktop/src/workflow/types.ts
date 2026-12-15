@@ -3,6 +3,7 @@ import type { ExecutorRef } from "@dogcodes/protocol";
 export type NodeKind = "research" | "propose" | "evaluate" | "plan" | "implement" | "test" | "review";
 export type WorkflowAccess = "read_only" | "supervised" | "write";
 export interface WorkflowNode {
+  devices?: ("browser" | "computer" | "phone")[];
   id: string;
   kind: NodeKind;
   instruction: string;
@@ -15,12 +16,13 @@ export interface WorkflowNode {
 }
 export interface Plan {
   supervision?: {
-    executor: ExecutorRef; model: string | null; maxTurns:number; maxMinutes:number; stallMinutes:number; maxStarts:number;
-    criteria:{label:string;kind:"behavior"|"ui"|"contract"|"regression"}[];
+    backupExecutor?: ExecutorRef; executor: ExecutorRef; model: string | null; maxTurns:number; maxMinutes:number; stallMinutes:number; maxStarts:number;
+    criteria:{label:string;kind:"behavior"|"explore"|"ui"|"contract"|"regression"}[];
     watchPr?:{repository:string; number:number; trigger:"feedback"|"green"|"settled"} | null;
+    patrolMinutes?: number; patrolCount?: number;
     delayMinutes:number; companions:{id:string;plan:Plan}[]; parent?:string|null;
   };
-  delivery?: {base:string; maxReworks:number; candidates:boolean; checks:string[]};
+  delivery?: {uiRuntime?:"static"|"node_start"|"next"|"vite"|"electron"|"android"|"ios";base:string; sourceHead?:string; maxReworks:number; candidates:boolean; checks:string[]};
   revision: number;
   projectId: string;
   projectVersion: number;
@@ -53,6 +55,7 @@ export type Phase =
   | { state: "unknown"; reason: string }
   | { state: "cancelled" };
 export interface Attempt {
+  executor?: ExecutorRef;
   number: number;
   taskId: string;
   inputs: { nodeId: string; attempt: number; report: Report }[];
@@ -63,12 +66,16 @@ export interface Attempt {
 }
 export type WorkflowStatus = "active" | "paused" | "needs_attention" | "cancelling" | "cancelled" | "completed";
 interface Wake {
+  coordinator?: ExecutorRef;
   ticket:number;
   revision:number;
   signal:{kind:string;node?:string;text?:string};
 }
 export interface Workflow {
   desk?: {
+    quotaBlocks?: {executor: ExecutorRef; at: number; until: number; ticket: number}[];
+    publication?: {head:string;branch:string;repository?:string|null;pullRequest?:number|null};
+    patrolAt?: number | null; patrols?: number; retryConsultAt?: number | null;
     deadline:number; startAt:number; pending:Wake|null; attention:string|null; turns:number; approved:string|null;
     imports:{id:string; head:string; summary:string}[]; observation?:{state:string; details:string}|null;
     history:{at:number; wake:Wake; decision:{
@@ -87,7 +94,7 @@ export interface Workflow {
     feedback: string[];
     issue: string | null;
     revisions: {node:string; attempt:number; base:string; source:string; before:string; result:string; files:string[]}[];
-    checks: {cases?:string;round:number; check:string; head:string; at:number; command:string; environment:string; definition:string; exit:number|null; output:string}[];
+    checks: {screenshots?:Record<string,string>;cases?:string;round:number; check:string; head:string; at:number; command:string; environment:string; definition:string; exit:number|null; output:string}[];
   };
   id: string;
   version: number;

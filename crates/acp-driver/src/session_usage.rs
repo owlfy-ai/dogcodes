@@ -218,7 +218,7 @@ pub(super) fn read_native(
     grok_home: Option<&std::path::Path>,
 ) -> Option<SessionUsageSnapshot> {
     use std::{io::Read, path::PathBuf};
-    if !matches!(provider, "grok" | "codebuddy")
+    if !matches!(provider, "grok" | "codebuddy" | "workbuddy")
         || id.is_empty()
         || !id
             .bytes()
@@ -244,8 +244,12 @@ pub(super) fn read_native(
             .join(id)
             .join("signals.json")
     } else {
-        let root = std::env::var_os("CODEBUDDY_CONFIG_DIR")
-            .map_or_else(|| PathBuf::from(&home).join(".codebuddy"), PathBuf::from);
+        let root = if provider == "workbuddy" {
+            PathBuf::from(&home).join(agent_runtime::WORKBUDDY_PROFILE)
+        } else {
+            std::env::var_os("CODEBUDDY_CONFIG_DIR")
+                .map_or_else(|| PathBuf::from(&home).join(".codebuddy"), PathBuf::from)
+        };
         // Native CodeBuddy preserves case, spaces and dots in workspace names.
         // Only path separators become hyphens; sanitizing every punctuation
         // character made Application Support and ordinary project paths unreadable.

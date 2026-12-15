@@ -13,6 +13,7 @@ fn plan() -> Plan {
     ] {
         let judge = id == "judge";
         nodes.push(Node {
+            devices: std::collections::BTreeSet::new(),
             id: id.into(),
             kind: if judge {
                 NodeKind::Evaluate
@@ -327,6 +328,8 @@ fn integration_rejects_stale_evidence_and_interrupted_checks_hold_review() {
     let base = "a".repeat(40);
     let head = "b".repeat(40);
     p.delivery = Some(DeliveryPolicy {
+        source_head: None,
+        ui_runtime: None,
         base: base.clone(),
         candidates: false,
         max_reworks: 1,
@@ -362,6 +365,7 @@ fn integration_rejects_stale_evidence_and_interrupted_checks_hold_review() {
     assert_ne!(decide(&w, 1, 3)["b"], Decision::Claim);
     for (round, revision) in [(1, base), (2, head.clone()), (1, head)] {
         let evidence = Verification {
+            screenshots: std::collections::BTreeMap::new(),
             cases: String::new(),
             round,
             head: revision,
@@ -405,12 +409,15 @@ fn supervised() -> Plan {
     p.nodes[1].inputs = vec!["a".into()];
     p.deliverable = "b".into();
     p.delivery = Some(DeliveryPolicy {
+        source_head: None,
+        ui_runtime: None,
         base: "a".repeat(40),
         candidates: false,
         max_reworks: 1,
         checks: vec![Check::Node],
     });
     p.supervision = Some(Box::new(Supervision {
+        backup_executor: None,
         executor: p.nodes[0].executor.clone(),
         model: None,
         thinking: None,
@@ -421,6 +428,8 @@ fn supervised() -> Plan {
         stall_minutes: 1,
         recall: false,
         delay_minutes: 0,
+        patrol_minutes: 0,
+        patrol_count: 0,
         watch_pr: None,
         parent: None,
         companions: vec![],
@@ -670,6 +679,7 @@ fn unchanged_failed_commit_stops_an_automatic_repair_loop() {
     d.round = 2;
     for round in 1..=2 {
         d.checks.push(Verification {
+            screenshots: std::collections::BTreeMap::new(),
             head: d.head.clone(),
             round,
             check: Check::Node,
@@ -689,4 +699,407 @@ fn unchanged_failed_commit_stops_an_automatic_repair_loop() {
     assert!(
         matches!(coordinator::intercept(&w,&rework),Some(coordinator::Event::Escalate{reason}) if reason=="no_progress")
     );
+}
+
+#[test]
+fn desktop_and_phone_claims_serialize_while_web_and_ordinary_work_can_overlap() {
+    use agent_protocol::workflow::Device::{Browser, Computer, Phone};
+    for resource in [Computer, Phone] {
+        let mut p = plan();
+        p.nodes[0].devices = [resource, Browser].into();
+        p.nodes[1].devices = [resource].into();
+        p.nodes[2].devices = [Browser].into();
+        let mut w = start(p);
+        let d = decide(&w, 0, 8);
+        assert_eq!(d["a"], Decision::Claim);
+        assert_eq!(d["b"], Decision::Capacity);
+        assert_eq!(d["c"], Decision::Claim);
+        launch(&mut w, "a");
+        assert_eq!(decide(&w, 0, 8)["b"], Decision::Capacity);
+        let event = success(&w, "a");
+        step(&mut w, event);
+        assert_eq!(decide(&w, 0, 8)["b"], Decision::Claim);
+    }
+}
+
+#[test]
+fn device_grants_are_explicit_and_old_plan_wire_format_is_stable() {
+    let mut value = serde_json::to_value(plan()).unwrap();
+    assert!(value["nodes"][0].get("devices").is_none());
+    let restored: Plan = serde_json::from_value(value.clone()).unwrap();
+    assert!(!restored.requires_devices());
+    value["nodes"][0]["devices"] = serde_json::json!(["history"]);
+    assert!(serde_json::from_value::<Plan>(value.clone()).is_err());
+    value["nodes"][0]["devices"] = serde_json::json!(["browser", "computer", "phone"]);
+    let granted: Plan = serde_json::from_value(value.clone()).unwrap();
+    assert!(granted.requires_devices());
+    assert_eq!(serde_json::to_value(granted).unwrap(), value);
+}
+
+#[test]
+fn coordinator_backoff_survives_replay_and_rejects_stale_leases() {
+    use agent_protocol::workflow::Signal;
+    use coordinator::Event;
+    let change = |event| Change::Coordination { event };
+    let mut w = start(supervised());
+    step(
+        &mut w,
+        change(Event::Wake {
+            signal: Signal::Reports {
+                tasks: std::collections::BTreeMap::new(),
+            },
+        }),
+    );
+    step(&mut w, change(Event::Lease));
+    let ticket = w.desk.as_ref().unwrap().pending.as_ref().unwrap().ticket;
+    step(&mut w, change(Event::RetryConsult));
+    let saved = serde_json::to_vec(&w).unwrap();
+    let restored: Workflow = serde_json::from_slice(&saved).unwrap();
+    assert_eq!(
+        restored.desk.as_ref().unwrap().retry_consult_at,
+        Some(30001)
+    );
+    assert!(apply(Some(w.clone()), w.id.clone(), change(Event::Lease), 30000).is_err());
+    let next = apply(Some(restored), w.id, change(Event::Lease), 30001).unwrap();
+    let desk = next.desk.unwrap();
+    assert_ne!(ticket, desk.pending.unwrap().ticket);
+    assert_eq!(desk.turns, 2);
+    assert!(desk.retry_consult_at.is_none());
+}
+
+#[test]
+fn coordinator_rechecks_an_invalid_report_once_without_accepting_or_dispatching() {
+    use agent_protocol::workflow::Signal;
+    use coordinator::{Event, checked_decision};
+    let change = |event| Change::Coordination { event };
+    let mut w = start(supervised());
+    let signal = Signal::Reports {
+        tasks: std::collections::BTreeMap::new(),
+    };
+    step(
+        &mut w,
+        change(Event::Wake {
+            signal: signal.clone(),
+        }),
+    );
+    step(&mut w, change(Event::Lease));
+    let ticket = |state: &Workflow| {
+        state
+            .desk
+            .as_ref()
+            .unwrap()
+            .pending
+            .as_ref()
+            .unwrap()
+            .ticket
+    };
+    let reply = |action: &str| {
+        serde_json::from_value(serde_json::json!({
+            "action":action,"summary":"review the report"
+        }))
+        .unwrap()
+    };
+    let retry = checked_decision(&w, ticket(&w), Some(reply("accept")), 1);
+    assert!(matches!(retry, Event::RetryConsult));
+    step(&mut w, change(retry));
+    let mut w = apply(Some(w.clone()), w.id, change(Event::Lease), 30001).unwrap();
+    let desk = w.desk.as_ref().unwrap();
+    assert_eq!(desk.pending.as_ref().unwrap().signal, signal);
+    assert!(desk.approved.is_none() && desk.history.is_empty() && w.attempts.is_empty());
+    for answer in [None, Some(reply("accept"))] {
+        assert!(matches!(checked_decision(&w, ticket(&w), answer, 30002),
+            Event::Escalate { reason } if reason == "decision_invalid"));
+    }
+    let corrected = checked_decision(&w, ticket(&w), Some(reply("proceed")), 30002);
+    w = apply(Some(w.clone()), w.id, change(corrected), 30002).unwrap();
+    let desk = w.desk.unwrap();
+    assert_eq!(desk.history.len(), 1);
+    assert!(desk.pending.is_none() && desk.approved.is_none());
+}
+
+#[test]
+fn patrol_retains_worker_results_and_recovery_never_loops() {
+    use coordinator::Event;
+    let mut w = start(supervised());
+    let s = w.plan.supervision.as_mut().unwrap();
+    s.patrol_minutes = 1;
+    s.patrol_count = 1;
+    step(
+        &mut w,
+        Change::Delivery {
+            step: delivery::Step::Prepared {
+                directory: std::env::temp_dir().to_string_lossy().into_owned(),
+            },
+        },
+    );
+    w.delivery.as_mut().unwrap().checking = true;
+    let recover = || Change::Coordination {
+        event: Event::RecoverCheck,
+    };
+    step(&mut w, recover());
+    assert!(!w.delivery.as_ref().unwrap().checking);
+    w.delivery.as_mut().unwrap().checking = true;
+    assert!(apply(Some(w.clone()), w.id.clone(), recover(), 2).is_err());
+    w.delivery.as_mut().unwrap().checking = false;
+    let desk = w.desk.as_mut().unwrap();
+    desk.patrol_at = Some(60000);
+    desk.approved = Some(w.delivery.as_ref().unwrap().head.clone());
+    let patrol = || Change::Coordination {
+        event: Event::Patrol,
+    };
+    assert!(apply(Some(w.clone()), w.id.clone(), patrol(), 59999).is_err());
+    let next = apply(Some(w.clone()), w.id.clone(), patrol(), 60000).unwrap();
+    assert_eq!(
+        next.delivery
+            .as_ref()
+            .unwrap()
+            .pending
+            .iter()
+            .collect::<Vec<_>>(),
+        ["b"]
+    );
+    assert!(next.desk.as_ref().unwrap().approved.is_none());
+    assert!(apply(Some(next), w.id, patrol(), 60001).is_err());
+}
+
+#[test]
+fn quota_reassignment_retains_attempt_identity_across_replay() {
+    use agent_protocol::workflow::{Device, Signal};
+    use coordinator::Event;
+    let mut p = supervised();
+    let mut alt = p.nodes[0].clone();
+    alt.id = "substitute".into();
+    alt.executor = p.nodes[1].executor.clone();
+    p.nodes[1].inputs.push(alt.id.clone());
+    p.nodes.insert(1, alt);
+    let mut w = start(p);
+    step(
+        &mut w,
+        Change::Delivery {
+            step: delivery::Step::Prepared {
+                directory: std::env::temp_dir().to_string_lossy().into_owned(),
+            },
+        },
+    );
+    launch(&mut w, "a");
+    let task = w.current("a").unwrap().task_id.clone();
+    let reason = "quota_exhausted".to_owned();
+    step(
+        &mut w,
+        Change::Settled {
+            node: "a".into(),
+            number: 1,
+            source_sequence: Some(1000),
+            outcome: Outcome::Quota {
+                resets_at_unix: Some(10),
+            },
+        },
+    );
+    let failed = w.plan.nodes[0].clone();
+    let eligible = |w: &Workflow| coordinator::quota_alternates(w, &failed).len();
+    assert_eq!(eligible(&w), 1);
+    let mut unsafe_plan = w.clone();
+    unsafe_plan.plan.nodes[1].devices.insert(Device::Phone);
+    assert_eq!(eligible(&unsafe_plan), 0);
+    unsafe_plan.plan.nodes[1].devices.clear();
+    unsafe_plan.plan.nodes[1].executor.provider_id = failed.executor.provider_id.clone();
+    assert_eq!(eligible(&unsafe_plan), 0);
+    step(
+        &mut w,
+        Change::Coordination {
+            event: Event::Wake {
+                signal: Signal::Failed {
+                    node: "a".into(),
+                    task,
+                    reason,
+                },
+            },
+        },
+    );
+    let ticket = w.version;
+    step(
+        &mut w,
+        Change::Coordination {
+            event: Event::Lease,
+        },
+    );
+    let decision = serde_json::from_value(serde_json::json!({
+        "action":"retry","summary":"switch executor",
+        "edits":[{"id":"a","template":"substitute","inputs":[],"instruction":failed.instruction}]
+    }))
+    .unwrap();
+    let change = Change::Coordination {
+        event: Event::Decide { ticket, decision },
+    };
+    step(&mut w, change.clone());
+    let mut restored: Workflow = serde_json::from_slice(&serde_json::to_vec(&w).unwrap()).unwrap();
+    assert!(apply(Some(restored.clone()), w.id.clone(), change, 2).is_err());
+    let mut retry = claim(&restored, "a");
+    if let Change::Claimed { number, .. } = &mut retry {
+        *number = 2;
+    }
+    step(&mut restored, retry);
+    assert_eq!(
+        restored.attempts["a"][0].executor.as_ref(),
+        Some(&failed.executor)
+    );
+    assert_eq!(
+        restored.attempts["a"][1].executor.as_ref(),
+        Some(&w.plan.nodes[1].executor)
+    );
+    assert_ne!(
+        restored.attempts["a"][0].task_id,
+        restored.attempts["a"][1].task_id
+    );
+
+    coordinator::restore_workers(&mut restored, 15_000);
+    assert_ne!(restored.plan.nodes[0].executor, failed.executor);
+    restored.attempts.get_mut("a").unwrap()[1].phase = Phase::Succeeded {
+        report: Report {
+            artifact_id: ArtifactId::new(),
+            sha256: "a".repeat(64),
+            bytes: 42,
+        },
+    };
+    coordinator::restore_workers(&mut restored, 15_000);
+    assert_ne!(restored.plan.nodes[0].executor, failed.executor);
+    restored
+        .delivery
+        .as_mut()
+        .unwrap()
+        .pending
+        .insert("a".into());
+    coordinator::restore_workers(&mut restored, 14_999);
+    assert_ne!(restored.plan.nodes[0].executor, failed.executor);
+    coordinator::restore_workers(&mut restored, 15_000);
+    assert_eq!(restored.plan.nodes[0].executor, failed.executor);
+    assert_eq!(restored.attempts["a"].len(), 2);
+}
+
+#[test]
+fn coordinator_quota_handoff_waits_for_first_reset_and_fences_stale_callbacks() {
+    use agent_protocol::workflow::Signal;
+    use coordinator::Event;
+    let mut p = supervised();
+    let primary = p.nodes[0].executor.clone();
+    let backup = p.nodes[1].executor.clone();
+    p.supervision.as_mut().unwrap().backup_executor = Some(backup.clone());
+    let mut w = start(p);
+    let event = |event| Change::Coordination { event };
+    step(
+        &mut w,
+        event(Event::Wake {
+            signal: Signal::Reports {
+                tasks: std::collections::BTreeMap::new(),
+            },
+        }),
+    );
+    step(&mut w, event(Event::Lease));
+    let wake = |w: &Workflow| w.desk.as_ref().unwrap().pending.clone().unwrap();
+    let first = wake(&w);
+    assert_eq!(first.coordinator.as_ref(), Some(&primary));
+    let exhausted = event(Event::CoordinatorQuota {
+        ticket: first.ticket,
+        resets_at_unix: Some(120),
+    });
+    step(&mut w, exhausted.clone());
+    step(&mut w, event(Event::Lease));
+    assert!(apply(Some(w.clone()), w.id.clone(), exhausted, 2).is_err());
+    let second = wake(&w);
+    assert_eq!(second.coordinator.as_ref(), Some(&backup));
+    assert_eq!(first.signal, second.signal);
+    step(
+        &mut w,
+        event(Event::CoordinatorQuota {
+            ticket: second.ticket,
+            resets_at_unix: Some(240),
+        }),
+    );
+    let restored: Workflow = serde_json::from_slice(&serde_json::to_vec(&w).unwrap()).unwrap();
+    assert_eq!(
+        restored.desk.as_ref().unwrap().retry_consult_at,
+        Some(125_000)
+    );
+    assert!(
+        apply(
+            Some(restored.clone()),
+            w.id.clone(),
+            event(Event::Lease),
+            124_999
+        )
+        .is_err()
+    );
+    let next = apply(Some(restored), w.id, event(Event::Lease), 125_000).unwrap();
+    assert_eq!(wake(&next).coordinator.as_ref(), Some(&primary));
+    assert_eq!(next.desk.as_ref().unwrap().turns, 3);
+    assert_ne!(wake(&next).ticket, second.ticket);
+}
+
+#[test]
+fn coordinator_quota_without_backup_obeys_deadline_and_never_blindly_retries() {
+    use agent_protocol::workflow::Signal;
+    use coordinator::Event;
+    let event = |event| Change::Coordination { event };
+    for reset in [Some(60), Some(800), None, Some(i64::MAX)] {
+        let mut w = start(supervised());
+        step(
+            &mut w,
+            event(Event::Wake {
+                signal: Signal::Reports {
+                    tasks: std::collections::BTreeMap::new(),
+                },
+            }),
+        );
+        let ticket = w.version;
+        step(&mut w, event(Event::Lease));
+        step(
+            &mut w,
+            event(Event::CoordinatorQuota {
+                ticket,
+                resets_at_unix: reset,
+            }),
+        );
+        let desk = w.desk.as_ref().unwrap();
+        assert_eq!(desk.turns, 1);
+        if reset == Some(60) {
+            assert_eq!(desk.retry_consult_at, Some(65_000));
+        } else {
+            assert_eq!(
+                desk.attention.as_deref(),
+                Some("coordinator_quota_exhausted")
+            );
+        }
+        assert!(apply(Some(w.clone()), w.id, event(Event::Lease), 10).is_err());
+    }
+}
+
+#[test]
+fn lone_worker_quota_waits_without_claiming_capacity() {
+    let mut w = start(supervised());
+    step(
+        &mut w,
+        Change::Delivery {
+            step: delivery::Step::Prepared {
+                directory: std::env::temp_dir().to_string_lossy().into_owned(),
+            },
+        },
+    );
+    launch(&mut w, "a");
+    step(
+        &mut w,
+        Change::Settled {
+            node: "a".into(),
+            number: 1,
+            source_sequence: Some(1000),
+            outcome: Outcome::Quota {
+                resets_at_unix: Some(60),
+            },
+        },
+    );
+    let restored: Workflow = serde_json::from_slice(&serde_json::to_vec(&w).unwrap()).unwrap();
+    assert_eq!(restored.occupied(), 0);
+    assert_eq!(decide(&restored, 64_999, 1)["a"], Decision::Backoff(65_000));
+    assert_eq!(decide(&restored, 65_000, 1)["a"], Decision::Claim);
+    step(&mut w, Change::Paused);
+    assert_eq!(decide(&w, 65_000, 1)["a"], Decision::Paused);
 }

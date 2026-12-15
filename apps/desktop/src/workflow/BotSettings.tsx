@@ -18,8 +18,10 @@ export interface Settings {
     persona: string;
     systemPrompt: string;
     executor: ExecutorRef | null;
+    backupExecutor?: ExecutorRef | null;
     model: string | null;
     thinking?: string | null;
+    autonomy?: "suggest" | "collaborate" | "develop" | "deliver";
     learn: boolean;
     recall: boolean;
   };
@@ -79,7 +81,12 @@ export function BotSettings({
     }
   }
   const efforts = models?.find((m) => m.id === profile.model)?.thinkingOptions ?? [];
+  const primary = executor ?? automatic;
+  const backups = enabled.filter((e) => !primary || executorKey(e) !== executorKey(primary));
+  const backupKey = profile.backupExecutor ? executorKey(profile.backupExecutor) : "";
+  const backup = backups.find((e) => executorKey(e) === backupKey);
   const invalid =
+    (!!backupKey && !backup) ||
     (!!profile.thinking && !efforts.some((e) => e.id === profile.thinking)) ||
     (!!profile.executor &&
       (!executor || !models || (!!profile.model && !models.some((m) => m.id === profile.model))));
@@ -157,7 +164,36 @@ export function BotSettings({
         {c.automatic}
         {!key && automatic && " · " + providerLabel(automatic.providerId)}
       </label>
+      {(backups.length > 0 || backupKey) && (
+        <>
+          <div className="wf-pickers">
+            <AgentField
+              label={c.backup}
+              enabled={backups}
+              executor={backup}
+              selectedKey={backupKey}
+              setKey={(id) => set({ ...profile, backupExecutor: backups.find((e) => executorKey(e) === id) })}
+            />
+            {backupKey && (
+              <button type="button" className="wf-button" onClick={() => set({ ...profile, backupExecutor: null })}>
+                {c.removeBackup}
+              </button>
+            )}
+          </div>
+          <small>{c.backupHint}</small>
+        </>
+      )}
       {invalid && !loading && (!executor || !!models) && <p role="alert">{c.runtimeUnavailable}</p>}
+      <div className="bot-autonomy" role="radiogroup" aria-label={c.autonomy}>
+        <strong>{c.autonomy}</strong>
+        {Object.entries(c.modes).map(([id, label]) => (
+          <label key={id}>
+            <input type="radio" name="bot-autonomy" value={id} checked={(profile.autonomy ?? "develop") === id}
+              onChange={() => set({ ...profile, autonomy: id as Settings["profile"]["autonomy"] })} />
+            {label}
+          </label>
+        ))}
+      </div>
       <label>
         {c.persona}
         <textarea rows={2} value={profile.persona} onChange={(e) => set({ ...profile, persona: e.target.value })} />

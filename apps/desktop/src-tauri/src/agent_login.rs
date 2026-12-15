@@ -9,6 +9,8 @@ enum LoginTarget {
     /// A CLI the desktop app bundles as a Node script, run by the app's own
     /// Electron binary in node mode: (Electron executable, script, arguments).
     NodeScript(PathBuf, PathBuf, &'static [&'static str]),
+    /// The vendor's official install command, run in a terminal so the user sees it work.
+    Install(String),
 }
 
 /// The CLI script a desktop app bundles, from the provider's built-in manifest.
@@ -31,7 +33,7 @@ fn login_target(
             &["login"]
         }
         "claude-code" | "opencode" => &["auth", "login"],
-        "antigravity" | "zcode" | "codebuddy" | "pi" | "deepseek-harness" => &[],
+        "antigravity" | "zcode" | "codebuddy" | "workbuddy" | "pi" | "deepseek-harness" => &[],
         _ => return Err("backendText.mb577082e".into()),
     };
     if !executable.is_absolute() || !executable.is_file() {
@@ -100,9 +102,26 @@ fn with_account_environment(
                 let _ = write!(unset, "-u {name} ");
                 unset
             });
+    let login_file = account
+        .environment
+        .login_file
+        .map(|(variable, file)| {
+            let path = agent_runtime::login_file_path(account.directory.as_os_str(), file);
+            format!("{variable}={} ", shell_quote(&path.to_string_lossy()))
+        })
+        .unwrap_or_default();
+    let fixed =
+        account
+            .environment
+            .fixed
+            .iter()
+            .fold(String::new(), |mut fixed, (variable, value)| {
+                let _ = write!(fixed, "{variable}={} ", shell_quote(value));
+                fixed
+            });
     // `env` keeps this valid in bash, zsh, sh and fish alike.
     Ok(format!(
-        "env {unset}{}={} {command}",
+        "env {unset}{}={} {login_file}{fixed}{command}",
         account.environment.directory_variable,
         shell_quote(directory)
     ))
@@ -127,6 +146,17 @@ fn windows_account_environment(account: &AccountLogin) -> String {
         account.environment.directory_variable,
         quote(&account.directory.to_string_lossy())
     );
+    if let Some((variable, file)) = account.environment.login_file {
+        let path = agent_runtime::login_file_path(account.directory.as_os_str(), file);
+        let _ = write!(
+            script,
+            "$env:{variable}={}; ",
+            quote(&path.to_string_lossy())
+        );
+    }
+    for (variable, value) in account.environment.fixed {
+        let _ = write!(script, "$env:{variable}={}; ", quote(value));
+    }
     script
 }
 
@@ -172,7 +202,19 @@ fn unix_login_command(target: LoginTarget) -> Result<String, String> {
                 cli_command(&node, &arguments)?
             ))
         }
+        // The user's shell may not be POSIX (fish), and the installer is.
+        LoginTarget::Install(script) => Ok(format!("/bin/sh -c {}", shell_quote(&script))),
         LoginTarget::App(_) => Err("backendText.m63ce5eae".into()),
+    }
+}
+
+/// What the terminal says once the command is over.
+#[cfg(unix)]
+fn finished(target: &LoginTarget) -> &'static str {
+    if matches!(target, LoginTarget::Install(_)) {
+        "Install finished. Return to dog.codes and detect again."
+    } else {
+        "Login finished. Return to dog.codes and detect again."
     }
 }
 
@@ -201,7 +243,8 @@ async fn open_target(target: LoginTarget, account: Option<&AccountLogin>) -> Res
             open.arg("-a").arg(bundle);
             launch(open).await
         }
-        target @ (LoginTarget::Cli(..) | LoginTarget::NodeScript(..)) => {
+        target @ (LoginTarget::Cli(..) | LoginTarget::NodeScript(..) | LoginTarget::Install(_)) => {
+            let finished = finished(&target);
             let command = with_account_environment(unix_login_command(target)?, account)?;
             let context = agent_registry::DiscoveryContext::from_current_process();
             let shell = crate::terminal_installation::user_shell(&context)
@@ -220,7 +263,7 @@ async fn open_target(target: LoginTarget, account: Option<&AccountLogin>) -> Res
                 .suffix(".command")
                 .tempfile()
                 .map_err(|_| "backendText.m18b6ac8c")?;
-            writeln!(script, "#!/bin/sh\n/bin/rm -f -- \"$0\"\ncd \"$HOME\" || exit 1\n{} -lic {}\nprintf '\\nLogin finished. Return to dog.codes and detect again.\\n'",
+            writeln!(script, "#!/bin/sh\n/bin/rm -f -- \"$0\"\ncd \"$HOME\" || exit 1\n{} -lic {}\nprintf '\\n{finished}\\n'",
                 shell_quote(&shell.to_string_lossy()), shell_quote(&command))
                 .map_err(|_| "backendText.m94803045")?;
             script
@@ -242,9 +285,10 @@ async fn open_target(target: LoginTarget, account: Option<&AccountLogin>) -> Res
 // Same async signature as the macOS and Windows variants the caller awaits.
 #[allow(clippy::unused_async)]
 async fn open_target(target: LoginTarget, account: Option<&AccountLogin>) -> Result<(), String> {
+    let finished = finished(&target);
     let command = with_account_environment(unix_login_command(target)?, account)?;
     let script = format!(
-        "cd \"$HOME\" && {command}; printf '\\nLogin finished. Return to dog.codes and detect again. Press Enter to close.'; read reply"
+        "cd \"$HOME\" && {command}; printf '\\n{finished} Press Enter to close.'; read reply"
     );
     for (terminal, flag) in [
         ("x-terminal-emulator", "-e"),
@@ -290,6 +334,7 @@ async fn open_target(target: LoginTarget, account: Option<&AccountLogin>) -> Res
                 windows_cli_command(&executable, &arguments),
             )
         }
+        LoginTarget::Install(command) => ("", command),
         LoginTarget::App(_) => return Err("backendText.m63ce5eae".into()),
     };
     let account = account.map(windows_account_environment).unwrap_or_default();
@@ -343,9 +388,53 @@ pub async fn open_agent_login(
         Some(account_id) => {
             Some(account_login(&state, &installation.provider_id, account_id).await?)
         }
-        None => None,
+        None => workbuddy_login(&installation.provider_id, context.home_dir.as_deref()),
     };
     open_target(target, account.as_ref()).await
+}
+
+/// Agents whose CLI this machine installs from the agent page, by running the vendor's own
+/// command in a terminal. `WorkBuddy`'s desktop app does not ship a CLI that can be driven, so
+/// someone with only the app still needs `CodeBuddy`'s CLI.
+const TERMINAL_INSTALLS: &[&str] = &["workbuddy"];
+
+#[cfg(unix)]
+fn install_target(provider: &str) -> Option<LoginTarget> {
+    agent_management::install::script(provider).map(LoginTarget::Install)
+}
+
+/// npm is `CodeBuddy`'s documented install on Windows; its shell script is POSIX only.
+#[cfg(windows)]
+fn install_target(provider: &str) -> Option<LoginTarget> {
+    agent_management::updates::package(provider)
+        .map(|package| LoginTarget::Install(format!("npm install -g {package}")))
+}
+
+#[tauri::command]
+pub async fn open_agent_install(
+    window: tauri::WebviewWindow,
+    provider_id: String,
+) -> Result<(), String> {
+    crate::require_main_artifact_window(window.label())?;
+    // The renderer only names an agent; what runs is fixed here.
+    let target = TERMINAL_INSTALLS
+        .contains(&provider_id.as_str())
+        .then(|| install_target(&provider_id))
+        .flatten()
+        .ok_or("backendText.installNotOnServers")?;
+    open_target(target, None).await
+}
+
+/// `WorkBuddy` signs the `CodeBuddy` CLI in inside `WorkBuddy`'s own profile, so `CodeBuddy`'s
+/// login stays as it is.
+fn workbuddy_login(provider: &str, home: Option<&Path>) -> Option<AccountLogin> {
+    if provider != "workbuddy" {
+        return None;
+    }
+    Some(AccountLogin {
+        environment: agent_runtime::WORKBUDDY_ACCOUNT,
+        directory: home?.join(agent_runtime::WORKBUDDY_PROFILE),
+    })
 }
 
 /// Only an account the service lists, in the directory the service derives for it.
@@ -388,6 +477,35 @@ mod tests {
         assert!(identity.to_string_lossy().starts_with(r"\\?\"));
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn workbuddy_installs_codebuddys_cli_with_the_official_command_under_sh() {
+        let command = unix_login_command(install_target("workbuddy").unwrap()).unwrap();
+        assert!(command.starts_with("/bin/sh -c 'set -e; "));
+        assert!(command.contains("npm install -g @tencent-ai/codebuddy-code"));
+        assert!(command.contains("https://www.codebuddy.cn/cli/install.sh"));
+        assert!(!TERMINAL_INSTALLS.contains(&"; rm -rf /"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn workbuddy_signs_in_to_its_own_login_file_and_codebuddy_to_its_usual_one() {
+        let home = Path::new("/home/dev");
+        let login = workbuddy_login("workbuddy", Some(home)).unwrap();
+        assert_eq!(
+            with_account_environment("'/bin/codebuddy'".into(), Some(&login)).unwrap(),
+            format!(
+                "env -u CODEBUDDY_API_KEY -u CODEBUDDY_AUTH_TOKEN -u ACC_PRODUCT_CONFIG_PATH \
+                 -u ACC_PRODUCT_CONFIG_V2 -u ACC_PRODUCT_CONFIG \
+                 CODEBUDDY_CONFIG_DIR='/home/dev/.workbuddy-cli' \
+                 CODEBUDDY_AUTH_FILE_PATH='/home/dev/.workbuddy-cli/auth/workbuddy.info' \
+                 ACC_PRODUCT_CONFIG_V3='{}' '/bin/codebuddy'",
+                agent_runtime::WORKBUDDY_PRODUCT
+            )
+        );
+        assert!(workbuddy_login("codebuddy", Some(home)).is_none());
+    }
+
     #[test]
     fn routes_native_login_commands_without_protocol_arguments() {
         let file = tempfile::NamedTempFile::new().unwrap();
@@ -400,6 +518,7 @@ mod tests {
             ("claude-code", vec!["auth", "login"]),
             ("opencode", vec!["auth", "login"]),
             ("codebuddy", vec![]),
+            ("workbuddy", vec![]),
             ("pi", vec![]),
             ("deepseek-harness", vec![]),
         ] {

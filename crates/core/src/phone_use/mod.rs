@@ -1,4 +1,5 @@
 //! Conversation-scoped device state shared by the sidebar, paired clients and Agents.
+pub(crate) mod acceptance;
 mod access;
 mod android_input;
 mod driver;
@@ -25,6 +26,12 @@ use std::{
 use tokio::sync::{Mutex, mpsc, watch};
 
 pub(crate) use mcp::Lease;
+pub(crate) static TOOL_NAMES: std::sync::LazyLock<Vec<String>> = std::sync::LazyLock::new(|| {
+    mcp::catalog()
+        .iter()
+        .filter_map(|tool| tool["name"].as_str().map(str::to_owned))
+        .collect()
+});
 pub(crate) const MCP_NAME: &str = "dogcodes_phone";
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
@@ -1071,13 +1078,7 @@ impl Session {
                         }
                     }
                     Platform::Android => {
-                        let file = format!("/data/local/tmp/dogcodes-{}.xml", uuid::Uuid::new_v4());
-                        driver
-                            .shell(&device, &["uiautomator", "dump", &file])
-                            .await?;
-                        let xml = driver.shell(&device, &["cat", &file]).await;
-                        let _ = driver.shell(&device, &["rm", "-f", &file]).await;
-                        let xml = String::from_utf8_lossy(&xml?).into_owned();
+                        let xml = driver.android_xml(&device).await?;
                         (elements::android(&xml), xml)
                     }
                 };

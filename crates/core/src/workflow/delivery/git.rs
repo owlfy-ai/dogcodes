@@ -8,6 +8,14 @@ use tokio::process::Command;
 type Result<T> = std::result::Result<T, &'static str>;
 
 pub(in crate::workflow) async fn run(dir: &Path, args: &[&str]) -> Result<String> {
+    run_with(dir, args, &[]).await
+}
+
+pub(super) async fn run_with(
+    dir: &Path,
+    args: &[&str],
+    env: &[(&str, &std::ffi::OsStr)],
+) -> Result<String> {
     let mut cmd = Command::new("git");
     cmd.current_dir(dir)
         .env_clear()
@@ -23,22 +31,23 @@ pub(in crate::workflow) async fn run(dir: &Path, args: &[&str]) -> Result<String
             cmd.env(var, v);
         }
     }
-    cmd.args([
-        "-c",
-        "core.hooksPath=/dev/null",
-        "-c",
-        "user.name=DogCodes",
-        "-c",
-        "user.email=workflow@localhost",
-        "-c",
-        "gc.auto=0",
-        "-c",
-        "core.fsmonitor=false",
-    ])
-    .args(args)
-    .stdin(Stdio::null())
-    .stdout(Stdio::piped())
-    .stderr(Stdio::piped());
+    cmd.envs(env.iter().copied())
+        .args([
+            "-c",
+            "core.hooksPath=/dev/null",
+            "-c",
+            "user.name=DogCodes",
+            "-c",
+            "user.email=workflow@localhost",
+            "-c",
+            "gc.auto=0",
+            "-c",
+            "core.fsmonitor=false",
+        ])
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
     let child =
         process_scope::OwnedChild::spawn_without_terminal(cmd).map_err(|_| "git_unavailable")?;
     let out = tokio::time::timeout(
@@ -63,7 +72,7 @@ pub(in crate::workflow) async fn run(dir: &Path, args: &[&str]) -> Result<String
         .to_owned())
 }
 
-pub(super) async fn baseline(path: &Path) -> Result<String> {
+pub(super) async fn source_head(path: &Path) -> Result<String> {
     if !path.is_absolute()
         || !run(path, &["rev-parse", "--show-prefix"]).await?.is_empty()
         || run(path, &["rev-parse", "--is-inside-work-tree"]).await? != "true"
@@ -71,15 +80,8 @@ pub(super) async fn baseline(path: &Path) -> Result<String> {
         return Err("repository_root_required");
     }
     let head = run(path, &["rev-parse", "--verify", "HEAD^{commit}"]).await?;
-    if !oid(&head)
-        || !run(
-            path,
-            &["status", "--porcelain=v1", "-z", "--untracked-files=normal"],
-        )
-        .await?
-        .is_empty()
-    {
-        return Err("dirty_project");
+    if !oid(&head) {
+        return Err("git_failed");
     }
     let admin = run(path, &["rev-parse", "--absolute-git-dir"]).await?;
     if [
@@ -95,15 +97,25 @@ pub(super) async fn baseline(path: &Path) -> Result<String> {
     .iter()
     .any(|f| Path::new(&admin).join(f).exists())
         || path.join(".gitmodules").exists()
+        || Path::new(&admin).join("info/sparse-checkout").is_file()
     {
         return Err("repository_busy");
     }
     Ok(head)
 }
 
+pub(super) async fn init_db(root: &Path, head: &str) -> Result<PathBuf> {
+    let format = if head.len() == 64 {
+        "--object-format=sha256"
+    } else {
+        "--object-format=sha1"
+    };
+    run(root, &["init", "--bare", format, "objects.git"]).await?;
+    Ok(root.join("objects.git"))
+}
+
 pub(super) async fn init(root: &Path, project: &str, base: &str) -> Result<()> {
-    run(root, &["init", "--bare", "objects.git"]).await?;
-    let db = root.join("objects.git");
+    let db = init_db(root, base).await?;
     tokio::fs::write(
         db.join("info/exclude"),
         b"/.dogcodes-mail-*.json\n/.dogcodes-ask-*.json\n",
@@ -126,13 +138,13 @@ pub(super) async fn init(root: &Path, project: &str, base: &str) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn db(d: &Delivery) -> PathBuf {
+pub(in crate::workflow) fn db(d: &Delivery) -> PathBuf {
     Path::new(&d.directory).join("objects.git")
 }
 pub(in crate::workflow) fn task(d: &Delivery, a: &Attempt) -> PathBuf {
     Path::new(&d.directory).join(a.task_id.as_str())
 }
-pub(super) fn candidate(d: &Delivery) -> PathBuf {
+pub(in crate::workflow) fn candidate(d: &Delivery) -> PathBuf {
     Path::new(&d.directory).join(format!("integration-{}", d.head))
 }
 
@@ -157,7 +169,7 @@ async fn verify_tree(d: &Delivery, path: &Path, base: &str) -> Result<()> {
     Ok(())
 }
 
-pub(super) async fn checkout(d: &Delivery, path: &Path, base: &str) -> Result<()> {
+pub(in crate::workflow) async fn checkout(d: &Delivery, path: &Path, base: &str) -> Result<()> {
     if !path.exists() {
         let branch = path
             .file_name()
@@ -264,6 +276,17 @@ pub(super) async fn integrate(
     .collect::<Vec<_>>();
     if files.len() > 1024 || files.iter().any(|f| protected(f)) {
         return Err("sensitive_changes");
+    }
+    if n.kind != NodeKind::Test
+        && w.plan
+            .delivery
+            .as_ref()
+            .is_some_and(|p| p.ui_runtime.is_some())
+        && files
+            .iter()
+            .any(|f| f.eq_ignore_ascii_case("tests/dogcodes-ui.json"))
+    {
+        return Err("test_scope_changed");
     }
     if n.kind == NodeKind::Test
         && files.iter().any(|path| {

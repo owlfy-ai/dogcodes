@@ -4,7 +4,7 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { localizedAgentError } from "./agentI18n";
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import type { BootstrapSnapshot, CoreClient, InstallationSummary, QuotaSnapshotView, QuotaWindow } from "@dogcodes/protocol";
-import { quotaScopeLabel, quotaColor, quotaIsStale, quotaNativeResetLabel, quotaWindowHasReset, quotaWindowLabel, formatResetTime, remainingPercent, formatProviderBalance } from "./quotaPresentation";
+import { quotaScopeLabel, quotaColor, quotaIsStale, quotaNativeResetLabel, quotaWindowHasReset, quotaWindowLabel, formatResetTime, remainingPercent, formatProviderBalance, providerBalanceLabel, balanceKey } from "./quotaPresentation";
 import { quotaRequestTimeoutMs } from "./quotaRefresh";
 import { quotaShowsLastReading, withLastReading } from "./quotaFallback";
 import { AgentLogin, agentAccountIssue, needsAgentLogin } from "./AgentLogin";
@@ -21,6 +21,8 @@ export const supportedAgents = [
   { id: "zcode", installUrl: "https://zcode.z.ai/en/docs/install", name: "ZCode" },
   { id: "kimi", installUrl: "https://moonshotai.github.io/kimi-code/", name: "Kimi Code" },
   { id: "codebuddy", installUrl: "https://www.codebuddy.cn/docs/cli/installation", name: "CodeBuddy" },
+  // Runs on CodeBuddy's CLI, signed in to a WorkBuddy account.
+  { id: "workbuddy", installUrl: "https://www.codebuddy.cn/docs/cli/installation", name: "WorkBuddy" },
   { id: "pi", installUrl: "https://pi.dev/docs/latest/quickstart", name: "Pi" },
   { id: "muse", installUrl: "https://dev.meta.ai/docs/muse-code", name: "Muse Code" },
   { id: "opencode", installUrl: "https://opencode.ai/docs/", name: "OpenCode" },
@@ -30,7 +32,7 @@ export const supportedAgents = [
   { id: "qoder", installUrl: "https://docs.qoder.com/cli/installation", name: "Qoder" },
   { id: "minimax-code", installUrl: "https://code.minimax.cn/docs/cli/quick-start", name: "MiniMax Code" },
 ] as const;
-const withoutQuota = new Set(["codebuddy"]);
+const withoutQuota = new Set(["codebuddy", "workbuddy"]);
 const independentAccounts = new Set(["pi", "opencode", "deepseek-harness", "minimax-code"]);
 const canReadQuota = (installation: InstallationSummary) => !withoutQuota.has(installation.providerId)
   && installation.status !== "unsupported_version";
@@ -121,9 +123,23 @@ function awaitDetection<T>(request: Promise<T>, signal: AbortSignal, timeoutMs: 
   });
 }
 
-export function InstallationLink({ url, name, className = "welcome-install-link", errorClassName = "welcome-error", cli = false }: { url: string; name: string; className?: string; errorClassName?: string; cli?: boolean }) {
+/** Agents whose CLI this computer installs from here, by running the vendor's own command
+ * in a terminal. WorkBuddy's app can't be driven, so having only the app still needs CodeBuddy's CLI. */
+const terminalInstalls = new Set(["workbuddy"]);
+
+export function InstallationLink({ url, name, providerId, className = "welcome-install-link", errorClassName = "welcome-error", cli = false }: { url: string; name: string; providerId?: string; className?: string; errorClassName?: string; cli?: boolean }) {
   const { resolvedLanguage: lang } = useI18n();
   const [error, setError] = useState(false);
+  const [started, setStarted] = useState(false);
+  if (providerId && terminalInstalls.has(providerId) && isTauri()) return <>
+    <button type="button" className={className} aria-label={t("agentUi.installHere", { name }, lang)} onClick={() => {
+      setError(false);
+      // Without a terminal to run it in, the vendor's instructions are the next best thing.
+      void invoke("open_agent_install", { providerId }).then(() => setStarted(true),
+        () => invoke("open_website", { url }).catch(() => setError(true)));
+    }}>{t("agentUi.installCli", undefined, lang)}</button>
+    {started && <span className="agent-install-started" role="status">{t("agentUi.installStarted", undefined, lang)}</span>}
+    {error && <span className={errorClassName} role="alert">{t("agentUi.browserFailed", undefined, lang)}</span>}</>;
   return <><a className={className} href={url} target="_blank" rel="noopener noreferrer"
     aria-label={t("agentUi.installWebsite", { name }, lang)}
     onClick={event => {
@@ -295,7 +311,7 @@ export function AgentWelcome({ client, onContinue, renderIcon, onDetected }: {
   const renderCard = ({ agent, reading, scanning, failed, uninstalled, state }: typeof cards[number], index: number) => {
     if (uninstalled) return <article className="welcome-agent-card uninstalled" key={agent.id} aria-label={agent.name} style={{ "--stagger": index } as CSSProperties}>
       <header><span className="welcome-agent-icon">{renderIcon(agent.id)}</span><div><h2><span className="agent-runtime-name">{agent.name}</span><AgentAccessSupportBadge providerId={agent.id} /></h2><small>{t(agentRequiresCli(agent.id) ? "agentUi.cliNotDetected" : "agentUi.notInstalled", undefined, lang)}</small></div></header>
-      <InstallationLink url={agent.installUrl} name={agent.name} cli={agentRequiresCli(agent.id)} />
+      <InstallationLink url={agent.installUrl} name={agent.name} providerId={agent.id} cli={agentRequiresCli(agent.id)} />
     </article>;
     const quota = reading?.view?.quota;
     const displayWindows = (quota?.windows ?? []).filter(w => agent.id !== "antigravity"
@@ -328,8 +344,8 @@ export function AgentWelcome({ client, onContinue, renderIcon, onDetected }: {
             .map(w => <WindowRing key={w.id} window={w} quota={quota} scope={agent.id !== "antigravity" ? quotaScopeLabel(group) : ""} />)}</div>
           </section>)}
           {!!quota?.balances?.length && <section className="welcome-provider-balances" aria-label={t("agentUi.providerBalance", undefined, lang)}>
-            {quota.balances.map(balance => <div className="welcome-provider-balance" key={`${balance.label}:${balance.currency}`}>
-              <span>{balance.label}</span><strong>{formatProviderBalance(balance.amount, balance.currency, lang)}</strong>
+            {quota.balances.map(balance => <div className="welcome-provider-balance" key={balanceKey(balance)}>
+              <span>{providerBalanceLabel(balance, lang)}</span><strong>{formatProviderBalance(balance.amount, balance.currency, lang)}</strong>
             </div>)}
             <small>{quotaIsStale(quota.staleAfterUnixMs) ? `${t("agentUi.stale", undefined, lang)} · ` : ""}{t("agentUi.updatedAt", { time: new Date(quota.collectedAtUnixMs).toLocaleTimeString(lang, { hour: "2-digit", minute: "2-digit" }) }, lang)}</small>
           </section>}

@@ -86,10 +86,31 @@ pub enum WorkflowCall {
     Get {
         id: WorkflowId,
     },
+    PublicationStatus {
+        id: WorkflowId,
+    },
+    PublicationTarget {
+        id: WorkflowId,
+        version: u64,
+        head: String,
+    },
+    PublishCandidate {
+        id: WorkflowId,
+        version: u64,
+        head: String,
+        origin: String,
+        open_pr: bool,
+    },
     AdoptDelivery {
         id: WorkflowId,
         version: u64,
         head: String,
+    },
+    Screenshot {
+        id: WorkflowId,
+        head: String,
+        round: u16,
+        tag: String,
     },
     DeliveryDiff {
         id: WorkflowId,
@@ -128,6 +149,58 @@ impl Core {
             return Err(invalid("workflow requires an authenticated user"));
         }
         Ok(match call {
+            WorkflowCall::PublicationStatus { id } => {
+                if actor != ActorRef::LocalUser {
+                    return Err(invalid("local action required"));
+                }
+                let receipt = self
+                    .workflow(&id)
+                    .await?
+                    .desk
+                    .and_then(|d| d.publication)
+                    .ok_or_else(|| invalid("no publication"))?;
+                let pr = agent_protocol::workflow::PrTarget {
+                    repository: receipt.repository.ok_or_else(|| invalid("no repository"))?,
+                    number: receipt.pull_request.ok_or_else(|| invalid("no PR"))?,
+                    trigger: agent_protocol::workflow::Trigger::Settled,
+                };
+                if !super::coordinator::github::valid(&pr) {
+                    return Err(invalid("invalid PR"));
+                }
+                let mut status = super::coordinator::github::fetch(&pr, &receipt.head)
+                    .await
+                    .ok_or_else(|| invalid("PR unavailable"))?;
+                status.details = self.redactor.redact(&status.details).text;
+                json!(status)
+            }
+            WorkflowCall::PublicationTarget { id, version, head } => {
+                if actor != ActorRef::LocalUser
+                    || self.bot_profile().await?.1.autonomy != super::Autonomy::Deliver
+                {
+                    return Err(invalid("local action required"));
+                }
+                json!(self.publication_target(&id, version, &head).await?.1)
+            }
+            WorkflowCall::PublishCandidate {
+                id,
+                version,
+                head,
+                origin,
+                open_pr,
+            } => {
+                if actor != ActorRef::LocalUser
+                    || self.bot_profile().await?.1.autonomy != super::Autonomy::Deliver
+                {
+                    return Err(invalid("local action required"));
+                }
+                let receipt = self
+                    .export_revision(&id, version, &head, &origin, open_pr)
+                    .await?;
+                let branch = receipt.branch.clone();
+                self.record_workflow(&id, version, super::Change::Published { receipt }, None)
+                    .await?;
+                json!(branch)
+            }
             WorkflowCall::Recheck { id, version } => {
                 if actor != ActorRef::LocalUser {
                     return Err(invalid("local action required"));
@@ -327,6 +400,18 @@ impl Core {
                     return Err(invalid("desktop confirmation required"));
                 }
                 json!(self.adopt_delivery(&id, version, &head).await?)
+            }
+            WorkflowCall::Screenshot {
+                id,
+                head,
+                round,
+                tag,
+            } => {
+                if actor != ActorRef::LocalUser {
+                    return Err(invalid("local evidence access required"));
+                }
+                let workflow = self.workflow(&id).await?;
+                json!(super::delivery::evidence::read(&workflow, &head, round, &tag).await?)
             }
             WorkflowCall::DeliveryDiff { id, head } => {
                 if actor != ActorRef::LocalUser {

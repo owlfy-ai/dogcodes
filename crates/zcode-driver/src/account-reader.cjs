@@ -317,7 +317,8 @@ async function readQuota(input, env = process.env, fetcher = fetch) {
     return { identity: selected.identity, snapshot: {
       windows: quotaWindows.windowsFrom(response.data), context: null,
       collectedAtUnixMs: now, staleAfterUnixMs: now + 60000,
-      planType: current.family === 'zai' ? 'Z.ai' : 'BigModel', source: 'native_credentials_pull',
+      planType: [current.family === 'zai' ? 'Z.ai' : 'BigModel', quotaWindows.planLevel(response.data)].filter(Boolean).join(' '),
+      source: 'native_credentials_pull',
       confidence: 'provider_reported', parserVersion: 'zcode-native-account-monitor-v3',
     } };
   } catch { return { unavailable: 'quota_unavailable' }; }

@@ -34,3 +34,14 @@ tokio.workspace = true
 
 [lints]
 workspace = true
+
+[features]
+live-probes = ["agent-core/live-probes"]
+
+[[example]]
+name = "live_explore_devices"
+required-features = ["live-probes"]
+
+[[example]]
+name = "live_explore_web"
+required-features = ["live-probes"]

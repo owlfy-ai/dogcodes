@@ -88,7 +88,11 @@ export function BotModelPicker({
       </button>
     );
   const save = (executor: ExecutorRef, model: string | null, thinking: string | null) =>
-    choose({ ...profile, executor, model, thinking });
+    choose({
+      ...profile, executor, model, thinking,
+      ...(profile.backupExecutor && executorKey(profile.backupExecutor) === executorKey(executor)
+        ? { backupExecutor: null } : {}),
+    });
   return (
     <ComposerModelPicker
       options={enabled.map((executor) => ({ key: executorKey(executor), executor, detail: executor.accountId }))}

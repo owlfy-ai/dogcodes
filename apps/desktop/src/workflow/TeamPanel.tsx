@@ -8,6 +8,10 @@ import type { Plan, Workflow, WorkflowRequest } from "./types";
 
 const recoverable = new Set([
   "browser_unavailable",
+  "computer_unavailable",
+  "phone_unavailable",
+  "explorer_needs_user",
+  "baseline_failure",
   "browser_disabled",
   "test_timeout",
   "test_interrupted",
@@ -136,6 +140,10 @@ export function TeamPanel({
         {t("budget")} · {desk?.turns ?? 0}/{s.maxTurns} {t("turns")} · {starts}/{s.maxStarts} {t("starts")} ·{" "}
         {s.maxMinutes} {t("minutes")}
       </p>
+      {!!s.patrolCount && <p>{t("patrol")} · {desk?.patrols ?? 0}/{s.patrolCount} · {s.patrolMinutes} {t("minutes")}
+        {desk?.patrolAt && <> · {new Date(desk.patrolAt).toLocaleString(lang)}</>}</p>}
+      {!!desk?.retryConsultAt && <p>{t("retryConsult")} · {new Date(desk.retryConsultAt).toLocaleString(lang)}</p>}
+      {s.criteria.some(c => c.kind === "explore") && s.companions.some(c => c.plan.delivery?.uiRuntime === "node_start") && <p>{t("scenario")}</p>}
       {s.delayMinutes > 0 && (
         <p>
           {desk

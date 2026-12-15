@@ -1077,6 +1077,7 @@ export const uiZhCN: UiMessages = {
       kiroOn: "自动驾驶：工具操作无需询问直接执行。",
       opencodeBuild: "OpenCode 默认 Agent；工具按你配置的权限执行。",
       opencodePlan: "计划模式；禁用所有编辑工具。",
+      piInspect: "Pi 可读取、搜索文件并操作已启用的设备。已禁用命令行和文件编辑工具。",
       piNative: "Pi 不内置逐工具审批或沙箱；工具直接执行，扩展发起的询问会显示在对话中。",
       minimaxAsk: "仅在敏感操作前请求确认，常规的工作区操作直接执行。",
       minimaxAuto: "自动判断，只有风险较高时才询问。",

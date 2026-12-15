@@ -34,12 +34,14 @@ const providerModes: Record<string, Record<string, Known>> = {
     "desktop-approvals": ["ask", "antigravityApprovals"], plan: ["plan", "antigravityPlan"],
     "dangerously-skip-permissions": ["bypass", "antigravitySkip"],
   },
-  pi: { native: ["full", "piNative"] },
+  pi: { native: ["full", "piNative"], inspect: ["read", "piInspect"] },
   "minimax-code": {
     // Ask only confirms sensitive actions; routine workspace work runs (verified with 0.8.5).
     default: ["onRequest", "minimaxAsk"], auto: ["auto", "minimaxAuto"], bypassPermissions: ["bypass", "minimaxFullAccess"],
   },
 };
+// WorkBuddy is CodeBuddy's CLI signed in to a WorkBuddy account: the same modes.
+providerModes.workbuddy = providerModes.codebuddy;
 
 // Kinds for modes other ACP agents report natively; their own text is kept.
 const nativeKinds: Record<string, PermissionKind> = {

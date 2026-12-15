@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { CoreClient, ProjectSummary, TaskSummary } from "@dogcodes/protocol";
 import { ulid } from "ulid";
 import { BotTools, BotIcon, botLogo } from "./BotNavigation";
+import { enabledAgents, readAgentPreferences } from "../agentPreferences";
 import { ProjectPicker } from "../ProjectPicker";
 import { ComposerInput } from "../ComposerInput";
 import { ComposerVoiceInput } from "../ComposerVoiceInput";
@@ -298,6 +299,11 @@ export function BotHome({
   async function send() {
     const message = text.trim();
     if (!message || busy || pending || !settings) return;
+    const selected = [settings.profile.executor, settings.profile.backupExecutor].filter((e) => e != null);
+    if (enabledAgents(selected, (e) => e.providerId, readAgentPreferences()).length !== selected.length) {
+      setError(c.runtimeUnavailable);
+      return;
+    }
     setError("");
     setBusy(true);
     try {
@@ -404,6 +410,7 @@ export function BotHome({
         plan={plan}
         flow={flow}
         project={target}
+        allowPublish={profile?.autonomy === "deliver"}
         planner={reply?.orchestrator}
         events={timeline}
         tasks={tasks}
@@ -449,6 +456,7 @@ export function BotHome({
     });
     const reply = data.response;
     const toolNames: Record<string, string> = {
+      inspect_project: c.projectRead,
       list_models: c.modelsRead,
       list_workflows: c.flowsRead,
       read_report: c.reportRead,

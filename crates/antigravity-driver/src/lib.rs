@@ -326,7 +326,13 @@ fn classify(line: &str) -> Option<Classified> {
                     resets_at_unix: result
                         .get("resets_at")
                         .or_else(|| result.get("resetsAt"))
-                        .and_then(Value::as_i64),
+                        .and_then(Value::as_i64)
+                        .or_else(|| {
+                            driver_api::quota_reset_unix(
+                                result["error"].as_str()?,
+                                chrono::Utc::now().timestamp(),
+                            )
+                        }),
                 }));
             }
             // Eligibility/auth failures change the account state; the driver

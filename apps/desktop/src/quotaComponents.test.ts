@@ -21,9 +21,9 @@ const quota: NonNullable<QuotaSnapshotView["quota"]> = {
 describe("quota components", () => {
   it("identifies CLI-only agents in the uninstalled management list", () => {
     const html = renderToStaticMarkup(createElement(components.QuotaPanel, { management: true, views: [], installations: [] }));
-    expect(html.match(/data-runtime-support="cli"/g)).toHaveLength(8);
+    expect(html.match(/data-runtime-support="cli"/g)).toHaveLength(9);
     expect(html).toContain("仅安装桌面客户端无法使用");
-    for (const name of ["Antigravity", "CodeBuddy", "Kimi Code", "Grok Build", "Pi", "Muse Code", "Kiro", "MiniMax Code"]) {
+    for (const name of ["Antigravity", "CodeBuddy", "WorkBuddy", "Kimi Code", "Grok Build", "Pi", "Muse Code", "Kiro", "MiniMax Code"]) {
       const row = html.slice(html.indexOf(`<li aria-label="${name}"`)).split("</li>")[0];
       expect(row).toContain('data-runtime-support="cli"');
       expect(row).toContain("安装 CLI");
@@ -106,6 +106,12 @@ describe("quota components", () => {
     for (const value of ["CNY", "USD", "12.3456"]) expect(picker).toContain(value);
     expect(picker).not.toContain("DeepSeek API");
     expect(picker).not.toContain(">余额<");
+    // Granted money is in the tooltip, marked, and never shown as if it were paid in.
+    const granted = renderToStaticMarkup(createElement(AgentQuotaRing, { providerId: "deepseek-harness", quota: { ...money, balances: [
+      { label: "DeepSeek", amount: 0, currency: "CNY" }, { label: "DeepSeek", amount: 6, currency: "CNY", granted: true },
+    ] } }));
+    expect(granted.match(/picker-quota-amount/g)).toHaveLength(1);
+    expect(granted).toMatch(/data-tooltip="[^"]*6\.00 · 赠送"/);
   });
 
   it("shows ZCode account balances even when model execution is not configured", () => {

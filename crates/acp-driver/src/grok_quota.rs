@@ -182,6 +182,23 @@ pub(super) fn parse(payload: &serde_json::Value) -> Result<QuotaSnapshot, Driver
     // When pay-as-you-go is active, exhausting the included plan bucket does
     // not block further requests.
     let scope = (on_demand == Some(true)).then(|| "included".to_owned());
+    // What pay-as-you-go has cost this period, in US cents.
+    let extra_usage = (on_demand == Some(true))
+        .then(|| {
+            object
+                .get("payAsYouGo")
+                .or_else(|| object.get("pay_as_you_go"))
+                .and_then(|value| value.get("usedCents").or_else(|| value.get("used_cents")))
+                .and_then(serde_json::Value::as_f64)
+                .filter(|cents| cents.is_finite() && *cents >= 0.0)
+        })
+        .flatten()
+        .map(|cents| driver_api::ExtraUsage {
+            currency: "USD".into(),
+            used: Some(cents / 100.0),
+            limit: None,
+            balance: None,
+        });
 
     let now = now_unix_ms();
     Ok(QuotaSnapshot {
@@ -197,6 +214,7 @@ pub(super) fn parse(payload: &serde_json::Value) -> Result<QuotaSnapshot, Driver
         context: None,
         plan_type,
         on_demand,
+        extra_usage,
         collected_at_unix_ms: now,
         stale_after_unix_ms: now.saturating_add(GROK_QUOTA_TTL_MS_I64),
         source: "native_pull".into(),
@@ -252,6 +270,15 @@ mod tests {
         let snapshot = parse(&verified_unified_payload()).unwrap();
         assert_eq!(snapshot.plan_type.as_deref(), Some("Premium"));
         assert_eq!(snapshot.on_demand, Some(true));
+        assert_eq!(
+            snapshot.extra_usage,
+            Some(driver_api::ExtraUsage {
+                currency: "USD".into(),
+                used: Some(0.0),
+                limit: None,
+                balance: None
+            })
+        );
         assert_eq!(snapshot.parser_version, GROK_CLI_USAGE_PARSER_VERSION);
         assert_eq!(snapshot.windows.len(), 1);
         let window = &snapshot.windows[0];
@@ -272,6 +299,7 @@ mod tests {
         payload["payAsYouGo"]["mode"] = json!("off");
         let snapshot = parse(&payload).unwrap();
         assert_eq!(snapshot.on_demand, Some(false));
+        assert!(snapshot.extra_usage.is_none());
         assert_eq!(snapshot.windows[0].scope, None);
         assert_eq!(snapshot.windows[0].used_percent, Some(100.0));
     }

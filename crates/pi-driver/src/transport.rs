@@ -87,7 +87,7 @@ impl Connection {
         session: Option<&str>,
         ephemeral: bool,
     ) -> Result<Self, DriverError> {
-        Self::spawn_with_extension(executable, cwd, session, ephemeral, None, None)
+        Self::spawn_with_extension(executable, cwd, session, ephemeral, None, None, None)
     }
 
     pub(super) fn spawn_with_extension(
@@ -97,6 +97,7 @@ impl Connection {
         ephemeral: bool,
         extension: Option<super::mcp::Extension>,
         bot_system: Option<&str>,
+        allowed_tools: Option<&str>,
     ) -> Result<Self, DriverError> {
         let mut command = executable.command();
         if let Some(system) = bot_system {
@@ -122,6 +123,21 @@ impl Connection {
                     "--system-prompt",
                 ])
                 .arg(agent_runtime::external_path(path));
+        }
+        if let Some(names) = allowed_tools {
+            command.args([
+                "--no-extensions",
+                "--no-skills",
+                "--no-prompt-templates",
+                "--no-approve",
+                "--tools",
+                names,
+            ]);
+            if extension.is_none() {
+                command.arg("--no-mcp");
+            } else {
+                command.args(["--extension", "builtin:mcp"]);
+            }
         }
         if let Some(extension) = &extension {
             command.arg("--extension").arg(&extension.path);

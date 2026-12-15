@@ -90,6 +90,9 @@ const ENV_ALLOWLIST: &[&str] = &[
     "HOME",
     "GROK_HOME",
     "CODEBUDDY_CONFIG_DIR",
+    "CODEBUDDY_AUTH_FILE_PATH",
+    // Selects WorkBuddy's service and login page for the CodeBuddy CLI.
+    "ACC_PRODUCT_CONFIG_V3",
     "DSH_HOME",
     "QODER_CONFIG_DIR",
     "MINIMAX_DATA_DIR",
@@ -116,6 +119,12 @@ const ACP_CONTEXT_TTL_MS: i64 = 5 * 60 * 1_000;
 const GROK_QUOTA_TTL_MS_I64: i64 = 30_000;
 const GROK_BILLING_PARSER_VERSION: &str = "grok-x-ai-billing-v3";
 const KIMI_OAUTH_USAGE_PARSER_VERSION: &str = "kimi-oauth-usage-v2";
+
+/// `WorkBuddy` is the `CodeBuddy` CLI signed in to a `WorkBuddy` account, so it speaks
+/// `CodeBuddy`'s dialect of ACP in every respect.
+pub(crate) fn codebuddy_cli(provider: &str) -> bool {
+    matches!(provider, "codebuddy" | "workbuddy")
+}
 
 fn now_unix_ms() -> i64 {
     std::time::SystemTime::now()
@@ -318,12 +327,12 @@ impl RequestStderr<'_> {
             .iter()
             .rev()
             .filter(|(sequence, _)| *sequence >= self.start_sequence);
-        if lines
+        if let Some((_, line)) = lines
             .clone()
-            .any(|(_, line)| explicitly_reports_quota_exhaustion(line))
+            .find(|(_, line)| explicitly_reports_quota_exhaustion(line))
         {
             Some(DriverError::QuotaExhausted {
-                resets_at_unix: None,
+                resets_at_unix: driver_api::quota_reset_unix(line, chrono::Utc::now().timestamp()),
             })
         } else {
             lines
@@ -345,7 +354,10 @@ fn map_session_error(
         DriverError::NotConfigured("agent requires login before sessions can be created".into())
     } else if explicitly_reports_quota_exhaustion(&error.message) {
         DriverError::QuotaExhausted {
-            resets_at_unix: None,
+            resets_at_unix: driver_api::quota_reset_unix(
+                &error.message,
+                chrono::Utc::now().timestamp(),
+            ),
         }
     } else if let Some(kind) = driver_api::failure::classify(&error.message).or_else(|| {
         // Some agents (OpenCode) put the provider's reason in `data` behind a
@@ -905,6 +917,16 @@ impl AcpDriver {
         native_version: Option<String>,
         resume_capability: SessionResumeCapability,
     ) -> Result<Self, agent_domain::DomainError> {
+        // WorkBuddy runs CodeBuddy's CLI in a profile of its own, so the two can be
+        // signed in to different accounts at once. Every process it starts sees it.
+        let launch = if provider_id == "workbuddy" {
+            AcpLaunch {
+                executable: agent_runtime::as_workbuddy(launch.executable),
+                args: launch.args,
+            }
+        } else {
+            launch
+        };
         Ok(Self {
             bot_launch: std::sync::OnceLock::new(),
             startup_catalogs: std::sync::Mutex::default(),
@@ -1135,7 +1157,7 @@ impl AcpDriver {
             ));
         }
         let mut guard = self.shared.connection.lock().await;
-        let codebuddy_cwd = if self.shared.orchestrator || provider == "codebuddy" {
+        let codebuddy_cwd = if self.shared.orchestrator || codebuddy_cli(provider) {
             cwd.map(PathBuf::from)
                 .or_else(|| guard.as_ref().and_then(|c| c.codebuddy_cwd.clone()))
         } else {
@@ -1241,7 +1263,7 @@ impl AcpDriver {
         } else if antigravity && force {
             launch.args.push("--dangerously-skip-permissions".into());
         }
-        if provider == "codebuddy" && !self.shared.orchestrator {
+        if codebuddy_cli(provider) && !self.shared.orchestrator {
             // 2.178.1's deferred MCP wrapper can report PERMISSION_DENIED even
             // after both ACP approvals return Allow. Load tools directly to
             // avoid that wrapper; this CLI overlay leaves permission modes and
@@ -2541,7 +2563,7 @@ async fn attachment_blocks(
             let uri = attachment_uri(item)?;
             // CodeBuddy uses name before decoding uri into its native @file mention.
             // A basename would resolve against cwd and lose an out-of-workspace attachment.
-            let name = if provider == "codebuddy" {
+            let name = if codebuddy_cli(provider) {
                 driver_api::attachments::agent_path(item)
             } else {
                 item.name.as_str()
@@ -2680,7 +2702,7 @@ impl AgentDriver for AcpDriver {
     fn supports_live_session_reuse(&self) -> bool {
         // CodeBuddy's normal turns can reuse the process. Cancelled/failed
         // turns mark it for replacement before the next session/load.
-        self.executor.provider_id.as_str() != "codebuddy"
+        !codebuddy_cli(self.executor.provider_id.as_str())
             || self.resume_capability == SessionResumeCapability::Supported
     }
 
@@ -2733,7 +2755,10 @@ impl AgentDriver for AcpDriver {
         // OpenCode and CodeBuddy report efforts only for the selected model. Probing each
         // model in its own process starts one Agent process per model in a row (CodeBuddy:
         // ~7s each, which also kept re-triggering upgrade consent); probe them in one.
-        if !matches!(self.executor.provider_id.as_str(), "opencode" | "codebuddy") {
+        if !matches!(
+            self.executor.provider_id.as_str(),
+            "opencode" | "codebuddy" | "workbuddy"
+        ) {
             return None;
         }
         let result = self
@@ -2846,7 +2871,7 @@ impl AgentDriver for AcpDriver {
         let command = Command::LoadSession {
             app_mcps: workspace.app_mcps.clone(),
             grok: self.executor.provider_id.as_str() == "grok",
-            codebuddy: self.executor.provider_id.as_str() == "codebuddy",
+            codebuddy: codebuddy_cli(self.executor.provider_id.as_str()),
             permission_mode: session_mode.map(str::to_owned),
             model: model.map(Into::into),
             thinking: thinking.map(Into::into),
@@ -3001,7 +3026,7 @@ impl AgentDriver for AcpDriver {
                 .store(false, Ordering::Release);
             let (turn, completed) = turn::Turn::new(
                 handle.native_session_id.clone(),
-                (self.executor.provider_id.as_str() == "codebuddy")
+                codebuddy_cli(self.executor.provider_id.as_str())
                     .then(|| uuid::Uuid::now_v7().simple().to_string()),
                 connection.finished.clone(),
                 connection.native.clone(),
@@ -3080,7 +3105,7 @@ impl AgentDriver for AcpDriver {
         // stream ends when this task drops its sender.
         let shared = Arc::clone(&self.shared);
         let is_grok = self.executor.provider_id.as_str() == "grok";
-        let is_codebuddy = self.executor.provider_id.as_str() == "codebuddy";
+        let is_codebuddy = codebuddy_cli(self.executor.provider_id.as_str());
         let native_session = handle.native_session_id.clone();
         tokio::spawn(async move {
             let result = reply_rx
@@ -3228,7 +3253,7 @@ impl AgentDriver for AcpDriver {
                 .interrupt_requested
                 .store(true, Ordering::Release);
             self.shared.cancel_interactions(&handle.native_session_id);
-            if self.executor.provider_id.as_str() == "codebuddy" {
+            if codebuddy_cli(self.executor.provider_id.as_str()) {
                 self.shared
                     .reconnect_required
                     .store(true, Ordering::Release);
@@ -3658,7 +3683,7 @@ impl QuotaProvider for AcpDriver {
             if let Ok(Some(usage)) = tokio::task::spawn_blocking(move || {
                 let grok_home = grok_home.as_deref();
                 let old = session_usage::read_native(&provider, &directory, &session, grok_home);
-                if provider == "codebuddy" {
+                if codebuddy_cli(&provider) {
                     return old;
                 }
                 if let Some(mut next) =
@@ -5434,6 +5459,65 @@ mod attachment_tests {
             false
         ));
     }
+    #[test]
+    fn workbuddy_runs_codebuddys_cli_in_its_own_profile_and_codebuddy_does_not() {
+        let launch = || AcpLaunch {
+            executable: std::path::PathBuf::from("/bin/codebuddy").into(),
+            args: vec!["--acp".into()],
+        };
+        let installation = agent_domain::InstallationId::new().to_string();
+        let login_file = |provider: &str| {
+            let driver = AcpDriver::new(
+                provider,
+                &installation,
+                launch(),
+                None,
+                SessionResumeCapability::Unsupported,
+            )
+            .unwrap();
+            driver
+                .shared
+                .launch
+                .executable
+                .target
+                .inherited("CODEBUDDY_AUTH_FILE_PATH")
+        };
+        let workbuddy = login_file("workbuddy").expect("WorkBuddy names its own login file");
+        assert!(
+            std::path::Path::new(&workbuddy).ends_with(".workbuddy-cli/auth/workbuddy.info"),
+            "{workbuddy:?}"
+        );
+        assert_eq!(
+            login_file("codebuddy"),
+            std::env::var_os("CODEBUDDY_AUTH_FILE_PATH")
+        );
+        let product = |provider: &str| {
+            AcpDriver::new(
+                provider,
+                &installation,
+                launch(),
+                None,
+                SessionResumeCapability::Unsupported,
+            )
+            .unwrap()
+            .shared
+            .launch
+            .executable
+            .target
+            .inherited("ACC_PRODUCT_CONFIG_V3")
+        };
+        // WorkBuddy's service and login page, not CodeBuddy's.
+        assert_eq!(
+            product("workbuddy"),
+            Some(agent_runtime::WORKBUDDY_PRODUCT.into())
+        );
+        assert_eq!(
+            product("codebuddy"),
+            std::env::var_os("ACC_PRODUCT_CONFIG_V3")
+        );
+        assert!(codebuddy_cli("workbuddy") && codebuddy_cli("codebuddy") && !codebuddy_cli("kimi"));
+    }
+
     #[tokio::test]
     async fn codebuddy_reference_name_retains_the_full_path_for_native_mentions() {
         let item = agent_domain::PromptAttachment {

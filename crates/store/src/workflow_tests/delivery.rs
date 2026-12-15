@@ -87,8 +87,20 @@ impl AgentDriver for Worker {
                     "acceptance"=>json!({"action":"accept","summary":"积分功能通过","evidence":[{"label":"积分余额","evidence":"points.test.js 验证积分为 42"},{"label":"余额接口","evidence":"DC02 返回余额"},{"label":"保留用户ID","evidence":"DC03 用户 ID 不变"}]}),
                     _=>panic!("unexpected coordinator signal {input}"),
                 }.to_string()
+            } else if input["user"] == format!("{REQUEST} 使用当前工作区。")
+                && input["toolResults"][0].is_null()
+            {
+                json!({"tool":"inspect_project","arguments":{"projectKey":input["projects"][0]["key"],"paths":["member.js","新增.tsx"]}}).to_string()
             } else {
-                assert_eq!(input["user"], REQUEST);
+                if input["user"] != REQUEST {
+                    let profile = &input["toolResults"][0]["result"];
+                    assert_eq!(profile["dirty"], true);
+                    assert_eq!(profile["snippets"]["新增.tsx"], "local draft");
+                    assert_eq!(
+                        profile["snippets"]["member.js"],
+                        "module.exports=id=>id // current"
+                    );
+                }
                 let key = |id: &str| {
                     input["agents"]
                         .as_array()
@@ -253,13 +265,17 @@ impl AgentDriver for Worker {
 
 #[tokio::test]
 async fn points_delivery_requires_real_green_tests_and_current_review() {
-    points(false).await;
+    points(false, false).await;
+}
+#[tokio::test]
+async fn points_workflow_snapshot_preserves_drafts_and_applies_only_agent_changes() {
+    points(false, true).await;
 }
 #[tokio::test]
 async fn points_group_waits_for_verified_import_and_replays() {
-    points(true).await;
+    points(true, false).await;
 }
-async fn points(group: bool) {
+async fn points(group: bool, dirty: bool) {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path().join("shop");
     fs::create_dir(&dir).unwrap();
@@ -269,6 +285,13 @@ async fn points(group: bool) {
     git(&dir, &["add", "."]);
     git(&dir, &["commit", "-m", "base"]);
     let base = git(&dir, &["rev-parse", "HEAD"]);
+    if dirty {
+        fs::write(dir.join("member.js"), "module.exports=id=>id // staged").unwrap();
+        git(&dir, &["add", "member.js"]);
+        fs::write(dir.join("member.js"), "module.exports=id=>id // current").unwrap();
+        fs::write(dir.join("新增.tsx"), "local draft").unwrap();
+    }
+    let original = git(&dir, &["status", "--porcelain"]);
     let store = Arc::new(SqliteStore::open_in_memory().unwrap());
     let core =
         Arc::new(Core::new(store.clone()).with_conversation_drafts(temp.path().join("scratch")));
@@ -281,7 +304,17 @@ async fn points(group: bool) {
         git(temp.path(), &["clone", "shop", "service"]);
         test_plan(&core, second.to_str().unwrap()).await;
     }
-    bot(&core,json!({"action":"send","requestId":agent_domain::CommandId::new(),"version":0,"text":REQUEST})).await.unwrap();
+    let text = if dirty {
+        format!("{REQUEST} 使用当前工作区。")
+    } else {
+        REQUEST.into()
+    };
+    bot(
+        &core,
+        json!({"action":"send","requestId":agent_domain::CommandId::new(),"version":0,"text":text}),
+    )
+    .await
+    .unwrap();
     let inbox = wait_bot(&core).await;
     let response = &inbox["items"][0]["data"]["response"];
     let plan: Plan = serde_json::from_value(response["dispatch"]["plan"].clone())
@@ -297,6 +330,18 @@ async fn points(group: bool) {
         plan.supervision.as_ref().unwrap().companions.len(),
         usize::from(group)
     );
+    if dirty {
+        let policy = plan.delivery.as_ref().unwrap();
+        assert_eq!(policy.source_head.as_ref(), Some(&base));
+        assert_ne!(policy.base, base);
+        fs::write(dir.join("新增.tsx"), "changed after preview").unwrap();
+        assert!(
+            core.start_workflow(&id, ActorRef::LocalUser, plan.clone())
+                .await
+                .is_err()
+        );
+        fs::write(dir.join("新增.tsx"), "local draft").unwrap();
+    }
     core.start_workflow(&id, ActorRef::LocalUser, plan)
         .await
         .unwrap();
@@ -306,10 +351,15 @@ async fn points(group: bool) {
     assert_eq!(core.workflow(&id).await.unwrap(), w);
     let d = w.delivery.as_ref().unwrap();
     assert!(d.ready && parallel);
-    assert_eq!(d.checks[3].cases, "DC01 DC02 DC03");
+    assert_eq!(d.checks.first().unwrap().round, 0);
+    assert_eq!(d.checks[4].cases, "DC01 DC02 DC03");
     assert_eq!(d.round, 3);
     assert_eq!(
-        d.checks.iter().map(|v| v.exit).collect::<Vec<_>>(),
+        d.checks
+            .iter()
+            .filter(|v| v.round > 0)
+            .map(|v| v.exit)
+            .collect::<Vec<_>>(),
         [Some(1), Some(0), Some(0), Some(0), Some(0)]
     );
     assert_eq!(w.attempts["api"].len(), 2);
@@ -349,7 +399,17 @@ async fn points(group: bool) {
             .unwrap()
             .contains("积分")
     );
-    assert_eq!(git(&dir, &["status", "--porcelain"]), "");
+    assert_eq!(git(&dir, &["status", "--porcelain"]), original);
+    if dirty {
+        assert_eq!(
+            fs::read_to_string(candidate.join("新增.tsx")).unwrap(),
+            "local draft"
+        );
+        assert_eq!(
+            fs::read_to_string(candidate.join("member.js")).unwrap(),
+            "module.exports=id=>id // current"
+        );
+    }
     let diff = core
         .workflow_call(
             ActorRef::LocalUser,
@@ -361,6 +421,7 @@ async fn points(group: bool) {
         .await
         .unwrap();
     assert!(diff.as_str().unwrap().contains("api.js") && diff.as_str().unwrap().contains("ui.js"));
+    assert!(!diff.as_str().unwrap().contains("local draft"));
     assert!(
         core.workflow_call(
             ActorRef::LocalUser,
@@ -385,26 +446,110 @@ async fn points(group: bool) {
     );
     assert_eq!(git(&dir, &["rev-parse", "HEAD"]), base);
     assert!(!dir.join("api.js").exists());
+    let mut version = w.version;
+    if dirty {
+        git(temp.path(), &["init", "--bare", "private.git"]);
+        let remote = temp.path().join("private.git").canonicalize().unwrap();
+        let origin = remote.to_str().unwrap();
+        git(&dir, &["remote", "add", "origin", origin]);
+        assert!(
+            core.publish_candidate(&id, version, &d.head, origin, false)
+                .await
+                .is_err()
+        );
+        assert!(git(&remote, &["for-each-ref"]).is_empty());
+    } else if !group {
+        git(temp.path(), &["init", "--bare", "export.git"]);
+        let remote = temp.path().join("export.git").canonicalize().unwrap();
+        let origin = remote.to_str().unwrap();
+        git(&dir, &["remote", "add", "origin", origin]);
+        let publish = |dest: &str| WorkflowCall::PublishCandidate {
+            id: id.clone(),
+            version: w.version,
+            head: d.head.clone(),
+            origin: dest.into(),
+            open_pr: false,
+        };
+        assert!(
+            core.workflow_call(ActorRef::LocalUser, publish(origin))
+                .await
+                .is_err()
+        );
+        let mut settings = bot(&core, json!({"action":"profile"})).await.unwrap();
+        settings["profile"]["autonomy"] = json!("deliver");
+        bot(
+            &core,
+            json!({"action":"save","profile":settings["profile"],"version":settings["version"]}),
+        )
+        .await
+        .unwrap();
+        assert!(
+            core.workflow_call(ActorRef::LocalUser, publish("changed"))
+                .await
+                .is_err()
+        );
+        assert!(git(&remote, &["for-each-ref"]).is_empty());
+        let branch = core
+            .workflow_call(ActorRef::LocalUser, publish(origin))
+            .await
+            .unwrap();
+        assert_eq!(branch, format!("codex/dogcodes-{id}"));
+        assert_eq!(
+            git(&remote, &["rev-parse", branch.as_str().unwrap()]),
+            d.head
+        );
+        assert!(
+            core.workflow_call(ActorRef::LocalUser, publish(origin))
+                .await
+                .is_err()
+        );
+        store.rebuild_projections().unwrap();
+        let restored = core.workflow(&id).await.unwrap();
+        assert_eq!(restored.desk.unwrap().publication.unwrap().head, d.head);
+        version = restored.version;
+    }
     let adopt = || WorkflowCall::AdoptDelivery {
         id: id.clone(),
-        version: w.version,
+        version,
         head: d.head.clone(),
     };
-    fs::write(dir.join("local.txt"), "local").unwrap();
+    let conflict = dir.join(if dirty { "ui.js" } else { "local.txt" });
+    fs::write(&conflict, "local").unwrap();
     assert!(
         core.workflow_call(ActorRef::LocalUser, adopt())
             .await
             .is_err()
     );
     assert!(!dir.join("api.js").exists());
-    fs::remove_file(dir.join("local.txt")).unwrap();
+    assert_eq!(fs::read_to_string(&conflict).unwrap(), "local");
+    fs::remove_file(&conflict).unwrap();
+    if dirty {
+        fs::write(dir.join("新增.tsx"), "new unrelated edit").unwrap();
+    }
     let adopted = core
         .workflow_call(ActorRef::LocalUser, adopt())
         .await
         .unwrap();
     assert_eq!(adopted["delivery"]["adopted"], d.head);
     assert_eq!(git(&dir, &["rev-parse", "HEAD"]), base);
-    assert_eq!(git(&dir, &["diff", "--cached", "--name-only"]), "");
+    if dirty {
+        assert_eq!(
+            fs::read_to_string(dir.join("新增.tsx")).unwrap(),
+            "new unrelated edit"
+        );
+        assert_eq!(
+            fs::read_to_string(dir.join("member.js")).unwrap(),
+            "module.exports=id=>id // current"
+        );
+        assert_eq!(
+            git(&dir, &["show", ":member.js"]),
+            "module.exports=id=>id // staged"
+        );
+    }
+    assert_eq!(
+        git(&dir, &["diff", "--cached", "--name-only"]),
+        if dirty { "member.js" } else { "" }
+    );
     assert_eq!(
         fs::read(dir.join("api.js")).unwrap(),
         fs::read(candidate.join("api.js")).unwrap()
@@ -446,6 +591,8 @@ async fn candidates_stay_separate_and_conflicts_or_control_files_cannot_pass() {
         node.permission_mode = "default".into();
     }
     plan.delivery = Some(DeliveryPolicy {
+        source_head: None,
+        ui_runtime: None,
         base: base.clone(),
         candidates: true,
         max_reworks: 0,
@@ -475,6 +622,8 @@ async fn candidates_stay_separate_and_conflicts_or_control_files_cannot_pass() {
             .all(|r| r.base == base && r.source == r.result)
     );
     plan.delivery = Some(DeliveryPolicy {
+        source_head: None,
+        ui_runtime: None,
         base: base.clone(),
         candidates: false,
         max_reworks: 0,
@@ -561,6 +710,8 @@ async fn passing_claims_empty_tests_stale_reviews_and_exhaustion_never_notify_re
         git(&dir, &["add", "."]);
         git(&dir, &["commit", "-m", "test version"]);
         plan.delivery = Some(DeliveryPolicy {
+            source_head: None,
+            ui_runtime: None,
             base: git(&dir, &["rev-parse", "HEAD"]),
             candidates: false,
             max_reworks: 1,

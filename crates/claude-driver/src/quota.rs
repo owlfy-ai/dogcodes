@@ -228,6 +228,145 @@ async fn pull(
     result.await.map_err(|_| "claude_quota_unavailable")?
 }
 
+fn rfc3339_unix(value: &Value) -> Option<i64> {
+    value
+        .as_str()
+        .and_then(|text| chrono::DateTime::parse_from_rfc3339(text).ok())
+        .map(|time| time.timestamp())
+}
+
+/// Weekly limits on one model, such as Fable, that have no `seven_day_*` key of their own:
+/// `limits[]` rows of kind `weekly_scoped` naming the model.
+fn model_scoped_windows(limits: &Value, windows: &mut Vec<QuotaWindow>) {
+    for limit in limits["limits"].as_array().into_iter().flatten() {
+        if limit["kind"] != "weekly_scoped" {
+            continue;
+        }
+        let Some(name) = limit["scope"]["model"]["display_name"]
+            .as_str()
+            .map(str::trim)
+            .filter(|name| !name.is_empty() && name.len() <= 40)
+        else {
+            continue;
+        };
+        let Some(used) = limit["percent"]
+            .as_f64()
+            .filter(|v| v.is_finite() && (0.0..=100.0).contains(v))
+        else {
+            continue;
+        };
+        if windows.iter().any(|window| {
+            window
+                .scope
+                .as_deref()
+                .is_some_and(|scope| scope.eq_ignore_ascii_case(name))
+        }) {
+            continue;
+        }
+        windows.push(QuotaWindow {
+            id: format!("weekly_scoped:{}", name.to_ascii_lowercase()),
+            scope: Some(name.to_owned()),
+            window_minutes: 10080,
+            used_percent: Some(used),
+            resets_at_unix: rfc3339_unix(&limit["resets_at"]),
+        });
+    }
+}
+
+/// `{ amount_minor, currency, exponent }` in major units, with its currency.
+fn money(value: &Value) -> Option<(f64, Option<String>)> {
+    let minor = value["amount_minor"].as_f64().filter(|v| v.is_finite())?;
+    let exponent = value["exponent"].as_i64().unwrap_or(2);
+    if !(0..=6).contains(&exponent) {
+        return None;
+    }
+    let currency = value["currency"]
+        .as_str()
+        .map(str::trim)
+        .filter(|code| code.len() == 3 && code.bytes().all(|c| c.is_ascii_uppercase()))
+        .map(str::to_owned);
+    Some((minor / 10f64.powi(i32::try_from(exponent).ok()?), currency))
+}
+
+/// Pay-as-you-go spending past the plan's windows, while it is on or prepaid money is left.
+/// `spend` is the current shape; older replies carry only `extra_usage`, in minor units.
+fn extra_usage(limits: &Value) -> Option<driver_api::ExtraUsage> {
+    let spend = &limits["spend"];
+    let legacy = &limits["extra_usage"];
+    let used = money(&spend["used"]);
+    let limit = money(&spend["limit"]).or_else(|| money(&spend["cap"]["money"]));
+    let balance = money(&spend["balance"]);
+    let enabled = spend["enabled"] == true || legacy["is_enabled"] == true;
+    if !enabled && !balance.as_ref().is_some_and(|(amount, _)| *amount > 0.0) {
+        return None;
+    }
+    if limit.is_none() && balance.is_none() && legacy["is_enabled"] == true {
+        let places = legacy["decimal_places"]
+            .as_i64()
+            .filter(|places| (0..=6).contains(places))
+            .unwrap_or(2);
+        let scale = 10f64.powi(i32::try_from(places).ok()?);
+        let amount = |key: &str| {
+            legacy[key]
+                .as_f64()
+                .filter(|v| v.is_finite())
+                .map(|v| v / scale)
+        };
+        return Some(driver_api::ExtraUsage {
+            currency: legacy["currency"]
+                .as_str()
+                .map(str::trim)
+                .filter(|code| code.len() == 3)
+                .unwrap_or("USD")
+                .to_owned(),
+            used: amount("used_credits"),
+            limit: amount("monthly_limit"),
+            balance: None,
+        });
+    }
+    let currency = [&used, &limit, &balance]
+        .into_iter()
+        .flatten()
+        .find_map(|(_, currency)| currency.clone())
+        .unwrap_or_else(|| "USD".into());
+    Some(driver_api::ExtraUsage {
+        currency,
+        used: used.map(|(amount, _)| amount),
+        limit: limit.map(|(amount, _)| amount),
+        balance: balance.map(|(amount, _)| amount),
+    })
+}
+
+/// Earned resets of the plan's windows (`cedar_ember`), when the reply carries them: every
+/// grant usable now and not paused or expired, with the soonest end.
+fn reset_grants(value: &Value, now_ms: i64) -> Option<driver_api::ResetCredits> {
+    if value["eligible"] != true {
+        return None;
+    }
+    let mut available = 0u32;
+    let mut next_expires_at_unix = None::<i64>;
+    for grant in value["grants"].as_array().into_iter().flatten().take(32) {
+        let left = grant["resets_left"].as_u64().unwrap_or(0);
+        let ends = rfc3339_unix(&grant["ends_at"]);
+        if left == 0
+            || grant["usable_now"] != true
+            || grant["paused"] == true
+            || ends.is_some_and(|ends| ends * 1000 <= now_ms)
+        {
+            continue;
+        }
+        available = available.saturating_add(u32::try_from(left).unwrap_or(u32::MAX));
+        if let Some(ends) = ends {
+            next_expires_at_unix =
+                Some(next_expires_at_unix.map_or(ends, |soonest| soonest.min(ends)));
+        }
+    }
+    (available > 0).then_some(driver_api::ResetCredits {
+        available,
+        next_expires_at_unix,
+    })
+}
+
 fn parse_native(value: &Value, now: i64) -> Result<QuotaSnapshot, &'static str> {
     if value["rate_limits_available"] == false {
         return Err("claude_quota_custom_provider");
@@ -240,6 +379,7 @@ fn parse_native(value: &Value, now: i64) -> Result<QuotaSnapshot, &'static str> 
         ("seven_day_opus", 10080, Some("Opus")),
         ("seven_day_sonnet", 10080, Some("Sonnet")),
         ("seven_day_oauth_apps", 10080, Some("OAuth apps")),
+        ("seven_day_cowork", 10080, Some("Cowork")),
     ] {
         let node = &value_limits[id];
         if let Some(used) = node["utilization"]
@@ -261,6 +401,7 @@ fn parse_native(value: &Value, now: i64) -> Result<QuotaSnapshot, &'static str> 
     if windows.is_empty() {
         return Err("claude_quota_no_windows");
     }
+    model_scoped_windows(value_limits, &mut windows);
     let text = |value: &Value| {
         value
             .as_str()
@@ -280,6 +421,8 @@ fn parse_native(value: &Value, now: i64) -> Result<QuotaSnapshot, &'static str> 
         collected_at_unix_ms: now,
         stale_after_unix_ms: now + 60_000,
         plan_type: value["subscription_type"].as_str().map(str::to_owned),
+        extra_usage: extra_usage(value_limits),
+        reset_credits: reset_grants(&value_limits["cedar_ember"], now),
         source: "native_control".into(),
         confidence: "provider_reported".into(),
         parser_version: "claude-get-usage-v1".into(),
@@ -290,6 +433,93 @@ fn parse_native(value: &Value, now: i64) -> Result<QuotaSnapshot, &'static str> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_plain_pro_reading_has_no_extras() {
+        // As Claude Code 2.1.333 answers for a Pro login with pay-as-you-go off.
+        let usage = json!({"subscription_type": "pro", "rate_limits_available": true, "rate_limits": {
+            "five_hour": {"utilization": 15, "resets_at": "2026-12-15T10:00:00Z"},
+            "seven_day": {"utilization": 9, "resets_at": "2026-12-20T10:00:00Z"},
+            "seven_day_cowork": null, "cedar_ember": null,
+            "extra_usage": {"is_enabled": false, "monthly_limit": null, "used_credits": null, "currency": null},
+            "limits": [{"kind": "session", "group": "session", "percent": 15, "scope": null}],
+            "spend": {"used": {"amount_minor": 0, "currency": "USD", "exponent": 2}, "limit": null, "enabled": false, "balance": null}
+        }});
+        let snapshot = parse_native(&usage, 1).unwrap();
+        assert_eq!(snapshot.windows.len(), 2);
+        assert!(snapshot.extra_usage.is_none());
+        assert!(snapshot.reset_credits.is_none());
+    }
+
+    #[test]
+    fn reads_overage_spend_model_windows_and_reset_grants() {
+        let now = chrono::DateTime::parse_from_rfc3339("2026-12-15T00:00:00Z")
+            .unwrap()
+            .timestamp_millis();
+        let usage = json!({"rate_limits": {
+            "five_hour": {"utilization": 100, "resets_at": "2026-12-15T03:00:00Z"},
+            "seven_day": {"utilization": 40},
+            "seven_day_cowork": {"utilization": 12},
+            "seven_day_opus": {"utilization": 30},
+            "limits": [
+                {"kind": "weekly_scoped", "percent": 55, "resets_at": "2026-12-20T00:00:00Z", "scope": {"model": {"display_name": "Fable"}}},
+                {"kind": "weekly_scoped", "percent": 30, "scope": {"model": {"display_name": "Opus"}}}
+            ],
+            "spend": {"enabled": true, "used": {"amount_minor": 1250, "currency": "USD", "exponent": 2},
+                "limit": {"amount_minor": 5000, "currency": "USD", "exponent": 2}, "balance": null},
+            "cedar_ember": {"eligible": true, "grants": [
+                {"id": "g1", "resets_left": 1, "usable_now": true, "ends_at": "2026-12-25T00:00:00Z"},
+                {"id": "g2", "resets_left": 2, "usable_now": true, "ends_at": "2026-12-22T00:00:00Z"},
+                {"id": "g3", "resets_left": 1, "usable_now": false},
+                {"id": "g4", "resets_left": 1, "usable_now": true, "ends_at": "2026-12-01T00:00:00Z"}
+            ]}
+        }});
+        let snapshot = parse_native(&usage, now).unwrap();
+        let scopes: Vec<_> = snapshot
+            .windows
+            .iter()
+            .map(|w| w.scope.as_deref())
+            .collect();
+        assert_eq!(
+            scopes,
+            [None, None, Some("Opus"), Some("Cowork"), Some("Fable")]
+        );
+        assert_eq!(snapshot.windows[4].used_percent, Some(55.0));
+        assert_eq!(
+            snapshot.extra_usage,
+            Some(driver_api::ExtraUsage {
+                currency: "USD".into(),
+                used: Some(12.5),
+                limit: Some(50.0),
+                balance: None
+            })
+        );
+        let grants = snapshot.reset_credits.unwrap();
+        assert_eq!(grants.available, 3);
+        assert_eq!(
+            grants.next_expires_at_unix,
+            Some(
+                chrono::DateTime::parse_from_rfc3339("2026-12-22T00:00:00Z")
+                    .unwrap()
+                    .timestamp()
+            )
+        );
+    }
+
+    #[test]
+    fn reads_older_extra_usage_in_minor_units() {
+        let usage = json!({"rate_limits": {"five_hour": {"utilization": 1},
+            "extra_usage": {"is_enabled": true, "monthly_limit": 20000, "used_credits": 350, "currency": "EUR", "decimal_places": 2}}});
+        assert_eq!(
+            parse_native(&usage, 1).unwrap().extra_usage,
+            Some(driver_api::ExtraUsage {
+                currency: "EUR".into(),
+                used: Some(3.5),
+                limit: Some(200.0),
+                balance: None
+            })
+        );
+    }
+
     #[test]
     fn a_reading_carries_the_account_its_process_reported() {
         let usage = json!({

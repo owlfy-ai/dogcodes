@@ -565,3 +565,58 @@ assert open(args[args.index('--system-prompt')+1]).read()=='PRIVATE'"#)
     );
     driver.shutdown(handle).await.unwrap();
 }
+
+#[test]
+fn device_extensions_require_pi_099_and_do_not_enable_history() {
+    for (version, supported) in [
+        (None, false),
+        (Some("0.98.9"), false),
+        (Some("v0.99.0"), true),
+        (Some("1.10.0"), true),
+    ] {
+        let driver = PiDriver::new(
+            &agent_domain::InstallationId::new().to_string(),
+            std::env::current_exe().unwrap(),
+            version.map(String::from),
+        )
+        .unwrap();
+        assert_eq!(driver.supports_browser_mcp(), supported);
+        assert_eq!(driver.supports_phone_mcp(), supported);
+        assert_eq!(driver.supports_computer_mcp(), supported);
+        assert!(!driver.supports_app_mcp());
+    }
+}
+
+#[tokio::test]
+async fn inspect_mode_limits_pi_to_file_queries_and_registered_devices() {
+    let script = FAKE.replace(
+        "args=sys.argv",
+        r"args=sys.argv
+assert '--no-extensions' in args and '--no-approve' in args
+assert 'builtin:mcp' in args and '--no-mcp' not in args
+assert args[args.index('--tools')+1]=='read,grep,find,ls,mcp__dogcodes_phone__*'",
+    );
+    let (dir, mut driver) = fixture_with(&script);
+    assert!(driver.permissions().analysis_mode().is_err());
+    driver.version = Some("1.10.0".to_owned());
+    let mut request = session_request(&dir.path().to_string_lossy());
+    request.permission_mode = driver.permissions().device_analysis_mode().unwrap();
+    assert_eq!(request.permission_mode.as_deref(), Some("inspect"));
+    request.app_mcps.push(driver_api::AppMcp {
+        name: "dogcodes_phone".into(),
+        command: "no-command".into(),
+        args: vec![],
+        directory: String::new(),
+    });
+    let handle = driver.create_session(request).await.unwrap();
+    let mut message = prompt(dir.path(), "inspect");
+    assert!(driver.prompt(&handle, message.clone()).await.is_err());
+    message.permission_mode = Some("inspect".into());
+    let result = events(driver.prompt(&handle, message).await.unwrap()).await;
+    assert!(
+        result
+            .iter()
+            .any(|e| matches!(e, Ok(DriverEvent::TurnCompleted { .. })))
+    );
+    driver.shutdown(handle).await.unwrap();
+}

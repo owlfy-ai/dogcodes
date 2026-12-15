@@ -1,8 +1,11 @@
-//! Isolated, declarative acceptance cases. Only a loopback static build,
+//! Isolated, declarative acceptance cases. Only local application previews,
 //! fixed browser operations and visible assertions. No arbitrary script,
 //! shell, profile or external URL in a worker-authored case.
+mod explore;
+pub(crate) mod service;
 use super::{Browser, Host, Page, TaskBrowser, project_key, runtime::BrowserRuntime};
 use agent_domain::ProjectId;
+use agent_protocol::workflow::UiRuntime;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
@@ -98,7 +101,7 @@ async fn locate(
     let expression = format!(
         r#"((sel,expected)=>{{
         const el=document.querySelector(sel); if(!el)return null;
-        el.scrollIntoView({{block:"center"}});
+        el.scrollIntoView({{block:"center",behavior:"instant"}});
         const r=el.getBoundingClientRect(), x=r.left+r.width/2, y=r.top+r.height/2;
         if(!r.width||!r.height||!el.checkVisibility({{opacityProperty:true,visibilityProperty:true}})||!el.contains(document.elementFromPoint(x,y)))return null;
         const text=el.innerText ?? el.textContent;
@@ -108,13 +111,24 @@ async fn locate(
         json!(selector),
         json!(expected)
     );
+    let mut busy = 0;
     for _ in 0..40 {
-        let response = browser
+        let response = match browser
             .call(
                 "Runtime.evaluate",
                 json!({"expression":expression,"returnByValue":true}),
             )
-            .await?;
+            .await
+        {
+            // Only retry observation. Never replay a timed out click or text input.
+            Err(e)
+                if e.starts_with("Chromium is still working on Runtime.evaluate") && busy < 2 =>
+            {
+                busy += 1;
+                continue;
+            }
+            result => result?,
+        };
         let point = &response["result"]["value"];
         if point["x"].is_number() && point["y"].is_number() {
             return Ok(point.clone());
@@ -124,14 +138,27 @@ async fn locate(
     Err(format!("Visible element or text missing: {selector}"))
 }
 
+fn engine(browser: &Browser) -> &'static str {
+    if browser.embedded() {
+        "CEF"
+    } else if browser.runtime_lock.is_some() {
+        "Managed Chromium"
+    } else {
+        "Local Chromium"
+    }
+}
+
 async fn run_case(
     task: &TaskBrowser,
     browser: &mut Browser,
     url: &str,
     case: &Case,
 ) -> Result<String, String> {
-    if !(2..=32).contains(&case.steps.len())
-        || !matches!(case.steps.last(), Some(Step::Expect { .. }))
+    let explore = crate::workflow::exploration::enabled(&case.id);
+    if (explore && !case.steps.is_empty())
+        || (!explore
+            && (!(2..=32).contains(&case.steps.len())
+                || !matches!(case.steps.last(), Some(Step::Expect { .. }))))
     {
         return Err("Require user action followed by a visible assertion".into());
     }
@@ -139,9 +166,13 @@ async fn run_case(
     if let Some(id) = result["loaderId"].as_str() {
         browser.wait_for_document(id).await;
     }
+    if explore {
+        return explore::run(task, browser, url, &case.id).await;
+    }
     let mut actions = 0;
     let mut assertions = 0;
-    for step in &case.steps {
+    for (index, step) in case.steps.iter().enumerate() {
+        let number = index + 1;
         if !task.allowed(None).await {
             return Err("Browser access disabled".into());
         }
@@ -153,11 +184,15 @@ async fn run_case(
         }
         match step {
             Step::Expect { selector, text } => {
-                locate(browser, selector, Some(text)).await?;
+                locate(browser, selector, Some(text))
+                    .await
+                    .map_err(|err| format!("step {number}: {err}, expected {text:?}"))?;
                 assertions += 1;
             }
             Step::Click { selector } | Step::Type { selector, .. } => {
-                let point = locate(browser, selector, None).await?;
+                let point = locate(browser, selector, None)
+                    .await
+                    .map_err(|err| format!("step {number}: {err}"))?;
                 for kind in ["mousePressed", "mouseReleased"] {
                     browser.call("Input.dispatchMouseEvent",json!({"type":kind,"x":point["x"],"y":point["y"],"button":"left","clickCount":1})).await?;
                 }
@@ -179,13 +214,7 @@ async fn run_case(
     Ok(format!(
         "{} {} · {actions} actions, {assertions} visible assertions",
         case.id,
-        if browser.embedded() {
-            "CEF"
-        } else if browser.runtime_lock.is_some() {
-            "Managed Chromium"
-        } else {
-            "Local Chromium"
-        }
+        engine(browser)
     ))
 }
 
@@ -204,6 +233,16 @@ pub(crate) async fn verify(
     project: &ProjectId,
     dir: &Path,
     ids: &[String],
+) -> Result<Vec<String>, String> {
+    verify_runtime(host, project, dir, ids, None).await
+}
+
+pub(crate) async fn verify_runtime(
+    host: &Host,
+    project: &ProjectId,
+    dir: &Path,
+    ids: &[String],
+    runtime: Option<UiRuntime>,
 ) -> Result<Vec<String>, String> {
     // Use the same runtime, access rules and page capacity as Browser Use.
     // A private page never attaches to a conversation or claims a named profile.
@@ -233,6 +272,51 @@ pub(crate) async fn verify(
     if cases.len() != ids.len() || !ids.iter().all(|id| cases.iter().any(|c| c.id == *id)) {
         return Err("UI cases do not cover requested criteria".into());
     }
+    let execute = async |url: &str| {
+        let mut results = vec![];
+        for case in &cases {
+            if !task.allowed(None).await {
+                return Err("Browser access disabled".into());
+            }
+            let mut page = Page::default();
+            page.ensure_browser(&host.slots, None, task.runtime.as_ref(), false)
+                .await
+                .map_err(|_| "Chromium unavailable")?;
+            let mut browser = page.browser.take().ok_or("Chromium unavailable")?;
+            let mut result = run_case(&task, &mut browser, url, case).await;
+            if runtime.is_some() {
+                let shot = capture(&task, &mut browser, url, dir, &case.id).await;
+                if result.is_ok()
+                    && let Err(e) = shot
+                {
+                    result = Err(format!("unavailable: screenshot: {e}"));
+                }
+            }
+            let runtime_name = engine(&browser);
+            browser.close().await;
+            results.push(result.map_err(|e| {
+                if e.starts_with("unavailable:")
+                    || e.contains("Chromium is still working on")
+                    || e.contains("Chromium stopped responding")
+                {
+                    format!("unavailable:{}: {e} [{runtime_name}]", case.id)
+                } else {
+                    format!("{}: {e} [{runtime_name}]", case.id)
+                }
+            })?);
+        }
+        Ok(results)
+    };
+    if let Some(runtime) = runtime.filter(|v| *v != UiRuntime::Static) {
+        let (url, mut process) = service::launch(dir, runtime).await?;
+        let result = tokio::select! {
+            biased;
+            _=process.wait()=>Err(format!("{runtime:?} exited during verification")),
+            result=execute(&url)=>result,
+        };
+        let _ = process.terminate().await;
+        return result;
+    }
     let root = site(dir).ok_or("No static web build found")?;
     let listener = TcpListener::bind("127.0.0.1:0")
         .await
@@ -249,24 +333,55 @@ pub(crate) async fn verify(
             });
         }
     };
-    let execute = async {
-        let mut results = vec![];
-        for case in &cases {
-            if !task.allowed(None).await {
-                return Err("Browser access disabled".into());
-            }
-            let mut page = Page::default();
-            page.ensure_browser(&host.slots, None, task.runtime.as_ref(), false)
-                .await
-                .map_err(|_| "Chromium unavailable")?;
-            let mut browser = page.browser.take().ok_or("Chromium unavailable")?;
-            let result = run_case(&task, &mut browser, &url, case).await;
-            browser.close().await;
-            results.push(result.map_err(|e| format!("{}: {e}", case.id))?);
-        }
-        Ok(results)
-    };
-    tokio::select! {()=server=>Err("Local preview stopped".into()),result=execute=>result}
+    tokio::select! {()=server=>Err("Local preview stopped".into()),result=execute(&url)=>result}
+}
+
+async fn capture(
+    task: &TaskBrowser,
+    browser: &mut Browser,
+    url: &str,
+    dir: &Path,
+    id: &str,
+) -> Result<(), String> {
+    use base64::Engine as _;
+    if !task.allowed(None).await {
+        return Err("Browser access disabled".into());
+    }
+    if !browser.metadata().await?["url"]
+        .as_str()
+        .is_some_and(|s| s.starts_with(url))
+    {
+        return Err("Page left preview".into());
+    }
+    let result = browser
+        .call("Page.captureScreenshot", json!({"format":"png"}))
+        .await?;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(result["data"].as_str().ok_or("No preview screenshot")?)
+        .map_err(|_| "Invalid preview screenshot")?;
+    let folder = dir.join(".dogcodes-evidence");
+    if folder.canonicalize().ok().as_ref() != Some(&folder) {
+        return Err("Invalid evidence folder".into());
+    }
+    let mut file = tokio::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(folder.join(format!("{id}.png")))
+        .await
+        .map_err(|_| "Cannot save preview")?;
+    file.write_all(&bytes)
+        .await
+        .map_err(|_| "Cannot write preview")?;
+    file.flush().await.map_err(|_| "Cannot finish preview")?;
+    if !task.allowed(None).await
+        || !browser.metadata().await?["url"]
+            .as_str()
+            .is_some_and(|s| s.starts_with(url))
+    {
+        let _ = tokio::fs::remove_file(folder.join(format!("{id}.png"))).await;
+        return Err("Page left preview or browser access disabled".into());
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -322,12 +437,36 @@ mod tests {
             "{report:?}"
         );
         println!("{}", report[0]);
+        std::fs::create_dir(dir.join(".dogcodes-evidence")).unwrap();
+        std::fs::write(
+            dir.join("package.json"),
+            r#"{"scripts":{"start":"node server.cjs"}}"#,
+        )
+        .unwrap();
+        std::fs::write(dir.join("server.cjs"),r#"
+            require("node:http").createServer((req,res)=>{
+                if(req.url==="/points") return res.end("42 points");
+                res.setHeader("Content-Type","text/html");
+                res.end(`<style>html{scroll-behavior:smooth}</style><div style="height:2400px"></div>
+                  <button onclick="fetch('/points').then(r=>r.text()).then(t=>document.querySelector('output').innerText=t)">Add</button>
+                  <output>0</output>`);
+            }).listen(Number(process.env.PORT),process.env.HOST);
+        "#).unwrap();
+        let evidence = dir.join(".dogcodes-evidence/DC01.png");
+        let runtime = Some(super::UiRuntime::NodeStart);
+        let report = super::verify_runtime(&host, &project, &dir, &ids, runtime)
+            .await
+            .unwrap();
+        assert!(report[0].contains(expected));
+        assert!(image::image_dimensions(&evidence).unwrap().0 > 100);
+        std::fs::remove_file(&evidence).unwrap();
         std::fs::write(&file, cases.replace("42 points", "wrong")).unwrap();
         assert!(
-            super::verify(&host, &project, &dir, &ids)
+            super::verify_runtime(&host, &project, &dir, &ids, runtime)
                 .await
                 .unwrap_err()
                 .contains("missing")
         );
+        assert!(image::image_dimensions(&evidence).unwrap().0 > 100);
     }
 }

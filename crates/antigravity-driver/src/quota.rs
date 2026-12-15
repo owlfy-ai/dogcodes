@@ -450,6 +450,27 @@ printf '%s\n' '{"event":"result","result":{"status":"SUCCESS"}}'
         assert_eq!(driver.read_quota(None).await.unwrap(), snapshot);
     }
     #[test]
+    fn weekly_exhaustion_is_scoped_and_does_not_round_up_near_zero() {
+        let mut value = json!({"event":"command_result","command":{"name":"usage","data":{"groups":[
+            {"name":"Gemini Models","buckets":[{"id":"gemini-weekly","window":"weekly","remaining_fraction":0.007_844_816_893_339_157,"reset_time":"2026-12-16T01:42:40Z"}]},
+            {"name":"Claude and GPT models","buckets":[{"id":"3p-weekly","window":"weekly","remaining_fraction":0.972_306_370_735_168_5}]}
+        ]}}});
+        let before = parse_usage(&value).unwrap();
+        assert!(
+            before[0]
+                .used_percent
+                .is_some_and(|v| (99.0..100.0).contains(&v))
+        );
+        value["command"]["data"]["groups"][0]["buckets"][0]["remaining_fraction"] = json!(0);
+        let after = parse_usage(&value).unwrap();
+        assert_eq!(after[0].used_percent, Some(100.0));
+        assert_eq!(after[0].scope.as_deref(), Some("Gemini Models"));
+        assert_eq!(after[0].window_minutes, 10_080);
+        assert_eq!(after[1], before[1]);
+        assert!(after[1].used_percent.is_some_and(|v| v < 3.0));
+    }
+
+    #[test]
     fn parses_scoped_native_usage_and_rejects_invalid_fraction() {
         let mut value = json!({"event":"command_result","command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[{"id":"gemini-5h","window":"5h","remaining_fraction":0.75,"reset_time":"2026-09-08T09:53:00Z"}]}]}}});
         let windows = parse_usage(&value).unwrap();

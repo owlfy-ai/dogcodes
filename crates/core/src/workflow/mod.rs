@@ -3,15 +3,21 @@ mod api;
 mod bot;
 pub mod coordinator;
 pub use api::WorkflowCall;
-pub use bot::{BotCall, BotProfile};
+pub use bot::{Autonomy, BotCall, BotProfile};
 pub mod delivery;
+pub(crate) mod devices;
+pub use devices::matches_device_tool;
 mod directory;
 mod engine;
+pub(crate) mod exploration;
 mod handoff;
 pub mod intent;
+pub(crate) mod journey;
 mod orchestrate;
 mod planner;
+mod profile;
 pub mod project;
+mod publish;
 mod runtime;
 pub mod scheduler;
 mod tools;
@@ -40,6 +46,9 @@ fn invalid(message: &str) -> CoreError {
 pub enum Change {
     Coordination {
         event: coordinator::Event,
+    },
+    Published {
+        receipt: agent_protocol::workflow::Publication,
     },
     Adopted {
         head: String,
@@ -99,6 +108,9 @@ pub enum Outcome {
     Failed {
         reason: String,
     },
+    Quota {
+        resets_at_unix: Option<i64>,
+    },
     /// Only a proven pre-dispatch failure can enter automatic backoff.
     Refused {
         reason: String,
@@ -113,6 +125,7 @@ impl Change {
     #[must_use]
     pub fn event_type(&self) -> &'static str {
         match self {
+            Self::Published { .. } => "workflow.published",
             Self::Adopted { .. } => "workflow.adopted",
             Self::Coordination { event } => event.name(),
             Self::Delivery { step } => step.event_type(),
@@ -142,7 +155,9 @@ pub fn apply(
             return Err(invalid("missing workflow start"));
         };
         scheduler::validate(&plan)?;
-        if actor == ActorRef::SystemRecovery {
+        if actor == ActorRef::SystemRecovery
+            || (plan.requires_devices() && actor != ActorRef::LocalUser)
+        {
             return Err(invalid("workflow requires a user"));
         }
         return Ok(Workflow {
@@ -160,6 +175,24 @@ pub fn apply(
             updated_at: at,
         });
     };
+    if let Change::Published { receipt } = &change {
+        if state.id != id
+            || state.actor != ActorRef::LocalUser
+            || !delivery::adoptable(&state, &receipt.head)
+            || receipt.branch != format!("codex/dogcodes-{id}")
+            || receipt.pull_request.is_some() && receipt.repository.is_none()
+        {
+            return Err(invalid("invalid publication receipt"));
+        }
+        let desk = state.desk.as_mut().ok_or_else(|| invalid("missing desk"))?;
+        if desk.approved.as_ref() != Some(&receipt.head) || desk.publication.is_some() {
+            return Err(invalid("stale publication"));
+        }
+        desk.publication = Some(receipt.clone());
+        state.updated_at = at;
+        state.version += 1;
+        return Ok(state);
+    }
     if let Change::Adopted { head } = &change {
         if state.id != id || state.status != Status::Completed || !delivery::adoptable(&state, head)
         {
@@ -188,7 +221,7 @@ pub fn apply(
             delivery::apply(&mut state, step)?;
         }
         Change::Coordination { event } => coordinator::apply(&mut state, event, at)?,
-        Change::Adopted { .. } | Change::Started { .. } => {
+        Change::Published { .. } | Change::Adopted { .. } | Change::Started { .. } => {
             return Err(invalid("unexpected workflow change"));
         }
         Change::Amended { node, instruction } => {
@@ -273,6 +306,8 @@ pub fn apply(
                 delivery.pending.remove(&node);
             }
             state.attempts.entry(node).or_default().push(Attempt {
+                quota_reset_at: None,
+                executor: Some(spec.executor.clone()),
                 base: state.delivery.as_ref().map(|d| d.head.clone()),
                 number,
                 task_id,
@@ -318,12 +353,27 @@ pub fn apply(
             outcome,
         } => {
             let retry = number < state.plan.max_attempts && !cancelling;
+            let reset = match &outcome {
+                Outcome::Quota { resets_at_unix } => coordinator::reset_time(*resets_at_unix, at),
+                _ => None,
+            };
+            let wait_until = if reset.is_some()
+                && retry
+                && let Some(desk) = &state.desk
+                && let Some(spec) = state.plan.nodes.iter().find(|n| n.id == node)
+                && coordinator::quota_alternates(&state, spec).is_empty()
+            {
+                reset.filter(|t| *t < desk.deadline)
+            } else {
+                None
+            };
             let attempt = active(&mut state, &node, number)?;
             match (&attempt.binding, source_sequence) {
                 (None, None) => {}
                 (Some(b), Some(seq)) if seq > b.queued_sequence => {}
                 _ => return Err(invalid("invalid terminal event identity")),
             }
+            attempt.quota_reset_at = reset;
             attempt.phase = match outcome {
                 Outcome::Succeeded { report }
                     if attempt.binding.is_some()
@@ -333,6 +383,10 @@ pub fn apply(
                 {
                     Phase::Succeeded { report }
                 }
+                Outcome::Quota { .. } if attempt.binding.is_some() => Phase::Failed {
+                    reason: "quota_exhausted".into(),
+                    retry_at: wait_until,
+                },
                 Outcome::Failed { reason } => Phase::Failed {
                     reason,
                     retry_at: None,
@@ -348,6 +402,7 @@ pub fn apply(
             attempt.terminal_sequence = source_sequence;
         }
     }
+    coordinator::restore_workers(&mut state, at);
     state.version += 1;
     state.updated_at = at;
     refresh(&mut state);

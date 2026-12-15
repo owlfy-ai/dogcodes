@@ -62,6 +62,46 @@ pub(super) async fn run_text_session(
     lifetime: Option<std::sync::Arc<dyn crate::AnalysisLifetime>>,
     purpose: TextPurpose,
 ) -> Result<String, String> {
+    run_text_session_typed(driver, prompt, model, lifetime, purpose)
+        .await
+        .map_err(|e| match e {
+            TextError::Quota(_) => "backendText.m51c64e3f".into(),
+            TextError::Other(s) => s,
+        })
+}
+
+pub(super) enum TextError {
+    Quota(Option<i64>),
+    Other(String),
+}
+impl From<String> for TextError {
+    fn from(s: String) -> Self {
+        Self::Other(s)
+    }
+}
+impl From<&str> for TextError {
+    fn from(s: &str) -> Self {
+        Self::Other(s.to_owned())
+    }
+}
+impl From<driver_api::DriverError> for TextError {
+    fn from(err: driver_api::DriverError) -> Self {
+        match err {
+            driver_api::DriverError::QuotaExhausted { resets_at_unix } => {
+                Self::Quota(resets_at_unix)
+            }
+            _ => Self::Other(err.to_string()),
+        }
+    }
+}
+
+pub(super) async fn run_text_session_typed(
+    driver: std::sync::Arc<dyn driver_api::AgentDriver>,
+    prompt: String,
+    model: Option<&str>,
+    lifetime: Option<std::sync::Arc<dyn crate::AnalysisLifetime>>,
+    purpose: TextPurpose,
+) -> Result<String, TextError> {
     let requested = model.map(str::to_owned);
     let driver = if matches!(purpose, TextPurpose::Bot { .. }) {
         driver.orchestrator_driver()
@@ -151,11 +191,10 @@ pub(super) async fn run_text_session(
                     prompt,
                 },
             )
-            .await
-            .map_err(|e| e.to_string())?;
+            .await?;
         let mut text = SummaryText::default();
         while let Some(event) = stream.next().await {
-            match event.map_err(|e| e.to_string())? {
+            match event? {
                 DriverEvent::TextDelta { text: delta, .. } => {
                     text.push_legacy(&delta)?;
                 }
@@ -177,13 +216,15 @@ pub(super) async fn run_text_session(
                         _ => {}
                     }
                 }
-                DriverEvent::TurnCompleted { .. } => return text.finish(),
-                DriverEvent::TurnFailed { reason } => return Err(reason),
+                DriverEvent::TurnCompleted { .. } => {
+                    return text.finish().map_err(TextError::Other);
+                }
+                DriverEvent::TurnFailed { reason } => return Err(TextError::Other(reason)),
                 DriverEvent::ApprovalRequested { .. } | DriverEvent::ToolStarted { .. } => {
                     return Err("backendText.m8d6fff46".into());
                 }
-                DriverEvent::TurnQuotaExhausted { .. } => {
-                    return Err("backendText.m51c64e3f".into());
+                DriverEvent::TurnQuotaExhausted { resets_at_unix } => {
+                    return Err(TextError::Quota(resets_at_unix));
                 }
                 DriverEvent::TurnInterrupted { .. } => return Err("backendText.m3a5af778".into()),
                 _ => {}

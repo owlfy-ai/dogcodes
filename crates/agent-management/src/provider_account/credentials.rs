@@ -84,7 +84,7 @@ fn credential(label: &str, endpoint: &str, key: String, kind: Kind) -> Credentia
 
 pub(super) async fn discover(agent: &Agent, env: &Environment) -> Result<Vec<Credential>, Failure> {
     let found = match agent.provider.as_str() {
-        "opencode" => vec![opencode(agent, env).await?],
+        "opencode" => opencode(agent, env).await?,
         "pi" => pi(env)?,
         "deepseek-harness" => dsh(env)?,
         "minimax-code" => vec![minimax::discover(env)?],
@@ -108,9 +108,9 @@ pub(super) async fn discover(agent: &Agent, env: &Environment) -> Result<Vec<Cre
     Ok(unique)
 }
 
-async fn opencode(agent: &Agent, env: &Environment) -> Result<Credential, Failure> {
+async fn opencode(agent: &Agent, env: &Environment) -> Result<Vec<Credential>, Failure> {
     if let Some(k) = key(env.get("OPENCODE_GO_API_KEY").map(String::as_str)) {
-        return Ok(credential("OpenCode Go", GO, k, Kind::Go));
+        return Ok(vec![credential("OpenCode Go", GO, k, Kind::Go)]);
     }
     let Some(exported) = opencode_export(agent, env).await? else {
         return opencode_legacy(env);
@@ -118,7 +118,7 @@ async fn opencode(agent: &Agent, env: &Environment) -> Result<Credential, Failur
     // A dedicated Go API key still wins. A Go subscription lives on the signed-in
     // OpenCode account, which is OAuth. Stale files from before v2 are not consulted.
     if let Some(k) = selected(&exported, "opencode-go").and_then(stored_key) {
-        return Ok(credential("OpenCode Go", GO, k, Kind::Go));
+        return Ok(vec![credential("OpenCode Go", GO, k, Kind::Go)]);
     }
     selected(&exported, "opencode")
         .and_then(go_account)
@@ -167,11 +167,11 @@ fn selected<'a>(exported: &'a [Value], integration: &str) -> Option<&'a Value> {
         .map(|entry| &entry["value"])
 }
 
-fn opencode_legacy(env: &Environment) -> Result<Credential, Failure> {
+fn opencode_legacy(env: &Environment) -> Result<Vec<Credential>, Failure> {
     let root = path(env, "XDG_DATA_HOME", home(env)?.join(".local/share")).join("opencode");
     let auth = json(&root.join("auth.json"))?;
     if let Some(k) = stored_key(&auth["opencode-go"]).or_else(|| stored_key(&auth["opencode_go"])) {
-        return Ok(credential("OpenCode Go", GO, k, Kind::Go));
+        return Ok(vec![credential("OpenCode Go", GO, k, Kind::Go)]);
     }
     if let Some(account) =
         go_account(&auth["opencode"]).or_else(|| go_account(&auth["opencode_go"]))
@@ -180,12 +180,14 @@ fn opencode_legacy(env: &Environment) -> Result<Credential, Failure> {
     }
     let k = key(env.get("OPENCODE_API_KEY").map(String::as_str))
         .ok_or_else(|| unavailable("opencode_go_not_configured"))?;
-    Ok(credential("OpenCode Go", GO, k, Kind::Go))
+    Ok(vec![credential("OpenCode Go", GO, k, Kind::Go)])
 }
 
-/// Go subscriptions are billed to the signed-in `OpenCode` organization.
+/// Go subscriptions are billed to the signed-in `OpenCode` organization, whose prepaid
+/// balance the Console reports to the same sign-in. The balance comes first, so that when
+/// both fail the Go answer is the one reported.
 /// Only the official host is contacted, and the refresh token is never sent.
-fn go_account(value: &Value) -> Option<Credential> {
+fn go_account(value: &Value) -> Option<Vec<Credential>> {
     if value["type"] == "external" {
         return None;
     }
@@ -215,13 +217,23 @@ fn go_account(value: &Value) -> Option<Credential> {
     {
         return None;
     }
-    Some(Credential {
-        label: "OpenCode Go".into(),
-        endpoint: GO_USAGE.into(),
-        key: token,
-        kind: Kind::Go,
-        org_id: Some(org_id),
-    })
+    let balance = Credential {
+        label: "OpenCode Zen".into(),
+        endpoint: format!("{}/api/billing/status", server.trim_end_matches('/')),
+        key: token.clone(),
+        kind: Kind::OpenCodeBalance,
+        org_id: Some(org_id.clone()),
+    };
+    Some(vec![
+        balance,
+        Credential {
+            label: "OpenCode Go".into(),
+            endpoint: GO_USAGE.into(),
+            key: token,
+            kind: Kind::Go,
+            org_id: Some(org_id),
+        },
+    ])
 }
 
 fn provider_credential(label: &str, base: &str, k: String) -> Option<Credential> {

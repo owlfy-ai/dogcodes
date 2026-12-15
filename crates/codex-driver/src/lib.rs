@@ -78,6 +78,44 @@ mod file_approval;
 struct ParsedRateLimits {
     windows: Vec<QuotaWindow>,
     plan_type: Option<String>,
+    credits: Option<driver_api::CreditBalance>,
+}
+
+/// `rateLimits.credits`: `{ hasCredits, unlimited, balance: string | null }`. An account
+/// that never had credits reports none, so it shows none.
+fn parse_credits(value: Option<&Value>) -> Option<driver_api::CreditBalance> {
+    let credits = value?;
+    let unlimited = credits.get("unlimited").and_then(Value::as_bool) == Some(true);
+    if credits.get("hasCredits").and_then(Value::as_bool) != Some(true) && !unlimited {
+        return None;
+    }
+    let balance = match credits.get("balance") {
+        Some(Value::String(text)) => text.trim().parse::<f64>().ok(),
+        Some(Value::Number(number)) => number.as_f64(),
+        _ => None,
+    }
+    .filter(|balance| balance.is_finite())
+    .map(|balance| balance.max(0.0));
+    (balance.is_some() || unlimited).then_some(driver_api::CreditBalance { balance, unlimited })
+}
+
+/// `rateLimitResetCredits`: `{ availableCount, credits: [{ status, expiresAt }] | null }`,
+/// with `expiresAt` in Unix seconds. The detail rows may be capped or absent.
+fn parse_reset_credits(value: Option<&Value>) -> Option<driver_api::ResetCredits> {
+    let summary = value?;
+    let available = summary.get("availableCount").and_then(Value::as_u64)?;
+    let next_expires_at_unix = summary
+        .get("credits")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|credit| credit.get("status").and_then(Value::as_str) == Some("available"))
+        .filter_map(|credit| credit.get("expiresAt").and_then(Value::as_i64))
+        .min();
+    Some(driver_api::ResetCredits {
+        available: u32::try_from(available).unwrap_or(u32::MAX),
+        next_expires_at_unix,
+    })
 }
 
 /// Parses the account-level `rateLimits` shape (codex-host verified):
@@ -123,6 +161,7 @@ fn parse_rate_limits(value: Option<&Value>) -> Option<ParsedRateLimits> {
             .get("planType")
             .and_then(Value::as_str)
             .map(str::to_owned),
+        credits: parse_credits(rate_limits.get("credits")),
     })
 }
 
@@ -202,6 +241,7 @@ impl QuotaState {
                             collected_at_unix_ms,
                             stale_after_unix_ms: collected_at_unix_ms,
                             plan_type: parsed.plan_type,
+                            credits: parsed.credits,
                             source: "native_push".into(),
                             confidence: "provider_reported".into(),
                             parser_version: QUOTA_PARSER_VERSION.into(),
@@ -1315,6 +1355,9 @@ impl QuotaProvider for CodexDriver {
             collected_at_unix_ms,
             stale_after_unix_ms: collected_at_unix_ms.saturating_add(QUOTA_TTL_MS_I64),
             plan_type: parsed.plan_type,
+            credits: parsed.credits,
+            // Only the read's response carries them; a pushed snapshot does not.
+            reset_credits: parse_reset_credits(exchange.result.get("rateLimitResetCredits")),
             source: "native_pull".into(),
             confidence: "provider_reported".into(),
             parser_version: QUOTA_PARSER_VERSION.into(),
@@ -2927,6 +2970,72 @@ mod tests {
         assert_eq!(parsed.windows[0].window_minutes, 300);
         assert_eq!(parsed.windows[0].used_percent, Some(39.0));
         assert_eq!(parsed.windows[1].window_minutes, 10_080);
+    }
+
+    #[test]
+    fn reads_credit_balance_and_earned_resets_from_the_rate_limit_read() {
+        let response = json!({
+            "rateLimits": {
+                "limitId": "codex",
+                "primary": { "usedPercent": 0, "windowDurationMins": 300 },
+                "credits": { "hasCredits": true, "unlimited": false, "balance": "54518.0" }
+            },
+            "rateLimitResetCredits": {
+                "availableCount": 2,
+                "credits": [
+                    { "id": "a", "status": "available", "grantedAt": 1, "expiresAt": 2_000 },
+                    { "id": "b", "status": "redeemed", "grantedAt": 1, "expiresAt": 500 },
+                    { "id": "c", "status": "available", "grantedAt": 1, "expiresAt": 1_500 }
+                ]
+            }
+        });
+        let parsed = parse_rate_limits(Some(&response)).unwrap();
+        assert_eq!(
+            parsed.credits,
+            Some(driver_api::CreditBalance {
+                balance: Some(54_518.0),
+                unlimited: false
+            })
+        );
+        assert_eq!(
+            parse_reset_credits(response.get("rateLimitResetCredits")),
+            Some(driver_api::ResetCredits {
+                available: 2,
+                next_expires_at_unix: Some(1_500)
+            })
+        );
+        // Only the count is known when the details were skipped.
+        assert_eq!(
+            parse_reset_credits(Some(&json!({ "availableCount": 1, "credits": null }))),
+            Some(driver_api::ResetCredits {
+                available: 1,
+                next_expires_at_unix: None
+            })
+        );
+        assert_eq!(parse_reset_credits(Some(&Value::Null)), None);
+    }
+
+    #[test]
+    fn shows_no_credits_for_an_account_that_never_had_any() {
+        assert_eq!(
+            parse_credits(Some(
+                &json!({ "hasCredits": false, "unlimited": false, "balance": "0" })
+            )),
+            None
+        );
+        assert_eq!(
+            parse_credits(Some(
+                &json!({ "hasCredits": false, "unlimited": true, "balance": null })
+            )),
+            Some(driver_api::CreditBalance {
+                balance: None,
+                unlimited: true
+            })
+        );
+        assert_eq!(
+            parse_credits(Some(&json!({ "hasCredits": true, "balance": "n/a" }))),
+            None
+        );
     }
 
     #[test]

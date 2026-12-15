@@ -4,15 +4,17 @@
 use super::{delivery, invalid, scheduler};
 use crate::CoreError;
 use agent_protocol::workflow::{
-    Access, Action, Desk, Directive, Edit, NodeKind, Phase, Plan, Receipt, Signal, Status,
+    Access, Action, Desk, Directive, Edit, Node, NodeKind, Phase, Plan, Receipt, Signal, Status,
     Supervision, Wake, Workflow,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
 mod background;
-mod github;
+pub(super) mod github;
 mod runner;
+#[cfg(test)]
+pub(super) use runner::checked_decision;
 pub(super) use runner::intercept;
 mod mailbox;
 type Result<T> = std::result::Result<T, CoreError>;
@@ -43,6 +45,13 @@ pub enum Event {
     Resolve {
         reply: String,
     },
+    Patrol,
+    RetryConsult,
+    CoordinatorQuota {
+        ticket: u64,
+        resets_at_unix: Option<i64>,
+    },
+    RecoverCheck,
     Recheck,
 }
 impl Event {
@@ -64,7 +73,9 @@ impl Event {
             Self::Decide { .. } => "workflow.coordinated",
             Self::Escalate { .. } => "workflow.escalated",
             Self::Resolve { .. } => "workflow.answered",
-            Self::Recheck => "workflow.recheck",
+            Self::Patrol => "workflow.patrol",
+            Self::CoordinatorQuota { .. } | Self::RetryConsult => "workflow.retry_consult",
+            Self::RecoverCheck | Self::Recheck => "workflow.recheck",
         }
     }
 }
@@ -72,11 +83,19 @@ impl Event {
 pub(super) fn create(s: &Supervision, at: i64) -> Desk {
     let start_at = at.saturating_add(i64::from(s.delay_minutes) * 60_000);
     Desk {
+        publication: None,
         start_at,
         imports: vec![],
         observation: None,
         poll_at: start_at,
         pr_verified: false,
+        patrol_at: None,
+        patrols: 0,
+        retry_consult_at: None,
+        worker_returns: BTreeMap::new(),
+        quota_blocks: vec![],
+        consult_failures: 0,
+        recovered_check: None,
         resumed_round: None,
         failures: 0,
         triggered: false,
@@ -104,6 +123,13 @@ pub(super) fn validate(p: &Plan) -> Result<()> {
     };
     if p.delivery.as_ref().is_none_or(|d| d.candidates)
         || s.delay_minutes > 10080
+        || (s.patrol_count == 0) != (s.patrol_minutes == 0)
+        || s.patrol_count > 2
+        || s.patrol_count >= p.max_attempts
+        || s.patrol_count > 0
+            && (s.criteria.is_empty()
+                || s.parent.is_some()
+                || s.patrol_minutes.saturating_mul(s.patrol_count) >= s.max_minutes)
         || s.watch_pr.as_ref().is_some_and(|pr| !github::valid(pr))
         || s.companions.len() > 3
         || s.parent.is_some()
@@ -118,6 +144,9 @@ pub(super) fn validate(p: &Plan) -> Result<()> {
         || !(1..=64).contains(&s.max_starts)
         || p.nodes.len() > usize::from(s.max_starts)
         || s.executor.installation_id.is_none()
+        || s.backup_executor
+            .as_ref()
+            .is_some_and(|e| e.installation_id.is_none() || e == &s.executor)
         || (!s.criteria.is_empty()
             && (!p.nodes.iter().any(|n| n.kind == NodeKind::Test)
                 || !p.delivery.as_ref().is_some_and(|d| {
@@ -142,6 +171,7 @@ pub(super) fn validate(p: &Plan) -> Result<()> {
             || !projects.insert(&child.plan.project_id)
             || child.plan.supervision.as_ref().is_none_or(|c| {
                 c.parent.is_none()
+                    || c.backup_executor != s.backup_executor
                     || c.executor != s.executor
                     || c.model != s.model
                     || c.thinking != s.thinking
@@ -180,14 +210,86 @@ pub(super) fn held(w: &Workflow) -> bool {
     })
 }
 
+// Only offer identities already authorized for the exact role. An installation
+// change alone does not give the same provider/account a new quota window.
+pub(super) fn quota_alternates<'a>(w: &'a Workflow, failed: &Node) -> Vec<&'a str> {
+    let same_account = |a: &agent_domain::ExecutorRef, b: &agent_domain::ExecutorRef| {
+        a.provider_id == b.provider_id && a.account_id == b.account_id
+    };
+    w.plan
+        .nodes
+        .iter()
+        .filter(|n| {
+            failed.devices.is_empty()
+                && n.devices.is_empty()
+                && n.kind == failed.kind
+                && n.access == failed.access
+                && !same_account(&n.executor, &failed.executor)
+                && !w.attempts.values().flatten().any(|a| {
+                    matches!(&a.phase, Phase::Failed { reason, .. } if reason == "quota_exhausted")
+                        && a.quota_reset_at.is_none_or(|t| t > w.updated_at)
+                        && a.executor
+                            .as_ref()
+                            .is_some_and(|e| same_account(&n.executor, e))
+                })
+        })
+        .map(|n| n.id.as_str())
+        .collect()
+}
+
+// Restore only when a later round already needs this node. Never interrupt
+// its substitute, reopen completed work, or move a device grant.
+pub(super) fn restore_workers(w: &mut Workflow, at: i64) {
+    if w.occupied() != 0 || w.plan.revision >= 32 || held(w) || w.status != Status::Active {
+        return;
+    }
+    let (Some(d), Some(desk)) = (&w.delivery, &mut w.desk) else {
+        return;
+    };
+    if d.checking || d.ready || d.issue.is_some() {
+        return;
+    }
+    let mut changed = false;
+    for node in &mut w.plan.nodes {
+        if node.devices.is_empty()
+            && d.pending.contains(&node.id)
+            && desk
+                .worker_returns
+                .get(&node.id)
+                .is_some_and(|r| r.until <= at)
+            && w.attempts
+                .get(&node.id)
+                .and_then(|a| a.last())
+                .is_some_and(|a| matches!(a.phase, Phase::Succeeded { .. }))
+            && let Some(role) = desk.worker_returns.remove(&node.id)
+        {
+            node.executor = role.executor;
+            node.permission_mode = role.permission_mode;
+            node.model = role.model;
+            changed = true;
+        }
+    }
+    if changed {
+        w.plan.revision += 1;
+    }
+}
+
 fn edit(w: &mut Workflow, edits: &[Edit]) -> Result<()> {
     if edits.is_empty() {
         return Ok(());
     }
+    // Reviews run after the checks. Only permit an identity switch on the
+    // failed review itself at that point, keeping the checked graph intact.
+    let reviewer_switch = matches!(edits, [e] if e.before.is_none()
+        && w.plan.nodes.iter().any(|n| n.id == e.id && n.kind == NodeKind::Review
+            && n.instruction == e.instruction && n.inputs == e.inputs
+            && quota_alternates(w,n).contains(&e.template.as_str()))
+        && w.attempts.get(&e.id).and_then(|a|a.last()).is_some_and(|a|
+            matches!(&a.phase,Phase::Failed{reason,..} if reason == "quota_exhausted")));
     if w.occupied() != 0
         || w.delivery
             .as_ref()
-            .is_some_and(|d| d.checks.iter().any(|v| v.round == d.round))
+            .is_some_and(|d| !reviewer_switch && d.checks.iter().any(|v| v.round == d.round))
         || edits.len() > 8
         || w.plan.revision >= 32
     {
@@ -201,6 +303,15 @@ fn edit(w: &mut Workflow, edits: &[Edit]) -> Result<()> {
         };
         if !changed.insert(&e.id) || w.current(&e.id).is_some() || !valid(&e.instruction, 4096) {
             return Err(invalid("cannot replace dispatched work"));
+        }
+        // A template is not a transferable device grant. Changes to a device
+        // assignment require a fresh confirmation, including instruction changes.
+        if !n.devices.is_empty()
+            || original
+                .iter()
+                .any(|old| old.id == e.id && !old.devices.is_empty())
+        {
+            return Err(invalid("cannot reassign approved device work"));
         }
         n.id.clone_from(&e.id);
         n.inputs.clone_from(&e.inputs);
@@ -227,6 +338,29 @@ fn edit(w: &mut Workflow, edits: &[Edit]) -> Result<()> {
                 .ok_or_else(|| invalid("unknown task"))?;
             if old.kind != n.kind || old.access != n.access {
                 return Err(invalid("role escalation"));
+            }
+            if let Some(desk) = &mut w.desk {
+                if let Some(until) = w
+                    .attempts
+                    .get(&e.id)
+                    .and_then(|a| a.last())
+                    .and_then(|a| a.quota_reset_at)
+                    && old.executor != n.executor
+                {
+                    desk.worker_returns.entry(e.id.clone()).or_insert_with(|| {
+                        agent_protocol::workflow::WorkerReturn {
+                            executor: old.executor.clone(),
+                            permission_mode: old.permission_mode.clone(),
+                            model: old.model.clone(),
+                            until,
+                        }
+                    });
+                } else if old.executor != n.executor
+                    || old.model != n.model
+                    || old.permission_mode != n.permission_mode
+                {
+                    desk.worker_returns.remove(&e.id);
+                }
             }
             n.after.clone_from(&old.after);
             *old = n;
@@ -363,10 +497,56 @@ fn repair(w: &mut Workflow, decision: &Directive, feedback: &str) -> Result<()> 
     Ok(())
 }
 
+// Times are fixed by the canonical event, including across restarts.
+// Never treat a missing or stale reset as immediate permission to hammer a provider.
+pub(super) fn reset_time(reset: Option<i64>, at: i64) -> Option<i64> {
+    reset?
+        .checked_mul(1000)?
+        .checked_add(5000)
+        .filter(|t| *t > at)
+}
+
+fn next_coordinator<'a>(
+    policy: &'a Supervision,
+    desk: &Desk,
+    at: i64,
+) -> (&'a agent_domain::ExecutorRef, i64) {
+    std::iter::once(&policy.executor)
+        .chain(policy.backup_executor.iter())
+        .map(|e| {
+            let available = desk
+                .quota_blocks
+                .iter()
+                .filter(|q| q.executor == *e)
+                .map(|q| q.until)
+                .max()
+                .unwrap_or(at);
+            (e, available.max(at))
+        })
+        .min_by_key(|(_, t)| *t)
+        .expect("primary coordinator")
+}
+
 pub(super) fn apply(w: &mut Workflow, event: Event, at: i64) -> Result<()> {
     let bad = || invalid("stale coordination event");
     if matches!(w.status, Status::Paused | Status::Cancelling) {
         return Err(bad());
+    }
+    // On restart only the check is repeatable. Never infer whether a worker
+    // wrote files, granted permission, or finished a remote operation.
+    if matches!(event, Event::RecoverCheck) {
+        let d = w.delivery.as_mut().ok_or_else(bad)?;
+        let desk = w.desk.as_mut().ok_or_else(bad)?;
+        if !d.checking
+            || desk.recovered_check == Some(d.round)
+            || at >= desk.deadline
+            || d.issue.is_some()
+        {
+            return Err(bad());
+        }
+        desk.recovered_check = Some(d.round);
+        d.checking = false;
+        return Ok(());
     }
     if matches!(event, Event::Recheck) {
         let occupied = w.occupied();
@@ -376,7 +556,11 @@ pub(super) fn apply(w: &mut Workflow, event: Event, at: i64) -> Result<()> {
             || !matches!(
                 d.issue.as_deref(),
                 Some(
-                    "browser_unavailable"
+                    "computer_unavailable"
+                        | "phone_unavailable"
+                        | "browser_unavailable"
+                        | "explorer_needs_user"
+                        | "baseline_failure"
                         | "browser_disabled"
                         | "test_timeout"
                         | "test_interrupted"
@@ -425,6 +609,72 @@ pub(super) fn apply(w: &mut Workflow, event: Event, at: i64) -> Result<()> {
     let policy = w.plan.supervision.as_ref().ok_or_else(bad)?;
     let desk = w.desk.as_mut().ok_or_else(bad)?;
     match event {
+        Event::CoordinatorQuota {
+            ticket,
+            resets_at_unix,
+        } if desk.leased
+            && desk.pending.as_ref().is_some_and(|p| p.ticket == ticket)
+            && desk.retry_consult_at.is_none()
+            && desk.attention.is_none()
+            && at < desk.deadline =>
+        {
+            let executor = desk
+                .pending
+                .as_ref()
+                .and_then(|p| p.coordinator.clone())
+                .unwrap_or_else(|| policy.executor.clone());
+            let until = reset_time(resets_at_unix, at).unwrap_or(desk.deadline);
+            desk.quota_blocks
+                .push(agent_protocol::workflow::QuotaBlock {
+                    executor,
+                    at,
+                    until,
+                    ticket,
+                });
+            let (_, next) = next_coordinator(policy, desk, at);
+            if next >= desk.deadline || desk.turns >= policy.max_turns {
+                desk.attention = Some("coordinator_quota_exhausted".into());
+            } else {
+                desk.retry_consult_at = Some(next);
+            }
+        }
+        Event::RetryConsult
+            if desk.pending.is_some()
+                && desk.leased
+                && desk.consult_failures < 2
+                && desk.turns < policy.max_turns
+                && at < desk.deadline
+                && desk.retry_consult_at.is_none() =>
+        {
+            desk.retry_consult_at =
+                Some(at.saturating_add(30_000 * (1_i64 << desk.consult_failures)));
+            desk.consult_failures += 1;
+        }
+        Event::Patrol
+            if desk.patrol_at.is_some_and(|t| at >= t)
+                && at < desk.deadline
+                && desk.patrols < policy.patrol_count
+                && desk.pending.is_none()
+                && desk.attention.is_none() =>
+        {
+            let d = w.delivery.as_mut().ok_or_else(bad)?;
+            if d.checking || d.ready || desk.approved.as_ref() != Some(&d.head) || d.issue.is_some()
+            {
+                return Err(bad());
+            }
+            desk.patrols += 1;
+            desk.patrol_at = None;
+            desk.approved = None;
+            desk.discarded_checks
+                .extend(d.checks.extract_if(.., |v| v.round == d.round));
+            d.pending.extend(
+                w.plan
+                    .nodes
+                    .iter()
+                    .filter(|n| n.kind == NodeKind::Review)
+                    .map(|n| n.id.clone()),
+            );
+        }
         Event::Interrupt { task }
             if desk.stalls.contains_key(&task)
                 && !desk.interrupted.contains(&task)
@@ -436,6 +686,14 @@ pub(super) fn apply(w: &mut Workflow, event: Event, at: i64) -> Result<()> {
             desk.interrupted.insert(task);
         }
         Event::Lease if desk.attention.is_none() && at < desk.deadline => {
+            if desk.retry_consult_at.is_some_and(|t| at < t) {
+                return Err(bad());
+            }
+            let (executor, ready) = next_coordinator(policy, desk, at);
+            if ready > at {
+                return Err(bad());
+            }
+            desk.retry_consult_at = None;
             let wake = desk.pending.as_mut().ok_or_else(bad)?;
             if desk.leased {
                 if desk.turns >= policy.max_turns {
@@ -445,6 +703,7 @@ pub(super) fn apply(w: &mut Workflow, event: Event, at: i64) -> Result<()> {
                 wake.ticket = w.version + 1;
                 wake.at = at;
             }
+            wake.coordinator = Some(executor.clone());
             desk.leased = true;
         }
         Event::Observed { observation }
@@ -504,6 +763,7 @@ pub(super) fn apply(w: &mut Workflow, event: Event, at: i64) -> Result<()> {
         {
             desk.leased = false;
             desk.pending = Some(Wake {
+                coordinator: None,
                 ticket: w.version + 1,
                 revision: w.plan.revision,
                 at,
@@ -512,16 +772,24 @@ pub(super) fn apply(w: &mut Workflow, event: Event, at: i64) -> Result<()> {
             desk.turns += 1;
         }
         Event::Decide { ticket, decision }
-            if desk.leased && desk.attention.is_none() && at < desk.deadline =>
+            if desk.leased
+                && desk.retry_consult_at.is_none()
+                && desk.attention.is_none()
+                && at < desk.deadline =>
         {
             let wake = desk
                 .pending
                 .take()
                 .filter(|p| p.ticket == ticket && p.revision == w.plan.revision)
                 .ok_or_else(bad)?;
+            let next_patrol = (decision.action == Action::Accept
+                && desk.patrols < policy.patrol_count)
+                .then(|| at.saturating_add(i64::from(policy.patrol_minutes) * 60_000));
             decide(w, &wake, &decision)?;
             let desk = w.desk.as_mut().ok_or_else(bad)?;
             desk.leased = false;
+            desk.consult_failures = 0;
+            desk.patrol_at = next_patrol;
             if decision.action == Action::AskUser {
                 desk.attention = Some(decision.summary.clone());
                 desk.pending = Some(wake.clone());
@@ -542,9 +810,16 @@ pub(super) fn apply(w: &mut Workflow, event: Event, at: i64) -> Result<()> {
                 && desk.turns < policy.max_turns
                 && at < desk.deadline =>
         {
+            if desk.attention.as_deref() == Some("coordinator_quota_exhausted") {
+                for q in &mut desk.quota_blocks {
+                    q.until = q.until.min(at);
+                }
+            }
             if desk.attention.as_deref() == Some("no_progress") {
                 desk.resumed_round = w.delivery.as_ref().map(|d| d.round);
             }
+            desk.consult_failures = 0;
+            desk.retry_consult_at = None;
             desk.replies.push(reply);
             desk.attention = None;
             desk.leased = false;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { antigravityQuotaForModel, pickerQuotaWindows, pickerWindowLabel, primaryQuotaWindow, quotaIsExhausted, quotaIsStale, remainingPercent, quotaNativeResetLabel, nativeResetDisplay, quotaPlanLabel, quotaWindowLabel, ringQuotaWindow, formatProviderBalance, formatQuotaPercent, quotaColor } from "./quotaPresentation";
+import { antigravityQuotaForModel, pickerQuotaWindows, pickerWindowLabel, primaryQuotaWindow, quotaIsExhausted, quotaIsStale, remainingPercent, quotaNativeResetLabel, nativeResetDisplay, quotaPlanLabel, quotaWindowLabel, ringQuotaWindow, formatProviderBalance, formatQuotaPercent, quotaColor, quotaExtras, providerBalanceLabel, balanceKey } from "./quotaPresentation";
 
 describe("quota presentation", () => {
   it("turns yellow under 30% left and red under 10% left", () => {
@@ -169,5 +169,41 @@ describe("quota presentation", () => {
       ],
     }, 90_000_000)).toBe(false);
     expect(quotaIsExhausted({ ...quota, confidence: "demo" }, 1_500)).toBe(false);
+  });
+});
+
+describe("credits and earned resets", () => {
+  const base = { windows: [], collectedAtUnixMs: 0, staleAfterUnixMs: 0, source: "t", confidence: "provider_reported", parserVersion: "1" };
+  const now = Date.UTC(2026, 11, 15);
+  it("lists the credit balance and resets still usable, with the soonest expiry", () => {
+    const rows = quotaExtras({ ...base, credits: { balance: 54518 }, resetCredits: { available: 2, nextExpiresAtUnix: now / 1000 + 3 * 86_400 } }, "zh-CN", now);
+    expect(rows.map(row => [row.label, row.value, row.note])).toEqual([["积分", "54,518", null], ["可用重置", "2 次", "最早 3天后过期"]]);
+  });
+  it("names unlimited credits and leaves out resets that are used up or an expiry already past", () => {
+    expect(quotaExtras({ ...base, credits: { balance: null, unlimited: true }, resetCredits: { available: 0 } }, "en", now).map(row => row.value)).toEqual(["Unlimited"]);
+    expect(quotaExtras({ ...base, resetCredits: { available: 1, nextExpiresAtUnix: 1 } }, "en", now)[0].note).toBeNull();
+    expect(quotaExtras(null, "en", now)).toEqual([]);
+  });
+});
+
+describe("overage spending and monthly windows", () => {
+  const base = { windows: [], collectedAtUnixMs: 0, staleAfterUnixMs: 0, source: "t", confidence: "provider_reported", parserVersion: "1" };
+  it("shows what pay-as-you-go has cost against its cap, and any prepaid money left", () => {
+    const rows = quotaExtras({ ...base, extraUsage: { currency: "USD", used: 12.5, limit: 50, balance: 8 } }, "en");
+    expect(rows.map(row => [row.key, row.value])).toEqual([["extraUsage", "$12.50 of $50.00"], ["extraBalance", "$8.00"]]);
+    expect(quotaExtras({ ...base, extraUsage: { currency: "USD", used: 0 } }, "zh-CN").map(row => [row.label, row.value])).toEqual([["超额用量", "US$0.00"]]);
+    expect(quotaExtras({ ...base, extraUsage: { currency: "EUR", limit: 20 } }, "en")[0].value).toBe("limit €20.00");
+  });
+  it("names a 30-day window monthly, as ZCode's MCP allowance", () => {
+    expect(quotaWindowLabel(43_200, "TIME_LIMIT:5:1", "zh-CN")).toBe(quotaWindowLabel(0, "opencode-go-monthly", "zh-CN"));
+  });
+});
+
+describe("granted balances", () => {
+  it("are named apart from paid money, in the reader's language", () => {
+    expect(providerBalanceLabel({ label: "DeepSeek API" }, "zh-CN")).toBe("DeepSeek API");
+    expect(providerBalanceLabel({ label: "DeepSeek API", granted: true }, "zh-CN")).toBe("DeepSeek API · 赠送");
+    expect(providerBalanceLabel({ label: "DeepSeek API", granted: true }, "en")).toBe("DeepSeek API · granted");
+    expect(balanceKey({ label: "DeepSeek", currency: "CNY" })).not.toBe(balanceKey({ label: "DeepSeek", currency: "CNY", granted: true }));
   });
 });

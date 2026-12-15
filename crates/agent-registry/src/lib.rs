@@ -316,6 +316,7 @@ pub const BUILTIN_MANIFESTS: &[&str] = &[
     include_str!("../../../drivers/manifests/grok.toml"),
     include_str!("../../../drivers/manifests/zcode.toml"),
     include_str!("../../../drivers/manifests/codebuddy.toml"),
+    include_str!("../../../drivers/manifests/workbuddy.toml"),
     include_str!("../../../drivers/manifests/antigravity.toml"),
     include_str!("../../../drivers/manifests/pi.toml"),
     include_str!("../../../drivers/manifests/muse.toml"),

@@ -127,6 +127,9 @@
 .agent-card-content { min-width: 0; }
 .agent-provider-balances { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 12px 28px; margin-bottom: 14px; }
 .agent-provider-balances .agent-quota-label { margin-bottom: 0; }
+/* Credits and earned resets follow the windows. */
+.agent-provider-balances[data-extras] { margin: 12px 0 0; }
+.agent-provider-balances[data-extras] .agent-quota-label small { display: block; color: var(--muted); font-size: calc(11px * var(--ui-scale, 1)); }
 .quota-balance-indicator { color: var(--muted); font-size: calc(11px * var(--ui-scale, 1)); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .agent-quota-caption { margin-bottom: 12px; color: var(--muted); font-size: calc(11px * var(--ui-scale, 1)); }
 .agent-quota-windows { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 14px 28px; }
@@ -198,6 +201,7 @@ button.agent-install-link:disabled { cursor: default; opacity: .75; }
 .agent-install-link:hover { background: color-mix(in srgb, var(--green) 12%, transparent); }
 .agent-install-link:focus-visible { outline: 2px solid var(--green); outline-offset: 2px; }
 .agent-install-error { width: 100%; color: #d9622b; font-size: calc(11px * var(--ui-scale, 1)); }
+.agent-install-started { width: 100%; color: var(--muted); font-size: calc(11px * var(--ui-scale, 1)); }
 .agent-uninstalled-name > .agent-runtime-name { flex: 0 0 auto; max-width: 100%; }
 .agent-uninstalled-name > .agent-runtime-badge { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .agent-management .quota-refresh-status[data-faded] { opacity: 0; pointer-events: none; }

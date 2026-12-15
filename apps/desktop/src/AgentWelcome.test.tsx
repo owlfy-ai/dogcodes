@@ -20,7 +20,7 @@ afterEach(async () => { if (root) await act(async () => root?.unmount()); root =
 
 describe("welcome account states", () => {
   it("lists Muse Code once with its official installation guide", () => {
-    expect(supportedAgents).toHaveLength(15);
+    expect(supportedAgents).toHaveLength(16);
     expect(supportedAgents.filter(agent => agent.id === "muse")).toEqual([
       { id: "muse", name: "Muse Code", installUrl: "https://dev.meta.ai/docs/muse-code" },
     ]);
@@ -557,8 +557,9 @@ describe("welcome installation and upgrades", () => {
     vi.mocked(isTauri).mockReturnValue(true);
     vi.mocked(invoke).mockResolvedValue(undefined);
     await mount({ scanAgent: async () => ({ installations: [] }) } as unknown as CoreClient);
-    const links = [...container.querySelectorAll<HTMLAnchorElement>(".welcome-install-link")];
-    expect(links).toHaveLength(supportedAgents.length);
+    const links = [...container.querySelectorAll<HTMLAnchorElement>("a.welcome-install-link")];
+    // WorkBuddy installs its CLI from here instead; see below.
+    expect(links).toHaveLength(supportedAgents.length - 1);
     for (const link of links) {
       expect(link.href).toMatch(/^https:\/\//);
       expect(link.closest('[aria-disabled="true"]')).toBeNull();
@@ -568,6 +569,21 @@ describe("welcome installation and upgrades", () => {
     vi.mocked(invoke).mockRejectedValueOnce(new Error("cannot open"));
     await act(async () => links[0].click());
     expect(container.querySelector('[role="alert"]')?.textContent).toContain("无法打开浏览器");
+  });
+  it("installs WorkBuddy's CLI in a terminal and falls back to the official guide", async () => {
+    vi.mocked(isTauri).mockReturnValue(true);
+    vi.mocked(invoke).mockResolvedValue(undefined);
+    await mount({ scanAgent: async () => ({ installations: [] }) } as unknown as CoreClient);
+    const card = container.querySelector('[aria-label="WorkBuddy"]')!;
+    const install = card.querySelector<HTMLButtonElement>("button.welcome-install-link")!;
+    expect(install.textContent).toBe("安装 CLI");
+    expect(install.getAttribute("aria-label")).toBe("WorkBuddy：在这台电脑上安装 CLI");
+    await act(async () => install.click());
+    expect(invoke).toHaveBeenLastCalledWith("open_agent_install", { providerId: "workbuddy" });
+    expect(card.querySelector('[role="status"]')?.textContent).toContain("已在终端运行官方安装命令");
+    vi.mocked(invoke).mockRejectedValueOnce(new Error("no terminal"));
+    await act(async () => install.click());
+    expect(invoke).toHaveBeenLastCalledWith("open_website", { url: "https://www.codebuddy.cn/docs/cli/installation" });
   });
   it("keeps version and update controls out of the welcome page", async () => {
     const checkAgentUpdate = vi.fn();

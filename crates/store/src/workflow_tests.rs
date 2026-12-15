@@ -32,6 +32,7 @@ async fn test_plan(core: &Arc<Core>, path: &str) -> Plan {
     .await
     .unwrap();
     let nodes = ["a", "b", "c", "judge"].map(|id| Node {
+        devices: std::collections::BTreeSet::new(),
         id: id.into(),
         kind: if id == "judge" {
             NodeKind::Evaluate
@@ -1288,6 +1289,22 @@ async fn bot_message_routes_through_one_model_turn_to_two_real_scheduler_claims(
                 json!({"tool":"instruct_step","arguments":{"workflow":"selected","nodeId":"a","text":"核对退款口径"}}).to_string()
             } else if input["user"] == "重复工具" {
                 json!({"tool":"list_workflows","arguments":{"projectKey":key}}).to_string()
+            } else if matches!(input["user"].as_str(), Some("网页验证" | "移动验证")) {
+                let agent = input["agents"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|a| a["provider"] == "kimi")
+                    .unwrap();
+                assert_eq!(agent["devices"], json!(["browser"]));
+                let device = if input["user"] == "网页验证" {
+                    "browser"
+                } else {
+                    "phone"
+                };
+                json!({"tool":"dispatch","arguments":{"projectKey":key,"goal":"检查","nodes":[
+                    {"id":"r","agent":agent["key"],"kind":"research","instruction":"检查","inputs":[],"devices":[device]}
+                ]}}).to_string()
             } else if input["user"] == "未查询的模型" {
                 let agent = input["agents"]
                     .as_array()
@@ -1336,7 +1353,8 @@ async fn bot_message_routes_through_one_model_turn_to_two_real_scheduler_claims(
         }
     }
     let store = Arc::new(SqliteStore::open_in_memory().unwrap());
-    let core = Arc::new(Core::new(store.clone()));
+    let core =
+        Arc::new(Core::new(store.clone()).with_browser_program(std::env::current_exe().unwrap()));
     register(&core, store.as_ref(), Arc::new(Router(executor("fake")))).await;
     let claude = Arc::new(FakeDriver::with_executor(executor("claude-code")));
     let kimi = Arc::new(FakeDriver::with_executor(executor("kimi")));
@@ -1362,6 +1380,8 @@ async fn bot_message_routes_through_one_model_turn_to_two_real_scheduler_claims(
         "切换到波波虾",
         "重复工具",
         "未查询的模型",
+        "网页验证",
+        "移动验证",
     ] {
         let scope = (text == "切换到波波虾").then_some(&other);
         bot(
@@ -1379,7 +1399,13 @@ async fn bot_message_routes_through_one_model_turn_to_two_real_scheduler_claims(
             assert_eq!(response["error"], "project_required");
         } else if text == "重复工具" {
             assert_eq!(response["error"], "tool_limit");
-        } else if text == "未查询的模型" {
+        } else if text == "网页验证" {
+            assert_eq!(
+                response["dispatch"]["plan"]["nodes"][0]["devices"],
+                json!(["browser"])
+            );
+            assert!(response["started"].is_null());
+        } else if matches!(text, "未查询的模型" | "移动验证") {
             assert_eq!(response["error"], "agent_required");
         } else if text == "帮我看一下那个应用" {
             assert_eq!(response["text"], "你指的是哪一个项目？");
@@ -1705,3 +1731,83 @@ async fn bot_runtime_switch_preserves_context_and_rejects_stale_or_unavailable_s
 mod delivery;
 #[cfg(unix)]
 mod orchestrators;
+
+#[tokio::test]
+async fn workflow_grants_only_the_confirmed_nodes_devices() {
+    use agent_protocol::workflow::Device;
+    let store = Arc::new(SqliteStore::open_in_memory().unwrap());
+    let exe = std::env::current_exe().unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    let core = Arc::new(
+        Core::new(store.clone())
+            .with_history_query_program(exe.clone())
+            .with_computer_use(exe.clone(), exe, temp.path().into()),
+    );
+    let driver = Arc::new(FakeDriver::with_executor(executor("fake")));
+    register(&core, store.as_ref(), driver.clone()).await;
+    let mut plan = test_plan(&core, temp.path().to_str().unwrap()).await;
+    plan.nodes[0].devices.insert(Device::Phone);
+    plan.nodes[1].devices.insert(Device::Computer);
+    let id = WorkflowId::new();
+    assert!(
+        core.start_workflow(
+            &id,
+            ActorRef::PairedDevice(agent_domain::DeviceId::new()),
+            plan.clone()
+        )
+        .await
+        .is_err()
+    );
+    core.start_workflow(&id, ActorRef::LocalUser, plan)
+        .await
+        .unwrap();
+    let w = finish(&core, &id).await;
+    assert_eq!(w.status, Status::Completed, "{w:?}");
+    let prompts = driver.received_requests().await;
+    assert_eq!(prompts.len(), 4);
+    for id in ["a", "b", "c"] {
+        let prompt = &prompts
+            .iter()
+            .find(|r| r.prompt.contains(&format!("内容-{id}")) && !r.prompt.contains("内容-judge"))
+            .unwrap()
+            .prompt;
+        assert_eq!(prompt.contains("device_list"), id == "a");
+        assert_eq!(prompt.contains("dogcodes_cu_"), id == "b");
+        assert!(!prompt.contains("dogcodes_browser"));
+    }
+    let mut missing = w.plan.clone();
+    missing.nodes[0].devices.insert(Device::Browser);
+    assert!(
+        core.start_workflow(&WorkflowId::new(), ActorRef::LocalUser, missing)
+            .await
+            .is_err()
+    );
+}
+
+#[tokio::test]
+async fn workflow_does_not_dispatch_when_a_granted_device_is_disabled() {
+    let store = Arc::new(SqliteStore::open_in_memory().unwrap());
+    let exe = std::env::current_exe().unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    let core =
+        Arc::new(Core::new(store.clone()).with_computer_use(exe.clone(), exe, temp.path().into()));
+    let driver = Arc::new(FakeDriver::with_executor(executor("fake")));
+    register(&core, store.as_ref(), driver.clone()).await;
+    let mut plan = test_plan(&core, temp.path().to_str().unwrap()).await;
+    plan.nodes.truncate(1);
+    plan.deliverable = "a".into();
+    plan.max_attempts = 1;
+    plan.nodes[0]
+        .devices
+        .insert(agent_protocol::workflow::Device::Computer);
+    let id = WorkflowId::new();
+    core.start_workflow(&id, ActorRef::LocalUser, plan)
+        .await
+        .unwrap();
+    core.computer_use_control(serde_json::json!({"type":"set","enabled":false}))
+        .await
+        .unwrap();
+    let w = finish(&core, &id).await;
+    assert_eq!(w.status, Status::NeedsAttention);
+    assert!(driver.received_requests().await.is_empty());
+}

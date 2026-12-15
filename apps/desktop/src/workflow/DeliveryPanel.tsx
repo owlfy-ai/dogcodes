@@ -9,6 +9,7 @@ import { deliveryIssue, deliveryLabel, deliveryCopy } from "../i18n/delivery";
 import "./DeliveryPanel.css";
 
 const commands: Record<string, string> = {
+  flutter: "flutter test --no-pub --concurrency=2 --reporter json",
   web_build: "npm run build",
   acceptance: "DogCodes acceptance",
   go_verbose: "go test -v ./...",
@@ -28,6 +29,36 @@ const commands: Record<string, string> = {
   pytest: "python3 -m pytest",
   unittest: "python3 -m unittest discover -s tests",
 };
+
+function Screenshot({ id, head, round, tag, request }: {
+  id: string;
+  head: string;
+  round: number;
+  tag: string;
+  request: WorkflowRequest;
+}) {
+  const c = deliveryCopy(useI18n().resolvedLanguage);
+  const [image, setImage] = useState<string>();
+  const [loading, setLoading] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const label = `${c.evidence} · ${tag} · ${c.round(round)}`;
+  return (
+    <details className="br-screenshot" onToggle={(e) => {
+      if (!e.currentTarget.open || loading || image) return;
+      setLoading(true);
+      setFailed(false);
+      void request<string>({ type: "screenshot", id, head, round, tag })
+        .then(setImage)
+        .catch(() => setFailed(true))
+        .finally(() => setLoading(false));
+    }}>
+      <summary>{label} · <code>{head.slice(0, 8)}</code></summary>
+      {loading && <LoadingStatus>{c.evidence}</LoadingStatus>}
+      {failed && <p role="alert">{c.imageFailed}</p>}
+      {image && <img alt={label} src={`data:image/jpeg;base64,${image}`} />}
+    </details>
+  );
+}
 
 function Diff({ id, head, request }: { id: string; head: string; request: WorkflowRequest }) {
   const { resolvedLanguage: lang } = useI18n();
@@ -60,6 +91,7 @@ function Adopt({ flow, head, request }: { flow: Workflow; head: string; request:
   const [failed, setFailed] = useState(false);
   const [saved, setSaved] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
+  const snapshot = flow.plan.delivery?.sourceHead;
   if (!flow.delivery?.ready || flow.delivery.adopted) return null;
   async function apply() {
     setPending(true);
@@ -95,20 +127,89 @@ function Adopt({ flow, head, request }: { flow: Workflow; head: string; request:
           <p>
             {flow.plan.goal} · <code>{head.slice(0, 8)}</code>
           </p>
-          <p>{c.adoption}</p>
-          {failed && <p role="alert">{c.adoptionFailed}</p>}
+          <p>{snapshot ? c.snapshotAdoption : c.adoption}</p>
+          {failed && <p role="alert">{snapshot ? c.snapshotFailed : c.adoptionFailed}</p>}
         </ConfirmDialog>
       )}
     </div>
   );
 }
 
+function Published({flow, request}: {flow: Workflow; request: WorkflowRequest}) {
+  const c = deliveryCopy(useI18n().resolvedLanguage);
+  const [progress, setProgress] = useState("");
+  const [loading, setLoading] = useState(false);
+  const receipt = flow.desk?.publication;
+  if (!receipt) return null;
+  async function refresh() {
+    setLoading(true);
+    try {
+      const result = await request<{state: string; details: string}>({type: "publication_status", id: flow.id});
+      setProgress(result.state + " · " + result.details);
+    } catch {
+      setProgress(c.ciFailed);
+    } finally {
+      setLoading(false);
+    }
+  }
+  return (
+    <div className="br-adopt">
+      <strong>{c.sent} · {receipt.branch}</strong>
+      {receipt.pullRequest && <button type="button" disabled={loading} onClick={() => void refresh()}>
+        {loading ? <LoadingStatus>{c.ci}</LoadingStatus> : receipt.repository + " #" + receipt.pullRequest + " · " + c.ci}
+      </button>}
+      {progress && <pre>{progress}</pre>}
+    </div>
+  );
+}
+
+function Publish({flow,head,request}:{flow:Workflow;head:string;request:WorkflowRequest}) {
+  const c=deliveryCopy(useI18n().resolvedLanguage);
+  const [origin,setOrigin]=useState("");
+  const [draft,setDraft]=useState(false);
+  const [busy,setBusy]=useState(false);
+  const [failed,setFailed]=useState(false);
+  const [branch,setBranch]=useState("");
+  const trigger=useRef<HTMLButtonElement>(null);
+  async function send(confirm:boolean){
+    if(busy)return;
+    setBusy(true);
+    setFailed(false);
+    try{
+      const target={id:flow.id,version:flow.version,head};
+      if(confirm && origin){
+        setBranch(await request<string>({type:"publish_candidate",...target,origin,openPr:draft}));
+        setOrigin("");
+      }else{
+        setDraft(false);
+        setOrigin(await request<string>({type:"publication_target",...target}));
+      }
+    }catch{setFailed(true)}finally{setBusy(false)}
+  }
+  return <div className="br-adopt">
+    {branch ? <strong>{c.sent} · {branch}</strong> :
+      <button ref={trigger} disabled={busy} onClick={()=>void send(false)}>{busy ? <LoadingStatus>{c.sending}</LoadingStatus> : c.publish}</button>}
+    {failed && !origin && <p role="alert">{c.sendFailed}</p>}
+    {origin && <ConfirmDialog title={c.publish} confirmLabel={c.publish} busy={busy} returnFocus={trigger}
+      onConfirm={()=>void send(true)} onCancel={()=>{setOrigin("");setFailed(false)}}>
+      <p>{c.sendWarning}</p>
+      <p><code>{origin}</code></p>
+      <p><code>codex/dogcodes-{flow.id}</code> · <code>{head}</code></p>
+      {/^(https:\/\/github[.]com\/|git@github[.]com:|ssh:\/\/git@github[.]com\/)/.test(origin) &&
+        <label><input type="checkbox" checked={draft} disabled={busy} onChange={e=>setDraft(e.target.checked)}/>{c.draft}</label>}
+      {failed && <p role="alert">{c.sendFailed}</p>}
+    </ConfirmDialog>}
+  </div>
+}
+
 export function DeliveryPanel({
+  allowPublish,
   projects, workflows, onOpen,
   plan,
   flow,
   request,
 }: {
+  allowPublish?: boolean;
   plan: Plan;
   projects?:ProjectSummary[];
   workflows?:Workflow[];
@@ -122,12 +223,28 @@ export function DeliveryPanel({
   if (!policy) return null;
   const d = flow?.delivery;
   const candidates = policy.candidates;
+  const scopes = [plan, ...(plan.supervision?.companions ?? []).map((scope) => scope.plan)];
+  const previews = scopes
+    .flatMap((scope) => {
+      const runtime = scope.delivery?.uiRuntime;
+      if (!runtime || scope.delivery?.candidates) return [];
+      const tool = runtime === "electron" ? "Computer Use" :
+        runtime === "android" || runtime === "ios" ? "Phone Use" : "Browser Use";
+      const project = projects?.find((p) => p.projectId === scope.projectId);
+      const reviewers = scope.nodes.filter((n) => n.kind === "review").map((n) => n.executor.providerId);
+      return [<p key={scope.projectId}>
+        {project?.displayName ?? scope.projectId} · {tool} · {c.runtimes[runtime]}
+        {!!reviewers.length && <> → {reviewers.join(" + ")}</>}
+      </p>];
+    });
   const title = candidates ? c.compare : c.integrate;
   return (
     <section className="br-gate" aria-label={title}>
       <div className="br-gate-heading">
         <strong>{title}</strong>
-        <code data-tooltip={policy.base}>{policy.base.slice(0, 8)}</code>
+        <code data-tooltip={policy.sourceHead ? policy.sourceHead + " → " + policy.base : policy.base}>
+          {policy.sourceHead ? c.snapshot : policy.base.slice(0, 8)}
+        </code>
         {!candidates && (
           <span>
             {c.rework} {d ? d.round - 1 : 0} / {policy.maxReworks}
@@ -135,9 +252,16 @@ export function DeliveryPanel({
         )}
       </div>
       <TeamPanel plan={plan} flow={flow} projects={projects} workflows={workflows} onOpen={onOpen} request={request} />
+      {previews.length > 0 && (
+        <div className="br-team">
+          <strong>{c.interaction}</strong>
+          {previews}
+          {!flow && <p>{c.disclosure}</p>}
+        </div>
+      )}
       {!flow && (
         <p>
-          {c.isolated}
+          {scopes.some((scope) => scope.delivery?.sourceHead) ? c.snapshotScope : c.isolated}
           {!candidates && c.approval}
         </p>
       )}
@@ -174,17 +298,23 @@ export function DeliveryPanel({
         <details key={v.round + v.command}>
           <summary>
             <span className={v.exit === 0 ? "br-gate-ok" : "br-gate-issue"}>
-              {v.exit === 0 ? c.passed : c.failed}
+              {v.exit === null ? c.unverified : v.exit === 0 ? c.passed : c.failed}
             </span>
             {" · "}
             {c.round(v.round)} · <code>{v.command}</code> · {v.head.slice(0, 8)}
           </summary>
           <small>
-            {v.environment} · exit {v.exit} · {new Date(v.at).toLocaleString(lang)}
+            {v.environment}{v.exit !== null && ` · exit ${v.exit}`} · {new Date(v.at).toLocaleString(lang)}
           </small>
           <pre>{v.output}</pre>
         </details>
       ))}
+      {flow && request && d?.checks.flatMap((v) =>
+        Object.entries(v.screenshots ?? {}).map(([tag, digest]) => (
+          <Screenshot key={`${flow.id}-${v.round}-${v.head}-${tag}-${digest}`} request={request}
+            id={flow.id} head={v.head} round={v.round} tag={tag} />
+        ))
+      )}
       {d?.feedback.map((feedback, i) => (
         <details key={i}>
           <summary>
@@ -209,6 +339,10 @@ export function DeliveryPanel({
       )}
       {d && flow && request && !candidates && d.head !== policy.base && (
         <Diff key={d.head} id={flow.id} head={d.head} request={request} />
+      )}
+      {flow?.desk?.publication && request && <Published flow={flow} request={request} />}
+      {allowPublish && !policy.sourceHead && flow && !flow.desk?.publication && request && d?.ready && !d.adopted && !candidates && flow.desk?.approved===d.head && (
+        <Publish key={"publish-" + flow.version} flow={flow} head={d.head} request={request} />
       )}
       {flow && request && d && !candidates && (
         <Adopt key={flow.version} flow={flow} head={d.head} request={request} />

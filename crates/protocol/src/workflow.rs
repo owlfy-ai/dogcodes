@@ -5,6 +5,15 @@ use agent_domain::{
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Device {
+    Browser,
+    Computer,
+    Phone,
+}
+
 #[path = "coordination.rs"]
 mod coordination;
 pub use coordination::*;
@@ -33,9 +42,23 @@ pub struct Plan {
     pub memories: Vec<MemoryRef>,
 }
 
+impl Plan {
+    #[must_use]
+    pub fn requires_devices(&self) -> bool {
+        self.nodes.iter().any(|node| !node.devices.is_empty())
+            || self
+                .supervision
+                .as_ref()
+                .is_some_and(|s| s.companions.iter().any(|c| c.plan.requires_devices()))
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Node {
+    /// Explicit per-role device grants. Absent on old plans and ordinary coding work.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub devices: std::collections::BTreeSet<Device>,
     pub id: String,
     pub kind: NodeKind,
     pub instruction: String,
@@ -132,6 +155,11 @@ impl Phase {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Attempt {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quota_reset_at: Option<i64>,
+    /// Keep the original identity when a later plan revision changes the executor.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub executor: Option<ExecutorRef>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base: Option<String>,
     pub number: u16,
@@ -248,6 +276,7 @@ pub enum Check {
     PytestVerbose,
     Acceptance,
     WebBuild,
+    Flutter,
     NpmCi,
     PnpmCi,
     ElectronTsc,
@@ -264,9 +293,28 @@ pub enum Check {
     Missing,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UiRuntime {
+    Static,
+    NodeStart,
+    Vite,
+    Next,
+    Electron,
+    Android,
+    Ios,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DeliveryPolicy {
+    /// For a private worktree snapshot, the actual project commit that parents
+    /// `base`. The snapshot must never become part of a published branch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_head: Option<String>,
+    /// Fixed by the local repository at confirmation. Old plans keep the legacy static checks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ui_runtime: Option<UiRuntime>,
     pub base: String,
     pub candidates: bool,
     pub max_reworks: u16,
@@ -288,6 +336,9 @@ pub struct Revision {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Verification {
+    /// Criterion to content hash. Image bytes stay out of events and projections.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub screenshots: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub cases: String,
     pub round: u16,

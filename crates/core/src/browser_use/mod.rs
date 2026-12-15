@@ -32,8 +32,17 @@ use tokio::{
     sync::{Mutex, Semaphore},
 };
 
-const MAX_PAGES: usize = 4;
+pub(crate) const MAX_PAGES: usize = 4;
 type BrowserTargets = Arc<RwLock<BTreeMap<TargetId, SharedTarget>>>;
+pub(crate) static TOOL_NAMES: std::sync::LazyLock<Vec<String>> = std::sync::LazyLock::new(|| {
+    tools::catalog()["tools"]
+        .as_array()
+        .unwrap()
+        .clone()
+        .iter()
+        .filter_map(|tool| tool["name"].as_str().map(str::to_owned))
+        .collect()
+});
 pub(crate) const MCP_NAME: &str = "dogcodes_browser";
 
 pub(crate) struct Host {
@@ -286,6 +295,12 @@ pub(crate) struct Lease {
 impl Drop for Lease {
     fn drop(&mut self) {
         self.active.store(false, Ordering::Release);
+    }
+}
+
+impl Host {
+    pub(crate) fn configured(&self) -> bool {
+        self.program.is_some()
     }
 }
 
@@ -1852,7 +1867,7 @@ mod tests {
         };
         let slots = Arc::new(Semaphore::new(1));
         let agent = AtomicBool::new(true);
-        let (url, server) = serve_page(r#"<title>0</title><input autofocus><script>document.onclick=()=>document.title=String(+document.title+1)</script>"#).await;
+        let (url, server) = serve_page(r"<title>0</title><input autofocus><script>document.onclick=()=>document.title=String(+document.title+1)</script>").await;
         let status = task
             .execute(
                 Action::Navigate {

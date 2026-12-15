@@ -66,6 +66,19 @@ impl PermissionCatalog {
                 DriverError::CapabilityUnavailable("backendText.noReviewPermissionMode".into())
             })
     }
+    /// Prefer an interactive approval flow for UI work when plan mode only produces a plan.
+    pub fn device_analysis_mode(&self) -> Result<Option<String>, DriverError> {
+        let mode = self.analysis_mode()?;
+        if mode.as_deref() == Some("plan")
+            && self
+                .modes
+                .iter()
+                .any(|m| m.id == "desktop-approvals" && !m.dangerous)
+        {
+            return Ok(Some("desktop-approvals".into()));
+        }
+        Ok(mode)
+    }
     /// The mode that grants the agent the most, judged from the catalog: the
     /// first known full-access ID, else any mode the agent marks dangerous.
     /// `None` when the catalog offers nothing beyond its normal modes.

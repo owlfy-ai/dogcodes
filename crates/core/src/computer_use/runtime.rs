@@ -6,7 +6,7 @@ use std::{path::Path, process::Stdio, time::Duration};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 
 pub(super) const MAX_FRAME: usize = 24 * 1024 * 1024;
-pub(super) const TOOLS: &[&str] = &[
+pub(crate) const TOOLS: &[&str] = &[
     "list_apps",
     "list_windows",
     "launch_app",

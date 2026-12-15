@@ -4,7 +4,7 @@ use super::*;
 use serde_json::json;
 use std::os::unix::fs::PermissionsExt;
 
-const SCRIPT: &str = r#"#!/usr/bin/env python3
+const SCRIPT: &str = r"#!/usr/bin/env python3
 import json, os, sys
 from pathlib import Path
 agent=Path(__file__).name
@@ -95,7 +95,7 @@ for line in sys.stdin:
   update(dict(sessionUpdate='agent_message_chunk',content=dict(type='text',text=text)))
   result(dict(stopReason='end_turn'))
  else:result({})
-"#;
+";
 
 #[tokio::test]
 async fn bot_drivers_use_private_sessions_and_complete_the_core_tool_loop() {

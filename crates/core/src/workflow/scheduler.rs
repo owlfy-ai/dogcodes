@@ -1,7 +1,9 @@
 //! Pure decisions. A ready candidate still needs a transactional claim.
 use super::invalid;
 use crate::CoreError;
-use agent_protocol::workflow::{Access, Input, Node, NodeKind, Phase, Plan, Status, Workflow};
+use agent_protocol::workflow::{
+    Access, Device, Input, Node, NodeKind, Phase, Plan, Status, Workflow,
+};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub const MAX_NODES: usize = 32;
@@ -138,12 +140,27 @@ pub fn decide(workflow: &Workflow, now: i64, available: usize) -> BTreeMap<Strin
         .saturating_sub(workflow.occupied())
         .min(available);
     let mut results = BTreeMap::new();
+    // Don't fill execution slots with tasks that must wait on the same device.
+    let mut exclusive: BTreeSet<_> = workflow
+        .plan
+        .nodes
+        .iter()
+        .filter(|n| workflow.current(&n.id).is_some_and(|a| a.phase.active()))
+        .flat_map(|n| n.devices.iter().copied())
+        .filter(|d| *d != Device::Browser)
+        .collect();
     for node in &workflow.plan.nodes {
         let mut decision = candidate(workflow, node, now);
         if decision == Decision::Claim {
-            if slots == 0 {
+            if slots == 0 || !exclusive.is_disjoint(&node.devices) {
                 decision = Decision::Capacity;
             } else {
+                exclusive.extend(
+                    node.devices
+                        .iter()
+                        .copied()
+                        .filter(|d| *d != Device::Browser),
+                );
                 slots -= 1;
             }
         }

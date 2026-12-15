@@ -1077,6 +1077,7 @@ export const uiDe: UiMessages = {
       kiroOn: "Autopilot: führt Werkzeugaktionen ohne Nachfrage aus.",
       opencodeBuild: "Standard-Agent von OpenCode; Werkzeuge folgen deinen konfigurierten Berechtigungen.",
       opencodePlan: "Planmodus; alle Bearbeitungswerkzeuge sind deaktiviert.",
+      piInspect: "Pi kann Dateien lesen und durchsuchen und aktivierte Geräte bedienen. Shell und Dateibearbeitung sind deaktiviert.",
       piNative: "Pi hat keine Freigaben pro Werkzeug und keine Sandbox; Werkzeuge laufen direkt, Nachfragen von Erweiterungen erscheinen im Gespräch.",
       minimaxAsk: "Fragt nur vor sensiblen Aktionen nach; routinemäßige Arbeit im Arbeitsbereich läuft ohne Rückfrage.",
       minimaxAuto: "Entscheidet selbst und fragt nur bei hohem Risiko nach.",

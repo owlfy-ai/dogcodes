@@ -2,13 +2,14 @@
 use super::{BotProfile, invalid};
 use crate::{
     Core, CoreError,
-    commit_summary::{TextPurpose, run_text_session},
+    commit_summary::{TextError, TextPurpose, run_text_session_typed},
 };
 use agent_domain::ExecutorRef;
 use std::sync::Arc;
 
 pub(super) struct OrchestratorRuntime {
     pub executor: ExecutorRef,
+    backup: Option<ExecutorRef>,
     model: Option<String>,
     thinking: Option<String>,
     driver: Arc<dyn driver_api::AgentDriver>,
@@ -71,11 +72,39 @@ impl OrchestratorRuntime {
             }
         }
         Ok(Self {
+            backup: profile.backup_executor.clone().filter(|e| e != &executor),
             executor,
             driver,
             model: profile.model.clone(),
             thinking: profile.thinking.clone(),
         })
+    }
+
+    // Planning and exploration have no durable ticket. Retry only this
+    // tool-free inference, never a prior dispatch, click or tool action.
+    pub async fn invoke_with_backup(
+        &mut self,
+        core: &Core,
+        prompt: String,
+        system: String,
+    ) -> Result<String, CoreError> {
+        let Some(backup) = self.backup.clone() else {
+            return self.invoke(core, prompt, system).await;
+        };
+        match self.invoke(core, prompt.clone(), system.clone()).await {
+            Err(CoreError::Driver(driver_api::DriverError::QuotaExhausted { .. })) => {
+                *self = Self::resolve(
+                    core,
+                    &BotProfile {
+                        executor: Some(backup),
+                        ..Default::default()
+                    },
+                )
+                .await?;
+                self.invoke(core, prompt, system).await
+            }
+            result => result,
+        }
     }
 
     pub async fn invoke(
@@ -88,7 +117,7 @@ impl OrchestratorRuntime {
         if !Arc::ptr_eq(&execution.driver, &self.driver) {
             return Err(invalid("orchestrator installation changed"));
         }
-        run_text_session(
+        run_text_session_typed(
             execution.driver,
             prompt,
             self.model.as_deref(),
@@ -99,7 +128,12 @@ impl OrchestratorRuntime {
             },
         )
         .await
-        .map_err(CoreError::CapabilityUnavailable)
+        .map_err(|e| match e {
+            TextError::Quota(resets_at_unix) => {
+                CoreError::Driver(driver_api::DriverError::QuotaExhausted { resets_at_unix })
+            }
+            TextError::Other(s) => CoreError::CapabilityUnavailable(s),
+        })
     }
 }
 

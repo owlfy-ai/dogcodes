@@ -121,26 +121,57 @@ fn balance(label: &str, value: &Value, currency: &str) -> Option<ProviderBalance
         label: label.into(),
         amount: amount(value)?,
         currency: currency.into(),
+        granted: false,
     })
+}
+/// Money the provider gave, shown beside the paid balance only while some is left.
+fn granted(label: &str, value: &Value, currency: &str) -> Option<ProviderBalance> {
+    balance(label, value, currency)
+        .filter(|b| b.amount > 0.0)
+        .map(|b| ProviderBalance { granted: true, ..b })
+}
+
+/// The workspace's prepaid balance, in micro-cents (100,000,000 to the dollar), which Zen
+/// models and Go's "Use balance" draw on. Other billing modes have no balance to show.
+pub(super) fn opencode_balance(payload: &Value) -> Result<Vec<ProviderBalance>, DriverError> {
+    if payload["billingMode"] != "prepaid" {
+        return Err(invalid());
+    }
+    let micro_cents: i64 = payload["balanceMicroCents"]
+        .as_str()
+        .filter(|text| !text.is_empty() && text.len() <= 20)
+        .and_then(|text| text.parse().ok())
+        .ok_or_else(invalid)?;
+    #[allow(clippy::cast_precision_loss)]
+    let amount = micro_cents as f64 / 100_000_000.0;
+    Ok(vec![ProviderBalance {
+        label: "OpenCode Zen".into(),
+        amount,
+        currency: "USD".into(),
+        granted: false,
+    }])
 }
 pub(super) fn deepseek(payload: &Value) -> Result<Vec<ProviderBalance>, DriverError> {
     let rows = payload["balance_infos"].as_array().ok_or_else(invalid)?;
     let balances: Vec<_> = rows
         .iter()
         .filter_map(|row| {
-            balance(
-                "DeepSeek API",
-                &row["topped_up_balance"],
-                row["currency"].as_str()?,
-            )
+            let currency = row["currency"].as_str()?;
+            let paid = balance("DeepSeek API", &row["topped_up_balance"], currency)?;
+            Some([
+                Some(paid),
+                granted("DeepSeek API", &row["granted_balance"], currency),
+            ])
         })
+        .flatten()
+        .flatten()
         .collect();
     if balances.is_empty() {
         return Err(invalid());
     }
     Ok(balances)
 }
-/// Only recharge wallets are projected; bundled bonus data is ignored.
+/// Recharge wallets, then any bonus money left; bonus wallets alone are no reading.
 pub(super) fn deepseek_platform(payload: &Value) -> Result<Vec<ProviderBalance>, DriverError> {
     match payload["code"].as_i64() {
         Some(0) => {}
@@ -150,13 +181,20 @@ pub(super) fn deepseek_platform(payload: &Value) -> Result<Vec<ProviderBalance>,
     }
     let data = &payload["data"]["biz_data"];
     let rows = data["normal_wallets"].as_array().ok_or_else(invalid)?;
-    let balances: Vec<_> = rows
+    let mut balances: Vec<_> = rows
         .iter()
         .filter_map(|row| balance("DeepSeek", &row["balance"], row["currency"].as_str()?))
         .collect();
     if balances.is_empty() {
         return Err(invalid());
     }
+    balances.extend(
+        data["bonus_wallets"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|row| granted("DeepSeek", &row["balance"], row["currency"].as_str()?)),
+    );
     Ok(balances)
 }
 pub(super) fn sub2api(payload: &Value, label: &str) -> Result<Vec<ProviderBalance>, DriverError> {

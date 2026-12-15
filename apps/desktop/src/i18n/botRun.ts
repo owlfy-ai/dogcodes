@@ -1,4 +1,7 @@
 const zh = {
+  devices: { browser: "浏览器", computer: "本机桌面", phone: "移动模拟器" },
+  deviceGrant: "允许下列步骤查看并操作对应设备，文件权限单独生效。",
+  fileReadOnly: "文件只读",
   locate: "定位流程",
   stop: "停止",
   confirmStop: "确认停止",
@@ -30,6 +33,9 @@ const zh = {
   summarize: "请综合这项任务的所有最终报告，归纳共识、分歧和建议的下一步，并注明各自的依据。",
 };
 const en: typeof zh = {
+  devices: { browser: "Browser", computer: "Local desktop", phone: "Mobile simulator" },
+  deviceGrant: "Allow these steps to view and control the listed devices. File permissions apply separately.",
+  fileReadOnly: "Read-only files",
   locate: "Show in chat",
   stop: "Stop",
   confirmStop: "Confirm stop",

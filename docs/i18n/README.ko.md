@@ -17,7 +17,7 @@ dog.codes은 코딩 에이전트, 대화, 코드 변경 사항, 프로젝트 실
 
 ## 지원 에이전트
 
-이미 사용 중인 에이전트를 연결하세요. 아래 15개 연동이 구현되어 있습니다. 모델, 승인, 사용량 정보, 복구 기능은 에이전트와 설치 버전에 따라 다릅니다. 먼저 각 에이전트의 공식 도구로 설치하고 로그인하세요.
+이미 사용 중인 에이전트를 연결하세요. 아래 16개 연동이 구현되어 있습니다. 모델, 승인, 사용량 정보, 복구 기능은 에이전트와 설치 버전에 따라 다릅니다. 먼저 각 에이전트의 공식 도구로 설치하고 로그인하세요.
 
 <p align="center">
   <a href="https://developers.openai.com/codex/"><img src="../../docs/images/readme/agents/codex.png" alt="Codex" height="36" /></a>
@@ -29,6 +29,7 @@ dog.codes은 코딩 에이전트, 대화, 코드 변경 사항, 프로젝트 실
   <a href="https://z.ai/"><img src="../../docs/images/readme/agents/zcode.png" alt="ZCode" height="36" /></a>
   <a href="https://antigravity.google/"><img src="../../docs/images/readme/agents/antigravity.png" alt="Antigravity" height="36" /></a>
   <a href="https://www.codebuddy.ai/"><img src="../../docs/images/readme/agents/codebuddy.png" alt="CodeBuddy" height="36" /></a>
+  <a href="https://www.workbuddy.cn/"><img src="../../apps/desktop/src/assets/workbuddy.png" alt="WorkBuddy" height="36" /></a>
   <a href="https://pi.dev/"><img src="../../docs/images/readme/agents/pi.png" alt="Pi" height="36" /></a>
   <a href="https://opencode.ai/"><img src="../../docs/images/readme/agents/opencode.png" alt="OpenCode" height="36" /></a>
   <br />
@@ -59,7 +60,7 @@ dog.codes은 코딩 에이전트, 대화, 코드 변경 사항, 프로젝트 실
 
 ### 할당량과 사용량을 한눈에
 
-**지원하는 15가지 코딩 에이전트의 할당량, 사용량, 초기화 시각, 버전을 한곳에서 관리합니다.**
+**지원하는 16가지 코딩 에이전트의 할당량, 사용량, 초기화 시각, 버전을 한곳에서 관리합니다.**
 
 - 에이전트별 남은 할당량과 초기화 시각을 한눈에 보고 작업을 계획해 토큰을 알뜰하게 쓰세요.
 - 에이전트 버전을 한곳에서 관리하고 클릭 한 번으로 업그레이드합니다.
@@ -242,6 +243,7 @@ dog.codes는 각 에이전트의 로컬 프로세스 인터페이스에 연결�
 | ZCode | 네이티브 `app-server`(내장 `zcode.cjs`) | 데스크톱 클라이언트(내장 CLI) |
 | Antigravity | 네이티브 헤드리스 `stream-json`(`agy`) | CLI |
 | CodeBuddy | ACP(`codebuddy --acp`) | CLI |
+| WorkBuddy | ACP (`codebuddy --acp`, 별도 로그인) | CLI (CodeBuddy CLI) |
 | Pi | 네이티브 RPC(`pi --mode rpc`) | CLI |
 | OpenCode | ACP(`opencode acp`) | 데스크톱 클라이언트 + CLI |
 | DeepSeek Harness | ACP(`dsh --profile acp`) | 데스크톱 클라이언트 + CLI |

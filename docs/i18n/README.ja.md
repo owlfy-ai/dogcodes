@@ -17,7 +17,7 @@ dog.codes は、コーディングエージェント、会話、コードの変�
 
 ## 対応エージェント
 
-普段使っているエージェントを接続できます。以下の 15 種類との連携は実装済みです。モデル、承認、使用量データ、復旧機能はエージェントとバージョンによって異なります。先に公式ツールでインストールとログインを済ませてください。
+普段使っているエージェントを接続できます。以下の 16 種類との連携は実装済みです。モデル、承認、使用量データ、復旧機能はエージェントとバージョンによって異なります。先に公式ツールでインストールとログインを済ませてください。
 
 <p align="center">
   <a href="https://developers.openai.com/codex/"><img src="../../docs/images/readme/agents/codex.png" alt="Codex" height="36" /></a>
@@ -29,6 +29,7 @@ dog.codes は、コーディングエージェント、会話、コードの変�
   <a href="https://z.ai/"><img src="../../docs/images/readme/agents/zcode.png" alt="ZCode" height="36" /></a>
   <a href="https://antigravity.google/"><img src="../../docs/images/readme/agents/antigravity.png" alt="Antigravity" height="36" /></a>
   <a href="https://www.codebuddy.ai/"><img src="../../docs/images/readme/agents/codebuddy.png" alt="CodeBuddy" height="36" /></a>
+  <a href="https://www.workbuddy.cn/"><img src="../../apps/desktop/src/assets/workbuddy.png" alt="WorkBuddy" height="36" /></a>
   <a href="https://pi.dev/"><img src="../../docs/images/readme/agents/pi.png" alt="Pi" height="36" /></a>
   <a href="https://opencode.ai/"><img src="../../docs/images/readme/agents/opencode.png" alt="OpenCode" height="36" /></a>
   <br />
@@ -59,7 +60,7 @@ dog.codes は、コーディングエージェント、会話、コードの変�
 
 ### クォータと使用量をひと目で把握
 
-**対応する 15 種類のコーディングエージェントのクォータ、使用量、リセット時刻、バージョンをまとめて管理します。**
+**対応する 16 種類のコーディングエージェントのクォータ、使用量、リセット時刻、バージョンをまとめて管理します。**
 
 - 各エージェントの残りクォータとリセット時刻がひと目でわかり、作業を計画してトークンを無駄なく使えます。
 - エージェントのバージョンを一元管理し、ワンクリックでアップグレードできます。
@@ -242,6 +243,7 @@ dog.codes は各エージェントのローカルプロセスのインターフ�
 | ZCode | ネイティブ `app-server`（内蔵 `zcode.cjs`） | デスクトップクライアント（内蔵 CLI） |
 | Antigravity | ネイティブのヘッドレス `stream-json`（`agy`） | CLI |
 | CodeBuddy | ACP（`codebuddy --acp`） | CLI |
+| WorkBuddy | ACP（`codebuddy --acp`、専用のサインイン） | CLI（CodeBuddy のもの） |
 | Pi | ネイティブ RPC（`pi --mode rpc`） | CLI |
 | OpenCode | ACP（`opencode acp`） | デスクトップクライアント + CLI |
 | DeepSeek Harness | ACP（`dsh --profile acp`） | デスクトップクライアント + CLI |

@@ -1077,6 +1077,7 @@ export const uiEs: UiMessages = {
       kiroOn: "Piloto automático: ejecuta acciones de herramientas sin preguntar.",
       opencodeBuild: "Agente predeterminado de OpenCode; las herramientas siguen los permisos que configuraste.",
       opencodePlan: "Modo plan; todas las herramientas de edición están desactivadas.",
+      piInspect: "Pi puede leer y buscar archivos y usar los dispositivos habilitados. La consola y la edición de archivos están desactivadas.",
       piNative: "Pi no tiene aprobaciones por herramienta ni sandbox; las herramientas se ejecutan directamente y las preguntas de extensiones aparecen en la conversación.",
       minimaxAsk: "Solo pide confirmación para acciones sensibles; el trabajo habitual en el espacio de trabajo se ejecuta sin preguntar.",
       minimaxAuto: "Decide por sí mismo y solo pregunta cuando el riesgo es alto.",

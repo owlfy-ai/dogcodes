@@ -28,7 +28,7 @@ export function stateOfPhase(phase: WorkflowPhase): NodeState {
     case "succeeded":
       return "succeeded";
     case "failed":
-      return "failed";
+      return phase.retryAt != null ? "waiting" : "failed";
     case "unknown":
       return "unknown";
     case "cancelled":

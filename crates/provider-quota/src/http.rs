@@ -21,8 +21,9 @@ pub(super) async fn get(credential: &Credential) -> Result<Value, Failure> {
         Kind::DeepSeekPlatform => builder.header("x-dsh-auth-token", &credential.key),
         _ => builder.bearer_auth(&credential.key),
     };
-    let builder = match &credential.org_id {
-        Some(org_id) if credential.kind == Kind::Go => builder.header("x-opencode-org-id", org_id),
+    let builder = match (&credential.org_id, credential.kind) {
+        (Some(org_id), Kind::Go) => builder.header("x-opencode-org-id", org_id),
+        (Some(org_id), Kind::OpenCodeBalance) => builder.header("x-org-id", org_id),
         _ => builder,
     };
     let mut response = builder

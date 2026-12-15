@@ -14,6 +14,7 @@ pub(super) struct AgentEntry {
     pub provider: String,
     pub names: Vec<String>,
     pub projects: Vec<String>,
+    pub devices: std::collections::BTreeSet<agent_protocol::workflow::Device>,
     #[serde(skip)]
     pub executor: ExecutorRef,
     #[serde(skip)]
@@ -71,6 +72,7 @@ impl Core {
             agents.push(AgentEntry {
                 key: format!("a{}", agents.len() + 1),
                 names: names(&provider),
+                devices: self.workflow_device_support(&executor).await,
                 provider,
                 projects: projects
                     .iter()

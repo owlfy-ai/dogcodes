@@ -1077,6 +1077,7 @@ export const uiEn = {
       kiroOn: "Autopilot: runs tool actions without asking.",
       opencodeBuild: "OpenCode's default agent; tools follow your configured permissions.",
       opencodePlan: "Plan mode; all edit tools are disabled.",
+      piInspect: "Pi can read and search files and use enabled device tools. Shell and file editing tools are disabled.",
       piNative: "Pi has no per-tool approvals or sandbox; tools run directly and extension prompts appear in the conversation.",
       minimaxAsk: "Confirms sensitive actions; routine workspace work runs without asking.",
       minimaxAuto: "Decides on its own and asks only when the risk is high.",

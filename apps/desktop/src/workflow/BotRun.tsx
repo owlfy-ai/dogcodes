@@ -1,7 +1,8 @@
 import { Fragment, useMemo, useRef, useState } from "react";
 import type { ProjectSummary, TaskSummary } from "@dogcodes/protocol";
+import { executorKey } from "../agentOptions";
 import { AgentIcon, providerLabel } from "../agentPresentation";
-import { useI18n } from "../i18n";
+import { t, useI18n } from "../i18n";
 import { botCopy } from "../i18n/bot";
 import { runCopy } from "../i18n/botRun";
 import { assistantCopy } from "../i18n/workflowAssistant";
@@ -199,6 +200,7 @@ function RunControls({
 }
 
 interface RunProps {
+  allowPublish?: boolean;
   projects?:ProjectSummary[];
   workflows?:Workflow[];
   openProjectRun?:(id:string)=>void;
@@ -221,6 +223,7 @@ interface RunProps {
   onRetry: (id: string) => void;
 }
 export function BotRun({
+  allowPublish,
   projects,workflows,openProjectRun,
   id,
   plan,
@@ -253,6 +256,35 @@ export function BotRun({
   );
   const finished = infos.filter((i) => i.state === "succeeded").length;
   const live = flow?.status === "active";
+  const desk = flow?.desk;
+  const primary = plan.supervision?.executor;
+  const coordinating = desk?.pending?.coordinator ?? desk?.history.at(-1)?.wake?.coordinator;
+  const latestBlock = desk?.quotaBlocks?.at(-1);
+  const retryTime = (at: number) => {
+    const date = new Date(at);
+    return date.toLocaleString(lang, {
+      ...(date.toDateString() === new Date().toDateString() ? {} : { month: "numeric", day: "numeric" }),
+      hour: "2-digit", minute: "2-digit",
+    });
+  };
+  const primaryActive = primary && coordinating && executorKey(coordinating) === executorKey(primary);
+  const pendingReset = live && latestBlock && desk?.pending?.ticket === latestBlock.ticket &&
+    desk.retryConsultAt && desk.retryConsultAt > latestBlock.at
+    ? desk.retryConsultAt : null;
+  const lastDecision = desk?.history.at(-1);
+  const restored = latestBlock && lastDecision?.wake.coordinator && primary &&
+    lastDecision.at >= latestBlock.at && executorKey(lastDecision.wake.coordinator) === executorKey(primary);
+  const coordinatorLabel = latestBlock && primary && flow?.status !== "cancelled"
+    ? pendingReset
+      ? b.quotaWait + " · " + retryTime(pendingReset)
+      : desk?.attention === "coordinator_quota_exhausted"
+      ? t("agentUi.exhausted", undefined, lang)
+      : !coordinating ? null
+      : primaryActive
+      ? providerLabel(primary.providerId, lang) + " · " + (restored ? b.switchedBack : b.coordinatingAgain)
+      : b.coordinatorLabel + " · " + providerLabel(primary.providerId, lang) + " → " + providerLabel(coordinating.providerId, lang)
+    : null;
+  const hubProvider = coordinatorLabel ? (coordinating ?? latestBlock?.executor)?.providerId : planner;
   const needsInput = infos.some((info) => pendingAction(info.latest, tasks));
   const status = needsInput
     ? d.statusLabel.needs_attention
@@ -265,6 +297,13 @@ export function BotRun({
     ? c.proposed
     : b.expired;
   const write = plan.nodes.some((n) => n.access === "write");
+  const deviceGrants = [plan, ...(plan.supervision?.companions ?? []).map((child) => child.plan)]
+    .flatMap((scope) => scope.nodes.flatMap((node) => {
+      if (!node.devices?.length) return [];
+      const title = projects?.find((p) => p.projectId === scope.projectId)?.displayName ?? scope.goal;
+      const agent = providerLabel(node.executor.providerId, lang);
+      return [`${title} · ${agent} (${node.id}) → ${node.devices.map((device) => c.devices[device]).join(" + ")}`];
+    }));
   const supervised = plan.nodes.some((n) => n.access === "supervised");
   const parallel = (size: number) => size > 1 && (plan.maxParallel ?? size) >= size;
   const { gaps, rails } = routeWorkflow(stages, output);
@@ -304,10 +343,41 @@ export function BotRun({
       )
     );
   }
+  function executionLog() {
+    const blocks = desk?.quotaBlocks;
+    if (!desk || !blocks?.length || !primary) return events;
+    const log: (Item | { at: number; key: string; note: string })[] = [...events];
+    for (const block of blocks) {
+      log.push({
+        key: "quota-" + block.ticket,
+        at: block.at,
+        note: [b.coordinatorLabel, providerLabel(block.executor.providerId, lang), t("agentUi.exhausted", undefined, lang)].join(" · "),
+      });
+    }
+    let previous = primary;
+    let lastTicket = 0;
+    for (const { at, wake } of desk.history) {
+      const current = wake.coordinator;
+      if (!current || at < blocks[0].at) continue;
+      const switched = executorKey(current) !== executorKey(previous);
+      const resumed = blocks.some((block) => block.ticket > lastTicket && block.ticket < wake.ticket);
+      if (switched || resumed) {
+        const note = executorKey(current) === executorKey(primary)
+          ? b.switchedBack + " · " + providerLabel(current.providerId, lang)
+          : b.coordinatorLabel + " · " + providerLabel(previous.providerId, lang) + " → " + providerLabel(current.providerId, lang);
+        log.push({ key: "coordinator-" + wake.ticket, at, note });
+      }
+      previous = current;
+      lastTicket = wake.ticket;
+    }
+    return log.sort((a, b) => a.at - b.at);
+  }
+
   function renderNode(info: NodeInfo) {
     const { node, state, latest, dependencies } = info;
     const action = pendingAction(latest, tasks);
-    const error =
+    const waiting = latest?.phase.state === "failed" ? latest.phase.retryAt : null;
+    const error = waiting != null ? null :
       latest?.phase.state === "failed" || latest?.phase.state === "unknown" ? latest.phase.reason : null;
     const canRetry =
       error !== null &&
@@ -344,6 +414,10 @@ export function BotRun({
           .filter(Boolean)
           .join(" · ");
     const provider = node.executor.providerId;
+    const previous = info.attempts.at(-2);
+    const depleted = previous?.phase.state === "failed" && previous.phase.reason === "quota_exhausted"
+      ? previous.executor?.providerId
+      : undefined;
     const intermediate = state === "succeeded" && !output.includes(info);
     return (
       <div
@@ -373,11 +447,26 @@ export function BotRun({
             <span className="br-meta">
               <span>
                 {layered && <b className="br-level">{sequence(info.depth)}</b>}
-                {kind} · {d.accessLabel[node.access]}
+                {kind} · {node.devices?.length && node.access === "read_only" ? c.fileReadOnly : d.accessLabel[node.access]}
+                {!!node.devices?.length && <> · {node.devices.map((device) => c.devices[device]).join(" + ")}</>}
                 {upstream && <> · {upstream}</>}
+                {depleted && depleted === provider && (running || state === "succeeded") && (
+                  <> · <span className="br-switch">{b.resumedStep}</span></>
+                )}
+                {depleted && depleted !== provider && waiting == null && (
+                  <> · <span className="br-switch" data-tooltip={t("agentUi.exhausted", undefined, lang)}>
+                    {b.tookOver} {providerLabel(depleted, lang)}
+                  </span></>
+                )}
               </span>
               <Icon name="down" />
             </span>
+            {waiting != null && live && (
+              <span className="br-meta">
+                {latest?.phase.state === "failed" && latest.phase.reason === "quota_exhausted" && b.quotaWait + " · "}
+                {b.resumeAt} {retryTime(waiting)}
+              </span>
+            )}
             {carried.length > 0 && (
               <span className="br-via">
                 {carried.map(({ node: source, depth }) => (
@@ -422,7 +511,7 @@ export function BotRun({
         )}
         {error !== null && (
           <div className="br-error">
-            {error}{" "}
+            {error === "quota_exhausted" ? t("agentUi.exhausted", undefined, lang) : error}{" "}
             {canRetry && (
               <button type="button" disabled={busy} onClick={() => onRetry(node.id)}>
                 {d.retry}
@@ -467,10 +556,10 @@ export function BotRun({
       </header>
       <div className="br-map" data-dense={stages.length >= 4 || undefined}>
         <div className="br-hub">
-          {planner ? <AgentIcon providerId={planner} size="small" /> : <Icon name="branch" />}
-          {planner && providerLabel(planner, lang)} {c.planned}
+          {hubProvider ? <AgentIcon providerId={hubProvider} size="small" /> : <Icon name="branch" />}
+          {coordinatorLabel ?? <>{planner && providerLabel(planner, lang)} {c.planned}</>}
           <span>
-            {layered && c.stages(stages.length) + " · "}
+            {layered && stages.length !== infos.length && c.stages(stages.length) + " · "}
             {!layered && parallel(infos.length) ? c.parallel(infos.length) : c.steps(infos.length)}
           </span>
         </div>
@@ -498,7 +587,7 @@ export function BotRun({
           </span>
         </div>
       </div>
-      {plan.delivery && <DeliveryPanel projects={projects} workflows={workflows} onOpen={openProjectRun} plan={plan} flow={flow} request={request} />}
+      {plan.delivery && <DeliveryPanel allowPublish={allowPublish} projects={projects} workflows={workflows} onOpen={openProjectRun} plan={plan} flow={flow} request={request} />}
       {!!deliveries.length && (
         <div className="br-reports">{deliveries.map(({ info, excerpt }) => report(info, excerpt))}</div>
       )}
@@ -509,18 +598,28 @@ export function BotRun({
               {c.log}
               <Icon name="down" />
             </summary>
-            {events.map(({ event, data, sequence, at }) => {
+            {executionLog().map((entry) => {
+              if ("note" in entry) {
+                return <div key={entry.key}>
+                  <time>{new Date(entry.at).toLocaleTimeString(lang, { hour: "2-digit", minute: "2-digit" })}</time>
+                  <span>{entry.note}</span>
+                </div>;
+              }
+              const { event, data, sequence, at } = entry;
+              const actual = data.node && data.attempt != null
+                ? flow.attempts[data.node]?.find((a) => a.number === data.attempt)?.executor
+                : undefined;
               const key = event === "workflow.settled" ? data.result : event.split(".")[1];
               const label = key && Object.hasOwn(b, key) ? b[key as keyof typeof b] : key;
               return (
                 <div key={sequence}>
                   <time>{new Date(at).toLocaleTimeString(lang, { hour: "2-digit", minute: "2-digit" })}</time>
                   <span>
-                    {data.node && names([data.node]) + " · "}
-                    {label}
+                    {data.node && (actual ? providerLabel(actual.providerId, lang) : names([data.node])) + " · "}
+                    {typeof label === "string" ? label : key}
                     {data.attempt != null && " · " + d.attemptN.replace("{n}", String(data.attempt))}
                     {data.reason || data.instruction || data.text ? (
-                      <p>{key === "blocked" ? deliveryIssue(lang, data.reason) : data.reason ?? data.instruction ?? data.text}</p>
+                      <p>{data.reason === "quota_exhausted" ? t("agentUi.exhausted", undefined, lang) : key === "blocked" ? deliveryIssue(lang, data.reason) : data.reason ?? data.instruction ?? data.text}</p>
                     ) : null}
                   </span>
                 </div>
@@ -547,6 +646,12 @@ export function BotRun({
       {authorize && (
         <div className="br-permission">
           <div>
+            {deviceGrants.length > 0 && (
+              <div className="br-device-grants">
+                <strong>{c.deviceGrant}</strong>
+                {deviceGrants.map((grant, i) => <p key={i}>{grant}</p>)}
+              </div>
+            )}
             {write && <p>{b.editPermission}</p>}
             {supervised && <p>{a.privacy}</p>}
           </div>

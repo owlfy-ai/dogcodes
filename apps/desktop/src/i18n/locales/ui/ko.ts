@@ -1077,6 +1077,7 @@ export const uiKo: UiMessages = {
       kiroOn: "자동 조종: 묻지 않고 도구 작업을 실행합니다.",
       opencodeBuild: "OpenCode 기본 Agent입니다. 도구는 설정한 권한을 따릅니다.",
       opencodePlan: "계획 모드입니다. 모든 편집 도구가 비활성화됩니다.",
+      piInspect: "Pi는 파일을 읽고 검색하며 활성화된 기기를 조작할 수 있습니다. 셸과 파일 편집 도구는 비활성화됩니다.",
       piNative: "Pi에는 도구별 승인이나 샌드박스가 없습니다. 도구는 바로 실행되며 확장 프로그램의 질문은 대화에 표시됩니다.",
       minimaxAsk: "민감한 작업 전에만 확인하고, 일반 워크스페이스 작업은 바로 실행합니다.",
       minimaxAuto: "스스로 판단하고 위험도가 높을 때만 묻습니다.",

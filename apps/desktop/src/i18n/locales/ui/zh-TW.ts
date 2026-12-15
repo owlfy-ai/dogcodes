@@ -1077,6 +1077,7 @@ export const uiZhTW: UiMessages = {
       kiroOn: "自動駕駛：工具操作無需詢問直接執行。",
       opencodeBuild: "OpenCode 預設 Agent；工具依你設定的權限執行。",
       opencodePlan: "計畫模式；停用所有編輯工具。",
+      piInspect: "Pi 可讀取、搜尋檔案並操作已啟用的裝置。已停用命令列和檔案編輯工具。",
       piNative: "Pi 不內建逐工具審批或沙箱；工具直接執行，擴充功能發起的詢問會顯示在對話中。",
       minimaxAsk: "僅在敏感操作前請求確認，一般的工作區操作直接執行。",
       minimaxAuto: "自動判斷，只有風險較高時才詢問。",

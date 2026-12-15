@@ -21,6 +21,8 @@ pub struct Intent {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct IntentNode {
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub devices: std::collections::BTreeSet<agent_protocol::workflow::Device>,
     pub id: String,
     pub kind: NodeKind,
     pub agent: String,
@@ -40,6 +42,7 @@ const AGENT_ALIASES: &[(&str, &str)] = &[
     ("opencode", "opencode"),
     ("zcode", "zcode"),
     ("codebuddy", "codebuddy"),
+    ("workbuddy", "workbuddy"),
     ("kiro", "kiro"),
     ("qoder", "qoder"),
     ("minimax", "minimax-code"),
@@ -492,6 +495,7 @@ impl Builder {
             let id = self.next_id(kind);
             group.push(id.clone());
             self.nodes.push(IntentNode {
+                devices: std::collections::BTreeSet::new(),
                 id,
                 kind,
                 agent: String::from(agent),

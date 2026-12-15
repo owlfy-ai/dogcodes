@@ -249,12 +249,51 @@ pub struct ContextUsageSnapshot {
 }
 
 /// A provider-reported monetary balance. Different currencies/pools are never summed.
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderBalance {
     pub label: String,
     pub amount: f64,
     pub currency: String,
+    /// Money the provider gave rather than the account paid in, such as a sign-up bonus.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub granted: bool,
+}
+
+/// Credits a plan spends once its usage windows run out. Unitless: never money.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreditBalance {
+    /// `None` when the vendor reports unlimited credits without a figure.
+    pub balance: Option<f64>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub unlimited: bool,
+}
+
+/// Pay-as-you-go spending once a plan's windows run out: money, in the vendor's currency.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExtraUsage {
+    pub currency: String,
+    /// Spent this period, when reported.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub used: Option<f64>,
+    /// The cap the account set, when there is one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<f64>,
+    /// Prepaid money left to spend, when reported.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub balance: Option<f64>,
+}
+
+/// Earned resets of a plan's usage windows that can still be used.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ResetCredits {
+    pub available: u32,
+    /// Unix seconds when the soonest of them expires, when the vendor says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_expires_at_unix: Option<i64>,
 }
 
 // serde's skip_serializing_if always passes a reference.
@@ -304,6 +343,15 @@ pub struct QuotaSnapshot {
     /// Who the agent process reported it is signed in as when this was read. Never a credential.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub account: Option<QuotaAccount>,
+    /// Credits the plan can spend past its windows, when the vendor reports any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub credits: Option<CreditBalance>,
+    /// Earned window resets, when the vendor reports them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reset_credits: Option<ResetCredits>,
+    /// Pay-as-you-go spending past the windows, when it is on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extra_usage: Option<ExtraUsage>,
     /// Stable source tag such as `native_pull` or `native_push`.
     pub source: String,
     /// Stable confidence tag. Provider-reported data uses `provider_reported`.
@@ -460,6 +508,7 @@ pub fn explicitly_reports_quota_exhaustion(message: &str) -> bool {
         "usage-exhausted",
         "included free usage",
         "quota exceeded",
+        "individual quota reached",
         "quota exhausted",
         "insufficient credits",
         "credit balance exhausted",
@@ -469,6 +518,30 @@ pub fn explicitly_reports_quota_exhaustion(message: &str) -> bool {
     ]
     .iter()
     .any(|marker| normalized.contains(marker))
+}
+
+/// Antigravity emits a relative reset instead of an epoch on both transports.
+/// Only parse a duration attached to the provider's explicit quota error.
+#[must_use]
+pub fn quota_reset_unix(message: &str, now: i64) -> Option<i64> {
+    let lower = message.to_ascii_lowercase();
+    let (_, detail) = lower.split_once("individual quota reached")?;
+    let (_, raw) = detail.split_once("resets in ")?;
+    let mut duration = raw.split_ascii_whitespace().next()?.trim_end_matches('.');
+    let mut seconds = 0_i64;
+    for (unit, scale) in [('d', 86400), ('h', 3600), ('m', 60), ('s', 1)] {
+        if let Some((amount, rest)) = duration.split_once(unit) {
+            if !amount.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            seconds = seconds.checked_add(amount.parse::<i64>().ok()?.checked_mul(scale)?)?;
+            duration = rest;
+        }
+    }
+    if !duration.is_empty() || seconds <= 0 {
+        return None;
+    }
+    now.checked_add(seconds)
 }
 
 /// Captured from one native prompt. A late write must never target a replacement turn.
@@ -509,7 +582,10 @@ pub trait AgentDriver: Send + Sync {
     fn supports_app_mcp(&self) -> bool {
         true
     }
-    /// Drivers can expose the scoped device server independently of desktop tools.
+    /// Device-only adapters can opt into each server without exposing conversation history.
+    fn supports_computer_mcp(&self) -> bool {
+        self.supports_app_mcp()
+    }
     fn supports_browser_mcp(&self) -> bool {
         self.supports_app_mcp()
     }
@@ -1125,6 +1201,14 @@ mod tests {
 
     #[test]
     fn quota_classifier_requires_explicit_exhaustion_language() {
+        let message = "Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 18h34m47s.";
+        assert!(explicitly_reports_quota_exhaustion(message));
+        assert_eq!(super::quota_reset_unix(message, 0), Some(66_887));
+        assert_eq!(super::quota_reset_unix("HTTP 429 Resets in 5m", 0), None);
+        assert_eq!(
+            super::quota_reset_unix("Individual quota reached. Resets in 5x", 0),
+            None
+        );
         assert!(explicitly_reports_quota_exhaustion(
             "The usage limit has been reached"
         ));

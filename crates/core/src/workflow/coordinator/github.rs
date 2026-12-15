@@ -5,7 +5,7 @@ use agent_protocol::workflow::{Observation, PrTarget, Trigger};
 use serde_json::Value;
 use std::{fmt::Write as _, path::Path, process::Stdio, time::Duration};
 
-pub(super) fn valid(pr: &PrTarget) -> bool {
+pub(in crate::workflow) fn valid(pr: &PrTarget) -> bool {
     pr.number > 0
         && i32::try_from(pr.number).is_ok()
         && pr.repository.matches('/').count() == 1
@@ -58,7 +58,7 @@ commits(last:1){nodes{commit{oid statusCheckRollup{state contexts(first:50){node
 }}}}}}
 }}}";
 
-pub(super) async fn fetch(pr: &PrTarget, head: &str) -> Option<Observation> {
+pub(in crate::workflow) async fn fetch(pr: &PrTarget, head: &str) -> Option<Observation> {
     let (owner, name) = pr.repository.split_once('/')?;
     let mut cmd = tokio::process::Command::new("gh");
     cmd.args([

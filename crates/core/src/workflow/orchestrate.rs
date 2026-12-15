@@ -50,6 +50,7 @@ impl Core {
         // to native enforced read-only access and an explicitly scoped request.
         let auto = project.selected
             && !read_private_context
+            && !plan.requires_devices()
             && plan.nodes.iter().all(|n| n.access == Access::ReadOnly)
             && !text.contains(['`', '“', '”', '"'])
             && super::intent::parse_intent(text).is_ok_and(|local| {
@@ -113,7 +114,8 @@ impl Core {
                 .ok_or_else(|| json!({"error":"agent_required"}))?;
             let problem = || json!({"error":"agent_required","agent":agent.provider});
             let executor = &agent.executor;
-            if !candidates.contains(executor)
+            if !step.devices.is_subset(&agent.devices)
+                || !candidates.contains(executor)
                 || !self
                     .repository
                     .executor_matches_project_target(project_id, executor)
@@ -144,6 +146,8 @@ impl Core {
                         .any(|m| m.id == *id && !m.dangerous)
                 })
                 .map(String::from)
+            } else if !step.devices.is_empty() {
+                permissions.device_analysis_mode().ok().flatten()
             } else {
                 permissions.analysis_mode().ok().flatten()
             }
@@ -182,6 +186,7 @@ impl Core {
                 None
             };
             nodes.push(Node {
+                devices: step.devices.clone(),
                 id: step.id.clone(),
                 kind: step.kind,
                 executor: executor.clone(),

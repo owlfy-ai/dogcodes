@@ -17,7 +17,7 @@ O dog.codes reúne agentes de programação, conversas, alterações de código 
 
 ## Agentes compatíveis
 
-Conecte os agentes que você já usa. As 15 integrações abaixo estão implementadas; modelos, aprovações, dados de uso e recuperação variam conforme o agente e sua versão. Primeiro, instale e entre na conta de cada agente usando suas ferramentas oficiais.
+Conecte os agentes que você já usa. As 16 integrações abaixo estão implementadas; modelos, aprovações, dados de uso e recuperação variam conforme o agente e sua versão. Primeiro, instale e entre na conta de cada agente usando suas ferramentas oficiais.
 
 <p align="center">
   <a href="https://developers.openai.com/codex/"><img src="../../docs/images/readme/agents/codex.png" alt="Codex" height="36" /></a>
@@ -29,6 +29,7 @@ Conecte os agentes que você já usa. As 15 integrações abaixo estão implemen
   <a href="https://z.ai/"><img src="../../docs/images/readme/agents/zcode.png" alt="ZCode" height="36" /></a>
   <a href="https://antigravity.google/"><img src="../../docs/images/readme/agents/antigravity.png" alt="Antigravity" height="36" /></a>
   <a href="https://www.codebuddy.ai/"><img src="../../docs/images/readme/agents/codebuddy.png" alt="CodeBuddy" height="36" /></a>
+  <a href="https://www.workbuddy.cn/"><img src="../../apps/desktop/src/assets/workbuddy.png" alt="WorkBuddy" height="36" /></a>
   <a href="https://pi.dev/"><img src="../../docs/images/readme/agents/pi.png" alt="Pi" height="36" /></a>
   <a href="https://opencode.ai/"><img src="../../docs/images/readme/agents/opencode.png" alt="OpenCode" height="36" /></a>
   <br />
@@ -59,7 +60,7 @@ Conecte os agentes que você já usa. As 15 integrações abaixo estão implemen
 
 ### Cotas e uso de relance
 
-**Acompanhe cotas, uso, horários de renovação e versões dos 15 agentes de programação compatíveis em um só lugar.**
+**Acompanhe cotas, uso, horários de renovação e versões dos 16 agentes de programação compatíveis em um só lugar.**
 
 - Veja a cota restante e o horário de renovação de cada agente, planeje seu trabalho e aproveite cada token.
 - Gerencie as versões dos agentes em um só lugar e atualize com um clique.
@@ -242,6 +243,7 @@ dog.codes se conecta a cada agente por sua interface de processo local. ACP sign
 | ZCode | `app-server` nativo (`zcode.cjs` incluído) | Cliente desktop (CLI incluída) |
 | Antigravity | `stream-json` nativo sem interface gráfica (`agy`) | CLI |
 | CodeBuddy | ACP (`codebuddy --acp`) | CLI |
+| WorkBuddy | ACP (`codebuddy --acp`, com login próprio) | CLI (a do CodeBuddy) |
 | Pi | RPC nativo (`pi --mode rpc`) | CLI |
 | OpenCode | ACP (`opencode acp`) | Cliente desktop + CLI |
 | DeepSeek Harness | ACP (`dsh --profile acp`) | Cliente desktop + CLI |

@@ -118,7 +118,7 @@ import { QUOTA_CONTINUE_PROMPT, REVIEW_REPAIR_PROMPT, displayBackendText } from 
 import { sendSteering } from "./steering";
 import { timelineItemRole } from "./timelinePresentation";
 import { RequestEpoch, changeSelection } from "./requestEpoch";
-import { formatResetTime, formatProviderBalance, quotaScopeLabel, quotaPlanLabel, quotaNativeResetLabel, nativeResetDisplay, nativeDateEndsPeriod, antigravityQuotaForModel, ringQuotaWindow, quotaColor, quotaIsExhausted, quotaIsStale, quotaWindowHasReset, quotaWindowLabel, remainingPercent } from "./quotaPresentation";
+import { formatResetTime, formatProviderBalance, providerBalanceLabel, balanceKey, quotaScopeLabel, quotaPlanLabel, quotaNativeResetLabel, nativeResetDisplay, nativeDateEndsPeriod, antigravityQuotaForModel, ringQuotaWindow, quotaColor, quotaIsExhausted, quotaIsStale, quotaWindowHasReset, quotaWindowLabel, remainingPercent } from "./quotaPresentation";
 import { createQuotaRefresh, type AgentRefreshProgress } from "./quotaRefresh";
 import { useLoadingVisibility } from "./useLoadingVisibility";
 import { accountQuotaReading, quotaShowsLastReading } from "./quotaFallback";
@@ -1795,7 +1795,7 @@ export function QuotaRing({ quota, providerId, diagnostic, turnQuotaExhausted = 
   const primaryReset = primary ? quotaWindowHasReset(primary) : false;
   const remaining = primaryReset ? null : remainingPercent(primary?.usedPercent);
   if (!primary && quota?.balances?.length) {
-    const rows = quota.balances.map(balance => [balance.label, formatProviderBalance(balance.amount, balance.currency)]);
+    const rows = quota.balances.map(balance => [providerBalanceLabel(balance), formatProviderBalance(balance.amount, balance.currency)]);
     const label = rows.map(row => t("quota.labelValue", { label: row[0], value: row[1] })).join(t("quota.listSeparator"));
     return <span className="quota-balance-indicator" data-tooltip={t("agentUi.providerBalance")} data-tooltip-rows={JSON.stringify(rows)} aria-label={label}>
       {rows.length === 1 ? rows[0][1] : t("quota.balanceCount", { count: rows.length })}
@@ -1828,7 +1828,7 @@ export function QuotaRing({ quota, providerId, diagnostic, turnQuotaExhausted = 
     if (exhausted) rows.push([t("quota.status"), providerId === "antigravity" ? t("quota.geminiExhausted") : t("agentUi.exhausted")]);
     if (!quota?.windows.length && !quota?.balances?.length) rows.push([t("quota.status"), quotaDiagnostic(diagnostic)]);
     else if (quotaShowsLastReading(diagnostic)) rows.push([t("quota.status"), `${quotaDiagnostic(diagnostic)}${t("agentUi.previousReading")}`]);
-    for (const balance of quota?.balances ?? []) rows.push([balance.label, formatProviderBalance(balance.amount, balance.currency)]);
+    for (const balance of quota?.balances ?? []) rows.push([providerBalanceLabel(balance), formatProviderBalance(balance.amount, balance.currency)]);
     for (const window of quota?.windows ?? []) {
       const label = [quotaScopeLabel(window.scope), quotaWindowLabel(window.windowMinutes, window.id)].filter(Boolean).join(" · ");
       const balance = remainingPercent(window.usedPercent);
@@ -1856,7 +1856,7 @@ export function QuotaRing({ quota, providerId, diagnostic, turnQuotaExhausted = 
         {exhausted && <p className="quota-exhausted">{t(providerId === "antigravity" ? "quota.geminiExhaustedSentence" : "quota.exhaustedSentence")}</p>}
         {!primary && quota?.windows.some((window) => window.scope) && <p>{t("quota.modelGroupUnknown")}</p>}
         {(!quota || (quota.windows.length === 0 && !quota.balances?.length)) && <p>{diagnostic ? quotaDiagnostic(diagnostic) : t("quota.noSubscriptionReading")}</p>}
-        {quota?.balances?.map(balance => <div className="quota-row" key={`${balance.label}:${balance.currency}`}><span>{balance.label}</span><b>{formatProviderBalance(balance.amount, balance.currency)}</b></div>)}
+        {quota?.balances?.map(balance => <div className="quota-row" key={balanceKey(balance)}><span>{providerBalanceLabel(balance)}</span><b>{formatProviderBalance(balance.amount, balance.currency)}</b></div>)}
         {quota?.windows.map((window) => {
           const remaining = remainingPercent(window.usedPercent);
           return (

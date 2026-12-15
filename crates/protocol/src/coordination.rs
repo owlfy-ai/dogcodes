@@ -4,9 +4,17 @@ use super::{ExecutorRef, TaskId, Verification};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
+// Preserve criteria-v1 manifest hashes for plans authorized before patrols.
+#[allow(clippy::trivially_copy_pass_by_ref)]
+fn zero(n: &u16) -> bool {
+    *n == 0
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Supervision {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backup_executor: Option<ExecutorRef>,
     pub executor: ExecutorRef,
     pub model: Option<String>,
     pub thinking: Option<String>,
@@ -18,6 +26,10 @@ pub struct Supervision {
     pub recall: bool,
     #[serde(default)]
     pub delay_minutes: u16,
+    #[serde(default, skip_serializing_if = "zero")]
+    pub patrol_minutes: u16,
+    #[serde(default, skip_serializing_if = "zero")]
+    pub patrol_count: u16,
     #[serde(default)]
     pub watch_pr: Option<PrTarget>,
     #[serde(default)]
@@ -76,17 +88,51 @@ pub enum Requirement {
     Behavior,
     Contract,
     Ui,
+    Explore,
     Regression,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct Publication {
+    pub head: String,
+    pub branch: String,
+    pub repository: Option<String>,
+    pub pull_request: Option<u32>,
+}
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkerReturn {
+    pub executor: ExecutorRef,
+    pub permission_mode: String,
+    pub model: Option<String>,
+    pub until: i64,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Desk {
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub worker_returns: BTreeMap<String, WorkerReturn>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub quota_blocks: Vec<QuotaBlock>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub publication: Option<Publication>,
     pub start_at: i64,
     pub imports: Vec<Imported>,
     pub observation: Option<Observation>,
     pub poll_at: i64,
     pub pr_verified: bool,
+    #[serde(default)]
+    pub patrol_at: Option<i64>,
+    #[serde(default)]
+    pub patrols: u16,
+    #[serde(default)]
+    pub retry_consult_at: Option<i64>,
+    #[serde(default)]
+    pub consult_failures: u8,
+    #[serde(default)]
+    pub recovered_check: Option<u16>,
     pub resumed_round: Option<u16>,
     pub failures: u8,
     pub triggered: bool,
@@ -106,7 +152,18 @@ pub struct Desk {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct QuotaBlock {
+    pub executor: ExecutorRef,
+    pub at: i64,
+    pub until: i64,
+    pub ticket: u64,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Wake {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coordinator: Option<ExecutorRef>,
     pub ticket: u64,
     pub signal: Signal,
     pub at: i64,

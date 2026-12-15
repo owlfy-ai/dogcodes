@@ -388,6 +388,8 @@
   color: var(--w-warning); background: color-mix(in srgb, var(--w-warning) 8%, transparent); font-size: 13px; line-height: 1.6;
 }
 .welcome-agent-card .welcome-error { margin: 6px 0 0; padding: 0; border: 0; background: none; font-size: 11px; }
+button.welcome-install-link { border: 0; background: transparent; font-family: inherit; cursor: pointer; }
+.welcome-agent-card .agent-install-started { display: block; margin: 6px 0 0; color: var(--w-muted); font-size: 11px; }
 
 
 .welcome-spinner { display: inline-block; flex: 0 0 auto; width: calc(10px * var(--ui-scale, 1)); height: calc(10px * var(--ui-scale, 1)); box-sizing: border-box; border: 1.5px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: welcome-spin .8s linear infinite; }

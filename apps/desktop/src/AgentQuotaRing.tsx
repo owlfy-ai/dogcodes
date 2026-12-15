@@ -37,12 +37,14 @@ export function AgentQuotaRing({ quota, providerId, model = null, composer = fal
   const windows = (composer ? composerQuotaWindows : pickerQuotaWindows)(quota?.windows ?? [], providerId, model);
   if (!windows.length && quota?.balances?.length) {
     const rows = quota.balances.map((balance) => ({
-      label: balance.label,
       value: formatProviderBalance(balance.amount, balance.currency, lang),
+      granted: !!balance.granted,
     }));
-    const label = rows.map((row) => row.value).join("\n");
+    // The row has room for paid money only; the tooltip lists granted money too, marked as such.
+    const paid = rows.filter((row) => !row.granted);
+    const label = rows.map((row) => row.granted ? `${row.value} · ${t("agentUi.balanceGranted", undefined, lang)}` : row.value).join("\n");
     return <span className="agent-option-quota" data-tooltip={label} aria-label={label}>
-      {rows.map((row, index) => <span className="picker-quota-amount" key={`${row.value}:${index}`}>{row.value}</span>)}
+      {(paid.length ? paid : rows).map((row, index) => <span className="picker-quota-amount" key={`${row.value}:${index}`}>{row.value}</span>)}
     </span>;
   }
   if (!windows.length) {

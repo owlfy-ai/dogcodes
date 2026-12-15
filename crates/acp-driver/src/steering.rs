@@ -74,7 +74,7 @@ pub(super) async fn capture(
     let _gate = driver.shared.lifecycle.lock().expect("ACP lifecycle");
     driver.shared.validate_handle(handle).ok()?;
     let wire = match driver.executor.provider_id.as_str() {
-        "codebuddy" => Wire::CodeBuddy,
+        "codebuddy" | "workbuddy" => Wire::CodeBuddy,
         "grok" => Wire::Grok,
         "kiro" => Wire::Kiro,
         "opencode" if driver.shared.opencode_steering.load(Ordering::Acquire) => Wire::OpenCode,

@@ -15,7 +15,11 @@ use std::{
 };
 
 mod acceptance;
+mod baseline;
+pub(super) mod evidence;
 pub(super) mod git;
+mod runtime;
+pub(super) mod snapshot;
 mod verify;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -60,6 +64,10 @@ impl Step {
     }
 }
 
+pub(super) fn profile_checks(path: &Path) -> Vec<agent_protocol::workflow::Check> {
+    verify::detect(path)
+}
+
 fn oid(s: &str) -> bool {
     matches!(s.len(), 40 | 64) && s.bytes().all(|b| b.is_ascii_hexdigit())
 }
@@ -74,6 +82,14 @@ pub(super) fn validate(plan: &Plan) -> Result<(), CoreError> {
         .filter(|n| n.access == Access::Write)
         .collect::<Vec<_>>();
     if !oid(&policy.base)
+        || policy.source_head.as_ref().is_some_and(|head| {
+            !oid(head)
+                || head == &policy.base
+                || plan
+                    .supervision
+                    .as_ref()
+                    .is_some_and(|s| s.watch_pr.is_some())
+        })
         || plan.target_id.is_some()
         || writers.is_empty()
         || !writers.iter().any(|n| n.kind == NodeKind::Implement)
@@ -140,13 +156,45 @@ fn integrated(w: &Workflow) -> bool {
         .all(|n| incorporated(w, &n.id))
 }
 
+fn symptom(v: &Verification) -> Option<&str> {
+    if v.exit.is_none_or(|exit| exit == 0) {
+        return None;
+    }
+    baseline::failed_case(&v.output).or_else(|| {
+        v.output
+            .lines()
+            .map(str::trim)
+            .find(|s| s.starts_with("DC") || s.starts_with("error:"))
+    })
+}
+pub(super) fn recurring(d: &Delivery) -> usize {
+    let Some(v) = d
+        .checks
+        .iter()
+        .find(|c| c.round == d.round && symptom(c).is_some())
+    else {
+        return 0;
+    };
+    (1..=d.round)
+        .rev()
+        .take_while(|round| {
+            d.checks.iter().any(|c| {
+                c.round == *round
+                    && c.check == v.check
+                    && c.environment == v.environment
+                    && symptom(c) == symptom(v)
+            })
+        })
+        .count()
+}
+
 fn valid_definition(v: &Verification, plan: &Plan) -> bool {
     let expected = if v.check == agent_protocol::workflow::Check::Acceptance {
         acceptance::definition(plan, &v.head, &v.environment)
     } else {
         verify::definition(v.check, &v.head, &v.environment)
     };
-    v.definition == expected
+    v.definition == expected && evidence::valid(plan, v)
 }
 fn passed(policy: &DeliveryPolicy, d: &Delivery, plan: &Plan) -> bool {
     policy.checks.iter().all(|check| {
@@ -160,6 +208,14 @@ fn passed(policy: &DeliveryPolicy, d: &Delivery, plan: &Plan) -> bool {
     })
 }
 
+// Gate the eager writer reservation in engine as well as the normal delivery pass.
+// Do not change claim replay for workflows started before baseline support.
+pub(super) fn needs_baseline(w: &Workflow) -> bool {
+    w.attempts.is_empty()
+        && w.delivery
+            .as_ref()
+            .is_some_and(|d| baseline::next(&w.plan, d).is_some())
+}
 pub(super) fn held(w: &Workflow, node: &Node) -> bool {
     let Some(policy) = &w.plan.delivery else {
         return false;
@@ -222,6 +278,11 @@ pub(super) fn apply(w: &mut Workflow, step: Step) -> Result<(), CoreError> {
         });
         return Ok(());
     }
+    let before = if w.attempts.is_empty() {
+        w.delivery.as_ref().and_then(|d| baseline::next(&w.plan, d))
+    } else {
+        None
+    };
     let complete = integrated(w);
     let terminal = w.plan.nodes.iter().all(|n| {
         matches!(
@@ -257,19 +318,25 @@ pub(super) fn apply(w: &mut Workflow, step: Step) -> Result<(), CoreError> {
             }
             d.revisions.push(revision);
         }
-        Step::Checking if complete && !d.checking && !passed(policy, d, &w.plan) => {
+        Step::Checking
+            if !d.checking && (before.is_some() || complete && !passed(policy, d, &w.plan)) =>
+        {
             d.checking = true;
         }
         Step::Checked { evidence: v }
             if d.checking
                 && v.head == d.head
-                && v.round == d.round
+                && (if let Some(check) = before {
+                    v.round == 0 && v.check == check
+                } else {
+                    v.round == d.round
+                })
                 && policy.checks.contains(&v.check)
                 && valid_definition(&v, &w.plan)
                 && !d
                     .checks
                     .iter()
-                    .any(|old| old.round == d.round && old.check == v.check) =>
+                    .any(|old| old.round == v.round && old.check == v.check) =>
         {
             d.checking = false;
             d.checks.push(v);
@@ -357,16 +424,19 @@ pub(super) async fn policy_for(
         return Err("single_local_repository_required");
     }
     let path = Path::new(&project.path);
-    let base = git::baseline(path).await?;
+    let snapshot = snapshot::Snapshot::capture(path, None).await?;
+    let ui_runtime = runtime::detect(path, criteria);
     Ok(DeliveryPolicy {
-        base,
+        ui_runtime,
+        base: snapshot.base,
+        source_head: snapshot.source_head,
         candidates,
         max_reworks,
         checks: if candidates {
             vec![]
         } else {
             let mut checks = verify::detect(path);
-            acceptance::extend(&mut checks, path, criteria);
+            acceptance::extend(&mut checks, path, criteria, ui_runtime);
             checks
         },
     })
@@ -405,18 +475,26 @@ struct ReviewDecision {
     owners: BTreeSet<String>,
     #[serde(default)]
     findings: String,
+    #[serde(default)]
+    visual: std::collections::BTreeMap<String, String>,
 }
 
 impl Core {
-    pub(super) async fn delivery_project(&self, plan: &Plan) -> Result<String, CoreError> {
-        let project = self
-            .repository
+    async fn bound_project(
+        &self,
+        plan: &Plan,
+    ) -> Result<agent_protocol::ProjectSummary, CoreError> {
+        self.repository
             .bootstrap()
             .await?
             .projects
             .into_iter()
             .find(|p| p.project_id == plan.project_id && p.stream_version == plan.project_version)
-            .ok_or_else(|| invalid("project_changed"))?;
+            .ok_or_else(|| invalid("project_changed"))
+    }
+
+    pub(super) async fn delivery_project(&self, plan: &Plan) -> Result<String, CoreError> {
+        let project = self.bound_project(plan).await?;
         let policy = plan
             .delivery
             .as_ref()
@@ -432,6 +510,25 @@ impl Core {
         .await
         .map_err(invalid)?
             != policy
+        {
+            return Err(invalid("project_changed"));
+        }
+        Ok(project.path)
+    }
+
+    // A confirmed private baseline is immutable. Subsequent edits in the user's
+    // working tree must not interrupt its tests. Recheck touched files on adoption.
+    async fn delivery_target(&self, plan: &Plan) -> Result<String, CoreError> {
+        let Some(head) = plan.delivery.as_ref().and_then(|p| p.source_head.as_ref()) else {
+            return self.delivery_project(plan).await;
+        };
+        let project = self.bound_project(plan).await?;
+        if project.target_id.is_some()
+            || !project.additional_directories.is_empty()
+            || git::source_head(Path::new(&project.path))
+                .await
+                .map_err(invalid)?
+                != *head
         {
             return Err(invalid("project_changed"));
         }
@@ -473,7 +570,20 @@ impl Core {
             builder.tempdir()
         }
         .map_err(|_| "workspace_missing")?;
-        git::init(dir.path(), &project, &policy.base).await?;
+        let parent = policy.source_head.as_ref().unwrap_or(&policy.base);
+        git::init(dir.path(), &project, parent).await?;
+        if policy.source_head.is_some() {
+            let db = dir.path().join("objects.git");
+            let captured = snapshot::Snapshot::capture(Path::new(&project), Some(&db)).await?;
+            if captured.base != policy.base || captured.source_head != policy.source_head {
+                return Err("project_changed");
+            }
+            git::run(
+                &db,
+                &["update-ref", "refs/heads/baseline", &policy.base, parent],
+            )
+            .await?;
+        }
         let directory = dir
             .path()
             .canonicalize()
@@ -522,6 +632,9 @@ impl Core {
         d: &Delivery,
         policy: &DeliveryPolicy,
     ) -> Result<Step, CoreError> {
+        if evidence::verify_current(w).await.is_err() {
+            return Ok(blocked("review_unverified"));
+        }
         let mut owners = BTreeSet::new();
         let mut notes = vec![];
         for n in w
@@ -551,6 +664,12 @@ impl Core {
             let Ok(v) = serde_json::from_str::<ReviewDecision>(line) else {
                 return Ok(blocked("review_unverified"));
             };
+            if v.verdict == "approved"
+                && let Some(shots) = evidence::current(d)
+                && !evidence::covered(shots, &v.visual)
+            {
+                return Ok(blocked("review_unverified"));
+            }
             if v.head != d.head {
                 return Ok(blocked("review_unverified"));
             }
@@ -575,7 +694,7 @@ impl Core {
         if !owners.is_empty() {
             return Ok(rework(w, d, policy, owners, notes.join("\n")));
         }
-        if self.delivery_project(&w.plan).await.is_err() {
+        if self.delivery_target(&w.plan).await.is_err() {
             return Ok(blocked("project_changed"));
         }
         if !policy.candidates
@@ -615,6 +734,9 @@ impl Core {
             return Ok((!self.workflow_checks.lock().await.contains(&w.id))
                 .then(|| blocked("test_interrupted")));
         }
+        if w.attempts.is_empty() && baseline::next(&w.plan, d).is_some() {
+            return Ok(Some(Step::Checking));
+        }
         // Integrate settled siblings in plan order. Never use completion order
         // to choose which branch wins. Leave all conflicting worktrees intact.
         if w.occupied() != 0 {
@@ -627,18 +749,39 @@ impl Core {
             }
             let step = match git::integrate(w, d, n, a).await {
                 Ok(revision) => Step::Integrated { revision },
-                Err("merge_conflict") if d.round <= policy.max_reworks => rework(
-                    w,
-                    d,
-                    policy,
-                    [n.id.clone()].into(),
-                    format!(
-                        "Merge conflict on {}. Reapply this assignment on the integrated base. Compare the private revision refs/dogcodes/tasks/{} and its original base {}. Preserve the other assignments.",
-                        n.id,
-                        a.task_id,
-                        a.base.as_deref().unwrap_or_default()
-                    ),
-                ),
+                Err("merge_conflict") if d.round <= policy.max_reworks => {
+                    let repo = git::db(d);
+                    let reference = format!("refs/dogcodes/tasks/{}", a.task_id);
+                    let source = git::run(&repo, &["rev-parse", "--verify", &reference])
+                        .await
+                        .map_err(invalid)?;
+                    let base = a
+                        .base
+                        .as_deref()
+                        .ok_or_else(|| invalid("missing conflict base"))?;
+                    let changed = git::run(&repo, &["diff", "--name-only", "-z", base, &source])
+                        .await
+                        .map_err(invalid)?;
+                    let overlap=d.revisions.iter().filter_map(|r|{
+                        let files=r.files.iter().filter(|file|changed.split_terminator('\0').any(|f|f==*file)).take(16).collect::<Vec<_>>();
+                        (!files.is_empty()).then(||serde_json::json!({"node":r.node,"source":r.source,"paths":files}))
+                    }).collect::<Vec<_>>();
+                    rework(
+                        w,
+                        d,
+                        policy,
+                        [n.id.clone()].into(),
+                        format!(
+                            "Merge conflict on {}. Integrated head {}. Unmerged source {}. Prior contributions {}. Reapply this assignment on the integrated base. Compare the private revision refs/dogcodes/tasks/{} and its original base {}. Preserve the other assignments.",
+                            n.id,
+                            d.head,
+                            source,
+                            serde_json::json!(overlap),
+                            a.task_id,
+                            base
+                        ),
+                    )
+                }
                 Err(reason) => blocked(reason),
             };
             return Ok(Some(step));
@@ -651,17 +794,44 @@ impl Core {
             .iter()
             .find(|v| v.round == d.round && v.exit != Some(0))
         {
+            if result.exit.is_none() && result.check == agent_protocol::workflow::Check::Acceptance
+            {
+                use agent_protocol::workflow::UiRuntime;
+                if result.output.contains("explorer needs user") {
+                    return Ok(Some(blocked("explorer_needs_user")));
+                }
+                return Ok(Some(blocked(match policy.ui_runtime {
+                    Some(UiRuntime::Android | UiRuntime::Ios) => "phone_unavailable",
+                    Some(UiRuntime::Electron) => "computer_unavailable",
+                    _ => "browser_unavailable",
+                })));
+            }
             if matches!(
                 result.check,
                 agent_protocol::workflow::Check::NpmCi | agent_protocol::workflow::Check::PnpmCi
             ) {
                 return Ok(Some(blocked("dependency_setup_failed")));
             }
+            if baseline::repeated(d, result) {
+                return Ok(Some(blocked("baseline_failure")));
+            }
+            let contributors = d
+                .revisions
+                .iter()
+                .filter(|r| r.files.iter().any(|f| result.output.contains(f)))
+                .map(|r| &r.node)
+                .collect::<BTreeSet<_>>();
             let owners = w
                 .plan
                 .nodes
                 .iter()
-                .filter(|n| n.kind == NodeKind::Implement)
+                .filter(|n| {
+                    if contributors.is_empty() || w.desk.is_none() {
+                        n.kind == NodeKind::Implement
+                    } else {
+                        contributors.contains(&n.id)
+                    }
+                })
                 .map(|n| n.id.clone())
                 .collect();
             return Ok(Some(rework(
@@ -670,13 +840,17 @@ impl Core {
                 policy,
                 owners,
                 format!(
-                    "{} failed (exit {:?})\n{}",
-                    result.command, result.exit, result.output
+                    "{} failed (exit {:?}) on {}. Consecutive identical failures: {}. Compare previous repairs and preserve all assertions.\n{}",
+                    result.command,
+                    result.exit,
+                    d.head,
+                    recurring(d),
+                    result.output
                 ),
             )));
         }
         if !passed(policy, d, &w.plan) {
-            if self.delivery_project(&w.plan).await.is_err() {
+            if self.delivery_target(&w.plan).await.is_err() {
                 return Ok(Some(blocked("project_changed")));
             }
             return Ok(Some(Step::Checking));
@@ -714,19 +888,26 @@ impl Core {
                 .await?;
             return Ok(true);
         }
-        let Some(d) = w.delivery.clone() else {
+        let Some(mut d) = w.delivery.clone() else {
             return Err(invalid("delivery missing"));
         };
-        let check = policy
-            .checks
-            .iter()
-            .find(|c| {
-                !d.checks
-                    .iter()
-                    .any(|v| v.round == d.round && v.check == **c)
-            })
-            .copied()
-            .ok_or_else(|| invalid("check missing"))?;
+        let check = if w.attempts.is_empty()
+            && let Some(check) = baseline::next(&w.plan, &d)
+        {
+            d.round = 0;
+            check
+        } else {
+            policy
+                .checks
+                .iter()
+                .find(|c| {
+                    !d.checks
+                        .iter()
+                        .any(|v| v.round == d.round && v.check == **c)
+                })
+                .copied()
+                .ok_or_else(|| invalid("check missing"))?
+        };
         let mut running = self.workflow_checks.lock().await;
         if running.contains(&w.id) {
             return Ok(false);
@@ -792,9 +973,11 @@ fn rework(
 ) -> Step {
     if owners.is_empty()
         || d.round > policy.max_reworks
-        || w.attempts
-            .values()
-            .any(|h| h.len() >= usize::from(w.plan.max_attempts))
+        || owners.iter().any(|id| {
+            w.attempts
+                .get(id)
+                .is_some_and(|h| h.len() >= usize::from(w.plan.max_attempts))
+        })
     {
         return blocked("rework_limit");
     }
@@ -864,7 +1047,7 @@ pub(super) fn adoptable(w: &Workflow, head: &str) -> bool {
 impl Core {
     /// Standalone local user command. Deliberately not an orchestrator tool.
     /// Git applies a complete patch or refuses. Never stage, reset, commit or
-    /// push the user's branch. If the receipt is lost a dirty tree fails closed.
+    /// push the user's branch. If a receipt is lost, changed paths fail closed.
     pub(super) async fn adopt_delivery(
         &self,
         id: &WorkflowId,
@@ -888,8 +1071,9 @@ impl Core {
             .delivery
             .as_ref()
             .ok_or_else(|| invalid("delivery missing"))?;
-        let path = self.delivery_project(&w.plan).await?;
+        let path = self.delivery_target(&w.plan).await?;
         if !policy.candidates {
+            evidence::verify_current(&w).await?;
             if !git::candidate(d).is_dir() {
                 return Err(invalid("workspace_missing"));
             }
@@ -924,8 +1108,13 @@ impl Core {
         )
         .await
         .map_err(invalid)?;
-        if self.delivery_project(&w.plan).await? != path {
+        if self.delivery_target(&w.plan).await? != path {
             return Err(invalid("project_changed"));
+        }
+        if policy.source_head.is_some() {
+            snapshot::check_adoption(project, &git::db(d), &policy.base, head)
+                .await
+                .map_err(invalid)?;
         }
         git::run(project, &["apply", "--whitespace=nowarn", "--", arg])
             .await

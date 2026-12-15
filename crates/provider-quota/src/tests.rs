@@ -194,9 +194,25 @@ fn money_preserves_zero_and_currency_and_omits_unlimited_or_unknown_balances() {
         {"currency":"USD","total_balance":"7.2345","granted_balance":"6","topped_up_balance":"1.2345"}
     ]}))
     .unwrap();
-    assert!(balances[0].amount.abs() < f64::EPSILON);
-    assert_eq!(balances[1].currency, "USD");
-    assert!((balances[1].amount - 1.2345).abs() < f64::EPSILON);
+    // Each currency's paid balance, then the money DeepSeek granted while some is left.
+    let rows: Vec<_> = balances
+        .iter()
+        .map(|b| (b.currency.as_str(), b.amount, b.granted))
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            ("CNY", 0.0, false),
+            ("CNY", 99.0, true),
+            ("USD", 1.2345, false),
+            ("USD", 6.0, true)
+        ]
+    );
+    let none_granted = projection::deepseek(&json!({"balance_infos":[
+        {"currency":"USD","total_balance":"1","granted_balance":"0.00","topped_up_balance":"1"}
+    ]}))
+    .unwrap();
+    assert_eq!(none_granted.len(), 1);
     for bad in [
         json!({}),
         json!({"balance_infos":[{"currency":"USD","total_balance":"99","topped_up_balance":"NaN"}]}),
@@ -230,16 +246,17 @@ fn dsh_platform_grant(root: &Path, issuer: &str) {
 }
 
 #[test]
-fn deepseek_platform_only_keeps_recharge_wallets_and_ignores_bonus_data() {
+fn deepseek_platform_reads_recharge_wallets_then_bonus_money() {
     let balances =
         projection::deepseek_platform(&json!({"code":0,"data":{"biz_code":0,"biz_data":{
             "normal_wallets":[{"currency":"CNY","balance":"0E-16"}],
-            "bonus_wallets":[{"currency":"CNY","balance":"6.0000000000000000"}]
+            "bonus_wallets":[{"currency":"CNY","balance":"6.0000000000000000"},{"currency":"CNY","balance":"0"}]
         }}}))
         .unwrap();
-    assert_eq!(balances.len(), 1);
+    assert_eq!(balances.len(), 2);
     assert_eq!(balances[0].label, "DeepSeek");
-    assert!(balances[0].amount.abs() < f64::EPSILON);
+    assert!(balances[0].amount.abs() < f64::EPSILON && !balances[0].granted);
+    assert!((balances[1].amount - 6.0).abs() < f64::EPSILON && balances[1].granted);
     for bonus in [None, Some(json!("not a wallet list"))] {
         let mut payload = json!({"code":0,"data":{"biz_data":{
             "normal_wallets":[{"currency":"USD","balance":"2.5"}]
@@ -282,9 +299,10 @@ async fn dsh_platform_grant_is_sent_only_in_the_dsh_header() {
     let mut m = monitor("deepseek-harness", root.path());
     m.endpoints = Some((url.clone(), url));
     let quota = m.read_quota(None).await.unwrap();
-    assert_eq!(quota.balances.len(), 1);
+    assert_eq!(quota.balances.len(), 2);
     assert_eq!(quota.balances[0].label, "DeepSeek");
     assert!((quota.balances[0].amount - 1.5).abs() < f64::EPSILON);
+    assert!(quota.balances[1].granted && (quota.balances[1].amount - 100.0).abs() < f64::EPSILON);
     assert!(!serde_json::to_string(&quota).unwrap().contains("private"));
     let request = task.await.unwrap().remove(0).to_ascii_lowercase();
     assert!(request.contains("x-dsh-auth-token: grant-private"));
@@ -293,7 +311,7 @@ async fn dsh_platform_grant_is_sent_only_in_the_dsh_header() {
 
 #[cfg(unix)]
 #[tokio::test]
-async fn opencode_go_subscription_sends_the_org_header() {
+async fn opencode_sign_in_reads_go_and_the_workspace_balance_with_the_org_header() {
     use std::os::unix::fs::PermissionsExt;
     let root = tempfile::tempdir().unwrap();
     let exported = root.path().join("export.json");
@@ -318,16 +336,63 @@ async fn opencode_go_subscription_sends_the_org_header() {
     )
     .unwrap();
     std::fs::set_permissions(&opencode, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let (url, task) = server(vec![(200, go_payload().to_string())]).await;
+    // Both requests reach the same test server in either order, so one body answers both.
+    let mut body = go_payload();
+    body["billingMode"] = json!("prepaid");
+    body["balanceMicroCents"] = json!("1234500000");
+    let (url, task) = server(vec![(200, body.to_string()), (200, body.to_string())]).await;
     let mut monitor = monitor_of("opencode", root.path(), opencode.to_str().unwrap());
     monitor.endpoints = Some((url.clone(), url));
     let quota = monitor.read_quota(None).await.unwrap();
     assert_eq!(quota.windows.len(), 3);
     assert_eq!(quota.windows[0].id, "opencode-go-rolling");
-    let request = task.await.unwrap().remove(0).to_ascii_lowercase();
-    assert!(request.contains("authorization: bearer access-private"));
-    assert!(request.contains("x-opencode-org-id: org-private"));
-    assert!(!request.contains("refresh-private"));
+    assert_eq!(quota.balances.len(), 1);
+    assert_eq!(quota.balances[0].label, "OpenCode Zen");
+    assert!((quota.balances[0].amount - 12.345).abs() < 1e-9);
+    let requests: Vec<_> = task
+        .await
+        .unwrap()
+        .iter()
+        .map(|r| r.to_ascii_lowercase())
+        .collect();
+    assert!(
+        requests
+            .iter()
+            .all(|r| r.contains("authorization: bearer access-private")
+                && !r.contains("refresh-private"))
+    );
+    assert!(
+        requests
+            .iter()
+            .any(|r| r.contains("x-opencode-org-id: org-private"))
+    );
+    assert!(
+        requests
+            .iter()
+            .any(|r| r.contains("\r\nx-org-id: org-private"))
+    );
+}
+
+#[test]
+fn opencode_balance_is_read_only_from_prepaid_workspaces() {
+    let balance = |body| projection::opencode_balance(&body);
+    let zero = balance(json!({"billingMode":"prepaid","mode":"pay-as-you-go","balanceMicroCents":"0","availableMicroCents":"0"})).unwrap();
+    assert_eq!((zero[0].currency.as_str(), zero[0].amount), ("USD", 0.0));
+    assert!(
+        (balance(json!({"billingMode":"prepaid","balanceMicroCents":"-50000000"})).unwrap()[0]
+            .amount
+            + 0.5)
+            .abs()
+            < 1e-9
+    );
+    for bad in [
+        json!({"billingMode":"invoice","balanceMicroCents":"100"}),
+        json!({"billingMode":"prepaid","balanceMicroCents":100}),
+        json!({"billingMode":"prepaid","balanceMicroCents":"1.5"}),
+        json!({}),
+    ] {
+        assert!(balance(bad).is_err());
+    }
 }
 
 #[tokio::test]
@@ -454,7 +519,8 @@ async fn provider_balance_failures_are_isolated_and_money_is_never_a_percentage(
         vec![ProviderBalance {
             label: "good".into(),
             amount: 3.25,
-            currency: "USD".into()
+            currency: "USD".into(),
+            granted: false,
         }]
     );
     assert!(ok_task.await.unwrap()[0].starts_with("GET /v1/usage HTTP/1.1"));

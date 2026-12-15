@@ -44,6 +44,9 @@ impl Core {
         if actor == ActorRef::SystemRecovery {
             return Err(invalid("workflow requires confirmation"));
         }
+        if plan.requires_devices() && actor != ActorRef::LocalUser {
+            return Err(invalid("device access requires desktop confirmation"));
+        }
         self.authorize_delivery(&plan, &actor).await?;
         self.authorize_group(id, &plan).await?;
         if let Some(s) = &plan.supervision {
@@ -67,6 +70,7 @@ impl Core {
                 &node.model,
                 &node.permission_mode,
                 node.access == Access::Write,
+                &node.devices,
             )) {
                 continue;
             }
@@ -85,6 +89,15 @@ impl Core {
         node: &Node,
         task: Option<&TaskId>,
     ) -> Result<(), CoreError> {
+        if !node.devices.is_empty()
+            && !node
+                .devices
+                .is_subset(&self.workflow_device_support(&node.executor).await)
+        {
+            return Err(CoreError::CapabilityUnavailable(
+                "requested device MCP unavailable".into(),
+            ));
+        }
         let catalog = self.permission_catalog(&node.executor, task).await?;
         let mode = catalog
             .modes
@@ -228,7 +241,7 @@ impl Core {
         }
         // Reserve every ready sibling on the same revision before a fast
         // worker can settle and advance the integration head.
-        if w.plan.delivery.is_some() && available > 0 {
+        if w.plan.delivery.is_some() && available > 0 && !super::delivery::needs_baseline(w) {
             let decisions = scheduler::decide(w, Utc::now().timestamp_millis(), available);
             if let Some(n) = w
                 .plan
@@ -465,7 +478,7 @@ impl Core {
         let mut cmd = CommandEnvelope::local(CoreCommand::SubmitTurn(SubmitTurn {
             task_id: a.task_id.clone(),
             review_fix: None,
-            attachments: vec![],
+            attachments: super::delivery::evidence::review(w, node.kind).await?,
             permission_mode: Some(node.permission_mode.clone()),
             model: node.model.clone(),
             thinking: None,
