@@ -40,7 +40,7 @@
   margin: 8px 0 26px;
 }
 .wf-assistant
-  :where(.wf-content, .bot-settings)
+  :where(.wf-content)
   :where(button:not(.agent-picker-option), input:not([type="checkbox"]), select, textarea):not(
     :where(.project-picker *)
   ) {
@@ -61,7 +61,7 @@
   opacity: 0.5;
   cursor: default;
 }
-.wf-assistant :where(.wf-content, .bot-settings) :where(button:hover:not(:disabled), button[aria-pressed="true"]) {
+.wf-assistant :where(.wf-content) :where(button:hover:not(:disabled), button[aria-pressed="true"]) {
   background: var(--panel-raised);
 }
 .wf-assistant :where(button, input, select, textarea, summary):focus-visible {

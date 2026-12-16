@@ -232,7 +232,7 @@ pub struct TaskWorkspace {
 
 #[async_trait]
 pub trait CoreRepository: Send + Sync {
-    async fn bot_names(&self) -> Result<Vec<(String, String)>, RepositoryError> {
+    async fn bot_names(&self) -> Result<Vec<(String, String, Option<u8>)>, RepositoryError> {
         Ok(vec![])
     }
     async fn bot_events(

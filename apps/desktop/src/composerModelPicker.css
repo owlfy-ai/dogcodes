@@ -26,7 +26,7 @@
 
 .composer-model-search { display: flex; align-items: center; gap: 10px; flex: none; padding: calc(12px * var(--ui-scale, 1)) 16px; border-bottom: 1px solid var(--cmm-border); }
 .composer-model-search svg { width: calc(17px * var(--ui-scale, 1)); height: calc(17px * var(--ui-scale, 1)); flex: none; fill: none; stroke: var(--cmm-muted); stroke-width: 1.6; stroke-linecap: round; }
-.composer-model-search input { flex: 1; min-width: 0; padding: 0; border: 0; outline: 0; color: inherit; background: transparent; font: inherit; font-size: calc(15px * var(--ui-scale, 1)); }
+.composer-model-menu .composer-model-search input { flex: 1; min-width: 0; padding: 0; border: 0; outline: 0; color: inherit; background: transparent; font: inherit; font-size: calc(15px * var(--ui-scale, 1)); }
 .composer-model-search input::placeholder { color: var(--cmm-muted); }
 .composer-model-search input::-webkit-search-cancel-button { display: none; }
 
@@ -36,24 +36,65 @@
 .composer-model-rail { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px 0; border-right: 1px solid var(--cmm-border); }
 .composer-model-rail > button.agent-picker-option {
   position: relative; display: grid; place-items: center; flex: none; width: calc(40px * var(--ui-scale, 1)); height: calc(40px * var(--ui-scale, 1));
-  padding: 0; margin: 0; border: 0; border-radius: 10px; color: inherit; background: transparent; cursor: pointer; transition: background-color .12s ease;
+  padding: 0; margin: 0; border: 0; border-radius: 50%; color: inherit; background: transparent; cursor: pointer; transition: background-color .12s ease;
 }
 .composer-model-rail > button.agent-picker-option:hover { background: var(--cmm-hover); }
 .composer-model-rail > button.agent-picker-option.active { background: var(--cmm-active); }
 .composer-model-rail > button.agent-picker-option:focus-visible { outline: 2px solid #7e9eca; outline-offset: -2px; }
-.composer-model-rail .agent-icon.small { width: calc(22px * var(--ui-scale, 1)); height: calc(22px * var(--ui-scale, 1)); margin: 0; pointer-events: none; }
+.composer-agent-mark {
+  position: relative; display: grid; place-items: center; flex: none;
+  width: calc(40px * var(--ui-scale, 1)); height: calc(40px * var(--ui-scale, 1));
+}
+/* The quota arc is the only frame. Keep the sign-in badge above it. */
+.composer-model-rail .composer-agent-mark > .agent-icon.small {
+  width: calc(21px * var(--ui-scale, 1)); height: calc(21px * var(--ui-scale, 1));
+  margin: 0; padding: 0; border: 0; border-radius: 0; background: transparent; color: inherit; pointer-events: none;
+}
+.composer-model-rail .composer-agent-mark > .agent-icon.agent-codebuddy { color: #8267ff; }
+.composer-model-rail .composer-agent-mark > .agent-icon.agent-workbuddy { color: #0bb68b; }
+.composer-model-rail .agent-icon.agent-pi { filter: invert(1); }
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) .composer-model-rail .agent-icon.agent-pi { filter: none; }
+  :root:not([data-theme="dark"]) .composer-model-rail .agent-icon.agent-kiro { filter: invert(1); }
+}
+:root[data-theme="light"] .composer-model-rail .agent-icon.agent-pi { filter: none; }
+:root[data-theme="light"] .composer-model-rail .agent-icon.agent-kiro { filter: invert(1); }
 /* Two logins of one agent share its icon; the account's initial tells them apart. */
 .composer-model-account {
   position: absolute; right: 2px; bottom: 2px; min-width: 13px; height: 13px; padding: 0 2px; border-radius: 7px;
   color: var(--cmm-bg); background: var(--cmm-muted); font-size: 9px; font-weight: 700; line-height: 13px; text-align: center; pointer-events: none;
 }
 
-.composer-model-list { padding: 6px 0; border-right: 1px solid var(--cmm-border); }
+.composer-model-list { padding: 6px 0; scroll-padding-top: calc(62px * var(--ui-scale, 1)); border-right: 1px solid var(--cmm-border); }
 .composer-model-list > header, .composer-model-efforts > header {
   display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: calc(30px * var(--ui-scale, 1));
   padding: 2px 16px 6px; color: var(--cmm-muted); font-size: calc(12.5px * var(--ui-scale, 1));
 }
 .composer-model-list > header > span, .composer-model-efforts > header > small { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.composer-model-list > header {
+  position: sticky; top: -6px; z-index: 1; background: var(--cmm-bg);
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 8px;
+}
+.model-trigger-icon { position: relative; flex: none; display: inline-flex; }
+.model-trigger-icon[data-low]::after {
+  content: ""; position: absolute; right: -2px; top: -2px; width: 6px; height: 6px;
+  border-radius: 50%; background: #d93025; box-shadow: 0 0 0 1px var(--panel);
+}
+.composer-model-rail .model-quota-arc {
+  position: absolute; width: 90%; height: 90%; transform: rotate(-90deg); pointer-events: none;
+  fill: none; stroke: color-mix(in srgb, var(--cmm-muted) 24%, transparent); stroke-width: 2; stroke-linecap: round;
+}
+.model-quota-arc[data-stale] { opacity: .45; }
+.model-quota-summary {
+  grid-column: 1 / -1; display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 10px;
+  padding-bottom: 3px; color: color-mix(in srgb, var(--cmm-muted) 68%, var(--cmm-fg));
+  font-size: calc(12px * var(--ui-scale, 1)); font-variant-numeric: tabular-nums;
+}
+.model-quota-summary > span { white-space: nowrap; }
+.model-quota-value { font-size: calc(12px * var(--ui-scale, 1)); font-weight: 600; font-variant-numeric: tabular-nums; color: var(--cmm-muted); }
+.model-quota-value[data-level="normal"] { color: color-mix(in srgb, #34a853 60%, var(--cmm-fg)); }
+.model-quota-value[data-level="warning"] { color: color-mix(in srgb, #cc850a 70%, var(--cmm-fg)); }
+.model-quota-value[data-level="low"] { color: color-mix(in srgb, #e03229 80%, var(--cmm-fg)); }
 .composer-model-list .model-refresh { display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 6px; color: var(--cmm-muted); background: transparent; cursor: pointer; }
 .composer-model-list .model-refresh:hover:not(:disabled) { background: var(--cmm-hover); color: var(--cmm-fg); }
 .composer-model-list .model-refresh:disabled { cursor: default; opacity: .5; }
@@ -71,8 +112,8 @@
 .composer-model-list > button.composer-model-option:focus-visible, .composer-model-efforts > button:focus-visible { outline: 2px solid #7e9eca; outline-offset: -2px; }
 .composer-model-list > button.composer-model-option:disabled { cursor: default; opacity: .6; }
 .composer-model-option .agent-icon.small { width: calc(18px * var(--ui-scale, 1)); height: calc(18px * var(--ui-scale, 1)); margin: 0; flex: none; pointer-events: none; }
-.composer-model-option .model-option-label { display: grid; flex: 1; min-width: 0; }
-.composer-model-option .model-option-label small { overflow: hidden; color: var(--cmm-muted); font-size: calc(11.5px * var(--ui-scale, 1)); text-overflow: ellipsis; white-space: nowrap; }
+.composer-model-menu .model-option-label { display: grid; flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.composer-model-menu .model-option-label small { overflow: hidden; color: var(--cmm-muted); font-size: calc(11.5px * var(--ui-scale, 1)); text-overflow: ellipsis; white-space: nowrap; }
 .composer-model-option.unavailable .model-option-label { color: var(--cmm-muted); }
 .composer-model-check { width: 15px; height: 15px; flex: none; margin-left: auto; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 
@@ -85,5 +126,47 @@
 
 /* Narrow windows keep the three columns but give the models the room. */
 @media (max-width: 560px) {
+  .composer-model-list > header, .composer-model-list > button.composer-model-option { padding-inline: 9px; }
+  .composer-model-list > button.composer-model-option, .model-quota-summary { column-gap: 6px; }
+  .composer-model-efforts > header > small { display: none; }
+  .composer-model-efforts > header > span { white-space: nowrap; }
   .composer-model-body { grid-template-columns: calc(52px * var(--ui-scale, 1)) minmax(0, 1fr) minmax(calc(120px * var(--ui-scale, 1)), .6fr); }
 }
+
+.composer-model-body[data-effort="false"] { grid-template-columns: calc(56px * var(--ui-scale, 1)) minmax(0, 1fr); }
+.composer-model-body[data-effort="false"] .composer-model-list { border-right: 0; }
+.composer-model-menu:has(.composer-model-body[data-effort="false"]) { width: min(420px, calc(100vw - 32px)); }
+.app-dialog-body label.composer-model-search { display: flex; color: inherit; }
+.app-dialog-body .composer-model-search input { padding: 0; border: 0; background: transparent; box-shadow: none; }
+
+
+/* An executor-only destination expands the rail into a single click target per account. */
+.composer-model-menu[data-agent-only] {
+  width: min(calc(354px * var(--ui-scale, 1)), calc(100vw - 32px)); height: auto;
+  font-weight: 400; letter-spacing: normal; text-transform: none;
+}
+.composer-agent-list { display: flex; flex-direction: column; min-height: 0; max-height: min(calc(375px * var(--ui-scale, 1)), 58vh); }
+.composer-agent-list > header {
+  display: grid; gap: 2px; padding: 8px 16px 6px; color: var(--cmm-muted); flex: none;
+  border-bottom: 1px solid var(--cmm-border); font-size: calc(12.5px * var(--ui-scale, 1));
+}
+.composer-agent-list > header > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.composer-agent-list > header > span.model-quota-summary { display: block; }
+.composer-model-rail[data-expanded] {
+  min-height: 0; overflow-y: auto; scrollbar-width: thin; align-items: stretch;
+  gap: 0; padding: 4px 0; border: 0;
+}
+.composer-model-rail[data-expanded] > button:is(.agent-picker-option, .composer-agent-reset) {
+  display: flex; align-items: center; gap: 9px; width: 100%; height: auto; flex: none;
+  padding: 3px 16px 3px 9px; color: inherit; border: none; border-radius: 0;
+  background: transparent; font: inherit; text-align: start; cursor: pointer;
+}
+.composer-model-rail[data-expanded] > button.composer-agent-reset {
+  padding-block: 10px; border-bottom: 1px solid var(--cmm-border);
+}
+.composer-model-rail[data-expanded] > button.composer-agent-reset > svg:first-child {
+  width: calc(40px * var(--ui-scale, 1)); height: calc(18px * var(--ui-scale, 1)); color: var(--cmm-muted);
+}
+.composer-model-rail[data-expanded] > button:hover { background: var(--cmm-hover); }
+.composer-model-rail[data-expanded] > button[aria-pressed="true"] { background: var(--cmm-active); }
+.composer-model-rail[data-expanded] .model-option-label { gap: 1px; }

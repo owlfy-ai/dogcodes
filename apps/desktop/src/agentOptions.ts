@@ -60,9 +60,10 @@ export function currentAgentExecutor(executor: ExecutorRef, installations: Insta
 }
 
 export function reviewAgentExecutors(installations: InstallationSummary[], connected: ExecutorRef[]): ExecutorRef[] {
-  return readyAgentInstallations(installations).filter(installation => connected.some(executor =>
-    executor.providerId === installation.providerId && executor.installationId === installation.installationId,
-  )).map(installation => ({ providerId: installation.providerId, installationId: installation.installationId }));
+  // A ready managed login does not imply that the installation's default login is connected.
+  return readyAgentInstallations(installations).flatMap(installation => connected.filter(executor =>
+    executor.providerId === installation.providerId && executor.installationId === installation.installationId
+  ));
 }
 
 /** Version comparison is only for update notices, never installation selection. */

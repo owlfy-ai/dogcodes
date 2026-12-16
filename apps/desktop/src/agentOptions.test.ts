@@ -13,6 +13,12 @@ it("review cannot select an old connected executor excluded by command resolutio
   expect(reviewAgentExecutors(selected, connected)).toEqual([connected[1]]);
   expect(reviewAgentExecutors(selected, connected.slice(0, 1))).toEqual([]);
 });
+it("keeps each connected sign-in without inventing a default for review and commit", () => {
+  const local = installation("claude-code", "ins_local");
+  const accounts = ["acc_a", "acc_b"].map(accountId => ({ providerId: "claude-code", installationId: "ins_local", accountId }));
+  expect(reviewAgentExecutors([local], accounts)).toEqual(accounts);
+  expect(reviewAgentExecutors([installation("claude-code", "ins_local", "broken")], accounts)).toEqual([]);
+});
 it("reconciles replaced or missing installation IDs without changing Agents", () => {
   const current = installation("grok", "ins_current");
   for (const installationId of [null, "ins_old"]) {

@@ -2,10 +2,14 @@ import { getGlobalResolvedLanguage, t, type ResolvedLanguage } from "./i18n";
 import type { QuotaSnapshot, QuotaWindow } from "@dogcodes/protocol";
 
 /** Only map explicit native model IDs; never infer an agent's default model. */
+export function antigravityModelGroup(model: string) {
+  return model.startsWith("gemini-") ? "Gemini Models"
+    : model.startsWith("claude-") || model.startsWith("gpt-") ? "Claude and GPT models" : null;
+}
+
 export function antigravityQuotaForModel(quota: QuotaSnapshot | null, model: string | null): QuotaSnapshot | null {
   if (!quota || !model) return quota;
-  const group = model.startsWith("gemini-") ? "Gemini Models"
-    : model.startsWith("claude-") || model.startsWith("gpt-") ? "Claude and GPT models" : null;
+  const group = antigravityModelGroup(model);
   if (!group || !quota.windows.some(window => window.scope === group)) return quota;
   return { ...quota, planType: model, windows: quota.windows.map(window =>
     window.scope === group ? { ...window, scope: null } : window) };
@@ -24,11 +28,14 @@ function byWindowLength(windows: QuotaWindow[]): QuotaWindow[] {
   return [...windows].sort((left, right) => rank(left.windowMinutes) - rank(right.windowMinutes));
 }
 
+export function antigravityGroupWindows(windows: QuotaWindow[], group: string) {
+  return byWindowLength(windows.filter((window) => window.scope === group || window.id.startsWith(`${group}:`)));
+}
+
 /** Picker rows list every window the user can act on. Antigravity always shows the Gemini pool. */
 export function pickerQuotaWindows(windows: QuotaWindow[], providerId?: string, _model?: string | null): QuotaWindow[] {
   if (providerId === "antigravity") {
-    const group = "Gemini Models";
-    return byWindowLength(windows.filter((window) => window.scope === group || window.id.startsWith(`${group}:`)));
+    return antigravityGroupWindows(windows, "Gemini Models");
   }
   if (providerId === "opencode") {
     const go = windows.filter((window) => window.id.startsWith("opencode-go-"));

@@ -29,7 +29,8 @@
 .bot-entry[aria-current] {
   background: color-mix(in srgb, currentColor 11%, transparent);
 }
-.bot-entry img {
+.bot-entry .bot-avatar {
+  flex: none;
   border-radius: 9px;
   width: calc(33px * var(--ui-scale));
   height: auto;
@@ -100,8 +101,7 @@
   color: var(--muted);
   margin-top: 4px;
 }
-.bot-home,
-.bot-settings {
+.bot-home {
   flex: 1;
   min-width: 0;
   min-height: 0;
@@ -291,28 +291,6 @@
   max-height: 22%;
   overflow: auto;
 }
-.bot-settings {
-  padding: 24px clamp(12px, 4cqw, 44px);
-  border: 0;
-  overflow: auto;
-  gap: 15px;
-  max-width: 710px;
-}
-.bot-settings legend {
-  padding-top: 22px;
-  font-size: 1.25em;
-  font-weight: 600;
-}
-.bot-settings > label:not(:has(input[type="checkbox"])) {
-  display: grid;
-  gap: 6px;
-}
-.bot-settings textarea {
-  resize: vertical;
-}
-.bot-settings input[type="checkbox"] {
-  margin-inline-end: 8px;
-}
 @container assistant (max-width:530px) {
   .bot-selects:has(.bot-locate) {
     gap: 6px;
@@ -351,26 +329,4 @@
 }
 .bot-composer .composer-controls > button.bot-model {
   flex-shrink: 1;
-}
-.bot-autonomy {
-  display: grid;
-  gap: 6px;
-}
-.bot-autonomy label {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 10px;
-  border-radius: 8px;
-  cursor: pointer;
-}
-.bot-autonomy label small { display: block; margin-top: 3px; line-height: 1.5; }
-.bot-autonomy label:has(:checked) {
-  background: color-mix(in srgb, currentColor 7%, transparent);
-}
-.bot-autonomy input[type="radio"] {
-  flex: none;
-  width: 14px;
-  height: 14px;
-  margin: 0;
 }

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { botCopy } from "../i18n/bot";
 import { useI18n } from "../i18n";
 import type { Workflow, WorkflowRequest } from "./types";
 
@@ -9,7 +10,7 @@ interface Usage {
 interface Storage { bytes: number; archived: boolean; kept: boolean; protected: boolean }
 
 export function RunHistorySummary({ flow, request }: { flow: Workflow; request: WorkflowRequest }) {
-  const zh = useI18n().resolvedLanguage.startsWith("zh");
+  const c = botCopy(useI18n().resolvedLanguage);
   const [usage, setUsage] = useState<Usage>();
   const [storage, setStorage] = useState<Storage>();
   const [error, setError] = useState(false);
@@ -43,26 +44,26 @@ export function RunHistorySummary({ flow, request }: { flow: Workflow; request: 
   return <>
     {usage && <div>
       <span>{[
-        zh ? "自动选人 " + usage.automatic + " 步" : usage.automatic + " auto-routed",
-        zh ? "交接 " + usage.switches + " 次" : usage.switches + " switches",
-        usage.waitMs != null && (zh ? "累计等待 " : "Queue ") + (usage.waitMs / 1000).toFixed(1) + " s",
-        usage.workerCostUsd != null && (zh ? "已知执行费用 " : "Reported worker cost ") + "$" +
+        c.routedSteps(usage.automatic),
+        c.switches(usage.switches),
+        usage.waitMs != null && c.queueTime + " " + (usage.waitMs / 1000).toFixed(1) + " s",
+        usage.workerCostUsd != null && c.workerCost + " $" +
           usage.workerCostUsd.toFixed(4) + " (" + usage.priced + "/" + usage.attempts + ")",
       ].filter(Boolean).join(" · ")}</span>
     </div>}
     {storage && <div className="br-storage">
-      <span>{storage.archived ? zh ? "已归档" : "Archived" : zh ? "任务副本" : "Workspace"} · {(storage.bytes / 1048576).toFixed(1)} MB</span>
+      <span>{storage.archived ? c.archived : c.workspace} · {(storage.bytes / 1048576).toFixed(1)} MB</span>
       {storage.archived
-        ? <button disabled={busy} onClick={() => perform("restore")}>{zh ? "恢复工作区" : "Restore workspace"}</button>
+        ? <button disabled={busy} onClick={() => perform("restore")}>{c.restoreWorkspace}</button>
         : <>
           <button disabled={busy} onClick={() => perform(storage.kept ? "release" : "keep")}>
-            {storage.kept ? zh ? "取消保留" : "Unpin" : zh ? "保留副本" : "Pin workspace"}
+            {storage.kept ? c.unpin : c.pin}
           </button>
           {!storage.protected && !storage.kept && <button disabled={busy} onClick={() => perform("archive")}>
-            {zh ? "压缩归档" : "Archive workspace"}
+            {c.archiveWorkspace}
           </button>}
         </>}
     </div>}
-    {error && <div role="status">{zh ? "工作区暂时不可用，请重新打开执行记录。" : "Workspace unavailable. Reopen the log to refresh."}</div>}
+    {error && <div role="status">{c.workspaceError}</div>}
   </>;
 }

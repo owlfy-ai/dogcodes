@@ -42,6 +42,88 @@ impl driver_api::TurnSteering for Steering {
     }
 }
 
+const POINTS_QUESTION: &str = "目前钵钵虾有哪些环节是扣积分的？";
+
+// Only this disposable project and an empty in-memory inbox are visible to the bot.
+async fn project_question(live: bool) {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("points.ts"),
+        r#"
+        export const printLabel = (points: number) => points - 137;
+        export const exportInvoice = (points: number) => points - 263;
+        export const preview = (points: number) => points;
+    "#,
+    )
+    .unwrap();
+    let store = Arc::new(SqliteStore::open_in_memory().unwrap());
+    let core = Arc::new(Core::new(store.clone()));
+    let plan = test_plan(&core, dir.path().to_str().unwrap()).await;
+    if live {
+        let executor = register_live_claude(&core, &store).await;
+        let profile = json!({"name":"Milo","persona":"","systemPrompt":"","learn":false,"recall":false,"model":"opus","thinking":"medium","executor":executor});
+        bot(
+            &core,
+            json!({"action":"save","version":0,"profile":profile}),
+        )
+        .await
+        .unwrap();
+    } else {
+        register(&core, store.as_ref(), Arc::new(Worker(executor("fake")))).await;
+    }
+    let ask = |text: &str| {
+        bot(
+            &core,
+            json!({"action":"send","requestId":agent_domain::CommandId::new(),"version":u8::from(live),"text":text}),
+        )
+    };
+    ask(POINTS_QUESTION).await.unwrap();
+    let inbox = wait_bot(&core).await;
+    let response = &inbox["items"][0]["data"]["response"];
+    assert_eq!(
+        response["readProjectId"],
+        plan.project_id.as_str(),
+        "{response}"
+    );
+    assert_eq!(
+        response["tools"],
+        json!(["inspect_project", "inspect_project"]),
+        "{response}"
+    );
+    let text = response["text"].as_str().unwrap();
+    for fact in ["points.ts", "137", "263"] {
+        assert!(text.contains(fact), "{text}");
+    }
+    assert!(!inbox.to_string().contains("REJECTED_PROSE"));
+    if !live {
+        for (question, error) in [
+            ("连续格式错误", "response_format"),
+            ("纠错后尝试停止", "invalid_dispatch"),
+        ] {
+            ask(question).await.unwrap();
+            let inbox = wait_bot(&core).await;
+            let response = &inbox["items"][0]["data"]["response"];
+            assert_eq!(response["error"], error, "{response}");
+            assert!(response["text"].is_null() && response["decision"].is_null());
+            assert_eq!(response["tools"], json!([]));
+            assert!(!inbox.to_string().contains("REJECTED_PROSE"));
+        }
+    }
+    assert!(core.workflows(false).await.unwrap().is_empty());
+    assert!(core.bootstrap().await.unwrap().tasks.is_empty());
+}
+
+#[tokio::test]
+async fn bot_recovers_from_unframed_planning_and_answers_from_project_sources() {
+    project_question(false).await;
+}
+
+#[tokio::test]
+#[ignore = "real Claude Code Opus, synthetic project only"]
+async fn bot_live_claude_project_question() {
+    project_question(true).await;
+}
+
 const DESKTOP_REQUEST: &str = "检查钵钵虾订单列表页面的 UI 和 UX，实际打开软件体验操作流程，找出最值得改进的三个问题，完成优化并重新打开软件验证效果。";
 
 // Synthetic metadata and files only. No actual device or worker runs before approval.
@@ -208,6 +290,38 @@ impl AgentDriver for Worker {
                     .position(|o| o["label"] == chosen)
                     .unwrap_or_else(|| panic!("{chosen} missing from {options:?}"));
                 json!({"index":index}).to_string()
+            } else if input["user"] == POINTS_QUESTION {
+                assert!(!r.prompt.contains("REJECTED_PROSE"));
+                let key = &input["projects"][0]["key"];
+                let results = &input["toolResults"];
+                if results[0].is_null() {
+                    if input["responseCorrection"].is_null() {
+                        "REJECTED_PROSE 先 inspect_project 再决定如何回答。".into()
+                    } else {
+                        json!({"tool":"inspect_project","arguments":{"projectKey":key,"paths":[]}})
+                            .to_string()
+                    }
+                } else if results[1].is_null() {
+                    assert!(input["responseCorrection"].is_null());
+                    assert_eq!(results[0]["result"]["files"][0], "points.ts");
+                    json!({"tool":"inspect_project","arguments":{"projectKey":key,"paths":["points.ts"]}}).to_string()
+                } else {
+                    let source = results[1]["result"]["snippets"]["points.ts"]
+                        .as_str()
+                        .unwrap();
+                    assert!(source.contains("137") && source.contains("263"));
+                    json!({"answer":"打印标签扣 137 分，导出发票扣 263 分（points.ts）。"})
+                        .to_string()
+                }
+            } else if input["user"] == "连续格式错误" || input["user"] == "纠错后尝试停止"
+            {
+                assert!(!r.prompt.contains("REJECTED_PROSE"));
+                if input["user"] == "纠错后尝试停止" && !input["responseCorrection"].is_null()
+                {
+                    json!({"tool":"control_workflow","arguments":{"workflow":"selected","control":{"action":"cancel"}}}).to_string()
+                } else {
+                    "REJECTED_PROSE".into()
+                }
             } else if input["user"] == DESKTOP_REQUEST {
                 let key = &input["projects"][0]["key"];
                 if input["toolResults"][0].is_null() {

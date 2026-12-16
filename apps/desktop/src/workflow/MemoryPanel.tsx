@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { ulid } from "ulid";
+import { botCopy } from "../i18n/bot";
 import { useI18n } from "../i18n";
 import { assistantCopy } from "../i18n/workflowAssistant";
 import { ConfirmDialog } from "../AppDialog";
@@ -75,9 +76,9 @@ export function MemoryPanel({
               <span>
                 <small>{m.kind === "alias" ? c.alias : m.projectId ? c.scoped : c.global}
                   {" · v"}{m.version}{" · "}{new Date(m.updatedAt).toLocaleDateString(resolvedLanguage)}
-                  {m.meta?.source === "inferred" && (resolvedLanguage.startsWith("zh") ? " · 推断" : " · Inferred")}
+                  {m.meta?.source === "inferred" && " · " + botCopy(resolvedLanguage).inferred}
                   {m.meta?.expiresAt && (m.meta.expiresAt <= Date.now()
-                    ? (resolvedLanguage.startsWith("zh") ? " · 已过期" : " · Expired")
+                    ? " · " + botCopy(resolvedLanguage).expiredMemory
                     : " → " + new Date(m.meta.expiresAt).toLocaleDateString(resolvedLanguage))}
                 </small>
                 {m.text}

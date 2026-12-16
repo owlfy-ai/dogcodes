@@ -1,28 +1,22 @@
+import { useRef, useState } from "react";
+import type { QuotaSnapshotView } from "@dogcodes/protocol";
 import { enabledAgents, useAgentPreferences } from "./agentPreferences";
 import { LoadingStatus } from "./LoadingStatus";
-import { useContext } from "react";
-import type { ExecutorRef, QuotaSnapshotView } from "@dogcodes/protocol";
-import { AgentIcon, providerLabel } from "./agentPresentation";
-import { AgentQuotaContext, AgentQuotaRing } from "./AgentQuotaRing";
-import { FloatingPopover } from "./FloatingPopover";
-import { executorKey, quotaBelongsTo } from "./agentOptions";
+import { agentLabel, ComposerPickerMenu, PickerAgentRail, PickerCheck } from "./ComposerPickerMenu";
+import type { ComposerModelOption } from "./ComposerModelPicker";
+import { PickerQuotaHeader, useModelPickerQuota } from "./ModelPickerQuota";
+import { executorKey } from "./agentOptions";
 import "./agentPicker.css";
-import { translate as t } from "./i18n";
-import { useQuotaDisplay } from "./quotaDisplay";
+import { useI18n } from "./i18n";
+import { useAgentPickerOptions } from "./agentPickerOptions";
 
 export const agentChoiceKey = executorKey;
-export interface AgentPickerOption {
-  key: string;
-  executor: ExecutorRef;
-  quota?: QuotaSnapshotView["quota"];
-  /** Which managed account this is; absent for the agent's own login. */
-  detail?: string | null;
-}
+export type AgentPickerOption = ComposerModelOption;
 
 /** The same menu for conversation, review, commit messages and run analysis.
  * Reading the context never starts a quota probe. Callers own selection effects.
  */
-export function AgentPickerMenu({ options, selectedKey, onSelect, title, label, quotas, antigravityModels, loading = false, placement, role = "group" }: {
+export function AgentPickerMenu({ options, selectedKey, onSelect, title, label, quotas, antigravityModels, loading = false, placement, resetOption, role = "group" }: {
   options: AgentPickerOption[];
   selectedKey: string;
   onSelect: (option: AgentPickerOption) => void;
@@ -33,25 +27,46 @@ export function AgentPickerMenu({ options, selectedKey, onSelect, title, label, 
   antigravityModels?: Record<string, string | null>;
   loading?: boolean;
   placement?: "bottom";
+  resetOption?: { label: string; select: () => void };
   role?: "group" | "dialog";
 }) {
-  const cachedQuotas = useContext(AgentQuotaContext);
-  const readings = quotas ?? cachedQuotas;
-  const quotaMode = useQuotaDisplay();
-  const visibleOptions = enabledAgents(options, option => option.executor.providerId, useAgentPreferences());
-  const quotaOf = (option: AgentPickerOption) => option.quota !== undefined ? option.quota : readings.find(view => quotaBelongsTo(view, option.executor))?.quota ?? null;
-  const showsWindows = !loading && visibleOptions.some(option => quotaOf(option)?.windows.length);
-  return <FloatingPopover className="agent-picker-menu" data-agent-picker role={role} aria-label={label} placement={placement}>
-    <header><span>{title}</span>{showsWindows && <span className="agent-picker-columns" aria-hidden="true"><span>{t(quotaMode === "used" ? "quota.columnUsed" : "quota.columnRemaining")}</span><span>{t("quota.columnReset")}</span></span>}</header>
-    {loading ? <LoadingStatus>{t("agentPicker.loading")}</LoadingStatus> : visibleOptions.map(option => {
-      const chosen = option.key === selectedKey;
-            const quota = quotaOf(option);
-      return <button type="button" key={option.key} aria-label={option.detail ? `${providerLabel(option.executor.providerId)} · ${option.detail}` : providerLabel(option.executor.providerId)} className={`agent-picker-option${chosen ? " active" : ""}`} aria-pressed={chosen} onClick={() => onSelect(option)}>
-        <AgentIcon providerId={option.executor.providerId} size="small"/>
-        <span className="agent-option-label"><b>{providerLabel(option.executor.providerId)}</b>{option.detail && <span className="agent-option-account" data-tooltip-overflow="">{option.detail}</span>}</span>
-        <AgentQuotaRing quota={quota} providerId={option.executor.providerId} model={option.executor.providerId === "antigravity" ? antigravityModels?.[option.executor.installationId ?? ""] ?? null : null}/>
-      </button>;
-    })}
-    {!loading && !visibleOptions.length && <p>{t("agentPicker.empty")}</p>}
-  </FloatingPopover>;
+  const { t } = useI18n();
+  const [query, setQuery] = useState("");
+  const [preview, setPreview] = useState("");
+  const body = useRef<HTMLDivElement>(null);
+  const visible = enabledAgents(options, option => option.executor.providerId, useAgentPreferences());
+  const metadata = useAgentPickerOptions(visible.map(o => o.executor), quotas);
+  const agents = visible.map((option, index) => ({ ...metadata[index], ...option }));
+  const quotaFor = useModelPickerQuota(agents, true);
+  const readingFor = (option: AgentPickerOption) =>
+    quotaFor(option.key, antigravityModels?.[option.executor.installationId ?? ""] ?? null);
+  const needle = query.trim().toLowerCase();
+  const matches = agents.filter(option => agentLabel(option).toLowerCase().includes(needle));
+  const current = matches.find(o => o.key === preview) ?? (needle ? undefined : matches.find(o => o.key === selectedKey)) ?? matches[0];
+  const reading = current && readingFor(current);
+  return <ComposerPickerMenu agentOnly label={label} placeholder={title} placement={placement} role={role}
+    query={query} onQuery={value => { setQuery(value); setPreview(""); }}
+    onEnter={() => { if (!loading && needle && current) onSelect(current); }}
+    onDown={() => body.current?.querySelector<HTMLButtonElement>("button")?.focus()}>
+    <div className="composer-agent-list" ref={body}>
+      {!loading && current && <header>
+        <span data-tooltip-overflow="">{agentLabel(current)}</span>
+        {reading?.rows.length ? <PickerQuotaHeader reading={reading} name={agentLabel(current)} />
+          : <span className="model-quota-summary" data-tooltip={agentLabel(current)} data-tooltip-rows={reading?.tooltip}>
+            {reading?.description || t("quota.noReading")}
+          </span>}
+      </header>}
+      <PickerAgentRail agents={loading ? [] : matches} selectedKey={selectedKey} readingFor={readingFor}
+        onSelect={onSelect} onPreview={setPreview}>
+        {!needle && resetOption && <button type="button" className="composer-agent-reset" aria-pressed={!selectedKey}
+          onClick={resetOption.select} onFocus={() => setPreview("")} onMouseEnter={() => setPreview("")}>
+          <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+            <circle cx="10" cy="10" r="7.5" /><path d="m5 5 10 10" />
+          </svg>
+          {resetOption.label}{!selectedKey && <PickerCheck />}</button>}
+        {loading ? <LoadingStatus>{t("agentPicker.loading")}</LoadingStatus>
+          : !matches.length && <p className="model-message">{t(needle ? "historyBrowser.noResults" : "agentPicker.empty")}</p>}
+      </PickerAgentRail>
+    </div>
+  </ComposerPickerMenu>;
 }

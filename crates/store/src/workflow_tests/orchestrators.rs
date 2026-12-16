@@ -69,7 +69,7 @@ def answer(text):
  key=data['agents'][0]['key']
  if not data['toolResults']:return json.dumps(dict(tool='list_models',arguments=dict(agents=[key])))
  assert 'chosen' in [m['id'] for m in data['toolResults'][0]['result'][key]]
- return 'RESULT-251'
+ return json.dumps(dict(answer='RESULT-251'))
 if agent=='grok' and '-p' in args:
  assert arg('--tools')=='' and arg('--deny')=='*' and arg('--max-turns')=='1'
  assert arg('--model')=='chosen' and arg('--reasoning-effort')=='low'

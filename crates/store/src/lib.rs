@@ -456,10 +456,10 @@ impl SqliteStore {
 
 #[async_trait]
 impl CoreRepository for SqliteStore {
-    async fn bot_names(&self) -> Result<Vec<(String, String)>, RepositoryError> {
+    async fn bot_names(&self) -> Result<Vec<(String, String, Option<u8>)>, RepositoryError> {
         let db = self.connection.lock().map_err(poison_error)?;
-        let mut q=db.prepare("SELECT json_extract(payload_json,'$.botId'),json_extract(payload_json,'$.name') FROM events WHERE sequence IN (SELECT MAX(sequence) FROM events WHERE stream_type='system' AND stream_id LIKE 'global-bot-profile:%' AND event_type='bot.profile' GROUP BY stream_id) ORDER BY sequence").map_err(storage_error)?;
-        q.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+        let mut q=db.prepare("SELECT json_extract(payload_json,'$.botId'),json_extract(payload_json,'$.name'),json_extract(payload_json,'$.avatar') FROM events WHERE sequence IN (SELECT MAX(sequence) FROM events WHERE stream_type='system' AND stream_id LIKE 'global-bot-profile:%' AND event_type='bot.profile' GROUP BY stream_id) ORDER BY sequence").map_err(storage_error)?;
+        q.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
             .map_err(storage_error)?
             .collect::<Result<Vec<_>, _>>()
             .map_err(storage_error)

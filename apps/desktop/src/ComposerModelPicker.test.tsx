@@ -2,7 +2,8 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import type { ExecutorRef, ModelCatalog } from "@dogcodes/protocol";
+import { setQuotaDisplay } from "./quotaDisplay";
+import type { ExecutorRef, ModelCatalog, QuotaSnapshot, QuotaWindow } from "@dogcodes/protocol";
 import { ComposerModelPicker } from "./ComposerModelPicker";
 import { ModelCatalogCache } from "./modelCatalogCache";
 
@@ -83,4 +84,74 @@ it("switches agent from the rail and finds other agents' models by search", asyn
   expect(result.textContent).toContain("GPT Codex");
   await click(result);
   expect(choose).toHaveBeenLastCalledWith(codex, "gpt", null);
+});
+
+const snapshot = (...windows: QuotaWindow[]): QuotaSnapshot => ({
+  windows, source: "test", confidence: "provider_reported", parserVersion: "1",
+  collectedAtUnixMs: Date.now(), staleAfterUnixMs: Date.now() + 600_000,
+});
+const five = { id: "5h", windowMinutes: 300, usedPercent: 32 };
+const week = { id: "week", windowMinutes: 10080, usedPercent: 94 };
+const summary = () => document.querySelector(".composer-model-list header .model-quota-summary");
+const arc = () => document.querySelector('.composer-model-rail .active .model-quota-arc circle[stroke]');
+
+it("keeps both periods in the header but only the tightest window in each account ring", async () => {
+  const work = { ...claude, accountId: "work" };
+  const show = async (current: ExecutorRef, quota: QuotaSnapshot) => act(async () => root.render(<ComposerModelPicker
+    options={[{ key: "main", executor: claude, detail: "Main", quota }, { key: "work", executor: work, detail: "Work", quota: snapshot(five) }, { key: "codex", executor: codex }]}
+    current={current} catalog={claudeModels} model="opus" thinking="high" loading={false} error={null} disabled={false}
+    onRetry={() => {}} onSelectAgent={selectAgent} onChoose={choose} />));
+  const both = snapshot(week, { ...five, resetsAtUnix: Date.now() / 1000 + 600 });
+  await show(claude, both);
+  expect(container.querySelector(".model-trigger-icon[data-low]")).not.toBeNull();
+  await click(container.querySelector(".composer-model-trigger")!);
+  expect(summary()?.textContent).toBe("剩余5 小时 68%每周 6%");
+  expect(summary()?.getAttribute("data-tooltip-rows")).toContain("重置时间");
+  expect(arc()?.getAttribute("stroke-dasharray")).toBe("6 100");
+  expect(document.querySelectorAll(".model-quota-arc")).toHaveLength(2);
+  expect(document.querySelectorAll(".composer-model-account")).toHaveLength(2);
+  expect(document.querySelector(".composer-model-option .model-quota-value")).toBeNull();
+  await show(work, both);
+  expect(summary()?.textContent).toBe("剩余5 小时 68%");
+  expect(arc()?.getAttribute("stroke-dasharray")).toBe("68 100");
+  expect(container.querySelector(".model-trigger-icon[data-low]")).toBeNull();
+  await show(claude, { ...both, staleAfterUnixMs: 1 });
+  expect(document.querySelector(".model-quota-arc[data-stale]")).not.toBeNull();
+  expect(summary()?.getAttribute("data-tooltip-rows")).toContain("读数已过期");
+  expect(container.querySelector(".model-trigger-icon[data-low]")).toBeNull();
+  await show(claude, snapshot({ ...week, usedPercent: 100, resetsAtUnix: 1 }, five));
+  expect(summary()?.textContent).toBe("剩余5 小时 68%每周 —");
+  expect(arc()?.getAttribute("stroke-dasharray")).toBe("68 100");
+  await show(codex, both);
+  expect(summary()).toBeNull();
+  expect(arc()).toBeNull();
+});
+
+it("uses live model pools for Antigravity without assigning unknown models a percentage", async () => {
+  const executor = { providerId: "antigravity", installationId: "local" };
+  const catalog = { defaultModel: null, models: ["gemini-pro", "claude-opus", "unknown"].map(id => ({ id, label: id, thinkingOptions: id === "gemini-pro" ? [{ id: "low", label: "Low" }] : [], defaultThinking: null })) };
+  const show = async (usedPercent: number) => act(async () => root.render(<ComposerModelPicker
+    options={[{ key: "a", executor, quota: snapshot({ ...five, scope: "Gemini Models" },
+      { ...five, scope: "Claude and GPT models", usedPercent }, { ...week, scope: "Claude and GPT models" }) }]}
+    current={executor} catalog={catalog} model="claude-opus" thinking={null} loading={false} error={null} disabled={false}
+    onRetry={() => {}} onSelectAgent={selectAgent} onChoose={choose} />));
+  await show(100);
+  await click(container.querySelector(".composer-model-trigger")!);
+  const figures = () => Array.from(document.querySelectorAll(".composer-model-option .model-quota-value"), node => node.textContent);
+  expect(summary()?.textContent).toBe("Claude/GPT 剩余5 小时 0%每周 6%");
+  expect(figures()).toEqual(["68%", "0%"]);
+  await show(62);
+  expect(figures()).toEqual(["68%", "6%"]);
+  try {
+    await act(async () => setQuotaDisplay("used"));
+    expect(summary()?.textContent).toBe("Claude/GPT 已用5 小时 62%每周 94%");
+    expect(figures()).toEqual(["32%", "94%"]);
+  } finally { await act(async () => setQuotaDisplay("remaining")); }
+  await click(document.querySelector(".composer-model-option")!);
+  expect(summary()?.textContent).toBe("Gemini 剩余5 小时 68%");
+  expect(arc()?.getAttribute("stroke-dasharray")).toBe("68 100");
+  expect(choose).not.toHaveBeenCalled();
+  await show(100);
+  await click(document.querySelector(".composer-model-option.selected")!);
+  expect(choose).toHaveBeenCalledWith(executor, "claude-opus", null);
 });

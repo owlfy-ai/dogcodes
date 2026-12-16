@@ -79,7 +79,7 @@ it("keeps the chosen Agent across polling, excludes automatic and offline option
   vi.mocked(api.executors).mockResolvedValue([{ providerId: "fake", installationId: null }, catalog.executor!, claude]);
   await act(async () => root.render(<ProjectRunPanel taskId="task" visible api={api} />));
   await click("运行命令分析 Agent");
-  expect(element.querySelector(".agent-picker-menu .agent-icon.small")).not.toBeNull();
+  expect(element.querySelector(".composer-model-menu[data-agent-only] .agent-icon.small")).not.toBeNull();
   expect(element.textContent).not.toContain("自动选择可用 Agent");
   expect(element.textContent).not.toContain("离线模式");
   await click("Claude Code");
@@ -88,7 +88,7 @@ it("keeps the chosen Agent across polling, excludes automatic and offline option
   expect(api.analyze).toHaveBeenCalledWith("task", claude, undefined, expect.any(String));
   await click("运行命令分析 Agent");
   await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
-  expect(element.querySelector(".agent-picker-menu")).toBeNull();
+  expect(element.querySelector(".composer-model-menu[data-agent-only]")).toBeNull();
   expect(document.activeElement?.getAttribute("aria-label")).toBe("运行命令分析 Agent");
 });
 

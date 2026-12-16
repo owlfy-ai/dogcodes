@@ -762,6 +762,7 @@ async fn scoped_bot_isolates_profiles_history_tasks_and_memory_writes() {
     let profile = bot(&core, json!({"action":"profile"})).await.unwrap()["profile"].clone();
     let mut other = profile.clone();
     other["name"] = json!("Planner");
+    other["avatar"] = json!(3);
     other["fullAccess"] = json!(true);
     let save = serde_json::from_value(
         json!({"type":"bot","request":{"action":"save","profile":other,"version":0}}),
@@ -848,7 +849,7 @@ async fn scoped_bot_isolates_profiles_history_tasks_and_memory_writes() {
             .workflow_call(local.clone(), WorkflowCall::Bots {})
             .await
             .unwrap()[1],
-        json!({"name":"Planner","id":id})
+        json!({"name":"Planner","id":id,"avatar":3})
     );
     assert_eq!(
         reopened
@@ -1316,7 +1317,7 @@ impl driver_api::AgentDriver for InventoryDriver {
         Ok(Box::pin(futures::stream::iter([
             Ok(DriverEvent::TextDelta {
                 item_id: "a".into(),
-                text: "first reply".into(),
+                text: serde_json::json!({"answer":"first reply"}).to_string(),
             }),
             Ok(DriverEvent::TurnCompleted {
                 summary: "ok".into(),
@@ -1550,7 +1551,7 @@ async fn bot_message_routes_through_one_model_turn_to_two_real_scheduler_claims(
                     _ => {
                         let text = results[1]["result"]["text"].as_str().unwrap();
                         assert!(text.contains("核查现有功能"), "{text}");
-                        "已读到核查报告".into()
+                        json!({"answer":"已读到核查报告"}).to_string()
                     }
                 }
             } else if input["user"] == "先让大家休息一下" {
@@ -1586,7 +1587,7 @@ async fn bot_message_routes_through_one_model_turn_to_two_real_scheduler_claims(
                     {"id":"r","agent":agent["key"],"model":"m1","kind":"research","instruction":"检查","inputs":[]}
                 ]}}).to_string()
             } else if input["user"] == "帮我看一下那个应用" {
-                "你指的是哪一个项目？".to_owned()
+                json!({"answer":"你指的是哪一个项目？"}).to_string()
             } else {
                 let agent = |id: &str| {
                     input["agents"]

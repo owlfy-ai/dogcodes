@@ -57,7 +57,7 @@ it("choosing an Agent only changes the selection without generating", async () =
   await click("选择提交说明 Agent"); await click("Codex");
   expect(vi.mocked(invoke).mock.calls.map(([name]) => name)).toEqual(["core_bootstrap", "core_model_ready_executors", "core_available_models"]);
   expect(JSON.parse(localStorage.getItem(COMMIT_AGENT_KEY)!)).toEqual(executor);
-  expect(container.querySelector(".commit-summary-agent")!.textContent).toContain("Codex");
+  expect(container.querySelector(".commit-summary-picker .composer-model-trigger")!.textContent).toContain("Codex");
 });
 it("defaults to the first model, remembers a chosen one per Agent and generates with it", async () => {
   localStorage.setItem(COMMIT_AGENT_KEY, JSON.stringify(executor));
@@ -66,17 +66,47 @@ it("defaults to the first model, remembers a chosen one per Agent and generates 
   await render(false, true, "model-agent");
   expect(invoke).toHaveBeenCalledWith("core_available_models", { executor, selectedModel: null, taskId: "task", refresh: false });
   const picker = container.querySelector(".commit-summary-picker")!;
-  expect([...picker.querySelectorAll(":scope > button")].map(button => button.textContent)).toEqual(["Codex", "Big"]);
+  expect(picker.querySelector(".composer-model-trigger")?.textContent).toBe("Big");
   await click("生成提交说明");
   expect(invoke).toHaveBeenLastCalledWith("core_review_commit_summary", { taskId: "task", rootId: "model-agent", executor, language: "zh-CN", model: "big" });
-  await click("选择编写提交说明的模型");
-  expect([...container.querySelectorAll(".commit-summary-model-menu button")].map(button => button.textContent)).toEqual(["Big✓", "Fast"]);
+  await act(async () => picker.querySelector<HTMLButtonElement>(".composer-model-trigger")!.click());
+  expect([...picker.querySelectorAll(".composer-model-option")].map(button => button.textContent)).toEqual(["Big", "Fast"]);
+  expect(picker.querySelector(".composer-model-efforts")).toBeNull();
   await click("Fast");
   expect(JSON.parse(localStorage.getItem(COMMIT_MODEL_KEY)!)).toEqual({ "codex:ins_test": "fast" });
-  expect(container.querySelector(".commit-summary-model")!.textContent).toBe("Fast");
+  expect(picker.querySelector(".composer-model-trigger")!.textContent).toBe("Fast");
   await click("生成提交说明");
   expect(invoke).toHaveBeenLastCalledWith("core_review_commit_summary", { taskId: "task", rootId: "model-agent", executor, language: "zh-CN", model: "fast" });
 });
+it("searches across sign-ins and keeps summary models scoped to each account", async () => {
+  const second = { ...executor, accountId: "acc_managed" };
+  localStorage.setItem(COMMIT_AGENT_KEY, JSON.stringify(executor));
+  localStorage.setItem(COMMIT_MODEL_KEY, JSON.stringify({ "codex:ins_test": "base" }));
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === "core_bootstrap") return { installations: [{ ...executor, status: "ready" }] };
+    if (command === "core_model_ready_executors") return [executor, second];
+    if (command === "core_available_models") {
+      const managed = (args as {executor: typeof second}).executor.accountId === second.accountId;
+      return { models: [{ id: managed ? "other" : "base", label: managed ? "Other model" : "Base model", thinkingOptions: [] }] };
+    }
+    return "summary";
+  });
+  await render(false, true, "accounts");
+  await act(async () => container.querySelector<HTMLButtonElement>(".composer-model-trigger")!.click());
+  const search = container.querySelector<HTMLInputElement>(".composer-model-search input")!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(search, "other");
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  const match = container.querySelector<HTMLButtonElement>(".composer-model-option")!;
+  expect(match.textContent).toContain("Other model");
+  expect(match.textContent).not.toContain("acc_managed");
+  await act(async () => match.click());
+  expect(JSON.parse(localStorage.getItem(COMMIT_MODEL_KEY)!)).toEqual({ "codex:ins_test": "base", "codex:ins_test#acc_managed": "other" });
+  await click("生成提交说明");
+  expect(invoke).toHaveBeenLastCalledWith("core_review_commit_summary", expect.objectContaining({ executor: second, model: "other" }));
+});
+
 it("remembers the chosen summary language and generates with it", async () => {
   await click("选择提交说明语言");
   expect(container.querySelector(".review-language-menu")).toBeTruthy();

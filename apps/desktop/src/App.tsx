@@ -123,8 +123,9 @@ import { formatResetTime, formatProviderBalance, providerBalanceLabel, balanceKe
 import { createQuotaRefresh, type AgentRefreshProgress } from "./quotaRefresh";
 import { useLoadingVisibility } from "./useLoadingVisibility";
 import { accountQuotaReading, quotaShowsLastReading } from "./quotaFallback";
-import { currentAgentExecutor, defaultLoginEmail, readyAgentInstallations, installationsOnTarget, quotaBelongsTo, sameExecutor, executorKey as signInKey, visibleAgentInstallations } from "./agentOptions";
-import { accountName, useAgentAccounts } from "./agentAccounts";
+import { currentAgentExecutor, readyAgentInstallations, installationsOnTarget, quotaBelongsTo, sameExecutor, executorKey as signInKey, visibleAgentInstallations } from "./agentOptions";
+import { useAgentAccounts } from "./agentAccounts";
+import { AgentAccountsContext, agentPickerOptions } from "./agentPickerOptions";
 import { ComposerQuotaBar } from "./ComposerQuotaBar";
 import "./appStatusBar.css";
 import { ComposerVoiceInput } from "./ComposerVoiceInput";
@@ -469,6 +470,8 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
   };
   const [botId,setBotId] = useState<string | null>(null);
   const [creatingBot,setCreatingBot] = useState<string | null>(null);
+  const createBotTrigger = useRef<HTMLButtonElement>(null);
+  const createBotRequest = useMemo(() => botRequest(client, creatingBot), [client, creatingBot]);
   const [botName,setBotName] = useState("DogCodes");
   const [botTools,setBotTools] = useState<HTMLDivElement | null>(null);
   const [botPage, setBotPage] = useState(0);
@@ -1048,30 +1051,24 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
     ? Object.fromEntries(Object.entries(nextExecutors).map(([taskId, executor]) => [taskId, currentAgentExecutor(executor, installationsOnTarget(snapshot.installations, projectTarget(snapshot, snapshot.tasks.find(task => task.taskId === taskId)?.projectId)))]))
     : {}, [nextExecutors, snapshot]);
   const executorOptions = useMemo(() => {
-    const options: ExecutorOption[] = [];
+    const executors: ExecutorRef[] = [];
     const onTarget = installationsOnTarget(snapshot?.installations ?? [], selectedProjectTarget);
     const ready = new Set(readyAgentInstallations(onTarget).map(installation => installation.installationId));
     const readyAccounts = (installationId: string, providerId: string) => selectedProjectTarget ? [] : agentAccounts.accounts.filter(account => account.ready && account.providerId === providerId)
-      .map(account => ({ account, executor: { providerId, installationId, accountId: account.accountId } }));
+      .map(account => ({ providerId, installationId, accountId: account.accountId }));
     // A managed account signs in on its own, so it is offered even when the default login is not.
     const candidates = enabledAgents(visibleAgentInstallations(onTarget).filter(installation => ready.has(installation.installationId)
       || readyAccounts(installation.installationId, installation.providerId).length > 0), item => item.providerId, agentPreferences);
     for (const installation of candidates) {
-      const executors: { executor: ExecutorRef; detail: string | null }[] = [];
-      const accounts = readyAccounts(installation.installationId, installation.providerId);
-      // With more than one account of this agent, every row names its own, the default login included.
-      const defaultExecutor = { providerId: installation.providerId, installationId: installation.installationId };
-      const reportedEmail = quotaViews.find(view => quotaBelongsTo(view, defaultExecutor))?.quota?.account?.email;
-      const defaultDetail = accounts.length ? defaultLoginEmail(installation.providerId, reportedEmail, agentAccounts.defaultLogins)
-        ?? t("agentUi.defaultAccount", undefined, resolvedLang) : null;
-      if (ready.has(installation.installationId)) executors.push({ executor: { providerId: installation.providerId, installationId: installation.installationId }, detail: defaultDetail });
-      for (const { account, executor } of accounts) executors.push({ executor, detail: accountName(account) ?? t("agentUi.unnamedAccount", undefined, resolvedLang) });
-      for (const { executor, detail } of executors) {
-        const quota = quotaViews.find(view => quotaBelongsTo(view, executor))?.quota ?? null;
-        options.push({ key: executorKey(executor), executor, detail, quota, pending: !quota && !quotaSettled.has(installation.installationId) });
-      }
+      const { providerId, installationId } = installation;
+      if (ready.has(installationId)) executors.push({ providerId, installationId });
+      executors.push(...readyAccounts(installationId, providerId));
     }
-    return options;
+    return agentPickerOptions(executors, agentAccounts, quotaViews, t("agentUi.defaultAccount", undefined, resolvedLang),
+      t("agentUi.unnamedAccount", undefined, resolvedLang)).map(option => ({
+        ...option, key: executorKey(option.executor),
+        pending: !option.quota && !quotaSettled.has(option.executor.installationId ?? ""),
+      }));
   }, [snapshot?.installations, selectedProjectTarget, quotaViews, quotaSettled, agentPreferences, agentAccounts, resolvedLang]);
 
 
@@ -1497,6 +1494,8 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
 
   return (
     <I18nProvider language={uiLanguage}>
+      <AgentAccountsContext.Provider value={agentAccounts}>
+      <AgentQuotaContext.Provider value={quotaViews}>
       <main className={`app-shell${sidebarCollapsed ? " sidebar-collapsed" : ""}${workspaceOpen ? " review-expanded" : ""}`} style={{ "--sidebar-width": `${sidebarWidth.width}px`, "--review-width": `${reviewWidth.width}px` } as React.CSSProperties}>
         <aside id="app-sidebar" className="sidebar" hidden={sidebarCollapsed}>
         <header className="sidebar-titlebar" data-tauri-drag-region="deep">
@@ -1558,8 +1557,8 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
             data-tooltip={`${t("nav.newConversation", undefined, resolvedLang)} ${shortcutLabel("N")}`} disabled={sending || creatingTask || snapshot.projects.length === 0} onClick={startConversation}>
             <SidebarNavIcon kind="compose" />
           </button></>}>
-        {client.workflow && <BotEntry client={client} active={activeView === "workflow" && !creatingBot} name={botName} selected={botId} onName={setBotName}
-          create={() => { setCreatingBot(crypto.randomUUID()); setActiveView("workflow"); }}
+        {client.workflow && <BotEntry client={client} createRef={createBotTrigger} active={activeView === "workflow"} name={botName} selected={botId} onName={setBotName}
+          create={() => setCreatingBot(crypto.randomUUID())}
           open={bot => { setCreatingBot(null); setBotId(bot.id); setBotName(bot.name); setBotPage(page => page + 1); setActiveView("workflow"); }} />}
         <MemoConversationHistory onRevealProject={revealLocalProject} onCreateProjectConversation={createProjectConversation} createConversationDisabled={sending || creatingTask}
           onEditProject={client.updateProject ? setEditingProject : undefined} projects={snapshot.projects} tasks={snapshot.tasks} projectFilter={filteredProject?.projectId ?? null} selectedTaskId={selectedTaskId}
@@ -1604,9 +1603,6 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
       {selectedTaskId && <GitCredentialPrompt taskId={selectedTaskId} />}
       {isTauri() && <AppUpdateNotice running={Boolean(snapshot?.tasks.some(task => task.activePrimaryRun))} />}
       {activeView === "workflow" && client.workflow ? (
-        creatingBot ? <BotSettings key={creatingBot} client={client} request={botRequest(client, creatingBot)}
-          initial={{version:0, profile:{name:"", persona:"", systemPrompt:"", executor:null, model:null, learn:true, recall:true}}}
-          onClose={saved => { if (saved) { setBotId(creatingBot); setBotName(saved.profile.name); } setCreatingBot(null); }} /> :
         <WorkflowAssistant key={botId ?? "default"} botId={botId} client={client} focus={deliveryFocus} onFocused={() => setDeliveryFocus(undefined)} page={botPage} tools={botTools} onName={setBotName} onOpenFolder={openProjectFolder} projects={snapshot.projects.filter(p=>p.displayName!==SCRATCH_PROJECT_NAME)}
           tasks={snapshot.tasks}
           onOpenTask={taskId => { void refresh().then(() => selectHistoryTask(taskId as TaskId)); }} />
@@ -1622,7 +1618,7 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
         {draggingFiles && <div className="attachment-drop-overlay">{t("welcome.dropFiles", undefined, resolvedLang)}</div>}
         <input ref={attachmentInput} type="file" multiple hidden onChange={event => { if (!sending) void attachments.add(Array.from(event.target.files ?? [])); event.target.value = ""; }} />
 
-        <RemoteConversationContext.Provider value={!!selectedProjectTarget}><PendingExecutorContext.Provider value={pendingExecutors}><AgentQuotaContext.Provider value={quotaViews}><ConversationPages transient={!selectedTaskId} taskId={showConversation ? selectedTask.taskId : null} revision={displayedTimeline} status={conversationStatus} latestUserMessageId={latestUserMessageId}>
+        <RemoteConversationContext.Provider value={!!selectedProjectTarget}><PendingExecutorContext.Provider value={pendingExecutors}><ConversationPages transient={!selectedTaskId} taskId={showConversation ? selectedTask.taskId : null} revision={displayedTimeline} status={conversationStatus} latestUserMessageId={latestUserMessageId}>
           {<ConversationContent onForked={async taskId => {
             const next = await client.bootstrap();
             if (!next.tasks.some(task => task.taskId === taskId)) throw new Error(t("app.forkOpenFailed"));
@@ -1636,7 +1632,7 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
             selectWorkspace("changes"); setSubagentItemId(null); setReviewOpen(true);
             if (reviewWindow.detached) void reviewWindow.dock();
           }} renderAgent={renderResponseAgent} pendingAgent={pendingAgent} items={visibleTimeline} client={client} activeTurnId={selectedTask.activePrimaryRun?.state === "disconnected" ? undefined : selectedTask.activePrimaryRun?.turnId} onSubagent={openSubagent} renderEntry={item => <TimelineEntry item={item} active={!!selectedTask.activePrimaryRun && selectedTask.activePrimaryRun.state !== "disconnected" && item.turnId === selectedTask.activePrimaryRun.turnId} key={item.itemId} />} />}
-          </ConversationPages></AgentQuotaContext.Provider></PendingExecutorContext.Provider></RemoteConversationContext.Provider>
+          </ConversationPages></PendingExecutorContext.Provider></RemoteConversationContext.Provider>
         {!showConversation && selectedTaskId && conversationLoader.pending ? <ConversationLoading visible={conversationLoader.visible} />
         : !showConversation && timelineError ? <div className="conversation-loading"><p role="alert">{timelineError} <button type="button" onClick={() => { setTimelineLoading(true); void loadConversation(selectedTask.taskId); }}>{t("welcome.retry", undefined, resolvedLang)}</button></p></div>
         : !showConversation ? <div className="welcome-stage">
@@ -1739,6 +1735,16 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
         onEditProject={client.updateProject ? () => setEditingProject(selectedProject) : undefined} /></Suspense>}
       </div>
 
+      {creatingBot && <BotSettings key={creatingBot} client={client} request={createBotRequest}
+        returnFocus={createBotTrigger}
+        onClose={saved => {
+          if (saved) {
+            setBotId(creatingBot);
+            setBotName(saved.profile.name);
+            setActiveView("workflow");
+          }
+          setCreatingBot(null);
+        }} />}
       {editingProject && <ProjectDialog key={editingProject.projectId} client={client} project={editingProject}
         onClose={() => setEditingProject(null)} onReady={async () => { await refresh(); setEditingProject(null); }} />}
       {projectDialogOpen && <ProjectDialog
@@ -1760,10 +1766,10 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
         onManageTargets={() => setActiveView("targets")}
         onClose={() => setReviewOpen(false)} onBrowser={openBrowserPanel} onWorkspaceTab={(_, tab) => selectWorkspace(tab)}
         onAttach={sending ? undefined : files => void attachments.add(files)} />}
-      <PendingExecutorContext.Provider value={pendingExecutors}><AgentQuotaContext.Provider value={quotaViews}>
+      <PendingExecutorContext.Provider value={pendingExecutors}>
         <ConversationReviewDocks workspaceNavigation onOpenConversation={taskId => { selectTask(taskId as TaskId); setActiveView("conversation"); setSubagentItemId(null); }} tasks={snapshot.tasks} targetOf={taskId => projectTarget(snapshot, snapshot.tasks.find(task => task.taskId === taskId)?.projectId)} selectedTaskId={selectedTaskId} onDetach={reviewWindow.available && !reviewWindow.opening ? view => void reviewWindow.detach(view) : undefined} open={workspaceOpen && !phoneOpen && !browserOpen} sidePanelOpen={phoneOpen || browserOpen} fileRequest={reviewFileRequest} onClose={() => setReviewOpen(false)}
           onEditProject={selectedProject && client.updateProject ? () => setEditingProject(selectedProject) : undefined} />
-      </AgentQuotaContext.Provider></PendingExecutorContext.Provider>
+      </PendingExecutorContext.Provider>
       {browserTask && <BrowserPanel projectId={selectedTask?.projectId} timeline={timeline} key={browserTask} taskId={browserTask} open={browserOpen} remote={!!selectedProjectTarget}
         compactTabs={reviewWidth.width < 352 * uiScale / 100}
         running={Boolean(selectedTask.activePrimaryRun)} onAgentOpen={openBrowserPanel} onHide={() => setReviewOpen(false)}
@@ -1777,6 +1783,8 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
         disabled={Boolean(selectedTask.activePrimaryRun) || sending || creatingTask} refreshing={Boolean(agentRefreshProgress?.running)} lang={resolvedLang}
         onSelect={(executor) => void switchAgent(executor)} onRefresh={() => refreshAgentStatus.current()} />
     </footer>
+    </AgentQuotaContext.Provider>
+    </AgentAccountsContext.Provider>
     </I18nProvider>
   );
 }
@@ -2111,6 +2119,7 @@ function AgentPicker({
   antigravityModels?: Record<string, string | null>;
   lang?: ResolvedLanguage;
 }) {
+  const [open, setOpen] = useState(false);
   const detailsRef = useRef<HTMLDetailsElement>(null);
   useEffect(() => {
     const dismissOutside = (event: PointerEvent) => {
@@ -2132,18 +2141,18 @@ function AgentPicker({
     };
   }, []);
   return (
-    <details className="agent-picker" ref={detailsRef}>
+    <details className="agent-picker" ref={detailsRef} onToggle={event => setOpen(event.currentTarget.open)}>
       <summary aria-label={t("composer.selectAgent", undefined, lang)} data-tooltip={t("composer.currentAgent", { name: providerLabel(current.providerId) }, lang)}>
         <AgentIcon providerId={current.providerId} size="small" />
         <b className="composer-control-label">{providerLabel(current.providerId)}</b>
         {currentDetail && <span className="agent-account-detail">{currentDetail}</span>}
         {quotaIndicator}
       </summary>
-      <AgentPickerMenu options={options} selectedKey={executorKey(current)} antigravityModels={antigravityModels} title={t("composer.nextRoundAgent", undefined, lang)} label={t("app.agentList", undefined, lang)} onSelect={option => {
+      {open && <AgentPickerMenu options={options} selectedKey={executorKey(current)} antigravityModels={antigravityModels} title={t("composer.nextRoundAgent", undefined, lang)} label={t("app.agentList", undefined, lang)} onSelect={option => {
         detailsRef.current?.removeAttribute("open");
         if (option.key !== executorKey(current)) onSelect(option.executor);
         focusComposerInput(detailsRef.current);
-      }}/>
+      }}/>}
 
     </details>
   );

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import type { CoreClient, ProjectSummary } from "@dogcodes/protocol";
 import { useI18n } from "../i18n";
@@ -9,7 +9,7 @@ import { FloatingPopover } from "../FloatingPopover";
 import type { Workflow } from "./types";
 import type { WorkflowRequest } from "./types";
 
-export const botLogo = new URL("../../src-tauri/icons/128x128.png", import.meta.url).href;
+import { BotAvatar } from "./BotAvatar";
 const paths = {
   edit: "M13 5H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8M18 3a2.1 2.1 0 0 1 3 3L11 16l-4 1 1-4Z",
   history: "M3 11a9 9 0 1 1 2 7M3 5v6h6m3-4v5l3 2",
@@ -41,14 +41,14 @@ export function BotTools({ target, children }: { target?: HTMLElement | null; ch
   return target ? createPortal(content, target) : content;
 }
 
-type Identity = { id: string | null; name: string };
+type Identity = { id: string | null; name: string; avatar?: number | null };
 
 export function botRequest(client: CoreClient, botId?: string | null): WorkflowRequest {
   return <T,>(call: Record<string, unknown>) =>
     client.workflow!<T>(botId ? { type: "as_bot", botId, call } : call);
 }
 
-export function BotEntry({ client, active, name, onName, selected, open, create }: {
+export function BotEntry({ client, active, name, onName, selected, open, create, createRef }: {
   client: CoreClient;
   active: boolean;
   name: string;
@@ -56,9 +56,16 @@ export function BotEntry({ client, active, name, onName, selected, open, create 
   onName: (name: string) => void;
   open: (bot: Identity) => void;
   create: () => void;
+  createRef?: RefObject<HTMLButtonElement | null>;
 }) {
   const { resolvedLanguage } = useI18n();
   const c = botCopy(resolvedLanguage);
+  const [revision, refresh] = useState(0);
+  useEffect(() => {
+    const update = () => refresh(n => n + 1);
+    window.addEventListener("dogcodes:bot-profile", update);
+    return () => window.removeEventListener("dogcodes:bot-profile", update);
+  }, []);
   const [bots, setBots] = useState<Identity[]>([{ id: null, name: "DogCodes" }]);
   useEffect(() => {
     let alive = true;
@@ -69,21 +76,22 @@ export function BotEntry({ client, active, name, onName, selected, open, create 
       if (current) onName(current.name);
     }).catch(() => {});
     return () => { alive = false; };
-  }, [client, selected, name, onName]);
+  }, [client, selected, revision, onName]);
   return (
     <section className="history-section bot-section" aria-label={c.bots}>
       <header className="history-section-header">
         <h2 className="history-section-label">{c.bots}</h2>
-        <button type="button" className="bot-plain" data-tooltip={c.addBot} aria-label={c.addBot} onClick={create}>＋</button>
+        <button ref={createRef} type="button" className="bot-plain" data-tooltip={c.addBot} aria-label={c.addBot} onClick={create}>＋</button>
       </header>
-      {bots.map((bot) => <BotRow key={bot.id ?? "default"} client={client} botId={bot.id}
+      {bots.map((bot) => <BotRow key={bot.id ?? "default"} client={client} botId={bot.id} avatar={bot.avatar ?? undefined}
         active={active && selected === bot.id} name={selected === bot.id ? name : bot.name}
         open={() => open(bot)} />)}
     </section>
   );
 }
 
-function BotRow({ client, active, botId, name, open }: {
+function BotRow({ client, active, botId, name, open, avatar }: {
+  avatar?: number;
   client: CoreClient; active: boolean; botId: string | null; name: string; open: () => void;
 }) {
   const { resolvedLanguage } = useI18n(),
@@ -128,7 +136,7 @@ function BotRow({ client, active, botId, name, open }: {
   }, [client, botId, active]);
   return (
       <button type="button" className="bot-entry" aria-current={active ? "page" : undefined} onClick={open}>
-        <img src={botLogo} alt="" />
+        <BotAvatar avatar={avatar} />
         <span>
           <strong>{name}</strong>
           <small>

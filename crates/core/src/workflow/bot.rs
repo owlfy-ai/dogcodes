@@ -41,6 +41,9 @@ pub struct BotProfile {
     pub full_access: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub backup_executor: Option<ExecutorRef>,
+    /// Index into the bundled portraits. Older profiles use the application logo.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avatar: Option<u8>,
     pub name: String,
     pub persona: String,
     pub system_prompt: String,
@@ -59,6 +62,7 @@ impl Default for BotProfile {
         Self {
             bot_id: None,
             full_access: false,
+            avatar: None,
             name: "DogCodes".into(),
             persona: String::new(),
             system_prompt: String::new(),
@@ -357,7 +361,8 @@ impl Core {
             } => {
                 profile.bot_id = bot_id.clone();
                 let _guard = turn.try_lock().map_err(|_| invalid("bot busy"))?;
-                if profile.name.trim().is_empty()
+                if profile.avatar.is_some_and(|id| id > 5)
+                    || profile.name.trim().is_empty()
                     || profile.name.len() > 120
                     || profile.persona.len() > 2048
                     || profile.system_prompt.len() > 8192

@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import type { CoreClient, ProjectSummary, TaskSummary } from "@dogcodes/protocol";
 import { ulid } from "ulid";
-import { BotTools, BotIcon, botLogo } from "./BotNavigation";
+import { BotAvatar } from "./BotAvatar";
+import { BotTools, BotIcon } from "./BotNavigation";
 import { enabledAgents, readAgentPreferences } from "../agentPreferences";
 import { ProjectPicker } from "../ProjectPicker";
 import { ComposerInput } from "../ComposerInput";
@@ -16,7 +17,7 @@ import { botCopy, dispatchIssue } from "../i18n/bot";
 import { assistantCopy } from "../i18n/workflowAssistant";
 import { pickCopy } from "../i18n/workflowDetail";
 import { AgentIcon, providerLabel } from "../agentPresentation";
-import { BotModelPicker } from "./BotModelPicker";
+import { BotModelPicker, useBotRuntimes } from "./BotModelPicker";
 import { BotSettings, type Settings } from "./BotSettings";
 import type { Plan, Workflow, WorkflowControl, WorkflowRequest } from "./types";
 import "./bot.css";
@@ -114,14 +115,15 @@ export function BotHome({
     a = assistantCopy(resolvedLanguage),
     detail = pickCopy(resolvedLanguage);
   const [settings, setSettings] = useState<Settings | null>(null);
-  const [editing, setEditing] = useState(false);
+  const [editing, setEditing] = useState<"main" | "memory" | "agent" | null>(null);
+  const editTrigger = useRef<HTMLButtonElement>(null);
   const [items, setItems] = useState<Item[]>([]);
   const [more, setMore] = useState(false);
   const [pending, setPending] = useState(false);
   const [busy, setBusy] = useState(false);
   const input = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
-    setEditing(false);
+    setEditing(null);
   }, [page]);
   const [error, setError] = useState("");
   const [refresh, reload] = useState(0);
@@ -136,6 +138,7 @@ export function BotHome({
   const projectId = workflow?.plan.projectId ?? scope;
   const shownProject = projects.find((p) => p.projectId === projectId);
   const profile = settings?.profile;
+  const runtimes = useBotRuntimes(request, client);
   useEffect(() => {
     if (profile?.name) onName?.(profile.name);
   }, [profile?.name, onName]);
@@ -298,8 +301,13 @@ export function BotHome({
   }
   async function send() {
     const message = text.trim();
-    if (!message || busy || pending || !settings) return;
-    const selected = [settings.profile.executor, settings.profile.backupExecutor].filter((e) => e != null);
+    if (!message || busy || pending || !settings || runtimes.loading) return;
+    const primary = settings.profile.executor ?? runtimes.automatic;
+    if (!primary) {
+      setError(runtimes.enabled.length ? c.chooseHint : c.noAgent);
+      return;
+    }
+    const selected = [primary, settings.profile.backupExecutor].filter((e) => e != null);
     if (enabledAgents(selected, (e) => e.providerId, readAgentPreferences()).length !== selected.length) {
       setError(c.runtimeUnavailable);
       return;
@@ -503,6 +511,8 @@ export function BotHome({
                 ? c.scopeConflict
                 : reply.error === "workflow_changed"
                 ? c.changed
+                : reply.error === "response_format"
+                ? c.responseFormat
                 : reply.error === "tool_limit"
                 ? c.toolLimit
                 : reply.error === "delivery_unavailable" ? deliveryIssue(resolvedLanguage, reply.reason)
@@ -557,21 +567,17 @@ export function BotHome({
       activeRun.runId === liveStep.binding?.runId &&
       activeRun.turnId === liveStep.binding?.turnId);
   const title = selected?.action === "instruct" ? c.check : selected ? detail[selected.action] : c.control;
-  if (editing && settings)
-    return (
-      <BotSettings
-        client={client}
-        initial={settings}
-        request={request}
-        onClose={(s) => {
-          if (s) setSettings(s);
-          setEditing(false);
-          reload((r) => r + 1);
-        }}
-      />
-    );
   return (
     <section className={"bot-home" + (!items.length && !spinner.pending && !pending ? " bot-start" : "")}>
+      {editing && settings && (
+        <BotSettings client={client} initial={settings} request={request} section={editing}
+          returnFocus={editTrigger}
+          onClose={(saved) => {
+            if (saved) setSettings(saved);
+            setEditing(null);
+          }}
+        />
+      )}
       <BotTools target={tools}>
         <button
           className="bot-plain"
@@ -579,7 +585,7 @@ export function BotHome({
           data-tooltip={c.settings}
           aria-label={c.settings}
           disabled={!profile || busy || pending}
-          onClick={() => setEditing(true)}
+          onClick={event => { editTrigger.current = event.currentTarget; setEditing("main"); }}
         >
           <BotIcon name="settings" />
         </button>
@@ -618,7 +624,7 @@ export function BotHome({
         {spinner.visible && <LoadingStatus layout="panel">{a.loading}</LoadingStatus>}
         {!spinner.pending && !items.length && !pending && (
           <div className="bot-empty welcome-stage">
-            <img className="welcome-logo" src={botLogo} alt="" />
+            <BotAvatar className="welcome-logo" avatar={profile?.avatar} />
             <h2>{c.welcome}</h2>
             <p>{c.hint}</p>
           </div>
@@ -704,11 +710,10 @@ export function BotHome({
             <footer className="composer-controls">
               {profile && (
                 <BotModelPicker
-                  client={client}
-                  request={request}
+                  runtimes={runtimes}
                   profile={profile}
                   disabled={busy || pending}
-                  edit={() => setEditing(true)}
+                  edit={() => { editTrigger.current = null; setEditing("agent"); }}
                   choose={(next) => void chooseRuntime(next)}
                 />
               )}
@@ -718,7 +723,7 @@ export function BotHome({
                 className="bot-info"
                 aria-label={c.help}
                 data-tooltip={c.scope + " " + c.privacy}
-                onClick={() => setEditing(true)}
+                onClick={event => { editTrigger.current = event.currentTarget; setEditing("memory"); }}
                 disabled={!profile || busy || pending}
               >
                 ⓘ
@@ -733,7 +738,7 @@ export function BotHome({
                 type="submit"
                 aria-label={c.send}
                 data-tooltip={c.send}
-                disabled={busy || pending || !settings || !text.trim()}
+                disabled={busy || pending || !settings || runtimes.loading || !text.trim()}
               >
                 <svg viewBox="0 0 20 20" aria-hidden="true">
                   <path d="M10 16V4m-5 5 5-5 5 5" />

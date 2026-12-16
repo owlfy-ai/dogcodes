@@ -1,20 +1,27 @@
-import { useEffect, useState } from "react";
-import type { CoreClient, ExecutorRef, ModelOption } from "@dogcodes/protocol";
+import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
+import type { CoreClient, ExecutorRef } from "@dogcodes/protocol";
 import { useI18n } from "../i18n";
 import { botCopy } from "../i18n/bot";
 import { assistantCopy } from "../i18n/workflowAssistant";
-import { useBotRuntimes } from "./BotModelPicker";
+import { BotModelPicker, useBotRuntimes } from "./BotModelPicker";
 import { executorKey } from "../agentOptions";
 import { LoadingStatus } from "../LoadingStatus";
-import { useEffortLabel } from "../ComposerModelPicker";
-import { providerLabel } from "../agentPresentation";
+import { useModelCatalog } from "../useModelCatalog";
+import { AgentIcon, providerLabel } from "../agentPresentation";
 import { AgentField } from "./AgentField";
 import type { WorkflowRequest } from "./types";
+
+import { AppDialog, ConfirmDialog, DialogButton } from "../AppDialog";
+import { DropdownChevron } from "../DropdownChevron";
+import { BotAvatar, portraitCount } from "./BotAvatar";
+import { BotIcon } from "./BotNavigation";
+import "./BotSettings.css";
 
 export interface Settings {
   version: number;
   profile: {
     name: string;
+    avatar?: number;
     persona: string;
     systemPrompt: string;
     executor: ExecutorRef | null;
@@ -28,219 +35,219 @@ export interface Settings {
   };
 }
 
-export function BotSettings({
-  initial,
-  client,
-  request,
-  onClose,
-}: {
-  initial: Settings;
+type Profile = Settings["profile"];
+type Panel = "agent" | "permission" | "memory";
+const blank: Settings = {
+  version: 0,
+  profile: { name: "", avatar: 1, persona: "", systemPrompt: "", executor: null, model: null, learn: true, recall: true },
+};
+const icons = {
+  agent: "M12 3v4m-2-4h4M6 7h12a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2ZM9 12v2m6-2v2M2 12v3m20-3v3",
+  permission: "M12 2 4 5v6q0 7 8 11 8-4 8-11V5ZM8.5 12l2.3 2.3 4.8-5",
+  memory: "M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1Zm0 0v14",
+};
+const bytes = (text: string) => new TextEncoder().encode(text).length;
+
+function SettingRow({ panel, title, summary, open, toggle, children, alert }: {
+  panel: Panel; title: string; summary: ReactNode; open: boolean; toggle: () => void;
+  children: ReactNode; alert?: boolean;
+}) {
+  const row = useRef<HTMLDivElement>(null);
+  const description = useId();
+  useEffect(() => {
+    if (open) row.current?.scrollIntoView?.({ block: "nearest" });
+  }, [open]);
+  return <div className="be-row" ref={row}>
+    <button className="be-summary" type="button" onClick={toggle} aria-expanded={open} aria-label={title} aria-describedby={description}>
+      <svg className="be-symbol" aria-hidden="true" viewBox="0 0 24 24" fill="none"
+        stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d={icons[panel]} /></svg>
+      {title}
+      <span id={description} className={alert ? "be-value be-warn" : "be-value"}>{summary}</span>
+      <DropdownChevron />
+    </button>
+    {open && <div className="be-detail">{children}</div>}
+  </div>;
+}
+
+export function BotSettings({ initial, client, request, onClose, section = "main", returnFocus }: {
+  initial?: Settings;
   client: CoreClient;
   request: WorkflowRequest;
+  section?: Panel | "main";
+  returnFocus?: RefObject<HTMLElement | null>;
   onClose: (saved?: Settings) => void;
 }) {
   const { resolvedLanguage, t } = useI18n();
-  const c = botCopy(resolvedLanguage),
-    a = assistantCopy(resolvedLanguage);
-  const [profile, set] = useState(initial.profile);
-  const effortLabel = useEffortLabel();
-  const { enabled, loading, automatic } = useBotRuntimes(request);
-  const [models, setModels] = useState<ModelOption[] | null>(null);
-  const [error, setError] = useState("");
+  const c = botCopy(resolvedLanguage), a = assistantCopy(resolvedLanguage);
+  const [base] = useState(initial ?? blank);
+  const [profile, set] = useState(base.profile);
+  const [panel, show] = useState<Panel | null>(section === "main" ? null : section);
+  const avatarTrigger = useRef<HTMLButtonElement>(null);
+  const [portraits, showPortraits] = useState(false);
+  const dismissPortraits = () => {
+    showPortraits(false);
+    avatarTrigger.current?.focus();
+  };
+  const [discard, askDiscard] = useState(false);
   const [busy, setBusy] = useState(false);
-
+  const [error, setError] = useState("");
+  const runtimes = useBotRuntimes(request, client);
+  const { enabled, options, loading, automatic } = runtimes;
   const key = profile.executor ? executorKey(profile.executor) : "";
-  const executor = enabled.find((e) => executorKey(e) === key);
-  useEffect(() => {
-    setModels(null);
-    if (!executor) return;
-    let alive = true;
-    void Promise.resolve(client.availableModels?.(executor, profile.model))
-      .then((catalog) => {
-        if (alive) setModels(catalog?.models.filter((m) => !m.unavailableReason) ?? []);
-      })
-      .catch((e) => {
-        if (alive) {
-          setError(String(e));
-          setModels([]);
-        }
-      });
-    return () => {
-      alive = false;
-    };
-  }, [executor, client, profile.model]);
+  const executor = enabled.find(e => executorKey(e) === key);
+  const primary = key ? executor : automatic;
+  const needsChoice = !loading && !key && enabled.length > 0 && !automatic;
+  const noAgents = !loading && !enabled.length;
+  const detail = options.find(o => o.key === executorKey(primary))?.detail;
+  const backups = options.filter(o => o.key !== executorKey(primary));
+  const backupKey = profile.backupExecutor ? executorKey(profile.backupExecutor) : "";
+  const backup = backups.find(o => o.key === backupKey);
+  const catalog = useModelCatalog(runtimes.cache, executor, null, undefined, profile.model, !!profile.model, busy);
+  const models = catalog.loading || !executor ? undefined : catalog.catalog.models.filter(m => !m.unavailableReason);
+  const selected = models?.find(m => m.id === profile.model);
+  const efforts = selected?.thinkingOptions ?? [];
+  const legacy = profile.autonomy === "suggest" || profile.autonomy === "collaborate";
+  const invalidAgent = !loading && ((!!key && !executor) || (!!backupKey && !backup) ||
+    (!!models && ((!!profile.model && !selected) || (!!profile.thinking && !efforts.some(e => e.id === profile.thinking)))));
+  const tooLong = {
+    name: bytes(profile.name.trim()) > 120,
+    systemPrompt: bytes(profile.systemPrompt) > 8192,
+    persona: bytes(profile.persona) > 2048,
+  };
+  const overflow = Object.values(tooLong).some(Boolean);
+  const dirty = (Object.keys(profile) as (keyof Profile)[]).some(field =>
+    JSON.stringify(profile[field] ?? null) !== JSON.stringify(base.profile[field] ?? null));
+  const canSave = !busy && !!profile.name.trim() && !overflow && !invalidAgent && !(needsChoice && !initial) &&
+    !(loading && (!initial || key || backupKey)) && !(profile.model && !models);
+
+  const update = (patch: Partial<Profile>) => {
+    setError("");
+    set(previous => ({ ...previous, ...patch }));
+  };
+  const close = () => {
+    if (busy) return;
+    if (dirty) askDiscard(true);
+    else onClose();
+  };
   async function save() {
+    if (!canSave || discard) return;
     setBusy(true);
     setError("");
     try {
-      onClose(
-        await request<Settings>({ type: "bot", request: { action: "save", version: initial.version, profile } })
-      );
+      const saved = await request<Settings>({ type: "bot", request: {
+        action: "save", version: base.version, profile: { ...profile, name: profile.name.trim() },
+      } });
+      window.dispatchEvent(new Event("dogcodes:bot-profile"));
+      onClose(saved);
     } catch (e) {
-      setError(String(e));
+      const reason = String(e);
+      setError(/sensitive/i.test(reason) ? c.noSecrets : /version|conflict/i.test(reason) ? c.saveConflict : c.saveFailed);
       setBusy(false);
     }
   }
-  const efforts = models?.find((m) => m.id === profile.model)?.thinkingOptions ?? [];
-  const primary = executor ?? automatic;
-  const backups = enabled.filter((e) => !primary || executorKey(e) !== executorKey(primary));
-  const backupKey = profile.backupExecutor ? executorKey(profile.backupExecutor) : "";
-  const backup = backups.find((e) => executorKey(e) === backupKey);
-  const legacy = profile.autonomy === "suggest" || profile.autonomy === "collaborate";
-  const invalid =
-    (!!backupKey && !backup) ||
-    (!!profile.thinking && !efforts.some((e) => e.id === profile.thinking)) ||
-    (!!profile.executor &&
-      (!executor || !models || (!!profile.model && !models.some((m) => m.id === profile.model))));
-  return (
-    <fieldset className="bot-settings" disabled={busy}>
-      <legend>{c.settings}</legend>
-      <label>
-        {c.name}
-        <input value={profile.name} maxLength={40} onChange={(e) => set({ ...profile, name: e.target.value })} />
-      </label>
-      <small>{c.coordinator}</small>
-      <div className="wf-pickers">
-        <AgentField
-          label={c.coordinatorLabel}
-          enabled={enabled}
-          selectedKey={key}
-          executor={executor}
-          setKey={(id) => {
-            setError("");
-            set({
-              ...profile,
-              executor: enabled.find((e) => executorKey(e) === id) ?? null,
-              model: null,
-              thinking: null,
-            });
-          }}
-        />
-        <label>
-          {a.model}
-          <select
-            disabled={!executor || !models}
-            value={profile.model ?? ""}
-            onChange={(e) => set({ ...profile, model: e.target.value || null, thinking: null })}
-          >
-            <option value="">{a.defaultModel}</option>
-            {models?.map((m) => (
-              <option key={m.id} value={m.id}>
-                {m.label}
-              </option>
-            ))}
-          </select>
-        </label>
-        {(efforts.length > 0 || profile.thinking) && (
-          <label>
-            {t("modelPicker.effort.title")}
-            <select
-              disabled={!models}
-              value={profile.thinking ?? ""}
-              onChange={(e) => set({ ...profile, thinking: e.target.value || null })}
-            >
-              <option value="">{t("modelPicker.default")}</option>
-              {efforts.map((e) => (
-                <option value={e.id} key={e.id}>
-                  {effortLabel(e.id, e.label)}
-                </option>
-              ))}
-            </select>
+  const row = (id: Panel) => ({
+    panel: id, open: panel === id, toggle: () => show(panel === id ? null : id),
+  });
+  const avatar = profile.avatar ?? 0;
+  const memory = profile.learn ? profile.recall ? c.memoryOn : c.onlyLearn : profile.recall ? c.onlyRecall : c.memoryOff;
+  const diagnostic = error || (overflow ? c.tooLong : invalidAgent ? c.runtimeUnavailable : "");
+  return <>
+    <AppDialog wide title={initial ? c.editBot : c.addBot} onCancel={close} returnFocus={returnFocus}
+      onSubmit={() => void save()} actions={<>
+        {diagnostic && <span role="alert" className="be-error">{diagnostic}</span>}
+        <DialogButton disabled={busy} onClick={close}>{t("common.cancel")}</DialogButton>
+        <DialogButton type="submit" disabled={!canSave} tone="primary">
+          {busy ? <LoadingStatus>{a.loading}</LoadingStatus> : initial ? a.save : c.createBot}
+        </DialogButton>
+      </>}>
+      <fieldset className="bot-settings" disabled={busy} onKeyDown={event => {
+        if ((event.target as HTMLElement).closest(".composer-model-menu")) return;
+        if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+        if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+          event.preventDefault();
+          void save();
+        }
+        if (event.key === "Escape" && portraits) {
+          event.preventDefault();
+          dismissPortraits();
+        }
+      }}>
+        <div className="be-identity">
+          <button ref={avatarTrigger} className="be-avatar" type="button" aria-label={c.portrait} aria-expanded={portraits}
+            onClick={() => showPortraits(!portraits)} data-tooltip={c.portrait}>
+            <BotAvatar avatar={avatar} /><i><BotIcon name="edit" /></i>
+          </button>
+          <label>{c.name}
+            <input data-dialog-default="" name="bot-name" value={profile.name} autoComplete="off"
+              placeholder={c.nameExample} aria-invalid={tooLong.name} maxLength={120}
+              onChange={e => update({ name: e.target.value })} />
           </label>
-        )}
-      </div>
-      {loading ? <LoadingStatus>{a.loading}</LoadingStatus> : !enabled.length ? <p>{c.noAgent}</p> : null}
-      <label>
-        <input
-          type="checkbox"
-          checked={!key}
-          onChange={(e) =>
-            set({
-              ...profile,
-              executor: e.target.checked ? null : automatic ?? enabled[0] ?? null,
-              model: null,
-              thinking: null,
-            })
-          }
-        />
-        {c.automatic}
-        {!key && automatic && " · " + providerLabel(automatic.providerId)}
-      </label>
-      {(backups.length > 0 || backupKey) && (
-        <>
-          <div className="wf-pickers">
-            <AgentField
-              label={c.backup}
-              enabled={backups}
-              executor={backup}
-              selectedKey={backupKey}
-              setKey={(id) => set({ ...profile, backupExecutor: backups.find((e) => executorKey(e) === id) })}
-            />
-            {backupKey && (
-              <button type="button" className="wf-button" onClick={() => set({ ...profile, backupExecutor: null })}>
-                {c.removeBackup}
-              </button>
-            )}
-          </div>
-          <small>{c.backupHint}</small>
-        </>
-      )}
-      {invalid && !loading && (!executor || !!models) && <p role="alert">{c.runtimeUnavailable}</p>}
-      <div className="bot-autonomy" role="radiogroup" aria-label={c.executionPermission}>
-        <strong>{c.executionPermission}</strong>
-        {[false, true].map((full) => (
-          <label key={String(full)}>
-            <input type="radio" name="bot-execution-permission" checked={!legacy && !!profile.fullAccess === full}
-              onChange={() => set({ ...profile, fullAccess: full, autonomy: profile.autonomy === "deliver" ? "deliver" : "develop" })} />
-            <span>{full ? c.fullAccess : c.autonomous}
-              <small>{full ? c.fullWarning : c.autoHint}</small>
-            </span>
-          </label>
-        ))}
-      </div>
-      {legacy ? <small>{c.legacyAccess}</small> : (
+        </div>
+        {portraits && <div className="be-portraits" role="group" aria-label={c.portrait}>
+          {Array.from({length: portraitCount}, (_, id) =>
+            <button key={id} type="button" aria-pressed={avatar === id} aria-label={c.portraits[id]}
+              onClick={() => { update({ avatar: id }); dismissPortraits(); }}>
+              <BotAvatar avatar={id} />
+            </button>)}
+        </div>}
         <label>
-          <input type="checkbox" name="bot-publish" checked={profile.autonomy === "deliver"}
-            onChange={(e) => set({ ...profile, autonomy: e.target.checked ? "deliver" : "develop" })} />
-          {c.publishOption}
+          <span>{c.purpose} <small>{c.optional}</small></span>
+          <textarea name="bot-instructions" value={profile.systemPrompt} rows={3} maxLength={8192}
+            aria-invalid={tooLong.systemPrompt} placeholder={c.purposeExample}
+            onChange={e => update({ systemPrompt: e.target.value })} />
         </label>
-      )}
-      <label>
-        {c.persona}
-        <textarea rows={2} value={profile.persona} onChange={(e) => set({ ...profile, persona: e.target.value })} />
-      </label>
-      <label>
-        {c.instructions}
-        <textarea
-          rows={4}
-          value={profile.systemPrompt}
-          onChange={(e) => set({ ...profile, systemPrompt: e.target.value })}
-        />
-      </label>
-      <label>
-        <input
-          type="checkbox"
-          checked={profile.learn}
-          onChange={(e) => set({ ...profile, learn: e.target.checked })}
-        />
-        {c.learn}
-      </label>
-      <label>
-        <input
-          type="checkbox"
-          checked={profile.recall}
-          onChange={(e) => set({ ...profile, recall: e.target.checked })}
-        />
-        {c.recall}
-      </label>
-      <small>{c.privacy}</small>
-      {error && <p role="alert">{error}</p>}
-      <div className="wf-actions">
-        <button onClick={() => onClose()}>{a.dismiss}</button>
-        <button className="wf-primary" disabled={!profile.name.trim() || invalid} onClick={() => void save()}>
-          {busy ? <LoadingStatus>{a.loading}</LoadingStatus> : a.save}
-        </button>
-      </div>
-    </fieldset>
-  );
+        <div className="be-sections">
+          <SettingRow {...row("agent")} title={c.coordinatorLabel} alert={invalidAgent || needsChoice || noAgents}
+            summary={invalidAgent ? c.selectAgain : needsChoice ? c.chooseAccount : noAgents ? c.noAgentShort : <>
+              {primary && <AgentIcon providerId={primary.providerId} size="small" />}
+              <span data-tooltip-overflow="">{!key && c.auto}{primary && (key ? "" : " · ") + [providerLabel(primary.providerId), detail].filter(Boolean).join(" · ")}
+                {selected && " · " + selected.label}</span>
+            </>}>
+            <small>{needsChoice ? c.chooseHint : c.coordinator}</small>
+            {loading ? <LoadingStatus>{a.loading}</LoadingStatus> : <>
+              {!enabled.length && <small>{c.noAgent}</small>}
+              <div className="be-field">
+                <span>{c.mainAgent}</span>
+                <BotModelPicker runtimes={runtimes} profile={profile} disabled={busy} choose={update} />
+              </div>
+              {(!!backups.length || !!backupKey) && <AgentField options={backups} label={c.secondaryAgent}
+                fallback={c.off} value={profile.backupExecutor} onChange={backupExecutor => update({ backupExecutor })} />}
+              {backupKey && <small>{c.backupHint}</small>}
+            </>}
+          </SettingRow>
+          <SettingRow {...row("permission")} title={c.executionPermission} alert={!legacy && profile.fullAccess}
+            summary={legacy ? c.previous : profile.fullAccess ? c.fullAccess : c.autonomous}>
+            {legacy && <small>{c.legacyAccess}</small>}
+            <div role="radiogroup" aria-label={c.executionPermission}>
+              {[false,true].map(full => <label className="be-access" key={String(full)}>
+                <input type="radio" name="bot-execution-permission" checked={!legacy && !!profile.fullAccess === full}
+                  onChange={() => update({ fullAccess: full, autonomy: profile.autonomy === "deliver" ? "deliver" : "develop" })} />
+                <span>{full ? c.fullAccess : c.autonomous}<small>{full ? c.fullWarning : c.autoHint}</small></span>
+              </label>)}
+            </div>
+            {!legacy && <label className="be-switch">
+              <span>{c.publishLabel}<small>{c.publishHint}</small></span>
+              <input role="switch" type="checkbox" name="bot-publish" checked={profile.autonomy === "deliver"}
+                onChange={e => update({ autonomy: e.target.checked ? "deliver" : "develop" })} />
+            </label>}
+          </SettingRow>
+          <SettingRow {...row("memory")} title={c.preferences} summary={memory} alert={tooLong.persona}>
+            <label>{c.persona}
+              <textarea rows={2} name="bot-persona" value={profile.persona} placeholder={c.styleExample}
+                maxLength={2048} aria-invalid={tooLong.persona} onChange={e => update({ persona: e.target.value })} />
+            </label>
+            <label className="be-switch">{c.learnLabel}
+              <input role="switch" type="checkbox" name="bot-learn" checked={profile.learn} onChange={e => update({ learn: e.target.checked })} />
+            </label>
+            <label className="be-switch">{c.recallLabel}
+              <input role="switch" type="checkbox" name="bot-recall" checked={profile.recall} onChange={e => update({ recall: e.target.checked })} />
+            </label>
+            <small>{c.privacy}</small>
+          </SettingRow>
+        </div>
+      </fieldset>
+    </AppDialog>
+    {discard && <ConfirmDialog title={c.discardTitle} tone="danger" confirmLabel={c.discard} cancelLabel={c.keepEditing}
+      onConfirm={() => onClose()} onCancel={() => askDiscard(false)} />}
+  </>;
 }

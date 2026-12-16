@@ -598,10 +598,10 @@ export function BotRun({
           </span>
         </div>
         {plan.schedule && <div className="br-project">
-          <span>{lang.startsWith("zh") ? "定时巡检" : "Scheduled inspection"} · {flow?.clock?.runs ?? 0}/{plan.schedule.count}
-          {" · "}{plan.schedule.everyMinutes}{lang.startsWith("zh") ? " 分钟一次" : " min interval"}</span>
+          <span>{b.scheduled} · {flow?.clock?.runs ?? 0}/{plan.schedule.count}
+          {" · "}{plan.schedule.everyMinutes}{b.interval}</span>
           {(!flow || flow.clock?.nextAt != null) && <time>
-            {lang.startsWith("zh") ? "下次 " : "Next "}{new Date(flow?.clock?.nextAt ?? plan.schedule.firstAt).toLocaleString(lang)}
+            {b.nextRun}{new Date(flow?.clock?.nextAt ?? plan.schedule.firstAt).toLocaleString(lang)}
           </time>}
         </div>}
         <div className="br-project">
