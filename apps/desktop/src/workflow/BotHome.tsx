@@ -42,7 +42,9 @@ export type Item = {
     workflowId?: string;
     response?: {
       text?: string;
-      dispatch?: { id: string; plan: Plan };
+      dispatch?: { id: string; plan: Plan; directory?: ProjectSummary };
+      directoryLink?: string;
+      readDirectories?: string[];
       started?: string;
       tools?: string[];
       readProjectId?: string;
@@ -121,6 +123,7 @@ export function BotHome({
   const [more, setMore] = useState(false);
   const [pending, setPending] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [savedLink, setSavedLink] = useState("");
   const input = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
     setEditing(null);
@@ -363,12 +366,30 @@ export function BotHome({
       setBusy(false);
     }
   }
-  async function authorize(dispatch: { id: string; plan: Plan }) {
+  async function rememberDirectory(text: string) {
     if (busy || pending) return;
     setBusy(true);
     setError("");
     try {
-      const started = await request<Workflow>({ type: "start", ...dispatch });
+      const notes = await request<{ text: string; projectId?: string }[]>({ type: "memories", projectId: null });
+      if (!notes.some((n) => !n.projectId && n.text === text)) {
+        await request({ type: "save_memory", id: "mem_" + ulid(), version: 0, projectId: null, kind: "note", text });
+      }
+      setSavedLink(text);
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function authorize(dispatch: { id: string; plan: Plan; directory?: ProjectSummary }, requestId?: string) {
+    if (busy || pending) return;
+    setBusy(true);
+    setError("");
+    try {
+      const started = await request<Workflow>(dispatch.directory
+        ? { type: "bot", request: { action: "start_directory", requestId } }
+        : { type: "start", ...dispatch });
       merge([started]);
       setScope(started.plan.projectId);
       link(started.id);
@@ -417,7 +438,7 @@ export function BotHome({
       if (historyError) return null;
       return historyReady ? <p>{reply?.started ? c.started : c.changed}</p> : <LoadingStatus>{a.loading}</LoadingStatus>;
     }
-    const target = projects.find((p) => p.projectId === plan.projectId);
+    const target = projects.find((p) => p.projectId === plan.projectId) ?? dispatch?.directory;
     return (
       <BotRun
         projects={projects}
@@ -428,6 +449,7 @@ export function BotHome({
         plan={plan}
         flow={flow}
         project={target}
+        registerDirectory={!!dispatch?.directory}
         allowPublish={profile?.autonomy === "deliver"}
         planner={reply?.orchestrator}
         events={timeline}
@@ -437,7 +459,7 @@ export function BotHome({
         busy={busy || pending}
         authorize={
           dispatch && !flow && !timeline.length && item === lastTurn
-            ? () => void authorize(dispatch)
+            ? () => void authorize(dispatch, item.data.requestId)
             : undefined
         }
         ready={historyReady && !historyError}
@@ -473,6 +495,8 @@ export function BotHome({
       minute: "2-digit",
     });
     const reply = data.response;
+    const sources = new Set(reply?.readDirectories);
+    if (project && (!sources.size || reply?.readProjectId)) sources.add(project.displayName);
     const toolNames: Record<string, string> = {
       inspect_project: c.projectRead,
       list_models: c.modelsRead,
@@ -492,7 +516,7 @@ export function BotHome({
           <small>
             {event === "bot.user" ? c.you : data.name}
             {reply?.orchestrator && " · " + providerLabel(reply.orchestrator)} ·{" "}
-            {project?.displayName ?? c.noProject} · {time}
+            {[...sources].join(" + ") || c.noProject} · {time}
           </small>
           {data.text && <p>{data.text}</p>}
           {!!toolLabels.length && <small>{toolLabels.join(" · ")}</small>}
@@ -506,6 +530,16 @@ export function BotHome({
               {workflows.find((w) => w.id === reply.decision!.id)?.plan.goal ?? c.changed}
             </button>
           )}
+          {reply?.directoryLink && (
+            <>
+              <p>{reply.directoryLink}</p>
+              {savedLink === reply.directoryLink ? <small>{c.saved}</small> : item === lastTurn && (
+                <button disabled={busy || pending} onClick={() => void rememberDirectory(reply.directoryLink!)}>
+                  {c.rememberDirectory}
+                </button>
+              )}
+            </>
+          )}
           {reply?.text && <MarkdownMessage text={reply.text} />}
           {runId && renderRun(item, runId)}
           {reply?.error && (
@@ -514,6 +548,8 @@ export function BotHome({
                 ? c.notSaved
                 : reply.error === "runtime_unavailable"
                 ? c.runtimeUnavailable
+                : reply.error === "project_changed"
+                ? deliveryIssue(resolvedLanguage, "project_changed")
                 : reply.error === "project_required"
                 ? c.projectRequired
                 : reply.error === "agent_required"

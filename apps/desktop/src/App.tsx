@@ -130,6 +130,7 @@ import { AgentAccountsContext, agentPickerOptions } from "./agentPickerOptions";
 import { ComposerQuotaBar } from "./ComposerQuotaBar";
 import "./appStatusBar.css";
 import { ComposerVoiceInput } from "./ComposerVoiceInput";
+import { useVoiceDraft } from "./voiceDraft";
 import { setQuotaDisplay, shownDetail, shownFigure, shownPercent, useQuotaDisplay, type QuotaDisplay } from "./quotaDisplay";
 
 
@@ -507,6 +508,7 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
     draftRevision.current++;
     setDraftValue(value);
   }, []);
+  const dictate = useVoiceDraft(draft, setDraft);
   const pendingSends = usePendingSubmissions(client);
   const unconfirmedSends = useUnconfirmedSubmissions();
   const blockingPending = (Array.isArray(pendingSends) ? pendingSends : pendingSends.records).filter(record => selectedTaskId
@@ -1488,9 +1490,8 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
   const runningSendEnabled = Boolean(client.steerTurn && selectedTask.activePrimaryRun?.state === "running");
   const voiceScope = composerContext.current;
   const voiceInput = isTauri() ? <ComposerVoiceInput key={voiceScope} lang={resolvedLang}
-    disabled={sending || attachments.pending > 0} onTranscript={text => {
-      if (composerContext.current !== voiceScope) return;
-      setDraft(previous => previous + (previous && !/\s$/u.test(previous) ? " " : "") + text);
+    disabled={sending || attachments.pending > 0} onTranscript={(text, done) => {
+      if (composerContext.current === voiceScope) dictate(text, done);
     }} /> : undefined;
 
   return (

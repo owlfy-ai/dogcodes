@@ -144,6 +144,7 @@ dependencies = [
  "flate2",
  "futures",
  "hex",
+ "ignore",
  "image",
  "process-scope",
  "redaction",

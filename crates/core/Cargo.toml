@@ -7,6 +7,7 @@ rust-version.workspace = true
 
 [dependencies]
 tar = "0.4.46"
+ignore = "0.4"
 flate2 = "1"
 uuid.workspace = true
 tempfile = "3.27.0"

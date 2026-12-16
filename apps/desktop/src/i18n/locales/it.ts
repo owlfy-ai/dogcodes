@@ -382,7 +382,7 @@ export const it: TranslationDict = {
     tooltip: "Input vocale · clic destro per modificare le parole chiave",
     discard: "Scarta l’input vocale",
     setupTitle: "Scarica il riconoscimento vocale offline",
-    setupDescription: "Scarica una volta Qwen3-ASR 0.6B e il motore di riconoscimento ({size} MB). Poi fai clic sul microfono per registrare e di nuovo per trascrivere su questo dispositivo.",
+    setupDescription: "Scarica una volta Qwen3-ASR 1.7B e il motore di riconoscimento ({size} MB). Poi fai clic sul microfono per registrare e di nuovo per trascrivere su questo dispositivo.",
     download: "Scarica",
     downloading: "Download del modello…",
     downloadProgress: "{percent}% scaricato",

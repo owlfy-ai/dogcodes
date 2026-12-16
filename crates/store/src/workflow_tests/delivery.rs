@@ -192,6 +192,110 @@ async fn bot_live_claude_project_question() {
     project_question(true).await;
 }
 
+async fn directory_question(live: bool) {
+    let fixture = tempfile::tempdir().unwrap();
+    let client = fixture.path().join("client");
+    let server = fixture.path().join("go-server");
+    fs::create_dir_all(&client).unwrap();
+    fs::create_dir_all(&server).unwrap();
+    fs::write(client.join("points.ts"), "export const printLabel = (points: number) => points - 137; export const exportInvoice = (points: number) => points - 263;").unwrap();
+    fs::write(
+        server.join("billing.go"),
+        "package server\nfunc deductForDelivery(points int) int {return points - 718}",
+    )
+    .unwrap();
+    let store = Arc::new(SqliteStore::open_in_memory().unwrap());
+    let core = Arc::new(Core::new(store.clone()));
+    let plan = test_plan(&core, client.to_str().unwrap()).await;
+    if live {
+        let executor = register_live_claude(&core, &store).await;
+        let profile = json!({"name":"Milo","persona":"","systemPrompt":"","learn":true,"recall":true,"model":"opus","thinking":"medium","executor":executor});
+        bot(
+            &core,
+            json!({"action":"save","version":0,"profile":profile}),
+        )
+        .await
+        .unwrap();
+    } else {
+        register(&core, store.as_ref(), Arc::new(Worker(executor("fake")))).await;
+    }
+    let send = |text: &str| {
+        bot(
+            &core,
+            json!({"action":"send","requestId":agent_domain::CommandId::new(),"version":u8::from(live),"text":text}),
+        )
+    };
+    send(POINTS_QUESTION).await.unwrap();
+    wait_bot(&core).await;
+    send(&format!("后端代码在{}", server.display()))
+        .await
+        .unwrap();
+    let inbox = wait_bot(&core).await;
+    let answer = &inbox["items"][0]["data"]["response"];
+    assert_eq!(answer["readDirectories"], json!(["go-server"]), "{answer}");
+    assert!(
+        answer["text"].as_str().unwrap_or_default().contains("718"),
+        "{answer}"
+    );
+    assert_eq!(core.bootstrap().await.unwrap().projects.len(), 1);
+    assert!(core.bootstrap().await.unwrap().tasks.is_empty());
+    if live {
+        return;
+    }
+    assert_eq!(answer["readProjectId"], plan.project_id.as_str());
+    send("以后这个目录就是测试后端").await.unwrap();
+    let inbox = wait_bot(&core).await;
+    let note = &inbox["items"][0]["data"]["response"]["directoryLink"];
+    assert!(note.as_str().unwrap().contains("go-server"));
+    core.workflow_call(ActorRef::LocalUser,serde_json::from_value(json!({"type":"save_memory","id":agent_domain::MemoryId::new(),"kind":"note","version":0,"text":note})).unwrap()).await.unwrap();
+    send("查询测试后端").await.unwrap();
+    let inbox = wait_bot(&core).await;
+    assert_eq!(
+        inbox["items"][0]["data"]["response"]["readDirectories"],
+        json!(["go-server"])
+    );
+    send(&format!("请修改测试目录 {}", server.display()))
+        .await
+        .unwrap();
+    let inbox = wait_bot(&core).await;
+    let message = &inbox["items"][0]["data"];
+    assert_eq!(
+        message["response"]["dispatch"]["directory"]["displayName"], "go-server",
+        "{message}"
+    );
+    assert_eq!(core.bootstrap().await.unwrap().projects.len(), 1);
+    assert!(
+        bot(
+            &core,
+            json!({"action":"start_directory","requestId":agent_domain::CommandId::new()})
+        )
+        .await
+        .is_err()
+    );
+    let started = bot(
+        &core,
+        json!({"action":"start_directory","requestId":message["requestId"]}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        started["plan"]["projectId"],
+        message["response"]["dispatch"]["directory"]["projectId"]
+    );
+    assert_eq!(core.bootstrap().await.unwrap().projects.len(), 2);
+}
+
+#[tokio::test]
+async fn bot_temporary_directory() {
+    directory_question(false).await;
+}
+
+#[tokio::test]
+#[ignore = "Claude Code with two synthetic folders only"]
+async fn bot_live_temporary_directory() {
+    directory_question(true).await;
+}
+
 const DESKTOP_REQUEST: &str = "检查钵钵虾订单列表页面的 UI 和 UX，实际打开软件体验操作流程，找出最值得改进的三个问题，完成优化并重新打开软件验证效果。";
 
 // Synthetic metadata and files only. No actual device or worker runs before approval.
@@ -369,6 +473,47 @@ impl AgentDriver for Worker {
                 } else {
                     "<answer>根据 points.ts：\n- 打印标签扣 137 分\n- 导出发票扣 263 分</answer>"
                         .into()
+                }
+            } else if input["user"] == "以后这个目录就是测试后端" {
+                assert_eq!(input["previousFolderForNaming"], "go-server");
+                assert!(input["projects"][1].is_null());
+                json!({"tool":"remember_directory","arguments":{"projectKey":"previous","name":"测试后端"}}).to_string()
+            } else if input["projects"][1]["key"] == "d1"
+                && input["projects"][1]["names"]
+                    .to_string()
+                    .contains("go-server")
+            {
+                let user = input["user"].as_str().unwrap();
+                let results = input["toolResults"].as_array().unwrap();
+                if user.starts_with("请修改") {
+                    json!({"tool":"dispatch","arguments":{"projectKey":"d1","goal":"修改测试目录","nodes":[{"id":"edit","kind":"implement","agent":input["agents"][0]["key"],"instruction":"修改测试目录","inputs":[]}]}}).to_string()
+                } else if results.is_empty() {
+                    if user.starts_with("后端") {
+                        assert_eq!(input["previousQuestion"], POINTS_QUESTION);
+                    } else {
+                        assert!(
+                            input["projects"][1]["names"]
+                                .to_string()
+                                .contains("测试后端")
+                        );
+                    }
+                    json!({"tool":"inspect_project","arguments":{"projectKey":"d1","query":"deduct"}}).to_string()
+                } else if results.len() == 1 {
+                    assert!(
+                        results[0]["result"]["snippets"]["billing.go"]
+                            .as_str()
+                            .unwrap()
+                            .contains("718")
+                    );
+                    json!({"tool":"inspect_project","arguments":{"projectKey":"p1","query":"printLabel"}}).to_string()
+                } else {
+                    assert!(
+                        results[1]["result"]["snippets"]["points.ts"]
+                            .as_str()
+                            .unwrap()
+                            .contains("137")
+                    );
+                    "<answer>后端 718，前端 137。</answer>".into()
                 }
             } else if input["user"] == POINTS_QUESTION || input["user"] == "整理时尝试调用工具"
             {

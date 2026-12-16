@@ -8,6 +8,7 @@ pub mod delivery;
 pub(crate) mod devices;
 pub use devices::matches_device_tool;
 mod directory;
+mod folders;
 mod engine;
 pub(crate) mod exploration;
 mod handoff;

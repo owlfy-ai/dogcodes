@@ -214,6 +214,7 @@ interface RunProps {
   linked: boolean;
   busy: boolean;
   ready: boolean;
+  registerDirectory?: boolean;
   authorize?: () => void;
   onAsk: (summarize?: boolean) => void;
   onOpen: () => void;
@@ -235,6 +236,7 @@ export function BotRun({
   linked,
   busy,
   ready,
+  registerDirectory,
   authorize,
   onAsk,
   onOpen,
@@ -712,6 +714,7 @@ export function BotRun({
       {authorize && (
         <div className="br-permission">
           <div>
+            {registerDirectory && <p>{b.registerDirectory} {project?.path}</p>}
             {plan.fullAccess ? (
               <p className="br-full"><strong>{b.fullAccess}</strong> · {b.fullWarning}</p>
             ) : <strong>{b.autonomous}</strong>}

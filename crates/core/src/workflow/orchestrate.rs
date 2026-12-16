@@ -140,7 +140,11 @@ impl Core {
         {
             return json!({"started":id});
         }
-        json!({"dispatch":{"id":id,"plan":plan}})
+        let mut dispatch = json!({"id":id,"plan":plan});
+        if let Some(directory) = project.preview() {
+            dispatch["directory"] = json!(directory);
+        }
+        json!({"dispatch":dispatch})
     }
 
     pub(super) async fn bind_dispatch(
@@ -155,19 +159,26 @@ impl Core {
         let full_access = profile.full_access && !recurring;
         let project_id = &selected.id;
         let unavailable = || json!({"error":"unavailable"});
-        let project = self
-            .repository
-            .bootstrap()
-            .await
-            .map_err(|_| unavailable())?
-            .projects
-            .into_iter()
-            .find(|p| {
-                &p.project_id == project_id
-                    && p.stream_version == selected.version
-                    && p.display_name != agent_domain::SCRATCH_PROJECT_NAME
-            })
-            .ok_or_else(|| json!({"error":"project_required"}))?;
+        let project = if let Some(preview) = selected.preview() {
+            if recurring || super::folders::resolve(&preview.path).as_ref() != Some(&selected.root)
+            {
+                return Err(json!({"error":"project_required"}));
+            }
+            preview
+        } else {
+            self.repository
+                .bootstrap()
+                .await
+                .map_err(|_| unavailable())?
+                .projects
+                .into_iter()
+                .find(|p| {
+                    &p.project_id == project_id
+                        && p.stream_version == selected.version
+                        && p.display_name != agent_domain::SCRATCH_PROJECT_NAME
+                })
+                .ok_or_else(|| json!({"error":"project_required"}))?
+        };
         let candidates = self
             .available_execution_candidates()
             .await
@@ -204,11 +215,13 @@ impl Core {
             let executor = &agent.executor;
             if !step.devices.is_subset(&agent.devices)
                 || !candidates.contains(executor)
-                || !self
-                    .repository
-                    .executor_matches_project_target(project_id, executor)
-                    .await
-                    .map_err(|_| unavailable())?
+                || !agent.projects.contains(&selected.key)
+                || !selected.temporary
+                    && !self
+                        .repository
+                        .executor_matches_project_target(project_id, executor)
+                        .await
+                        .map_err(|_| unavailable())?
             {
                 return Err(problem());
             }
@@ -279,6 +292,7 @@ impl Core {
                 .map_err(|reason| json!({"error":"delivery_unavailable","reason":reason}))?
                 .is_some();
         let delivery = if writers > 1
+            || (writers > 0 && selected.temporary)
             || shadow_writer
             || nodes.iter().any(|n| n.kind == NodeKind::Test)
             || delivery.is_some()

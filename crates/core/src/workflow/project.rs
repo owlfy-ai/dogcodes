@@ -88,7 +88,7 @@ fn local_names(root: &std::path::Path) -> BTreeSet<String> {
 }
 
 /// A reference is valid only in the directory used to produce this reply.
-/// Project identities, versions, paths and host identifiers never enter the prompt.
+/// Internal IDs and resolved paths stay local. Only a path typed this turn is echoed.
 #[derive(serde::Serialize)]
 pub(super) struct BotProject {
     #[serde(skip)]
@@ -97,6 +97,12 @@ pub(super) struct BotProject {
     pub version: u64,
     #[serde(skip)]
     pub target: Option<agent_domain::TargetId>,
+    #[serde(skip)]
+    pub root: std::path::PathBuf,
+    #[serde(skip)]
+    pub temporary: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub supplied: Option<String>,
     pub key: String,
     pub names: BTreeSet<String>,
     pub remote: bool,
@@ -136,6 +142,9 @@ impl crate::Core {
                     }
                     names.insert(p.display_name);
                     BotProject {
+                        root: p.path.into(),
+                        temporary: false,
+                        supplied: None,
                         id: p.project_id,
                         version: p.stream_version,
                         key: format!("p{}", index + 1),

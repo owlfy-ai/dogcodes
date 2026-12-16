@@ -1,23 +1,64 @@
 mod assets;
 mod inference;
 mod recording;
+mod streaming;
+mod trace;
 
 use assets::{Assets, Progress};
+use inference::Server;
 use recording::Recording;
 use serde::Serialize;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
+use streaming::{Partial, Stream};
 use tauri::{AppHandle, Manager, State, ipc::Channel};
 use tokio::sync::{Mutex, oneshot};
+
+/// How long the recognizer stays loaded after the last recording.
+const IDLE_SHUTDOWN: Duration = Duration::from_mins(3);
 
 #[derive(Default)]
 pub(super) struct VoiceInput {
     installing: Mutex<()>,
     session: Mutex<Option<Session>>,
+    server: Mutex<Option<Arc<Server>>>,
+    /// Bumped by every recording, so an idle shutdown planned earlier stands down.
+    recordings: AtomicU64,
+}
+
+impl VoiceInput {
+    /// The running recognizer, started on first use or after it went away.
+    async fn server(&self, assets: &Assets) -> anyhow::Result<Arc<Server>> {
+        let mut slot = self.server.lock().await;
+        if let Some(server) = slot.as_ref().filter(|server| server.alive()) {
+            return Ok(Arc::clone(server));
+        }
+        slot.take();
+        let server = Arc::new(Server::start(assets).await?);
+        *slot = Some(Arc::clone(&server));
+        Ok(server)
+    }
+}
+
+/// Unloads the recognizer once no recording has used it for a while.
+fn shut_down_when_idle(app: &AppHandle) {
+    let app = app.clone();
+    let recording = app.state::<VoiceInput>().recordings.load(Ordering::SeqCst);
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(IDLE_SHUTDOWN).await;
+        let voice = app.state::<VoiceInput>();
+        let session = voice.session.lock().await;
+        if session.is_none() && voice.recordings.load(Ordering::SeqCst) == recording {
+            voice.server.lock().await.take();
+        }
+    });
 }
 
 struct Session {
     id: String,
     recording: Option<Recording>,
-    vocabulary: Option<tokio::task::JoinHandle<Vec<String>>>,
+    stream: Option<Stream>,
     cancellation: Option<oneshot::Sender<()>>,
 }
 
@@ -112,31 +153,49 @@ pub(super) async fn voice_input_start(
     app: AppHandle,
     voice: State<'_, VoiceInput>,
     id: String,
+    hotwords: Vec<String>,
+    partial: Channel<Partial>,
 ) -> Result<(), VoiceError> {
-    if !assets(&app)?.ready() {
+    let assets = assets(&app)?;
+    if !assets.ready() {
         return Err(if voice.installing.try_lock().is_err() {
             VoiceError::Downloading
         } else {
             VoiceError::NeedsDownload
         });
     }
+    inference::hotword_prompt(&hotwords, &[]).map_err(|_| VoiceError::InvalidHotwords)?;
     let mut session = voice.session.lock().await;
     if session.is_some() {
         return Err(VoiceError::Busy);
     }
+    voice.recordings.fetch_add(1, Ordering::SeqCst);
     let recording = Recording::start()
         .await
         .map_err(|error| VoiceError::Microphone.report(error))?;
-    // Warm the directory while recording. Never delay opening the microphone
-    // or require a working daemon to use manually configured hotwords.
+    // Load the recognizer and the directory while the user starts talking.
+    // Never delay opening the microphone or require a working daemon to use
+    // manually configured hotwords.
     let vocabulary = app.try_state::<super::DesktopState>().map(|desktop| {
         let core = desktop.core.clone();
         tokio::spawn(async move { vocabulary(&core).await })
     });
+    let prompt = async move {
+        let automatic = match vocabulary {
+            Some(task) => task.await.unwrap_or_default(),
+            None => Vec::new(),
+        };
+        inference::hotword_prompt(&hotwords, &automatic)
+            .ok()
+            .flatten()
+    };
+    let server_app = app.clone();
+    let server = async move { server_app.state::<VoiceInput>().server(&assets).await };
+    let stream = Stream::spawn(recording.audio.clone(), server, prompt, partial);
     *session = Some(Session {
-        vocabulary,
         id,
         recording: Some(recording),
+        stream: Some(stream),
         cancellation: None,
     });
     Ok(())
@@ -144,13 +203,16 @@ pub(super) async fn voice_input_start(
 
 #[tauri::command]
 pub(super) async fn voice_input_cancel(
+    app: AppHandle,
     voice: State<'_, VoiceInput>,
     id: String,
 ) -> Result<(), VoiceError> {
     let mut session = voice.session.lock().await;
     if session.as_ref().is_some_and(|session| session.id == id) {
-        // Drop the microphone stop sender or the in-flight recognition cancellation sender.
+        // Drop the microphone stop sender, the live loop, or the in-flight
+        // recognition cancellation sender.
         session.take();
+        shut_down_when_idle(&app);
     }
     Ok(())
 }
@@ -160,53 +222,73 @@ pub(super) async fn voice_input_finish(
     app: AppHandle,
     voice: State<'_, VoiceInput>,
     id: String,
-    hotwords: Vec<String>,
 ) -> Result<String, VoiceError> {
-    let (recording, cancelled, vocabulary) = {
+    let (recording, stream, cancelled) = {
         let mut slot = voice.session.lock().await;
         let session = slot
             .as_mut()
             .filter(|session| session.id == id)
             .ok_or(VoiceError::Cancelled)?;
         let recording = session.recording.take().ok_or(VoiceError::Busy)?;
+        let stream = session.stream.take().ok_or(VoiceError::Busy)?;
         let (cancel, cancelled) = oneshot::channel();
         session.cancellation = Some(cancel);
-        (recording, cancelled, session.vocabulary.take())
+        (recording, stream, cancelled)
     };
     let result = tokio::select! {
         () = async { let _ = cancelled.await; } => Err(VoiceError::Cancelled),
-        result = finish(&app, recording, &hotwords, vocabulary) => result,
+        result = finish(&app, &voice, recording, stream) => result,
     };
     let mut slot = voice.session.lock().await;
     if slot.as_ref().is_some_and(|session| session.id == id) {
         slot.take();
     }
+    shut_down_when_idle(&app);
     result
 }
 
 async fn finish(
     app: &AppHandle,
+    voice: &VoiceInput,
     recording: Recording,
-    hotwords: &[String],
-    vocabulary: Option<tokio::task::JoinHandle<Vec<String>>>,
+    stream: Stream,
 ) -> Result<String, VoiceError> {
-    let assets = assets(app)?;
-    let wav = recording
+    let audio = recording
         .finish()
         .await
         .map_err(|error| VoiceError::Microphone.report(error))?;
-    if wav.is_empty() {
+    let mut outcome = stream.finish().await.ok_or(VoiceError::RecognitionFailed)?;
+    let result = recognize_rest(app, voice, &audio, &mut outcome).await;
+    if cfg!(debug_assertions) {
+        trace::save(app, &audio, &outcome, &result);
+    }
+    result
+}
+
+async fn recognize_rest(
+    app: &AppHandle,
+    voice: &VoiceInput,
+    audio: &recording::Audio,
+    outcome: &mut streaming::Outcome,
+) -> Result<String, VoiceError> {
+    if !recording::has_signal(&audio.snapshot(0), audio.rate) {
         return Err(VoiceError::NoSpeech);
     }
-    let automatic = match vocabulary {
-        Some(task) => task.await.unwrap_or_default(),
-        None => Vec::new(),
+    let server = match outcome.server.clone().filter(|server| server.alive()) {
+        Some(server) => server,
+        None => voice
+            .server(&assets(app)?)
+            .await
+            .map_err(|error| VoiceError::RecognitionFailed.report(error))?,
     };
-    let prompt =
-        inference::hotword_prompt(hotwords, &automatic).map_err(|_| VoiceError::InvalidHotwords)?;
-    let text = inference::transcribe(&assets, wav, prompt)
-        .await
-        .map_err(|error| VoiceError::RecognitionFailed.report(error))?;
+    let text = streaming::finish(
+        &server,
+        &mut outcome.dictation,
+        audio,
+        outcome.prompt.as_deref(),
+    )
+    .await
+    .map_err(|error| VoiceError::RecognitionFailed.report(error))?;
     if text.is_empty() {
         return Err(VoiceError::NoSpeech);
     }
@@ -263,7 +345,8 @@ private-body",
         let wav = std::fs::read(std::env::var_os("DOGCODES_TEST_ASR_WAV").unwrap()).unwrap();
         let words = ["client", "钵钵虾", "Claude Code", "Gemini 4 Neon"].map(str::to_owned);
         let prompt = inference::hotword_prompt(&[], &words).unwrap();
-        let transcript = inference::transcribe(&assets, wav, prompt).await.unwrap();
+        let server = Server::start(&assets).await.unwrap();
+        let transcript = server.transcribe(wav, prompt.as_deref()).await.unwrap();
         println!("{transcript}");
         let compact = transcript.to_lowercase().replace(' ', "");
         for term in ["钵钵虾", "订单统计", "claudecode", "gemini4neon"] {

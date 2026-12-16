@@ -78,7 +78,11 @@ impl Core {
         let now = Utc::now().timestamp_millis();
         let mut candidates: Vec<_> = notes
             .iter()
-            .filter(|n| owned(n, profile.bot_id.as_deref()) && current(n, scope, now))
+            .filter(|n| {
+                owned(n, profile.bot_id.as_deref())
+                    && current(n, scope, now)
+                    && super::folders::binding(n).is_none()
+            })
             .cloned()
             .collect();
         candidates.sort_by_key(|n| std::cmp::Reverse(n.updated_at));

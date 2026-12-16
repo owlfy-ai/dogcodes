@@ -6,19 +6,27 @@ use tauri::ipc::Channel;
 use tokio::io::AsyncWriteExt;
 
 const RUNTIME_TAG: &str = "b13171";
-const MODEL_REVISION: &str = "b98bf4381df3b400b929dcaff0dc83b6dafe221b";
-pub(super) const MODEL_ID: &str = "qwen3-asr-0.6b";
+const MODEL_REPO: &str = "mradermacher/Qwen3-ASR-1.7B-GGUF";
+const MODEL_REVISION: &str = "664b960e358348943aefcdc26b3cf09eff1fb0ac";
+pub(super) const MODEL_ID: &str = "qwen3-asr-1.7b";
+// Q4_K_M matched Q5_K_M on real dictation and decodes faster; Q3_K_M lost
+// about 14 points of character accuracy on the same recording.
 pub(super) const MODEL_FILES: [Asset; 2] = [
     Asset {
-        name: "Qwen3-ASR-0.6B-Q8_0.gguf",
-        bytes: 804_749_536,
-        sha256: "05c9e10cecb37f6fc0cac0e786195dba82f12c15021f0b8a09473dbf3b6f090d",
+        name: "Qwen3-ASR-1.7B.Q4_K_M.gguf",
+        bytes: 1_282_435_552,
+        sha256: "3893b8926065bbff3da7586d21d8711a9b4fa4fa8f12cd0cefad58e31b2660b6",
     },
     Asset {
-        name: "mmproj-Qwen3-ASR-0.6B-Q8_0.gguf",
-        bytes: 214_392_544,
-        sha256: "3b5e371a03e7d14bc1b5a66f38ff3c5eec3a99b3f96deb72b3814da9adafb16d",
+        name: "Qwen3-ASR-1.7B.mmproj-Q8_0.gguf",
+        bytes: 355_709_472,
+        sha256: "780b5b48dfbc23c219cc9d3da9fdaccc7da567fa661b3724d19bda50fbcfc8c3",
     },
+];
+/// Model files of earlier releases, removed once the current model is in place.
+const RETIRED_MODEL_FILES: [&str; 2] = [
+    "Qwen3-ASR-0.6B-Q8_0.gguf",
+    "mmproj-Qwen3-ASR-0.6B-Q8_0.gguf",
 ];
 
 // Upstream release assets are pinned by both URL and digest. Only these archives are executed.
@@ -183,13 +191,18 @@ impl Assets {
             if !asset.present_in(&self.root) {
                 let staging = tempfile::tempdir_in(&self.root)?;
                 let temp = staging.path().join(asset.name);
-                asset.download(
-                    &client,
-                    format!("https://huggingface.co/ggml-org/Qwen3-ASR-0.6B-GGUF/resolve/{MODEL_REVISION}/{}", asset.name),
-                    &temp,
-                    &progress,
-                    stats,
-                ).await?;
+                asset
+                    .download(
+                        &client,
+                        format!(
+                            "https://huggingface.co/{MODEL_REPO}/resolve/{MODEL_REVISION}/{}",
+                            asset.name
+                        ),
+                        &temp,
+                        &progress,
+                        stats,
+                    )
+                    .await?;
                 let dest = self.root.join(asset.name);
                 if dest.exists() {
                     tokio::fs::remove_file(&dest).await?;
@@ -198,6 +211,9 @@ impl Assets {
             }
             stats.received += asset.bytes;
             let _ = progress.send(stats);
+        }
+        for name in RETIRED_MODEL_FILES {
+            let _ = tokio::fs::remove_file(self.root.join(name)).await;
         }
         Ok(())
     }
@@ -268,4 +284,29 @@ fn unpack_archive(archive: &Path, destination: &Path) -> Result<()> {
     zip::ZipArchive::new(file)?
         .extract(destination)
         .context("unpack llama.cpp runtime")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Downloads the pinned model into `DOGCODES_TEST_ASR_DIR` and checks that
+    /// files of the retired model there are removed.
+    #[tokio::test]
+    #[ignore = "downloads the speech model"]
+    async fn install_fetches_the_pinned_model_and_retires_old_files() {
+        let assets =
+            Assets::for_platform(std::env::var_os("DOGCODES_TEST_ASR_DIR").unwrap().into())
+                .unwrap();
+        std::fs::create_dir_all(&assets.root).unwrap();
+        for name in RETIRED_MODEL_FILES {
+            std::fs::write(assets.root.join(name), b"old").unwrap();
+        }
+        assets.install(Channel::new(|_| Ok(()))).await.unwrap();
+        assert!(assets.ready());
+        assert_eq!(assets.missing_bytes(), 0);
+        for name in RETIRED_MODEL_FILES {
+            assert!(!assets.root.join(name).exists(), "{name} kept");
+        }
+    }
 }

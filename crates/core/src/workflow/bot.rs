@@ -85,6 +85,9 @@ impl Default for BotProfile {
     deny_unknown_fields
 )]
 pub enum BotCall {
+    StartDirectory {
+        request_id: CommandId,
+    },
     VoiceVocabulary {},
     Runtimes {},
     Profile {},
@@ -331,6 +334,84 @@ impl Core {
         Ok(!result.duplicate)
     }
 
+    async fn start_directory(
+        self: &Arc<Self>,
+        owner: Option<&str>,
+        actor: ActorRef,
+        request_id: CommandId,
+    ) -> Result<Value, CoreError> {
+        use agent_protocol::{
+            CommandEnvelope, CoreCommand, ProjectSummary, RegisterProject, workflow::Plan,
+        };
+        if actor != ActorRef::LocalUser {
+            return Err(invalid("desktop confirmation required"));
+        }
+        // Accept only a reference to the last immutable local reply. No
+        // client-supplied path, project, command or plan is authoritative.
+        let (version, _) = self.bot_profile(owner).await?;
+        let reply = self
+            .repository
+            .bot_events(owner, false, None, None, 160)
+            .await?
+            .into_iter()
+            .find(|e| {
+                matches!(
+                    e.event_type.as_str(),
+                    "bot.reply" | "bot.reset" | "bot.user"
+                )
+            })
+            .filter(|e| {
+                e.event_type == "bot.reply"
+                    && e.payload["requestId"] == json!(request_id)
+                    && e.payload["author"] == json!(actor)
+                    && e.payload["profileVersion"] == version
+                    && chrono::Utc::now().signed_duration_since(e.recorded_at)
+                        < chrono::Duration::minutes(30)
+            })
+            .ok_or_else(|| invalid("proposal expired"))?;
+        let dispatch = &reply.payload["response"]["dispatch"];
+        let directory: ProjectSummary = serde_json::from_value(dispatch["directory"].clone())
+            .map_err(|_| invalid("invalid directory"))?;
+        let plan: Plan = serde_json::from_value(dispatch["plan"].clone())
+            .map_err(|_| invalid("invalid proposal"))?;
+        let id: WorkflowId = serde_json::from_value(dispatch["id"].clone())
+            .map_err(|_| invalid("invalid proposal"))?;
+        if plan.bot_id.as_deref() != owner
+            || plan.project_id != directory.project_id
+            || plan.target_id.is_some()
+            || super::folders::resolve(&directory.path).as_deref()
+                != Some(std::path::Path::new(&directory.path))
+        {
+            return Err(invalid("project changed"));
+        }
+        let projects = self.repository.bootstrap().await?.projects;
+        if let Some(existing) = projects.iter().find(|p| {
+            p.project_id == directory.project_id
+                || (p.target_id.is_none()
+                    && std::path::Path::new(&p.path).canonicalize().ok().as_deref()
+                        == Some(std::path::Path::new(&directory.path)))
+        }) {
+            if existing.project_id != directory.project_id
+                || existing.path != directory.path
+                || existing.stream_version != plan.project_version
+            {
+                return Err(invalid("project changed"));
+            }
+        } else {
+            self.execute(CommandEnvelope::local(CoreCommand::RegisterProject(
+                RegisterProject {
+                    project_id: directory.project_id,
+                    display_name: directory.display_name,
+                    path: directory.path,
+                    target_id: None,
+                    additional_directories: vec![],
+                },
+            )))
+            .await?;
+        }
+        Ok(json!(self.start_confirmed(&id, actor, plan).await?))
+    }
+
     pub(super) async fn bot_call(
         self: &Arc<Self>,
         bot_id: Option<String>,
@@ -346,6 +427,10 @@ impl Core {
             .or_default()
             .clone();
         match request {
+            BotCall::StartDirectory { request_id } => {
+                let _guard = turn.try_lock().map_err(|_| invalid("bot busy"))?;
+                Box::pin(self.start_directory(owner, actor, request_id)).await
+            }
             BotCall::Runtimes {} => {
                 let choices = self.orchestrator_candidates().await?;
                 Ok(json!({"automatic":super::runtime::automatic(&choices),"choices":choices}))
@@ -615,11 +700,19 @@ impl Core {
             super::memory::owned(n, profile.bot_id.as_deref())
                 && super::memory::current(n, scope, chrono::Utc::now().timestamp_millis())
         });
+        let local = actor == &ActorRef::LocalUser;
+        let paths = if local {
+            super::folders::literals(text)
+        } else {
+            vec![]
+        };
         let mut saved = None;
-        let explicit = text.starts_with("记住")
-            || text.starts_with("请记住")
-            || text.to_lowercase().starts_with("remember ");
+        let explicit = paths.is_empty()
+            && (text.starts_with("记住")
+                || text.starts_with("请记住")
+                || text.to_lowercase().starts_with("remember "));
         if profile.learn
+            && paths.is_empty()
             && let Some((global, fact)) = extract_fact(text, scope.is_some())
         {
             let project_id = if global { None } else { scope.cloned() };
@@ -673,6 +766,22 @@ impl Core {
                 json!({"error":"not_saved"})
             });
         }
+        let mut projects = self.bot_projects(scope, profile.bot_id.as_deref()).await?;
+        let mut missing = vec![];
+        for raw in &paths {
+            if !super::folders::add(&mut projects, raw, None) {
+                missing.push(*raw);
+            }
+        }
+        notes.retain(|note| {
+            if let Some((alias, path)) = super::folders::binding(note) {
+                if local && profile.recall {
+                    super::folders::add(&mut projects, path, Some(alias));
+                }
+                return false;
+            }
+            true
+        });
         let selected = if profile.recall {
             self.recall_notes(profile, text, &notes, scope).await?
         } else {
@@ -686,12 +795,53 @@ impl Core {
             .await?;
         let history = conversation(&events, scope, if profile.recall { &notes } else { &[] });
         let context = workflow.map(|w| super::tools::summary(w, "selected"));
-        let projects = self.bot_projects(scope, profile.bot_id.as_deref()).await?;
+        // A previous folder can only be named for a confirmation card.
+        // It is never reinstated as a read or dispatch handle from history.
+        let previous_folder = if local && paths.is_empty() && profile.learn && profile.recall {
+            events
+                .iter()
+                .filter(|e| e.payload["requestId"] != json!(request))
+                .find(|e| {
+                    matches!(
+                        e.event_type.as_str(),
+                        "bot.user" | "bot.reply" | "bot.reset"
+                    )
+                })
+                .filter(|e| {
+                    e.event_type == "bot.reply"
+                        && e.payload["projectId"] == json!(scope)
+                        && e.payload["author"] == json!(actor)
+                })
+                .and_then(|e| e.payload["response"]["linkableDirectory"].as_str())
+                .map(std::path::Path::new)
+        } else {
+            None
+        };
+        // A follow-up providing the backend location may be the only new
+        // text. Carry the preceding local question, never the other scope's answer.
+        let previous_question = if !paths.is_empty() {
+            events
+                .iter()
+                .take_while(|e| e.event_type != "bot.reset")
+                .find(|e| {
+                    e.event_type == "bot.user"
+                        && e.payload["requestId"] != json!(request)
+                        && e.payload["author"].is_null()
+                        && e.payload["projectId"] == json!(scope)
+                })
+                .and_then(|e| e.payload["text"].as_str())
+                .map(|s| clip(s, 1600))
+        } else {
+            None
+        };
         let agents = self.bot_agents(&projects).await?;
         let prompt = json!({
             "currentTime": chrono::Local::now().to_rfc3339(),
             "autonomy": profile.autonomy,
             "projects": projects,
+            "previousFolderForNaming":previous_folder.and_then(|p|p.file_name()?.to_str()),
+            "unavailablePaths":missing, "previousQuestion":previous_question,
+            "canRememberDirectory":local && profile.learn && profile.recall,
             "agents": agents,
             "referenceNotes": memory,
             "conversation": history,
@@ -707,6 +857,7 @@ impl Core {
         );
         let turn = super::tools::Turn {
             paired: actor != &ActorRef::LocalUser,
+            previous_folder,
             projects: &projects,
             agents,
             selected: workflow,
@@ -761,6 +912,7 @@ fn conversation(
         // after the user edits, deletes or disables those notes.
         if e.event_type == "bot.reply"
             && p["response"]["saved"].is_null()
+            && p["response"]["readDirectories"].is_null()
             && p["response"]["readProjectId"]
                 .as_str()
                 .is_none_or(|id| Some(id) == scope.map(ProjectId::as_str))

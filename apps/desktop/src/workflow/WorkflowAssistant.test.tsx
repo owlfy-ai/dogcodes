@@ -697,6 +697,8 @@ function inlineRun(join: boolean, otherIds: string[] = []) {
       flow.status = status[action];
       return structuredClone(flow);
     }
+    if (call.type === "memories") return [];
+    if (call.type === "save_memory") return { id: call.id, version: 1 };
     if (call.type === "screenshot") return "anBlZw==";
     if (call.type === "approval_history") return [{node:"n0",attempt:1,at:10,state:"resolved"}];
     if (call.type === "answer" || call.type==="resume_test") return structuredClone(flow);
@@ -705,6 +707,7 @@ function inlineRun(join: boolean, otherIds: string[] = []) {
     const req = call.request as { action: string };
     if (req.action === "profile") return mockProfile;
     if (req.action === "runtimes") return { choices: [executor], automatic: executor };
+    if (req.action === "start_directory") return structuredClone(flow);
     return { items, cursor: items.length, more: false, pending: false };
   });
   const open = vi.fn();
@@ -721,6 +724,28 @@ function inlineRun(join: boolean, otherIds: string[] = []) {
     });
   return { api, step, add, render, open, flow };
 }
+
+it("identifies both sources and remembers the folder only after confirmation", async () => {
+  const { add, api, render } = inlineRun(false);
+  const directoryLink = "📁 测试后端 → /tmp/go-server";
+  add("bot.reply", { name: "Milo", response: { readProjectId: "one", readDirectories: ["go-server"], directoryLink } });
+  await render();
+  expect(host.querySelector(".bot-reply small")?.textContent).toContain("go-server + 钵钵虾");
+  expect(api).not.toHaveBeenCalledWith(expect.objectContaining({ type: "save_memory" }));
+  await click(buttonNamed("记住此目录，以后允许 Bot 查阅"));
+  expect(api).toHaveBeenCalledWith(expect.objectContaining({ type: "save_memory", text: directoryLink, projectId: null }));
+});
+
+it("shows the directory before starting the exact proposal by request ID", async () => {
+  const { add, api, render, flow } = inlineRun(false);
+  const directory = { ...projects[0], projectId: "new", displayName: "go-server", path: "/tmp/go-server" };
+  const dispatch = { id: "preview", plan: { ...flow.plan, projectId: "new" }, directory };
+  add("bot.reply", { name: "Milo", requestId: "r", response: { dispatch } });
+  await render();
+  expect(host.querySelector(".br-permission")?.textContent).toContain("确认后将此目录加入项目并执行任务 /tmp/go-server");
+  await click(host.querySelector(".br-permission button")!);
+  expect(api).toHaveBeenCalledWith({ type: "bot", request: { action: "start_directory", requestId: "r" } });
+});
 
 it.each([
   ["response_format", "未能生成完整答复"],
