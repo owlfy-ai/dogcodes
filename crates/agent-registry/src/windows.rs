@@ -18,9 +18,10 @@ pub fn windows_desktop_executables(provider: &str, context: &DiscoveryContext) -
     let Some(home) = context.home_dir.as_deref() else {
         return vec![];
     };
+    // Fixture/custom contexts must not discover the actual user's apps.
+    let current_user = home_directory().as_deref() == Some(home);
     let data_dir = |name: &str, fallback: &str| {
-        // Fixture/custom contexts must not discover the actual user's apps.
-        if home_directory().as_deref() == Some(home)
+        if current_user
             && let Some(path) = std::env::var_os(name).map(PathBuf::from)
             && path.is_absolute()
         {
@@ -29,19 +30,29 @@ pub fn windows_desktop_executables(provider: &str, context: &DiscoveryContext) -
         home.join(fallback)
     };
     let local = data_dir("LOCALAPPDATA", "AppData/Local");
-    match provider {
-        "zcode" => {
-            let binary = local.join("Programs/ZCode/ZCode.exe");
-            if binary.is_file()
-                && local
-                    .join("Programs/ZCode/resources/glm/zcode.cjs")
-                    .is_file()
-            {
-                vec![binary]
-            } else {
-                vec![]
+    // The per-user default first, then wherever the installer registered the app
+    // when the user picked another folder (`D:\Program Files\ZCode`).
+    let app_directories = |folder: &str, display_name: &str| {
+        let mut directories = vec![local.join("Programs").join(folder)];
+        if current_user {
+            for directory in windows_registered_install_directories(display_name) {
+                if !directories
+                    .iter()
+                    .any(|known| same_directory(known, &directory))
+                {
+                    directories.push(directory);
+                }
             }
         }
+        directories
+    };
+    match provider {
+        "zcode" => app_directories("ZCode", "ZCode")
+            .into_iter()
+            .filter(|app| app.join("resources/glm/zcode.cjs").is_file())
+            .map(|app| app.join("ZCode.exe"))
+            .filter(|binary| binary.is_file())
+            .collect(),
         "qoder-cn" | "qoder" => {
             // Each desktop app bundles its full CLI runtime as a Node script,
             // run through the app's own Electron binary in node mode.
@@ -50,34 +61,31 @@ pub fn windows_desktop_executables(provider: &str, context: &DiscoveryContext) -
             } else {
                 ("Qoder", QODER_SCRIPT)
             };
-            let app = local.join("Programs").join(name);
-            let binary = app.join(format!("{name}.exe"));
-            if binary.is_file() && app.join("resources").join(script).is_file() {
-                vec![binary]
-            } else {
-                vec![]
-            }
+            app_directories(name, name)
+                .into_iter()
+                .filter(|app| app.join("resources").join(script).is_file())
+                .map(|app| app.join(format!("{name}.exe")))
+                .filter(|binary| binary.is_file())
+                .collect()
         }
         "deepseek-harness" => {
             // The desktop app ships a CLI launcher that runs its bundled dsh
             // through the app's own Electron runtime (ELECTRON_RUN_AS_NODE).
-            let app = local.join("Programs/DeepSeek Harness");
-            let launcher = app.join("resources/runtime/cli/bin/dsh.cmd");
-            if app.join("DeepSeek Harness.exe").is_file() && launcher.is_file() {
-                vec![launcher]
-            } else {
-                vec![]
-            }
+            app_directories("DeepSeek Harness", "DeepSeek Harness")
+                .into_iter()
+                .filter(|app| app.join("DeepSeek Harness.exe").is_file())
+                .map(|app| app.join("resources/runtime/cli/bin/dsh.cmd"))
+                .filter(|launcher| launcher.is_file())
+                .collect()
         }
         "opencode" => {
             // The desktop app keeps its bundled CLI at a stable path across updates.
-            let app = local.join("Programs/ai.opencode.desktop");
-            let cli = app.join("resources/opencode-cli.exe");
-            if app.join("OpenCode.exe").is_file() && cli.is_file() {
-                vec![cli]
-            } else {
-                vec![]
-            }
+            app_directories("ai.opencode.desktop", "OpenCode")
+                .into_iter()
+                .filter(|app| app.join("OpenCode.exe").is_file())
+                .map(|app| app.join("resources/opencode-cli.exe"))
+                .filter(|cli| cli.is_file())
+                .collect()
         }
         "claude-code" => {
             let roaming = data_dir("APPDATA", "AppData/Roaming");
@@ -140,6 +148,110 @@ pub(super) fn claude_code_payloads(roots: &[PathBuf], binary: &str) -> Vec<PathB
     }
     candidates.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
     candidates.into_iter().map(|(_, path)| path).collect()
+}
+
+/// Install folders that Windows' "Apps & features" list records for an app,
+/// per user and per machine (both registry views). Callers still require the
+/// app's own files there, so a stale entry left by an uninstall finds nothing.
+#[cfg(windows)]
+#[must_use]
+pub fn windows_registered_install_directories(display_name: &str) -> Vec<PathBuf> {
+    use winreg::{
+        RegKey,
+        enums::{
+            HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KEY_WOW64_32KEY, KEY_WOW64_64KEY,
+        },
+    };
+    const UNINSTALL: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall";
+    let mut found: Vec<PathBuf> = Vec::new();
+    for (hive, view) in [
+        (HKEY_CURRENT_USER, 0),
+        (HKEY_LOCAL_MACHINE, KEY_WOW64_64KEY),
+        (HKEY_LOCAL_MACHINE, KEY_WOW64_32KEY),
+    ] {
+        let Ok(apps) = RegKey::predef(hive).open_subkey_with_flags(UNINSTALL, KEY_READ | view)
+        else {
+            continue;
+        };
+        for name in apps.enum_keys().filter_map(Result::ok).take(4096) {
+            let Ok(app) = apps.open_subkey_with_flags(&name, KEY_READ | view) else {
+                continue;
+            };
+            let value = |field: &str| app.get_value::<String, _>(field).ok();
+            if value("DisplayName").is_some_and(|name| registered_name_matches(&name, display_name))
+                && let Some(directory) = registered_install_directory(
+                    value("InstallLocation").as_deref(),
+                    value("DisplayIcon").as_deref(),
+                )
+                && !found.iter().any(|known| same_directory(known, &directory))
+            {
+                found.push(directory);
+            }
+        }
+    }
+    found
+}
+
+#[cfg(not(windows))]
+#[must_use]
+pub fn windows_registered_install_directories(_display_name: &str) -> Vec<PathBuf> {
+    vec![]
+}
+
+/// Installers register either the bare product name or `<name> <version>`
+/// (electron-builder's default); `Qoder CN` must not pass for `Qoder`.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn registered_name_matches(registered: &str, name: &str) -> bool {
+    let registered = registered.trim();
+    if registered.eq_ignore_ascii_case(name) {
+        return true;
+    }
+    registered
+        .get(..name.len())
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case(name))
+        && registered[name.len()..]
+            .strip_prefix(' ')
+            .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()))
+}
+
+/// `InstallLocation`, else the folder of the `DisplayIcon` executable
+/// (`"D:\Apps\ZCode\ZCode.exe",0`). Only absolute Windows paths count.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn registered_install_directory(
+    install_location: Option<&str>,
+    display_icon: Option<&str>,
+) -> Option<PathBuf> {
+    let unquote = |value: &str| value.trim().trim_matches('"').trim().to_owned();
+    let location = install_location
+        .map(unquote)
+        .map(|value| value.trim_end_matches(['\\', '/']).to_owned())
+        .filter(|value| !value.is_empty())
+        .or_else(|| {
+            let icon = display_icon?.trim();
+            // Drop a trailing icon index such as `,0` outside the quotes.
+            let icon = icon
+                .rsplit_once(',')
+                .filter(|(_, index)| index.trim().parse::<i32>().is_ok())
+                .map_or(icon, |(path, _)| path);
+            let icon = unquote(icon);
+            let (directory, file) = icon.rsplit_once(['\\', '/'])?;
+            file.to_ascii_lowercase()
+                .ends_with(".exe")
+                .then(|| directory.to_owned())
+        })?;
+    super::Platform::Windows
+        .absolute_path(Path::new(&location))
+        .then(|| PathBuf::from(location))
+}
+
+fn same_directory(a: &Path, b: &Path) -> bool {
+    let key = |path: &Path| {
+        path.to_string_lossy()
+            .replace('/', "\\")
+            .trim_end_matches('\\')
+            .to_lowercase()
+    };
+    key(a) == key(b)
 }
 
 fn directories(root: &Path, limit: usize) -> Vec<PathBuf> {
@@ -380,6 +492,69 @@ mod tests {
             crate::discover_executables(&manifest, &context).unwrap(),
             vec![std::fs::canonicalize(grok).unwrap()]
         );
+    }
+
+    #[test]
+    fn registered_entries_locate_apps_installed_in_a_custom_folder() {
+        for (registered, expected) in [
+            ("ZCode", true),
+            ("zcode 3.16.3", true),
+            ("  ZCode  ", true),
+            ("ZCode Helper", false),
+            ("ZCodeX", false),
+            ("Z", false),
+        ] {
+            assert_eq!(
+                registered_name_matches(registered, "ZCode"),
+                expected,
+                "{registered}"
+            );
+        }
+        assert!(registered_name_matches("Qoder CN 1.2.0", "Qoder CN"));
+        assert!(!registered_name_matches("Qoder CN 1.2.0", "Qoder"));
+        assert!(!registered_name_matches("中文应用", "ZCode"));
+
+        for (location, icon, expected) in [
+            (
+                Some(r"D:\Program Files\ZCode"),
+                None,
+                Some(r"D:\Program Files\ZCode"),
+            ),
+            (
+                Some(r#""D:\Program Files\ZCode\""#),
+                None,
+                Some(r"D:\Program Files\ZCode"),
+            ),
+            (
+                Some(""),
+                Some(r#""D:\软件\Z Code\ZCode.exe",0"#),
+                Some(r"D:\软件\Z Code"),
+            ),
+            (
+                None,
+                Some(r"E:\Apps\ZCode\ZCode.exe"),
+                Some(r"E:\Apps\ZCode"),
+            ),
+            (
+                None,
+                Some(r"\\server\share\ZCode\ZCode.exe,-1"),
+                Some(r"\\server\share\ZCode"),
+            ),
+            (None, Some(r"D:\Apps\ZCode\icon.ico"), None),
+            (Some(r"ZCode"), None, None),
+            (Some(r"%LOCALAPPDATA%\Programs\ZCode"), None, None),
+            (None, None, None),
+        ] {
+            assert_eq!(
+                registered_install_directory(location, icon),
+                expected.map(PathBuf::from),
+                "{location:?} {icon:?}"
+            );
+        }
+        assert!(same_directory(
+            Path::new(r"D:\Program Files\ZCode\"),
+            Path::new("d:/program files/zcode")
+        ));
     }
 
     #[test]

@@ -126,6 +126,9 @@ export function BotHome({
     setEditing(null);
   }, [page]);
   const [error, setError] = useState("");
+  const [profileError, setProfileError] = useState("");
+  const [inboxError, setInboxError] = useState("");
+  const notice = error || profileError || inboxError || historyError;
   const [refresh, reload] = useState(0);
   const [confirm, setConfirm] = useState<Decision | null>(null);
   const [reset, setReset] = useState(false);
@@ -145,10 +148,6 @@ export function BotHome({
   const choose = (id: string) => {
     connect(null);
     setScope(id);
-    input.current?.focus();
-  };
-  const fill = (message: string) => {
-    setText(message);
     input.current?.focus();
   };
   const submitted = useRef<string | null>(null);
@@ -191,15 +190,23 @@ export function BotHome({
   }
   useEffect(() => {
     let active = true;
-    void request<Settings>({ type: "bot", request: { action: "profile" } })
-      .then((s) => {
-        if (active) setSettings(s);
-      })
-      .catch((e) => {
-        if (active) setError(String(e));
-      });
+    let timer: ReturnType<typeof setTimeout>;
+    async function loadProfile() {
+      try {
+        const next = await request<Settings>({ type: "bot", request: { action: "profile" } });
+        if (!active) return;
+        setSettings(next);
+        setProfileError("");
+      } catch (e) {
+        if (!active) return;
+        setProfileError(String(e));
+        timer = setTimeout(loadProfile, 5000);
+      }
+    }
+    void loadProfile();
     return () => {
       active = false;
+      clearTimeout(timer);
     };
   }, [request, refresh]);
   useEffect(() => {
@@ -213,6 +220,7 @@ export function BotHome({
           request: { action: "inbox", after: cursor.current },
         });
         if (!alive) return;
+        setInboxError("");
         if (!cursor.current) setMore(page.more);
         else if (page.more) delay = 0;
         cursor.current = page.cursor;
@@ -220,7 +228,7 @@ export function BotHome({
         setPending(page.pending);
         if (page.pending && delay) delay = 800;
       } catch (e) {
-        if (alive) setError(String(e));
+        if (alive) setInboxError(String(e));
       }
       if (alive) {
         setLoading(false);
@@ -239,6 +247,7 @@ export function BotHome({
   async function older() {
     const panel = list.current;
     const height = panel?.scrollHeight ?? 0;
+    setError("");
     setBusy(true);
     try {
       const page = await request<Page>({
@@ -333,6 +342,7 @@ export function BotHome({
       reload((r) => r + 1);
     } catch (e) {
       setError(c.notSent + " " + String(e));
+      reload((r) => r + 1);
     } finally {
       setBusy(false);
     }
@@ -486,6 +496,7 @@ export function BotHome({
           </small>
           {data.text && <p>{data.text}</p>}
           {!!toolLabels.length && <small>{toolLabels.join(" · ")}</small>}
+          {reply?.error && reply.saved && <small>{c.saved} · {reply.saved.projectId ? a.scoped : a.global}</small>}
           {reply?.decision && (
             <button
               disabled={item !== lastTurn || !decisionFlow || busy || pending}
@@ -521,23 +532,12 @@ export function BotHome({
                 : c.unavailable}
             </p>
           )}
-          {reply?.error && lastTurn === item && (
-            <button
-              type="button"
-              onClick={() => {
-                const msg = items.find((row) => row.event === "bot.user" && row.data.requestId === data.requestId);
-                if (msg?.data.text) fill(msg.data.text);
-              }}
-            >
-              {c.revise}
-            </button>
-          )}
-          {reply?.saved && (
+          {!reply?.error && reply?.saved && (
             <button onClick={() => editMemory(reply.saved!.projectId ?? "")}>
               {c.saved} · {reply.saved.projectId ? a.scoped : a.global}
             </button>
           )}
-          {!!reply?.recalled?.length && (
+          {!reply?.error && !!reply?.recalled?.length && (
             <button onClick={() => editMemory(data.projectId ?? "")}>
               {c.used} {reply.recalled.length} {c.items}
             </button>
@@ -639,20 +639,7 @@ export function BotHome({
           items.at(-1)?.event === "bot.user" && <p>{c.interrupted}</p>
         )}
       </div>
-      {historyError && <div role="alert">{historyError}</div>}
-      {error && (
-        <div role="alert">
-          {error}{" "}
-          <button
-            onClick={() => {
-              setError("");
-              reload((r) => r + 1);
-            }}
-          >
-            {a.retry}
-          </button>
-        </div>
-      )}
+      {notice && <div role="alert">{notice}</div>}
       <div className="bot-dock">
         <div className="welcome-composer">
           <div className="welcome-project-bar bot-selects">

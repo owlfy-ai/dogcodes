@@ -1,3 +1,4 @@
+import { InlineError } from "./InlineError";
 import { useSharedHistoryPreferences, retrySharedHistoryPreferences } from "./sharedHistoryPreferences";
 import { useEffect, useId, useMemo, useRef, useState, type DragEvent, type HTMLAttributes, type ReactElement } from "react";
 import type { ProjectId, ProjectSummary, TaskId, TaskSummary } from "@dogcodes/protocol";
@@ -288,7 +289,7 @@ export function ConversationHistory({ attention = NO_ATTENTION, projects, tasks:
     onDragLeave={event => { if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) setDropTarget(null); }}
     onDrop={finishDrag}>
     {error && <p className="history-error" role="alert">{error}</p>}
-    {sharedHistory?.error && <div className="history-error" role="alert"><p>{sharedHistory.error}</p><button type="button" disabled={sharedHistory.busy} onClick={() => void retrySharedHistoryPreferences()}>{t("history.retrySettings")}</button></div>}
+    {sharedHistory?.error && <InlineError className="history-error" retryDisabled={sharedHistory.busy} onRetry={() => void retrySharedHistoryPreferences()} retryLabel={t("history.retrySettings")}>{sharedHistory.error}</InlineError>}
     {pinned.length > 0 && <HistorySection className="history-pinned" label={t("nav.pinnedSection")} {...sectionProps("pinned")}>
       {pinned.flatMap(task => withForks(task, item => row(item, true)))}
     </HistorySection>}

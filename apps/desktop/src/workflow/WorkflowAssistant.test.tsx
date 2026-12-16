@@ -722,13 +722,64 @@ function inlineRun(join: boolean, otherIds: string[] = []) {
   return { api, step, add, render, open, flow };
 }
 
-it("offers a retry instead of blaming the user for malformed assistant output", async () => {
+it.each([
+  ["response_format", "未能生成完整答复"],
+  ["runtime_unavailable", "推理强度不可用"],
+  ["project_required", "未能确定项目"],
+])("keeps %s replies text-only even with memory references", async (error, expected) => {
   const { add, render } = inlineRun(true);
   add("bot.user", { requestId: "r", text: "这个项目在哪里扣积分？" });
-  add("bot.reply", { requestId: "r", name: "Milo", response: { error: "response_format" } });
+  add("bot.reply", { requestId: "r", name: "Milo", response: {
+    error, tools: ["inspect_project"], recalled: [{ id: "memo", version: 1 }],
+  } });
   await render();
-  expect(host.querySelector('[role="alert"]')?.textContent).toContain("未能生成完整答复");
-  expect(host.textContent).toContain("重新编辑");
+  const reply = host.querySelector(".bot-reply")!;
+  expect(reply.querySelector('[role="alert"]')?.textContent).toContain(expected);
+  expect(reply.querySelector("button")).toBeNull();
+  expect(host.textContent).not.toContain("重新编辑");
+});
+
+it.each(["profile", "inbox"])("clears a transient %s error after a read-only refresh", async (action) => {
+  vi.useFakeTimers();
+  try {
+    const { workflow } = homeClient();
+    const handler = workflow.getMockImplementation()!;
+    let offline = true;
+    workflow.mockImplementation(async (call) => {
+      if (offline && call.type === "bot" && (call.request as { action: string }).action === action)
+        throw new Error("暂时离线");
+      return handler(call);
+    });
+    const client = { workflow } as unknown as CoreClient;
+    await act(async () => root.render(<WorkflowAssistant client={client} projects={projects} onOpenTask={vi.fn()} />));
+    const alert = () => host.querySelector('.bot-home > [role="alert"]');
+    expect(alert()?.textContent).toContain("暂时离线");
+    expect(alert()?.querySelector("button")).toBeNull();
+    offline = false;
+    await act(async () => { await vi.advanceTimersByTimeAsync(5100); });
+    expect(alert()).toBeNull();
+    expect(workflow.mock.calls.some(([call]) => (call.request as { action?: string })?.action === "send")).toBe(false);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("keeps a failed send in the composer and never resends on refresh", async () => {
+  const { client, workflow } = homeClient();
+  await act(async () => root.render(<WorkflowAssistant client={client} projects={projects} onOpenTask={vi.fn()} />));
+  await enterText("保留这条消息");
+  workflow.mockRejectedValueOnce(new Error("暂时离线"));
+  await click(host.querySelector(".bot-composer .composer-submit")!);
+  const notice = host.querySelector('.bot-home > [role="alert"]')!;
+  expect(notice.textContent).toContain("已保留草稿");
+  expect(notice.querySelector("button")).toBeNull();
+  expect(host.querySelector<HTMLTextAreaElement>(".bot-composer textarea")?.value).toBe("保留这条消息");
+  const sends = () => workflow.mock.calls.filter(([call]) => (call.request as { action?: string })?.action === "send");
+  expect(sends()).toHaveLength(1);
+  await click(host.querySelector(".bot-composer .composer-submit")!);
+  expect(sends()).toHaveLength(2);
+  expect(sends()[0][0]).toEqual(sends()[1][0]);
+  expect(host.querySelector('.bot-home > [role="alert"]')).toBeNull();
 });
 
 it.each([
@@ -993,6 +1044,24 @@ it("updates an auto-start in place from fork to join and reads only the selected
   expect(api).toHaveBeenCalledWith({ type: "report", id: flow.id, nodeId: "n2", attempt: 2 });
   expect(card.querySelector(".br-full strong")?.textContent).toBe("完成");
   expect(host.querySelector(".bot-composer")).toBeTruthy();
+});
+
+it("retries a failed read from the report header without adding a button below the error", async () => {
+  const { flow, api, add, step, render } = inlineRun(true);
+  add("workflow.started", { workflowId: flow.id });
+  for (const node of ["n0", "n1", "n2"]) step(node, { state: "succeeded" });
+  flow.status = "completed";
+  add("workflow.settled", { workflowId: flow.id, node: "n2", attempt: 1, result: "succeeded", excerpt: "摘要" });
+  await render();
+  const trigger = host.querySelector<HTMLButtonElement>(".br-reports .br-report-trigger")!;
+  api.mockRejectedValueOnce(new Error("暂时离线"));
+  await click(trigger);
+  expect(host.querySelector(".br-reports [role=alert]")?.textContent).toContain("暂时离线");
+  expect(host.querySelectorAll(".br-reports button")).toHaveLength(1);
+  expect(trigger.textContent).toContain("重试");
+  await click(trigger);
+  expect(host.querySelector(".br-reports [role=alert]")).toBeNull();
+  expect(host.querySelector(".br-full strong")?.textContent).toBe("完成");
 });
 
 it("keeps independent results together and only drafts a request for synthesis", async () => {

@@ -336,12 +336,11 @@
   margin: 0 12px 9px;
 }
 .br-node > button,
-.bot-assignment > button,
-.br-error button {
+.bot-assignment > button {
   color: var(--br-live);
   background: var(--br-faint);
 }
-.br-error {
+.bot-dispatch .br-error[role="status"] {
   font-size: 0.9em;
   color: var(--br-warn);
 }

@@ -1,3 +1,4 @@
+import { InlineError } from "./InlineError";
 import { LoadingStatus } from "./LoadingStatus";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type { ArtifactMetadata, CoreClient, TaskId } from "@dogcodes/protocol";
@@ -30,7 +31,7 @@ export function HistoricalTurnDiff({ client, taskId, metadata, source, initialPa
   const unavailableCount = artifact?.diff?.files.filter(file => file.unavailableReason).length ?? 0;
   return <dialog ref={dialog} className="historical-turn-diff historical-turn-files" onCancel={onClose} aria-labelledby={titleId}>
     <header><h2 id={titleId} tabIndex={-1}>{t("historicalDiff.title")}</h2><button type="button" onClick={onClose} aria-label={t("historicalDiff.close")}>×</button></header>
-    <div className="historical-turn-diff-content">{error ? <p role="alert">{error} <button type="button" onClick={() => setRetry(n => n + 1)}>{t("common.retry")}</button></p> : !artifact ? <LoadingStatus layout="panel">{t("historicalDiff.loading")}</LoadingStatus> : <>
+    <div className="historical-turn-diff-content">{error ? <InlineError onRetry={() => setRetry(n => n + 1)}>{error}</InlineError> : !artifact ? <LoadingStatus layout="panel">{t("historicalDiff.loading")}</LoadingStatus> : <>
       {artifact.data.attribution === "workspace_recovery_interval" && <p role="status">{t("historicalDiff.recoveryInterval")}</p>}
       {artifact.diff && <HistoricalDiffView key={`${metadata.artifactId}:${initialPath ?? ""}`} diff={artifact.diff} initialPath={initialPath} loadFile={loadFile} />}
       {unavailableCount > 0 && <p className="turn-review-notice">{t("historicalDiff.summary", { count: artifact.data.files.length, available: artifact.data.files.length - unavailableCount, unavailable: unavailableCount })}</p>}

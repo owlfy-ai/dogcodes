@@ -1,3 +1,4 @@
+import { InlineError } from "./InlineError";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { DiffFile, StructuredDiff } from "./diffView";
 import { artifactVisibleText } from "./artifactView";
@@ -38,7 +39,7 @@ function HistoricalFileBody({ file, split, loadFile }: { file: DiffFile; split: 
   }, [file, loadFile, retry]);
   const loading = useLoadingVisibility(Boolean(file.pendingContent && !loaded && !error));
   if (loading.pending) return loading.visible ? <ReviewFileLoading split={split} /> : null;
-  if (error) return <p role="alert">{error} <button type="button" onClick={() => setRetry(n => n + 1)}>{t("common.retry")}</button></p>;
+  if (error) return <InlineError onRetry={() => setRetry(n => n + 1)}>{error}</InlineError>;
   const selected = loaded ?? file;
   if (selected.unavailableReason) return <p className="review-tree-message" role="status">{selected.unavailableReason}</p>;
   return selected.binary ? <ReviewBinaryPlaceholder /> : !selected.hunks.length ? <p className="review-tree-message">{t("structuredDiff.metadataOnly")}</p>

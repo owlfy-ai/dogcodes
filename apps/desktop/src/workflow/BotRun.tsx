@@ -1,3 +1,4 @@
+import { InlineError } from "../InlineError";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import type { ProjectSummary, TaskSummary } from "@dogcodes/protocol";
 import { permissionKind } from "../permissionPresentation";
@@ -88,15 +89,16 @@ function Report({
     }
   }
   const visible = expanded && full !== undefined ? full || d.emptyReport : excerpt;
+  const label = error ? d.retry : expanded ? c.collapse : excerpt ? c.expand : d.viewReport;
   return (
     <div className="br-report">
       <button
         type="button"
         className="br-report-trigger"
-        aria-expanded={expanded}
+        aria-expanded={expanded && !error}
         disabled={!attempt}
-        aria-label={(expanded ? c.collapse : d.viewReport) + " · " + providerLabel(provider, lang)}
-        onClick={() => (expanded ? show(false) : void read())}
+        aria-label={(error ? d.retry : expanded ? c.collapse : d.viewReport) + " · " + providerLabel(provider, lang)}
+        onClick={() => (expanded && !error ? show(false) : void read())}
       >
         {!compact && (
           <>
@@ -104,7 +106,7 @@ function Report({
             <strong>{providerLabel(provider, lang)}</strong>
           </>
         )}
-        <span>{expanded ? c.collapse : excerpt ? c.expand : d.viewReport}</span>
+        <span>{label}</span>
         <Icon name="down" />
       </button>
       {visible && (
@@ -116,14 +118,7 @@ function Report({
         </div>
       )}
       {expanded && loading && <LoadingStatus>{d.loadingReport}</LoadingStatus>}
-      {expanded && error && (
-        <div role="alert">
-          {error}{" "}
-          <button type="button" onClick={() => void read()}>
-            {d.retry}
-          </button>
-        </div>
-      )}
+      {expanded && error && <div role="alert">{error}</div>}
     </div>
   );
 }
@@ -567,15 +562,11 @@ export function BotRun({
           </button>
         )}
         {error !== null && (error !== "user_stopped" || canRetry) && (
-          <div className="br-error">
+          <InlineError className="br-error" role="status"
+            onRetry={canRetry ? () => onRetry(node.id) : undefined} retryDisabled={busy} retryLabel={d.retry}>
             {error === "user_stopped" ? c.stopNote : error === "resume_conflict" ? c.resumeConflict :
-              error === "quota_exhausted" ? t("agentUi.exhausted", undefined, lang) : error}{" "}
-            {canRetry && (
-              <button type="button" disabled={busy} onClick={() => onRetry(node.id)}>
-                {d.retry}
-              </button>
-            )}
-          </div>
+              error === "quota_exhausted" ? t("agentUi.exhausted", undefined, lang) : error}
+          </InlineError>
         )}
       </div>
     );

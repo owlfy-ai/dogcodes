@@ -24,7 +24,6 @@ const zh = {
   memoryHint: "只记录今后仍然适用的事实或偏好",
   search: "搜索记忆",
   name: "项目别名",
-  retry: "重试",
   noNotes: "暂无记忆",
   add: "添加",
 };
@@ -55,7 +54,6 @@ const en: typeof zh = {
   memoryHint: "Add a reusable fact or preference",
   search: "Search memory",
   name: "Project alias",
-  retry: "Retry",
   noNotes: "No memories",
   add: "Add",
 };

@@ -1,3 +1,4 @@
+import { InlineError } from "./InlineError";
 import { LoadingStatus } from "./LoadingStatus";
 import { TurnProcess } from "./TurnProcess";
 import { TurnActions } from "./TurnActions";
@@ -722,12 +723,7 @@ export function SubagentPanel({
           {statusText(t, history?.find((entry) => entry.type === "status")?.status ?? a.status)}
         </p>
         {error ? (
-          <p role="alert">
-            {t("activity.subagentLoadFailed")}{" "}
-            <button type="button" onClick={() => setRetry((n) => n + 1)}>
-              {t("common.retry")}
-            </button>
-          </p>
+          <InlineError onRetry={() => setRetry((n) => n + 1)}>{t("activity.subagentLoadFailed")}</InlineError>
         ) : a.details?.startsWith("history") && history === null ? (
           <LoadingStatus layout="panel">{t("activity.loadingRecords")}</LoadingStatus>
         ) : null}

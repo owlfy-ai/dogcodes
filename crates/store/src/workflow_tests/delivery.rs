@@ -44,6 +44,44 @@ impl driver_api::TurnSteering for Steering {
 
 const POINTS_QUESTION: &str = "目前钵钵虾有哪些环节是扣积分的？";
 
+// The live fixture includes unrelated files and multiple charge sites so an
+// answer based on just the directory or the first file cannot pass.
+fn add_billing_sources(root: &Path) {
+    fs::create_dir_all(root.join("src/views")).unwrap();
+    for i in 0..120 {
+        fs::write(
+            root.join(format!("src/views/Screen{i}.tsx")),
+            "export default () => null",
+        )
+        .unwrap();
+    }
+    fs::write(
+        root.join("src/billing.ts"),
+        r#"
+        export function charge(points: number, reason: string) {
+            if (reason === "batch_download") return points - 381;
+            if (reason === "image_translation") return points - 459;
+            return points;
+        }
+    "#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("src/creditPolicy.ts"),
+        r#"
+        export function onPurchase(points: number, action: string) {
+            switch (action) {
+                case "refresh_tracking": return points - 593;
+                case "preview": return points;
+                case "refund": return points + 593;
+                default: return points;
+            }
+        }
+    "#,
+    )
+    .unwrap();
+}
+
 // Only this disposable project and an empty in-memory inbox are visible to the bot.
 async fn project_question(live: bool) {
     let dir = tempfile::tempdir().unwrap();
@@ -58,10 +96,13 @@ async fn project_question(live: bool) {
     .unwrap();
     let store = Arc::new(SqliteStore::open_in_memory().unwrap());
     let core = Arc::new(Core::new(store.clone()));
+    if live {
+        add_billing_sources(dir.path());
+    }
     let plan = test_plan(&core, dir.path().to_str().unwrap()).await;
     if live {
         let executor = register_live_claude(&core, &store).await;
-        let profile = json!({"name":"Milo","persona":"","systemPrompt":"","learn":false,"recall":false,"model":"opus","thinking":"medium","executor":executor});
+        let profile = json!({"name":"Milo","persona":"","systemPrompt":"","learn":true,"recall":true,"model":"opus","thinking":"medium","executor":executor});
         bot(
             &core,
             json!({"action":"save","version":0,"profile":profile}),
@@ -85,17 +126,44 @@ async fn project_question(live: bool) {
         plan.project_id.as_str(),
         "{response}"
     );
-    assert_eq!(
-        response["tools"],
-        json!(["inspect_project", "inspect_project"]),
+    let tools = response["tools"].as_array().unwrap();
+    assert!(
+        tools.len() >= 2 && tools.iter().all(|t| t == "inspect_project"),
         "{response}"
     );
-    let text = response["text"].as_str().unwrap();
+    let text = response["text"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{response}"));
+    if live {
+        for fact in ["381", "459", "593"] {
+            assert!(text.contains(fact), "{text}");
+        }
+    } else {
+        assert_eq!(tools.len(), 2);
+        assert_eq!(
+            response["formatIssues"],
+            json!([
+                {"afterReads":0,"reason":"unframed_text"},
+                {"afterReads":2,"reason":"invalid_json"}
+            ])
+        );
+    }
     for fact in ["points.ts", "137", "263"] {
         assert!(text.contains(fact), "{text}");
     }
     assert!(!inbox.to_string().contains("REJECTED_PROSE"));
     if !live {
+        ask("整理时尝试调用工具").await.unwrap();
+        let inbox = wait_bot(&core).await;
+        let failed = &inbox["items"][0]["data"]["response"];
+        assert_eq!(failed["error"], "response_format", "{failed}");
+        assert_eq!(failed["reason"], "source_answer_failed");
+        assert_eq!(
+            failed["tools"],
+            json!(["inspect_project", "inspect_project"])
+        );
+        assert!(failed["text"].is_null() && failed["decision"].is_null());
+        assert!(!inbox.to_string().contains("REJECTED_PROSE"));
         for (question, error) in [
             ("连续格式错误", "response_format"),
             ("纠错后尝试停止", "invalid_dispatch"),
@@ -240,9 +308,9 @@ impl AgentDriver for Worker {
         _: Option<&str>,
         system: Option<&str>,
     ) -> Result<SessionHandle, DriverError> {
-        assert!(
-            system.is_some_and(|v| v.contains("maxReworks") || v.contains("independent UI tester"))
-        );
+        assert!(system.is_some_and(|v| v.contains("maxReworks")
+            || v.contains("independent UI tester")
+            || v.contains("No tools are available")));
         Ok(SessionHandle::new("bot".into()))
     }
     async fn permission_catalog(&self, _: Option<&str>) -> Result<PermissionCatalog, DriverError> {
@@ -290,12 +358,25 @@ impl AgentDriver for Worker {
                     .position(|o| o["label"] == chosen)
                     .unwrap_or_else(|| panic!("{chosen} missing from {options:?}"));
                 json!({"index":index}).to_string()
-            } else if input["user"] == POINTS_QUESTION {
+            } else if !input["snippets"].is_null() {
+                assert_eq!(input.as_object().unwrap().len(), 2);
+                assert!(!r.prompt.contains("REJECTED_PROSE"));
+                let source = input["snippets"][0]["points.ts"].as_str().unwrap();
+                assert!(source.contains("137") && source.contains("263"));
+                if input["user"] == "整理时尝试调用工具" {
+                    json!({"tool":"inspect_project","arguments":{"projectKey":"p1","paths":[]}})
+                        .to_string()
+                } else {
+                    "<answer>根据 points.ts：\n- 打印标签扣 137 分\n- 导出发票扣 263 分</answer>"
+                        .into()
+                }
+            } else if input["user"] == POINTS_QUESTION || input["user"] == "整理时尝试调用工具"
+            {
                 assert!(!r.prompt.contains("REJECTED_PROSE"));
                 let key = &input["projects"][0]["key"];
                 let results = &input["toolResults"];
                 if results[0].is_null() {
-                    if input["responseCorrection"].is_null() {
+                    if input["user"] == POINTS_QUESTION && input["responseCorrection"].is_null() {
                         "REJECTED_PROSE 先 inspect_project 再决定如何回答。".into()
                     } else {
                         json!({"tool":"inspect_project","arguments":{"projectKey":key,"paths":[]}})
@@ -310,8 +391,9 @@ impl AgentDriver for Worker {
                         .as_str()
                         .unwrap();
                     assert!(source.contains("137") && source.contains("263"));
-                    json!({"answer":"打印标签扣 137 分，导出发票扣 263 分（points.ts）。"})
-                        .to_string()
+                    r#"{"answer":"REJECTED_PROSE
+                    这是未转义的换行"}"#
+                        .into()
                 }
             } else if input["user"] == "连续格式错误" || input["user"] == "纠错后尝试停止"
             {

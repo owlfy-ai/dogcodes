@@ -1,3 +1,4 @@
+import { InlineError } from "./InlineError";
 import { RemoteDevices } from "./RemoteDevices";
 import { ComputerUsePreviewOverlay } from "./ComputerUsePreviewOverlay";
 import { BrowserPanel } from "./BrowserPanel";
@@ -1634,7 +1635,7 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
           }} renderAgent={renderResponseAgent} pendingAgent={pendingAgent} items={visibleTimeline} client={client} activeTurnId={selectedTask.activePrimaryRun?.state === "disconnected" ? undefined : selectedTask.activePrimaryRun?.turnId} onSubagent={openSubagent} renderEntry={item => <TimelineEntry item={item} active={!!selectedTask.activePrimaryRun && selectedTask.activePrimaryRun.state !== "disconnected" && item.turnId === selectedTask.activePrimaryRun.turnId} key={item.itemId} />} />}
           </ConversationPages></PendingExecutorContext.Provider></RemoteConversationContext.Provider>
         {!showConversation && selectedTaskId && conversationLoader.pending ? <ConversationLoading visible={conversationLoader.visible} />
-        : !showConversation && timelineError ? <div className="conversation-loading"><p role="alert">{timelineError} <button type="button" onClick={() => { setTimelineLoading(true); void loadConversation(selectedTask.taskId); }}>{t("welcome.retry", undefined, resolvedLang)}</button></p></div>
+        : !showConversation && timelineError ? <div className="conversation-loading"><InlineError onRetry={() => { setTimelineLoading(true); void loadConversation(selectedTask.taskId); }} retryLabel={t("welcome.retry", undefined, resolvedLang)}>{timelineError}</InlineError></div>
         : !showConversation ? <div className="welcome-stage">
           <img className="welcome-logo" src={appLogo} alt="" aria-hidden="true" draggable={false} />
           <h2>{t("welcome.greeting", undefined, resolvedLang)}</h2>
@@ -1679,7 +1680,7 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
         </div> : <>
 
           <div className="composer-dock">
-            {timelineError && <p role="alert">{timelineError} <button type="button" onClick={() => void loadConversation(selectedTask.taskId)}>{t("welcome.retry", undefined, resolvedLang)}</button></p>}
+            {timelineError && <InlineError onRetry={() => void loadConversation(selectedTask.taskId)} retryLabel={t("welcome.retry", undefined, resolvedLang)}>{timelineError}</InlineError>}
             {selectedTask.activePrimaryRun?.state === "disconnected" && <LoadingStatus>{t("app.runDisconnected")}</LoadingStatus>}
             {approvalPanel ?? <form className="composer" onSubmit={submit}>
    <QuotaSwitchNotice current={selectedTask.preferredExecutor} quota={selectedQuota} turnExhausted={selectedTurnQuotaExhausted} options={executorOptions} running={Boolean(selectedTask.activePrimaryRun)} lang={resolvedLang} onSwitch={continueAfterQuota} />

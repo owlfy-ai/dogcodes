@@ -237,8 +237,7 @@
 }
 .bot-locate,
 .bot-log article > button,
-.bot-log > button,
-.bot-home > [role="alert"] button {
+.bot-log > button {
   display: inline-flex;
   align-items: center;
   gap: 6px;

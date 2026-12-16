@@ -41,11 +41,10 @@
 .review-workspace-path { display: block; margin-top: 5px; overflow-wrap: anywhere; white-space: normal; color: var(--muted); font-size: calc(10px * var(--ui-scale, 1)); }
 .review-workspace-context { margin-top: 9px; padding: 8px 9px; border-radius: 6px; background: color-mix(in srgb, var(--green, #608a6d) 8%, transparent); font-size: calc(11px * var(--ui-scale, 1)); line-height: 1.6; }
 .review-workspace-context p { margin: 0 0 5px; }
-.review-workspace .review-workspace-context button, .review-workspace .review-workspace-error button { padding: 0; border: 0; background: transparent; color: var(--green, #608a6d); font: inherit; cursor: pointer; }
+.review-workspace .review-workspace-context button { padding: 0; border: 0; background: transparent; color: var(--green, #608a6d); font: inherit; cursor: pointer; }
 .review-workspace button:disabled { opacity: .5; cursor: default; }
 .review-workspace button:focus-visible { outline: 2px solid var(--green, #608a6d); outline-offset: 2px; border-radius: 4px; }
 .review-workspace-error { margin: 6px 0 0; font-size: calc(11px * var(--ui-scale, 1)); line-height: 1.5; color: #bd594e; overflow-wrap: anywhere; }
-.review-workspace-error button { margin-left: 8px; }
 .review-workspace-menu { width: min(430px, calc(100vw - 24px)); max-height: min(480px, 65vh); overflow: auto; padding: 6px; border: 1px solid var(--line, #8883); border-radius: 10px; background: var(--panel); color: var(--text, inherit); box-shadow: 0 12px 36px #0003; z-index: 80; }
 .review-workspace-menu header { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 4px; padding: 6px 10px 8px; font-size: calc(13px * var(--ui-scale, 1)); }
 .review-workspace-menu header small { grid-column: 1 / -1; color: var(--muted); font-size: calc(11px * var(--ui-scale, 1)); font-weight: normal; }

@@ -1,30 +1,24 @@
 .inline-error {
   --inline-error-fg: #f0a197;
   --inline-error-notice: #d6bd84;
-  --inline-error-button-fg: #e9ede4;
-  display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px;
+  display: flex; align-items: center; gap: 6px;
   color: var(--inline-error-fg); font-size: calc(13px * var(--ui-scale, 1)); line-height: 1.5;
   overflow-wrap: anywhere; user-select: text;
 }
 :where(.inline-error) { margin: 8px 0; }
 .inline-error[role="status"] { color: var(--inline-error-notice); }
 .inline-error-text { min-width: 0; }
-.inline-error-retry {
-  flex: none; padding: 2px 10px; border: 1px solid var(--line); border-radius: 6px;
-  color: var(--inline-error-button-fg); background: var(--panel-raised);
-  font: inherit; font-size: calc(12px * var(--ui-scale, 1)); line-height: 1.6; user-select: none;
-}
-.inline-error-retry:hover, .inline-error-retry:focus-visible { background: var(--line); }
-.inline-error:has(.inline-error-dismiss) { flex-wrap: nowrap; }
 .inline-error:has(.inline-error-dismiss) .inline-error-text { flex: 1; }
-.inline-error-dismiss {
+.inline-error .inline-error-retry, .inline-error .inline-error-dismiss {
   display: grid; flex: none; place-items: center; align-self: flex-start; width: 22px; height: 22px; padding: 0;
   border: 0; border-radius: 5px; color: inherit; background: transparent; opacity: .75; cursor: pointer;
 }
 .inline-error-dismiss svg { width: 14px; height: 14px; }
-.inline-error-dismiss:hover, .inline-error-dismiss:focus-visible { opacity: 1; background: color-mix(in srgb, currentColor 12%, transparent); }
+.inline-error .inline-error-retry:disabled { cursor: default; opacity: .45; }
+.inline-error .inline-error-retry { color: var(--muted, inherit); }
+.inline-error :is(.inline-error-retry, .inline-error-dismiss):not(:disabled):is(:hover, :focus-visible) { opacity: 1; background: color-mix(in srgb, currentColor 12%, transparent); }
 
 @media (prefers-color-scheme: light) {
-  :root:not([data-theme="dark"]) .inline-error { --inline-error-fg: #b53a2c; --inline-error-notice: #8a6410; --inline-error-button-fg: #292927; }
+  :root:not([data-theme="dark"]) .inline-error { --inline-error-fg: #b53a2c; --inline-error-notice: #8a6410; }
 }
-:root[data-theme="light"] .inline-error { --inline-error-fg: #b53a2c; --inline-error-notice: #8a6410; --inline-error-button-fg: #292927; }
+:root[data-theme="light"] .inline-error { --inline-error-fg: #b53a2c; --inline-error-notice: #8a6410; }

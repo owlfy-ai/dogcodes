@@ -90,7 +90,7 @@ it("shows errors and allows retry without blocking the current reader", async ()
   api.list.mockRejectedValueOnce(new Error("读取失败")); await render();
   expect(active().querySelector('[role="alert"]')?.textContent).toContain("读取失败");
   expect(button("main: 0")).toBeDefined();
-  await click(button("重试")); expect(active().querySelector('[role="alert"]')).toBeNull();
+  await click(active().querySelector<HTMLButtonElement>('button[aria-label="重试"]')!); expect(active().querySelector('[role="alert"]')).toBeNull();
   expect(active().textContent).toContain("2 个文件有改动");
 });
 
