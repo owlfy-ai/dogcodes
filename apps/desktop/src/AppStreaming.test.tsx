@@ -85,10 +85,13 @@ it("updates only the live thought preview while composing a draft", async () => 
   await deliver([thought(1)]);
   expect(preview).not.toHaveBeenCalled();
   await act(async () => host.querySelector<HTMLButtonElement>(".preferences-trigger")!.click());
-  await act(async () => document.querySelector<HTMLButtonElement>('[data-section="transcript"]')!.click());
-  const options = document.querySelectorAll<HTMLButtonElement>('.preferences-submenu [role="menuitemradio"]');
+  const options = document.querySelectorAll<HTMLButtonElement>('.preferences-transcript [role="menuitemradio"]');
+  expect(options).toHaveLength(2);
+  expect(options[0].getAttribute("aria-checked")).toBe("true");
+  await act(async () => options[1].click());
   expect(options[1].getAttribute("aria-checked")).toBe("true");
-  await act(async () => options[2].click());
+  expect(document.querySelector(".preferences-popover")).not.toBeNull();
+  expect(document.querySelector(".preferences-submenu")).toBeNull();
   expect(localStorage.getItem("dogcodes.ui.transcript")).toBe("detailed");
   expect(host.querySelector(".thought-marquee")?.textContent).toBe("第一段");
   const input = host.querySelector<HTMLTextAreaElement>(".composer textarea")!;
@@ -210,10 +213,55 @@ it.each(["message.delta", "activity.updated"])("reveals a %s text burst over suc
   expect(host.querySelector(".assistant-message")?.textContent).toBe("前文一");
   await act(async () => vi.advanceTimersByTimeAsync(160));
   expect(host.querySelector(".assistant-message")?.textContent).toBe("前文一二三四五六七八");
+  expect(host.querySelector(".conversation-working")).toBeNull();
+  await deliver([], 160);
+  expect(host.querySelector(".conversation-working.activity-running .activity-text")?.textContent).toBe("正在工作");
+  await deliver([textEvent(3, "继续")]);
+  expect(host.querySelector(".conversation-working")).toBeNull();
+  await deliver([], 320);
+  expect(host.querySelectorAll(".conversation-working")).toHaveLength(1);
   expect(client.timelineSnapshot).toHaveBeenCalledTimes(reads);
+});
+it("replaces a pause after text with thinking and tool progress, then clears it on approval", async () => {
+  Object.assign(client, { liveThoughtPreview: vi.fn() });
+  const activity = (sequence: number, itemId: string, data: object) => {
+    const update = event(sequence, "activity.updated");
+    update.payload = { taskId: snapshot.tasks[0].taskId, turnId: "trn_stream", itemId, data };
+    return update;
+  };
+  await deliver([event(1, "message.delta", "接下来修改前端。")]);
+  await deliver([activity(2, "status", { type: "status", status: "running" })], 180);
+  expect(host.querySelector(".conversation-working")).toBeNull();
+  await deliver([], 140);
+  const slot = host.querySelector(".conversation-working");
+  expect(slot?.textContent).toBe("正在工作");
+  await deliver([activity(3, "thought", { type: "thought", status: "running" })]);
+  expect(host.querySelector(".conversation-working")).toBe(slot);
+  expect(slot?.textContent).toBe("正在思考");
+  await deliver([activity(4, "tool", { type: "tool", name: "Bash", status: "running", input: { command: "pwd" } })]);
+  expect(host.querySelector(".conversation-working")).toBeNull();
+  expect(host.querySelector(".tool-run-toggle.activity-running")?.textContent).toBe("正在运行 pwd");
+  const next = event(6, "message.delta", "准备下一步。");
+  next.payload = { ...(next.payload as object), itemId: "next" };
+  await deliver([activity(5, "tool", { type: "tool", status: "completed" }), next]);
+  await deliver([], 320);
+  expect(host.querySelector(".conversation-working")?.textContent).toBe("正在工作");
+  history = { lastSequence: snapshot.lastSequence + 7, items: [...history.items, {
+    itemId: `message:${snapshot.tasks[0].taskId}:trn_stream:next`, taskId: snapshot.tasks[0].taskId,
+    turnId: "trn_stream", kind: "assistant_message", text: "准备下一步。", providerId: "codex", attachments: [],
+    sequence: next.sequence, occurredAt: next.occurredAt,
+  }] };
+  vi.mocked(client.pendingApprovals).mockResolvedValue([{ ...approvalFixture, turnId: "trn_stream" }]);
+  await deliver([event(7, "approval.requested")], 60);
+  await deliver([], 320);
+  expect(host.querySelector(".approval-primary")).not.toBeNull();
+  expect(host.querySelector(".assistant-message")?.textContent).toContain("准备下一步。");
+  expect(host.querySelector(".conversation-working")).toBeNull();
 });
 it("reconciles turn completion so the stop button and waiting state disappear", async () => {
   await deliver([event(1, "message.delta", "完成")]);
+  await deliver([], 320);
+  expect(host.querySelector(".conversation-working")?.textContent).toBe("正在工作");
   snapshot.tasks[0].activePrimaryRun = null;
   history = { lastSequence: snapshot.lastSequence + 2, items: [...history.items, {
     itemId: `message:${snapshot.tasks[0].taskId}:trn_stream:answer`, taskId: snapshot.tasks[0].taskId,
@@ -224,6 +272,7 @@ it("reconciles turn completion so the stop button and waiting state disappear", 
   await deliver([event(2, "turn.completed")], 60);
   expect(host.querySelector('[aria-label="停止"]')).toBeNull();
   expect(host.querySelector('.agent-pending')).toBeNull();
+  expect(host.querySelector('.conversation-working')).toBeNull();
   expect(host.querySelector('.assistant-message')?.textContent).toContain("完成");
 });
 

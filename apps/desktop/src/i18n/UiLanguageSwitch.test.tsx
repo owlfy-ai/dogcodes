@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App";
 import { DemoCoreClient } from "../demoClient";
-import { UI_LANGUAGE_KEY } from "./index";
+import { t, UI_LANGUAGE_KEY } from "./index";
 import { invoke } from "@tauri-apps/api/core";
 
 vi.mock("@tauri-apps/api/core", async importOriginal => ({
@@ -48,15 +48,19 @@ describe("UiLanguage switching across international languages", () => {
     vi.unstubAllGlobals();
   });
 
-  it("keeps computer use out of preferences and the composer", async () => {
-    const computerUse = vi.fn();
+  it("controls computer use globally in preferences, outside the composer", async () => {
+    const computerUse = vi.fn(async ({ enabled = true }) => ({ available: true, enabled, active: false, externalInput: false }));
     Object.assign(client, { computerUse });
-    await click(element.querySelector<HTMLButtonElement>(".preferences-trigger")!);
-    const menu = document.body.querySelector(".preferences-popover");
-    expect(menu).toBeTruthy();
-    expect(menu?.querySelector('[role="switch"][aria-label="Computer use"]')).toBeNull();
-    expect(element.querySelector(".composer-controls .computer-use-control")).toBeNull();
     expect(computerUse).not.toHaveBeenCalled();
+    await click(element.querySelector<HTMLButtonElement>(".preferences-trigger")!);
+    const selector = `[role="switch"][aria-label="${t("computerUse.menuLabel")}"]`;
+    const toggle = document.body.querySelector(`.preferences-popover ${selector}`)!;
+    expect(computerUse).toHaveBeenCalledWith({ type: "status" });
+    expect(toggle.getAttribute("aria-checked")).toBe("true");
+    await click(toggle);
+    expect(computerUse).toHaveBeenLastCalledWith({ type: "set", enabled: false });
+    expect(toggle.getAttribute("aria-checked")).toBe("false");
+    expect(element.querySelector(`.composer-controls ${selector}`)).toBeNull();
   });
 
   it("opens preference submenus on hover without dropping them on the way in", async () => {
@@ -77,7 +81,7 @@ describe("UiLanguage switching across international languages", () => {
     expect(row("language").getAttribute("aria-expanded")).toBe("true");
 
     const inline = (index: number) => document.body.querySelectorAll<HTMLElement>(".preferences-popover > .preferences-inline")[index]!;
-    // Crossing the inline Theme row diagonally toward the open submenu keeps Language open.
+    // Crossing the inline activity row diagonally toward the open submenu keeps Language open.
     await move(inline(0), 70, 20);
     expect(row("language").getAttribute("aria-expanded")).toBe("true");
     await move(submenu()!, 205, 40);
@@ -100,31 +104,43 @@ describe("UiLanguage switching across international languages", () => {
     const rect = HTMLElement.prototype.getBoundingClientRect;
     vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
       if (this.classList.contains("preferences-popover")) return new DOMRect(12, 470, 280, 204);
-      if (this.dataset.section) return new DOMRect(18, this.dataset.section === "language" ? 476 : 507, 268, 31);
-      if (this.classList.contains("preferences-submenu")) return new DOMRect(0, 0, 196, this.children.length === 3 ? 105 : 384);
+      if (this.dataset.section) return new DOMRect(18, 476, 268, 31);
+      if (this.classList.contains("preferences-submenu")) return new DOMRect(0, 0, 196, 384);
       return rect.call(this);
     });
     vi.spyOn(HTMLElement.prototype, "offsetTop", "get").mockReturnValue(5);
     await click(element.querySelector(".preferences-trigger")!);
     const submenu = () => document.body.querySelector<HTMLElement>(".preferences-submenu")!;
-    await click(document.body.querySelector('[data-section="transcript"]')!);
-    expect(submenu().style.top).toBe("502px");
-    expect(submenu().style.left).toBe("291px");
     await click(document.body.querySelector('[data-section="language"]')!);
+    expect(submenu().style.left).toBe("291px");
     expect(submenu().style.top).toBe("304px");
     vi.stubGlobal("innerHeight", 1000);
     await act(async () => { window.dispatchEvent(new Event("resize")); });
     expect(submenu().style.top).toBe("471px");
   });
 
-  it("switches theme, scale and quota display inline without a submenu", async () => {
+  it("falls back to standard when a removed mode was saved", async () => {
+    localStorage.setItem("dogcodes.ui.transcript", "compact");
+    await act(async () => root.render(<App key="restored" client={client} />));
+    expect(localStorage.getItem("dogcodes.ui.transcript")).toBe("standard");
+  });
+
+  it("switches activity, theme, scale and quota display inline without a submenu", async () => {
     await click(element.querySelector<HTMLButtonElement>(".preferences-trigger")!);
     const popover = () => document.body.querySelector<HTMLElement>(".preferences-popover");
     expect([...popover()!.querySelectorAll<HTMLElement>("[data-section]")].map(row => row.dataset.section))
-      .toEqual(["language", "transcript"]);
+      .toEqual(["language"]);
     const groups = [...popover()!.querySelectorAll<HTMLElement>(".preferences-inline")];
-    expect(groups).toHaveLength(3);
-    const [theme, scale, quota] = groups.map(group => [...group.querySelectorAll<HTMLButtonElement>(".preferences-segments button")]);
+    expect(groups).toHaveLength(4);
+    const [activity, theme, scale, quota] = groups.map(group => [...group.querySelectorAll<HTMLButtonElement>(".preferences-segments button")]);
+
+    expect(activity).toHaveLength(2);
+    await click(activity[1]!);
+    expect(localStorage.getItem("dogcodes.ui.transcript")).toBe("detailed");
+    expect(popover()!.querySelector(".preferences-submenu")).toBeNull();
+    await click(activity[0]!);
+    expect(localStorage.getItem("dogcodes.ui.transcript")).toBe("standard");
+    expect(activity[0]!.getAttribute("aria-checked")).toBe("true");
 
     await click(theme[2]!);
     expect(document.documentElement.dataset.theme).toBe("dark");

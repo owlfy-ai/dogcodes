@@ -251,8 +251,10 @@ export const uiPtBR: UiMessages = {
     forkContinue: "O agente já tem este contexto. Envie uma mensagem abaixo para continuar daqui.",
   },
   transcript: {
+    thinking: "Pensando",
+    runningCommand: "Executando {command}",
+    currentTask: "Em andamento: {task}",
     label: "Atividade",
-    compact: "Compacta",
     standard: "Padrão",
     detailed: "Detalhada",
     plan: "Lista de tarefas",

@@ -3,7 +3,7 @@ import type { TimelineItem } from "@dogcodes/protocol";
 import type { Activity } from "./ConversationActivity";
 import { useI18n } from "./i18n";
 
-export const transcriptModes = ["compact", "standard", "detailed"] as const;
+export const transcriptModes = ["standard", "detailed"] as const;
 export type TranscriptMode = typeof transcriptModes[number];
 export const TranscriptModeContext = createContext<TranscriptMode>("standard");
 

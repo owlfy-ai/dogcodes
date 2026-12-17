@@ -77,6 +77,13 @@ pub struct AppMcp {
     pub directory: String,
 }
 impl AppMcp {
+    // Only the host-managed desktop tool honors the global switch, Stop and audit.
+    // Removing its lease must not reactivate a competing bundled plugin.
+    pub const CODEX_DESKTOP_PLUGINS: [&'static str; 2] = [
+        "unified-computer-use@openai-bundled",
+        "computer-use@openai-bundled",
+    ];
+
     #[must_use]
     pub fn server_config(&self) -> serde_json::Value {
         serde_json::json!({"command":self.command,"args":self.args})
@@ -88,18 +95,15 @@ impl AppMcp {
     #[must_use]
     pub fn codex_config(value: &[Self], thinking: Option<&str>) -> serde_json::Value {
         let mut config = serde_json::json!({});
+        for plugin in Self::CODEX_DESKTOP_PLUGINS {
+            config[format!("plugins.\"{plugin}\".enabled")] = serde_json::json!(false);
+        }
         for v in value {
             let mut server = v.server_config();
             if v.is_computer() || matches!(v.name.as_str(), "dogcodes_phone" | "dogcodes_browser") {
                 // These app-owned servers authorize each call against the user's current control lease.
                 server["default_tools_approval_mode"] = serde_json::json!("approve");
                 server["tool_timeout_sec"] = serde_json::json!(180);
-            }
-            if v.is_computer() {
-                config["plugins.\"unified-computer-use@openai-bundled\".enabled"] =
-                    serde_json::json!(false);
-                config["plugins.\"computer-use@openai-bundled\".enabled"] =
-                    serde_json::json!(false);
             }
             config["mcp_servers"][&v.name] = server;
         }

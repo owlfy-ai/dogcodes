@@ -1,6 +1,7 @@
 import { InlineError } from "./InlineError";
 import { RemoteDevices } from "./RemoteDevices";
 import { ComputerUsePreviewOverlay } from "./ComputerUsePreviewOverlay";
+import { ComputerUseControl } from "./ComputerUseControl";
 import { BrowserPanel } from "./BrowserPanel";
 import { useWorkspaceReceiver } from "./workspaceAttachments";
 import { WorkspaceShell, useWorkspacePage, rememberedPage } from "./WorkspaceShell";
@@ -60,6 +61,7 @@ import { useAgentUpdates, type AgentUpdateActions } from "./agentUpdates";
 import { useComposerLabels } from "./useComposerLabels";
 import { traceStartup } from "./startupTiming";
 import { FloatingPopover } from "./FloatingPopover";
+import { ThemeOptionIcon, type UiTheme } from "./ThemeOptionIcon";
 import { AgentWelcome } from "./AgentWelcome";
 import { SidebarResizeHandle, useSidebarWidth } from "./SidebarResizeHandle";
 import { ReviewResizeHandle, useReviewWidth } from "./ReviewResizeHandle";
@@ -235,8 +237,7 @@ type ExecutorOption = {
   pending?: boolean;
 };
 
-type UiTheme = "system" | "light" | "dark";
-type PreferencesSection = "transcript" | "language" | null;
+type PreferencesSection = "language" | null;
 
 function readPreference<T extends string>(key: string, fallback: T): T {
   if (typeof window === "undefined") return fallback;
@@ -281,19 +282,8 @@ function PreferencesIcon({ kind }: { kind: "transcript" | "language" | "theme" |
   </svg>;
 }
 
-function ThemeOptionIcon({ kind }: { kind: UiTheme }) {
-  return <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-    {kind === "system" ? <>
-      <rect x="2.75" y="3.5" width="14.5" height="10" rx="1.5" />
-      <path d="M7 16.75h6M10 13.5v3.25" />
-    </> : kind === "light" ? <>
-      <circle cx="10" cy="10" r="3.25" />
-      <path d="M10 2.5v1.5M10 16v1.5M2.5 10H4M16 10h1.5M4.7 4.7l1.06 1.06M14.24 14.24l1.06 1.06M4.7 15.3l1.06-1.06M14.24 5.76l1.06-1.06" />
-    </> : <path d="M16.25 12.1A6.75 6.75 0 0 1 7.9 3.75a6.75 6.75 0 1 0 8.35 8.35Z" />}
-  </svg>;
-}
-
 function PreferencesMenu({
+  client,
   open,
   section,
   language,
@@ -312,6 +302,7 @@ function PreferencesMenu({
   anchorRef,
   popoverRef,
 }: {
+  client: CoreClient;
   anchorRef: RefObject<HTMLElement | null>;
   popoverRef: RefObject<HTMLDivElement | null>;
   notifications: boolean;
@@ -422,16 +413,8 @@ function PreferencesMenu({
   };
 
   const transcriptLabel = (key: string) => t("transcript." + key, undefined, resolveLanguage(language));
-  const optionMenu = section === "transcript" ? (
-    <div key="transcript" ref={submenuRef} className="preferences-submenu" role="menu" aria-label={transcriptLabel("label")}>
-      {transcriptModes.map(value => (
-        <button key={value} type="button" role="menuitemradio" aria-checked={mode === value} onClick={() => onMode(value)}>
-          <span>{transcriptLabel(value)}</span>{mode === value && <span aria-hidden="true">✓</span>}
-        </button>
-      ))}
-    </div>
-  ) : section === "language" ? (
-    <div key="language" ref={submenuRef} className="preferences-submenu" role="menu" aria-label={labels.language}>
+  const optionMenu = section === "language" ? (
+    <div ref={submenuRef} className="preferences-submenu" role="menu" aria-label={labels.language}>
       {SUPPORTED_LANGUAGES.map((item) => (
         <button key={item.id} type="button" role="menuitemradio" aria-checked={language === item.id} onClick={() => onLanguage(item.id)}>
           <span>{item.nativeLabel}</span>{language === item.id && <span aria-hidden="true">✓</span>}
@@ -445,9 +428,16 @@ function PreferencesMenu({
       <button type="button" role="menuitem" data-section="language" aria-haspopup="menu" aria-expanded={section === "language"} className={section === "language" ? "selected" : ""} onClick={openSection("language")}>
         <PreferencesIcon kind="language" /><span>{labels.language}</span><span aria-hidden="true">›</span>
       </button>
-      <button type="button" role="menuitem" data-section="transcript" aria-haspopup="menu" aria-expanded={section === "transcript"} className={section === "transcript" ? "selected" : ""} onClick={openSection("transcript")}>
-        <PreferencesIcon kind="transcript" /><span>{transcriptLabel("label")}</span><span>{transcriptLabel(mode)} ›</span>
-      </button>
+      <div className="preferences-inline preferences-transcript" role="group" aria-label={transcriptLabel("label")}>
+        <PreferencesIcon kind="transcript" /><span>{transcriptLabel("label")}</span>
+        <span className="preferences-segments">
+          {transcriptModes.map(value => (
+            <button key={value} type="button" role="menuitemradio" aria-checked={mode === value} onClick={() => onMode(value)}>
+              {transcriptLabel(value)}
+            </button>
+          ))}
+        </span>
+      </div>
       <div className="preferences-inline" role="group" aria-label={labels.theme}>
         <PreferencesIcon kind="theme" /><span>{labels.theme}</span>
         <span className="preferences-segments">
@@ -484,6 +474,7 @@ function PreferencesMenu({
       {isTauri() && <button type="button" role="switch" aria-checked={notifications} aria-label={t("attention.notifications")} className="preferences-switch" onClick={() => onNotifications(!notifications)}>
         <PreferencesIcon kind="notifications" /><span>{t("attention.notifications")}</span><span className="preferences-switch-track" aria-hidden="true"><span /></span>
       </button>}
+      <ComputerUseControl client={client} />
       {optionMenu}
     </div>,
     document.body,
@@ -500,7 +491,14 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
     if (client !== defaultClient) return false;
     try { return localStorage.getItem("dogcodes.welcome.completed.v1") !== "true"; } catch { return true; }
   });
-  const closeWelcome = () => {
+  const closeWelcome = (executor?: ExecutorRef) => {
+    // An explicit first conversation must win over a late last-session restore.
+    if (executor && !agentPreferences.disabled.includes(executor.providerId)
+      && snapshot?.installations.some(i => !i.targetId && i.status === "ready" && sameExecutor(i, executor))) {
+      initialSelectionHandled.current = true;
+      createConversation();
+      setDraftExecutor(executor);
+    }
     try { localStorage.setItem("dogcodes.welcome.completed.v1", "true"); } catch { /* Storage can be disabled. */ }
     setWelcomeOpen(false);
     void refresh();
@@ -888,7 +886,8 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
     }).catch(() => setActiveView("workflow"));
   } });
   const conversationRun = useMemo(() => snapshot?.tasks.find(task => task.taskId === selectedTaskId)?.activePrimaryRun, [snapshot?.tasks, selectedTaskId]);
-  const conversationStatus = `${conversationRun?.turnId ?? ""}:${conversationRun?.state ?? ""}:${pendingSubmission?.taskId === selectedTaskId ? pendingSubmission.providerId : ""}`;
+  const awaitingApproval = pendingApprovals.some(approval => approval.turnId === conversationRun?.turnId);
+  const conversationStatus = `${conversationRun?.turnId ?? ""}:${conversationRun?.state ?? ""}:${awaitingApproval}:${pendingSubmission?.taskId === selectedTaskId ? pendingSubmission.providerId : ""}`;
 
   const subscriptionReady = snapshot !== null;
   useEffect(() => {
@@ -1214,7 +1213,7 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
   // A loader that has appeared stays briefly, so it never flashes just before the conversation.
   const showConversation = conversationReady && !conversationLoader.lingering;
   const pendingAgent: PendingAgent | undefined = conversationRun
-    ? (["queued", "starting", "running"].includes(conversationRun.state)
+    ? (!awaitingApproval && ["queued", "starting", "running"].includes(conversationRun.state)
       ? { providerId: conversationRun.executor.providerId, turnId: conversationRun.turnId, connecting: conversationRun.state !== "running" } : undefined)
     : selectedSubmission
       ? { providerId: selectedSubmission.providerId, turnId: submittedMessage?.turnId ?? undefined, connecting: true }
@@ -1515,9 +1514,12 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
     <SidebarWindowControls collapsed={sidebarCollapsed} onToggle={toggleSidebar} canBack={navigation.canBack} canForward={navigation.canForward} onBack={() => navigateConversation(-1)} onForward={() => navigateConversation(1)} />
   </>;
 
-  if (welcomeOpen) return <I18nProvider language={uiLanguage}><AgentWelcome client={client}
+  if (welcomeOpen) return <I18nProvider language={uiLanguage}>
+    {customTitleBar && <WindowsCaptionButtons />}
+    <AgentWelcome client={client} resume={!!selectedTaskId}
+    onLanguage={setUiLanguage} theme={uiTheme} onTheme={setUiTheme}
     onDetected={(provider, detected) => setSnapshot(current => current ? { ...current,
-      installations: [...current.installations.filter(i => i.providerId !== provider || i.targetId), ...detected.installations.filter(i => i.providerId === provider)],
+      installations: [...current.installations.filter(i => i.providerId !== provider || i.targetId), ...detected.installations.filter(i => i.providerId === provider && !i.targetId)],
     } : detected)} onContinue={closeWelcome} renderIcon={id => <AgentIcon providerId={id} />} /></I18nProvider>;
   if (!snapshot) return startupError ? <StartupRecovery status="unavailable" onRetry={() => { setStartupError(false); setError(null); void refresh(); }} /> : <StartupShell />;
   if (!selectedTask) {
@@ -1570,6 +1572,7 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
               <svg className="preferences-gear" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z" /><circle cx="12" cy="12" r="3" /></svg>
             </button>
             <PreferencesMenu
+              client={client}
               anchorRef={preferencesRef}
               popoverRef={preferencesPopoverRef}
               open={preferencesOpen}
@@ -1583,7 +1586,7 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
               onSection={setPreferencesSection}
               onLanguage={(next) => { setUiLanguage(next); setPreferencesOpen(false); setPreferencesSection(null); }}
               mode={transcriptMode}
-              onMode={value => { setTranscriptMode(value); setPreferencesOpen(false); setPreferencesSection(null); }}
+              onMode={setTranscriptMode}
               onTheme={setUiTheme}
               onQuotaDisplay={setQuotaDisplay}
               onScale={action => setUiScale(current => adjustUiScale(current, action))}

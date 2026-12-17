@@ -2348,12 +2348,17 @@ async fn workflow_does_not_dispatch_when_a_granted_device_is_disabled() {
         .devices
         .insert(agent_protocol::workflow::Device::Computer);
     let id = WorkflowId::new();
-    core.start_workflow(&id, ActorRef::LocalUser, plan)
+    core.start_workflow(&id, ActorRef::LocalUser, plan.clone())
         .await
         .unwrap();
     core.computer_use_control(serde_json::json!({"type":"set","enabled":false}))
         .await
         .unwrap();
+    assert!(
+        core.start_workflow(&WorkflowId::new(), ActorRef::LocalUser, plan)
+            .await
+            .is_err()
+    );
     let w = finish(&core, &id).await;
     assert_eq!(w.status, Status::NeedsAttention);
     assert!(driver.received_requests().await.is_empty());

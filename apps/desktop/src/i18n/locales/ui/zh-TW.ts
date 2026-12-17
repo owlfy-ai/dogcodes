@@ -251,8 +251,10 @@ export const uiZhTW: UiMessages = {
     forkContinue: "Agent 已取得以上脈絡，在下方傳送訊息即可從這裡繼續。",
   },
   transcript: {
+    thinking: "正在思考",
+    runningCommand: "正在執行 {command}",
+    currentTask: "進行中：{task}",
     label: "執行過程",
-    compact: "精簡",
     standard: "標準",
     detailed: "詳細",
     plan: "工作清單",

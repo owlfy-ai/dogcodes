@@ -218,14 +218,25 @@ async fn run_case(
     ))
 }
 
-fn site(dir: &Path) -> Option<PathBuf> {
-    ["dist", "dist/renderer", "dist-renderer", "build", "out", ""]
-        .into_iter()
-        .map(|name| dir.join(name))
-        .find(|root| {
-            root.join("index.html").is_file()
-                && root.canonicalize().is_ok_and(|p| p.starts_with(dir))
-        })
+pub(crate) fn site(dir: &Path) -> Option<PathBuf> {
+    let dir = dir.canonicalize().ok()?;
+    [
+        "dist/renderer",
+        "dist-renderer",
+        "out/renderer",
+        "build/renderer",
+        "dist",
+        "build",
+        "out",
+        "renderer",
+        "src/renderer",
+        "",
+    ]
+    .into_iter()
+    .map(|name| dir.join(name))
+    .find(|root| {
+        root.join("index.html").is_file() && root.canonicalize().is_ok_and(|p| p.starts_with(&dir))
+    })
 }
 
 pub(crate) async fn verify(
@@ -279,9 +290,20 @@ pub(crate) async fn verify_runtime(
                 return Err("Browser access disabled".into());
             }
             let mut page = Page::default();
-            page.ensure_browser(&host.slots, None, task.runtime.as_ref(), false)
-                .await
-                .map_err(|_| "Chromium unavailable")?;
+            page.ensure_browser(
+                &host.slots,
+                None,
+                task.runtime.as_ref(),
+                task.requires_cef(),
+            )
+            .await
+            .map_err(|_| {
+                if task.requires_cef() {
+                    "unavailable: built-in CEF browser unavailable"
+                } else {
+                    "Chromium unavailable"
+                }
+            })?;
             let mut browser = page.browser.take().ok_or("Chromium unavailable")?;
             let mut result = run_case(&task, &mut browser, url, case).await;
             if runtime.is_some() {
@@ -407,6 +429,34 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn desktop_acceptance_requires_cef_without_launching_a_system_browser() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path().canonicalize().unwrap();
+        let host = super::Host {
+            profiles: Some(dir.clone()),
+            ..Default::default()
+        };
+        std::fs::create_dir(dir.join("tests")).unwrap();
+        std::fs::write(dir.join("index.html"), "<button>Test</button>").unwrap();
+        std::fs::write(
+            dir.join("tests/dogcodes-ui.json"),
+            r#"[{"id":"DC01","steps":[]}]"#,
+        )
+        .unwrap();
+        let result = super::verify(
+            &host,
+            &agent_domain::ProjectId::new(),
+            &dir,
+            &["DC01".into()],
+        )
+        .await;
+        assert_eq!(
+            result.unwrap_err(),
+            "unavailable: built-in CEF browser unavailable"
+        );
+    }
+
+    #[tokio::test]
     async fn acceptance_respects_project_and_global_access() {
         let host = super::Host::default();
         let id = agent_domain::ProjectId::new();
@@ -426,7 +476,10 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let dir = temp.path().canonicalize().unwrap();
         std::fs::create_dir(dir.join("tests")).unwrap();
-        std::fs::write(dir.join("index.html"),r#"<button onclick="document.querySelector('output').textContent='42 points'">Add</button><output>0</output>"#).unwrap();
+        // Exercise a built Electron renderer without starting the Electron shell.
+        let renderer = dir.join("out/renderer");
+        std::fs::create_dir_all(&renderer).unwrap();
+        std::fs::write(renderer.join("index.html"),r#"<button onclick="document.querySelector('output').textContent='42 points'">Add</button><output>0</output>"#).unwrap();
         let cases = r#"[{"id":"DC01","steps":[{"action":"click","selector":"button"},{"action":"expect","selector":"output","text":"42 points"}]}]"#;
         let file = dir.join("tests/dogcodes-ui.json");
         std::fs::write(&file, cases).unwrap();

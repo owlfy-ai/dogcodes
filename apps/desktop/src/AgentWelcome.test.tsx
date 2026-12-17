@@ -4,13 +4,11 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CoreClient, InstallationSummary, QuotaSnapshot, BootstrapSnapshot } from "@dogcodes/protocol";
 import { invoke, isTauri } from "@tauri-apps/api/core";
+import { setAgentEnabled } from "./agentPreferences";
 import { AgentWelcome, supportedAgents, welcomeStatus } from "./AgentWelcome";
+import { AgentIcon } from "./agentPresentation";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(), isTauri: vi.fn(() => false) }));
-// These tests advance account timers by minutes; decorative animation frames
-// should not execute thousands of DOM updates while checking detection state.
-vi.mock("./WelcomeHerd", () => ({ WelcomeHerd: () => null }));
-
 const installation: InstallationSummary = { installationId: "ins_one", providerId: "codex", executable: "/bin/codex", fingerprint: "f", status: "ready", version: "1.0", versionText: null, diagnostic: null, probeElapsedMillis: 1, probedAt: "2026-09-13" };
 const quota = (): QuotaSnapshot => ({ windows: [{ id: "5h", windowMinutes: 300, usedPercent: 25, resetsAtUnix: Math.floor(Date.now() / 1000) + 3600 }], source: "native_pull", confidence: "provider_reported", parserVersion: "test", collectedAtUnixMs: Date.now(), staleAfterUnixMs: Date.now() + 60_000 });
 const view = (q = quota()) => ({ providerId: "codex", installationId: "ins_one", quota: q });
@@ -69,12 +67,29 @@ describe("welcome account states", () => {
   });
 });
 
-async function mount(client: CoreClient) {
+async function mount(client: CoreClient, onContinue = vi.fn()) {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   container = document.createElement("div"); document.body.append(container); root = createRoot(container);
-  await act(async () => root!.render(<AgentWelcome client={client} onContinue={() => {}} renderIcon={() => null} />));
+  await act(async () => root!.render(<AgentWelcome client={client} onContinue={onContinue} renderIcon={() => null} />));
 }
 describe("welcome scan workflow", () => {
+  it("shows one named sheep with the matching logo per supported agent even on an empty machine", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+    const client = { scanAgent: async () => ({ installations: [] }) } as unknown as CoreClient;
+    await act(async () => root!.render(<AgentWelcome client={client} onContinue={vi.fn()}
+      renderIcon={id => <AgentIcon providerId={id} />} />));
+    expect(container.querySelectorAll(".welcome-sheep")).toHaveLength(supportedAgents.length);
+    for (const { id, name } of supportedAgents) {
+      const sheep = container.querySelector<HTMLElement>(`.welcome-sheep[data-agent="${id}"]`)!;
+      expect(sheep.dataset.tooltip).toBe(name);
+      expect(sheep.querySelector(`img.agent-${id}`)?.getAttribute("src")).toBeTruthy();
+    }
+    expect(container.querySelector("input[type=radio]")).toBeNull();
+  });
+
   it("explains CLI-only support before the agent is installed", async () => {
     await mount({ scanAgent: async () => ({ installations: [] }), quotaSnapshots: async () => [] } as unknown as CoreClient);
     for (const name of ["Antigravity", "CodeBuddy", "Kimi Code", "Grok Build", "Pi", "Kiro"]) {
@@ -136,9 +151,11 @@ describe("welcome scan workflow", () => {
     const card = () => container.querySelector('[aria-label="DeepSeek Harness"]')!;
     expect(card().textContent).toContain("12.34");
     expect(card().textContent).toContain("余额已验证");
+    expect(card().querySelector("input[type=radio]")).toBeNull();
     expect(card().textContent).not.toContain("正在等待检测结果");
     await act(async () => release({ installations: [native] } as BootstrapSnapshot));
     expect(card().textContent).toContain("12.34");
+    expect(card().querySelector("input[type=radio]")).not.toBeNull();
   });
 
   it("shows an independent account balance even when a live conversation blocks rescanning", async () => {
@@ -593,5 +610,89 @@ describe("welcome installation and upgrades", () => {
     expect(card.textContent).not.toMatch(/v1\.0|升级|检查更新/);
     expect(card.querySelector(".welcome-install-link")).toBeNull();
     expect(checkAgentUpdate).not.toHaveBeenCalled();
+  });
+});
+
+describe("first conversation setup", () => {
+  const click = async (selector: string) => act(async () => container.querySelector<HTMLElement>(selector)!.click());
+
+  it("passes the chosen ready installation to the workspace and keeps details independent", async () => {
+    const next = vi.fn();
+    const other = { ...installation, providerId: "codebuddy", installationId: "ins_buddy" };
+    await mount({ scanAgent: async () => ({ installations: [installation, other] }), quotaSnapshots: async () => [view()] } as unknown as CoreClient, next);
+    await click('[aria-label="CodeBuddy"] h2');
+    const details = container.querySelector<HTMLElement>('[aria-label="Codex"] .welcome-details')!;
+    expect(details.hidden).toBe(true);
+    await click('[aria-label="Codex"] button[aria-expanded="false"]');
+    expect(details.hidden).toBe(false);
+    expect(details.textContent).toContain("75%");
+    expect(container.querySelector("input:checked")?.closest("article")?.getAttribute("aria-label")).toBe("CodeBuddy");
+    await click(".welcome-primary");
+    expect(next).toHaveBeenCalledExactlyOnceWith({ providerId: "codebuddy", installationId: "ins_buddy" });
+  });
+
+  it("excludes disabled, remote, demo and unverified accounts from the first conversation", async () => {
+    setAgentEnabled("codebuddy", false);
+    try {
+      const installations = [
+        { ...installation, providerId: "codebuddy", installationId: "ins_disabled" },
+        { ...installation, targetId: "remote" },
+        { ...installation, providerId: "workbuddy", installationId: "ins_demo", version: "demo" },
+        { ...installation, providerId: "kimi", installationId: "ins_unverified" },
+      ];
+      const next = vi.fn();
+      await mount({ scanAgent: async () => ({ installations }), quotaSnapshots: async () => [] } as unknown as CoreClient, next);
+      expect(container.querySelector("input[type=radio]")).toBeNull();
+      expect(container.querySelector('[aria-label="CodeBuddy"] .welcome-status')?.textContent).toBe("已禁用");
+      await click(".welcome-skip");
+      expect(next).toHaveBeenCalledExactlyOnceWith(undefined);
+    } finally { await act(async () => setAgentEnabled("codebuddy", true)); }
+  });
+
+  it("supports searching and returning to the same choice without scanning again", async () => {
+    const scanAgent = vi.fn(async () => ({ installations: [installation] }));
+    await mount({ scanAgent, quotaSnapshots: async () => [view()] } as unknown as CoreClient);
+    await click(".welcome-secondary");
+    const search = container.querySelector<HTMLInputElement>('[type="search"]')!;
+    expect(document.activeElement).toBe(search);
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(search, " KIro ");
+      search.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(container.querySelectorAll(".uninstalled")).toHaveLength(1);
+    expect(container.querySelector(".uninstalled")?.getAttribute("aria-label")).toBe("Kiro");
+    await click(".welcome-secondary");
+    expect(document.activeElement).toBe(container.querySelector(".welcome-secondary"));
+    expect(container.querySelector(".welcome-primary")?.textContent).toContain("Codex");
+    expect(scanAgent).toHaveBeenCalledTimes(supportedAgents.length);
+  });
+
+  it("rechecks an external installation on focus even when another agent is still scanning", async () => {
+    vi.mocked(isTauri).mockReturnValue(true);
+    vi.mocked(invoke).mockResolvedValue(undefined);
+    let installed = false;
+    const scanAgent = vi.fn(async (id: string) => id === "kimi" ? new Promise(() => {}) : { installations: installed ? [installation] : [] });
+    await mount({ scanAgent, quotaSnapshots: async () => [view()] } as unknown as CoreClient);
+    await click(".welcome-secondary");
+    await click('[aria-label="Codex"] a');
+    installed = true;
+    scanAgent.mockClear();
+    await act(async () => { window.dispatchEvent(new Event("focus")); });
+    expect(scanAgent).toHaveBeenCalledExactlyOnceWith("codex");
+    expect(container.querySelector(".welcome-primary")?.textContent).toContain("Codex");
+    expect(container.querySelector(".welcome-pending")?.closest("[hidden]")).toBeNull();
+  });
+
+  it("retries a failed probe in place without changing an existing selection", async () => {
+    const scanAgent = vi.fn(async (id: string) => {
+      if (id === "codex") throw new Error("unavailable");
+      return { installations: [{ ...installation, providerId: "codebuddy", installationId: "ins_other" }] };
+    });
+    await mount({ scanAgent, quotaSnapshots: async () => [view()] } as unknown as CoreClient);
+    scanAgent.mockClear().mockResolvedValueOnce({ installations: [installation] });
+    await click('[aria-label="Codex"] .welcome-retry');
+    expect(scanAgent).toHaveBeenCalledExactlyOnceWith("codex");
+    expect(container.querySelector("[role=alert]")).toBeNull();
+    expect(container.querySelector(".welcome-primary")?.textContent).toContain("CodeBuddy");
   });
 });

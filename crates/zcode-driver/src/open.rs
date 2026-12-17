@@ -252,18 +252,13 @@ impl ZcodeDriver {
 fn session_params(request: &SessionRequest, orchestrator: bool) -> serde_json::Value {
     // ZCode 0.17 supports a session-local denylist. Its bundled JS computer-use
     // entry would bypass the app's activity indicator, cancellation and audit.
-    // An empty list on the next resume restores the native session defaults.
-    let denied: &[&str] = if request.app_mcps.iter().any(driver_api::AppMcp::is_computer) {
-        &["mcp__node_repl__js"]
-    } else {
-        &[]
-    };
+    // Keep it blocked on resume even when the global switch removes our MCP.
     let workspace = &request.working_directory;
     let mut params = json!({
         "workspace":{"workspacePath":workspace,"workspaceKey":workspace},
         "additionalDirectories":request.additional_directories,
         "mcpServers":driver_api::AppMcp::native_servers(&request.app_mcps),
-        "toolDenylist":denied
+        "toolDenylist":["mcp__node_repl__js"]
     });
     if orchestrator {
         // ZCode treats a missing list as unrestricted. No native tool
@@ -312,14 +307,17 @@ mod tests {
     }
 
     #[test]
-    fn computer_tools_are_selected_per_session_and_can_be_removed() {
+    fn removing_computer_mcp_does_not_restore_bundled_desktop_control() {
         let mut request = SessionRequest {
             app_mcps: vec![],
             permission_mode: None,
             additional_directories: vec![],
             working_directory: "/work".into(),
         };
-        assert_eq!(session_params(&request, false)["toolDenylist"], json!([]));
+        assert_eq!(
+            session_params(&request, false)["toolDenylist"],
+            json!(["mcp__node_repl__js"])
+        );
         request.app_mcps.push(driver_api::AppMcp {
             name: "dogcodes_cu_test".into(),
             command: "app".into(),
@@ -330,6 +328,10 @@ mod tests {
         assert_eq!(params["toolDenylist"], json!(["mcp__node_repl__js"]));
         assert_eq!(params["mcpServers"][0]["name"], "dogcodes_cu_test");
         request.app_mcps.clear();
-        assert_eq!(session_params(&request, false)["toolDenylist"], json!([]));
+        assert_eq!(session_params(&request, false)["mcpServers"], json!([]));
+        assert_eq!(
+            session_params(&request, false)["toolDenylist"],
+            json!(["mcp__node_repl__js"])
+        );
     }
 }

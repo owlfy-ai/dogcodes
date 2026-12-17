@@ -251,8 +251,10 @@ export const uiEn = {
     forkContinue: "The agent already has this context. Send a message below to continue from here.",
   },
   transcript: {
+    thinking: "Thinking",
+    runningCommand: "Running {command}",
+    currentTask: "In progress: {task}",
     label: "Activity view",
-    compact: "Compact",
     standard: "Standard",
     detailed: "Detailed",
     plan: "Task list",

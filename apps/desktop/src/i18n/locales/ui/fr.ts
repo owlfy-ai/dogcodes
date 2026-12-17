@@ -251,8 +251,10 @@ export const uiFr: UiMessages = {
     forkContinue: "L’agent dispose déjà de ce contexte. Envoyez un message ci-dessous pour continuer d’ici.",
   },
   transcript: {
+    thinking: "Réflexion en cours",
+    runningCommand: "Exécution de {command}",
+    currentTask: "En cours : {task}",
     label: "Activité",
-    compact: "Compacte",
     standard: "Standard",
     detailed: "Détaillée",
     plan: "Liste des tâches",

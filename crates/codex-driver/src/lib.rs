@@ -2429,7 +2429,7 @@ impl Connection {
     ) -> Result<Self, DriverError> {
         let mut connection = Self::create_for_apps(executable, apps)?;
         connection.initialize().await?;
-        if apps.iter().any(driver_api::AppMcp::is_computer) {
+        if !apps.is_empty() {
             // Some desktop-managed plugins keep their skills enabled even when
             // plugins.<id>.enabled=false. Discover exact skill paths instead of
             // hard-coding marketplace cache versions or changing user settings.
@@ -2444,10 +2444,10 @@ impl Connection {
                 .flatten()
                 .flat_map(|entry| entry["skills"].as_array().into_iter().flatten())
                 .filter(|skill| {
-                    matches!(
-                        skill["pluginId"].as_str(),
-                        Some("computer-use@openai-bundled" | "unified-computer-use@openai-bundled")
-                    ) && skill["enabled"] != false
+                    skill["pluginId"]
+                        .as_str()
+                        .is_some_and(|id| driver_api::AppMcp::CODEX_DESKTOP_PLUGINS.contains(&id))
+                        && skill["enabled"] != false
                 })
                 .filter_map(|skill| skill["path"].as_str().map(str::to_owned))
                 .collect();
@@ -2519,11 +2519,8 @@ impl Connection {
                 .join(",");
             command.args(["-c", &format!("skills.config=[{entries}]")]);
         }
-        if apps.iter().any(driver_api::AppMcp::is_computer) {
-            for plugin in [
-                "unified-computer-use@openai-bundled",
-                "computer-use@openai-bundled",
-            ] {
+        if !apps.is_empty() {
+            for plugin in driver_api::AppMcp::CODEX_DESKTOP_PLUGINS {
                 command.args(["-c", &format!("plugins.\"{plugin}\".enabled=false")]);
             }
         }
@@ -2875,6 +2872,26 @@ fn stable_error(message: &str) -> DriverError {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn browser_only_sessions_keep_bundled_desktop_plugins_disabled() {
+        let browser = driver_api::AppMcp {
+            name: "dogcodes_browser".into(),
+            command: "app".into(),
+            args: vec!["--browser-mcp".into()],
+            directory: "/work".into(),
+        };
+        let config = super::question_session_config(&[browser], None);
+        for plugin in driver_api::AppMcp::CODEX_DESKTOP_PLUGINS {
+            let key = format!("plugins.\"{plugin}\".enabled");
+            assert_eq!(config[&key], false);
+            assert_eq!(super::question_session_config(&[], None)[&key], false);
+        }
+        assert_eq!(
+            config["mcp_servers"]["dogcodes_browser"]["default_tools_approval_mode"],
+            "approve"
+        );
+    }
+
     #[test]
     fn a_repeated_question_reuses_its_open_card() {
         use serde_json::json;

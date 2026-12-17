@@ -10,7 +10,6 @@ import { AgentUpdateControl, type AgentUpdateActions } from "../agentUpdates";
 import { I18nProvider, LOCALES, type ResolvedLanguage } from "./index";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(), isTauri: vi.fn(() => false), Channel: class {} }));
-vi.mock("../WelcomeHerd", () => ({ WelcomeHerd: () => null }));
 let root: Root | undefined;
 let host: HTMLDivElement;
 function setup() {
@@ -57,7 +56,7 @@ it("switches every welcome card and its accessible text across all languages wit
     const balance = host.querySelector('[aria-label="DeepSeek Harness"]')!;
     expect(balance.textContent).toContain(dictionary.balanceVerified);
     expect(balance.querySelectorAll(".welcome-provider-balance")).toHaveLength(2);
-    expect(balance.querySelector('[aria-label]')?.getAttribute("aria-label")).toBe(dictionary.providerBalance);
+    expect(balance.querySelector('.welcome-provider-balances')?.getAttribute("aria-label")).toBe(dictionary.providerBalance);
     expect(host.querySelector('[aria-label="OpenCode"]')?.textContent).toContain(dictionary.monthly);
     expect(host.querySelector('[aria-label="CodeBuddy"]')?.textContent).toContain(dictionary.quotaUnsupported);
     expect(host.textContent).not.toContain("agentUi.");

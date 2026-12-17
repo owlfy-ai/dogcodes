@@ -251,8 +251,10 @@ export const uiKo: UiMessages = {
     forkContinue: "에이전트가 이미 이 컨텍스트를 알고 있습니다. 아래에 메시지를 보내 여기서부터 이어가세요.",
   },
   transcript: {
+    thinking: "생각 중",
+    runningCommand: "{command} 실행 중",
+    currentTask: "진행 중: {task}",
     label: "실행 과정",
-    compact: "간단히",
     standard: "표준",
     detailed: "자세히",
     plan: "작업 목록",

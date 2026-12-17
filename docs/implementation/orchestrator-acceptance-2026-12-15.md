@@ -9,7 +9,8 @@
 | 项目 | 构建、启动和限制 |
 | --- | --- |
 | 静态站点、Vite、Next.js、Node | 有 build 脚本时执行 npm run build。静态产物使用回环预览，无构建脚本的 Vite 由项目内 CLI 启动，Next.js 使用 next start。Node 支持 start 为 node 加单个仓内 JS 入口，应用应监听 HOST 和 PORT，并使首页返回成功或重定向。驱动等待服务就绪，退出时回收进程组。 |
-| Electron | 运行项目检查和构建。从项目内依赖定位 Electron，必要时运行其发行包安装器。新建临时用户目录，只处理新进程的单个窗口。实测环境为 macOS，要求本机 Computer Use 驱动、辅助功能和屏幕录制权限。 |
+| Electron 和 Rust/Tauri 前端 | 优先在内置 CEF 中验收独立的前端预览。支持常见构建目录，包括 `dist/renderer` 和 `out/renderer`。浏览器验收失败时不自动改用真实桌面。 |
+| 未识别出可独立预览入口的 Electron 项目 | 运行项目检查。从项目内依赖定位 Electron，必要时运行其发行包安装器。新建临时用户目录，只处理新进程的单个窗口。实测环境为 macOS，要求本机 Computer Use 驱动、辅助功能和屏幕录制权限。 |
 | Flutter、Android、iOS | 在验收工作区以外从 Git 索引导出临时副本。Flutter 离线解析依赖，有 test 目录或混合标准时也跑 flutter test，按 JSON 事件排除隐藏和跳过的用例。双端 Flutter 优先 Android，只有 iOS 时使用 Runner。原生入口限标准 Android app 模块或单一同名 scheme 的 iOS 工程。依赖 Android SDK 和系统镜像，或 Xcode、模拟器运行时和 Phone Use 检查组件。 |
 
 只对可信项目授权。Git 工作区和临时配置隔离项目文件及应用状态，不能阻止任意构建代码访问主机或网络。不要把生产凭据或真实交易写入验收操作。此范围没有任意多服务部署、通用原生桌面应用、真机或远程主机保证。
@@ -24,7 +25,7 @@
 | [Computer Use](../../crates/core/src/computer_use/acceptance.rs) | `[{"action":"fill","text":"手机号","value":"00000000000"},{"action":"expect","text":"手机号格式不对，请检查"}]` |
 | [Phone Use](../../crates/core/src/phone_use/acceptance.rs) | `[{"action":"tap","text":"Preferences"},{"action":"expect","text":"Appearance"}]` |
 
-Web 使用 Browser Use 的独立页面和现有全局、项目开关，优先使用已安装的内置 CEF。允许沿用浏览器配置回退到 Chromium，记录实际引擎。桌面操作检查进程、窗口、可访问元素和人工接管。移动端新建专属模拟器，核对应用身份，操作完成后清理。独立验收与 Agent 主动操作设备共用容量限制，授权给宿主的检查不会给普通子任务增加通用设备权限。
+Web 使用 Browser Use 的独立页面和现有全局、项目开关，本机桌面端使用内置 CEF，缺失或启动失败时暂停该项验收。桌面操作检查进程、窗口、可访问元素和人工接管。移动端新建专属模拟器，核对应用身份，操作完成后清理。独立验收与 Agent 主动操作设备共用容量限制，授权给宿主的检查不会给普通子任务增加通用设备权限。
 
 ## P19 · 怎样判定通过
 

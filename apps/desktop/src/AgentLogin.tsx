@@ -71,7 +71,8 @@ function useLoginRecheck(recheck: (() => Promise<void> | void) | undefined) {
   return () => setOpenedAt(Date.now());
 }
 
-export function AgentLogin({ installationId, name, onRecheck }: {
+export function AgentLogin({ installationId, name, onRecheck, inlineError = false }: {
+  inlineError?: boolean;
   installationId: string; name: string;
   /** Reads the agent's sign-in again; called after the login has been opened. */
   onRecheck?: () => Promise<void> | void;
@@ -81,6 +82,10 @@ export function AgentLogin({ installationId, name, onRecheck }: {
   const busy = useRef(false);
   const [opening, setOpening] = useState(false);
   const [error, setError] = useState<unknown>(null);
+  const feedback = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    if (inlineError && error) feedback.current?.scrollIntoView?.({ block: "nearest" });
+  }, [error, inlineError]);
   const open = async () => {
     if (busy.current) return;
     if (!isTauri()) { setError("agentUi.loginDesktopOnly"); return; }
@@ -101,6 +106,6 @@ export function AgentLogin({ installationId, name, onRecheck }: {
       aria-label={t("agentUi.loginAction", { name }, lang)} aria-busy={opening} data-tooltip={error ? localizedAgentError(error, "agentUi.loginFailed", lang) : undefined}>
       {opening ? <LoadingStatus>{t("agentUi.opening", undefined, lang)}</LoadingStatus> : error ? t("agentUi.retry", undefined, lang) : t("agentUi.login", undefined, lang)}
     </button>
-    {!!error && <span className="agent-login-feedback" role="alert">{localizedAgentError(error, "agentUi.loginFailed", lang)}</span>}
+    {!!error && <span ref={feedback} className="agent-login-feedback" role="alert">{localizedAgentError(error, "agentUi.loginFailed", lang)}</span>}
   </span>;
 }

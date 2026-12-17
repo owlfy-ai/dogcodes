@@ -251,8 +251,10 @@ export const uiZhCN: UiMessages = {
     forkContinue: "Agent 已获得以上上下文，在下方发送消息即可从这里继续。",
   },
   transcript: {
+    thinking: "正在思考",
+    runningCommand: "正在运行 {command}",
+    currentTask: "进行中：{task}",
     label: "执行过程",
-    compact: "简洁",
     standard: "标准",
     detailed: "详细",
     plan: "任务清单",

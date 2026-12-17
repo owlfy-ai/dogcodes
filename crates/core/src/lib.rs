@@ -55,6 +55,33 @@ pub use driver_api::failure::user_message as turn_failure_message;
 
 use turn_timing::{TurnStartupTiming, TurnTimingSink};
 
+/// Advertise only tools the current driver actually published for this turn.
+fn device_prompt(app_mcps: &[driver_api::AppMcp], prompt: String) -> String {
+    let prompt = if let Some(computer) = app_mcps.iter().find(|mcp| mcp.is_computer()) {
+        format!(
+            "[dog.codes computer use enabled]\nCurrent computer-use MCP server: {}. Use its currently published tools, not server names copied from earlier conversation history. If a tool is not found, refresh the published tool catalog or report desktop verification as unavailable; do not keep invoking the missing name.\n{}\n[/dog.codes computer use]\n\n{prompt}",
+            computer.name,
+            include_str!("computer_use/workflow.md")
+        )
+    } else {
+        prompt
+    };
+    let prompt = if app_mcps.iter().any(|mcp| mcp.name == browser_use::MCP_NAME) {
+        format!(
+            "[dog.codes browser]\nUse dogcodes_browser first for frontend verification, including Web apps, Electron renderers and Rust/Tauri frontends. Use the built-in CEF browser for local desktop projects. Start only the frontend dev server or serve its build separately. Use browser_tabs to open a separate tab if needed, browser_navigate for the preview, browser_snapshot for controls and browser_screenshot for visual checks. Exercise the requested behavior and verify the visible result there. Do not launch another browser or inspect the real desktop to repeat or replace these checks. Report browser coverage and any untested native integration separately. Wait if the user has taken control.\n[/dog.codes browser]\n\n{prompt}"
+        )
+    } else {
+        prompt
+    };
+    if app_mcps.iter().any(|mcp| mcp.name == phone_use::MCP_NAME) {
+        format!(
+            "Device tools are available for this conversation. Use device_list to discover the project's simulators, device_open to attach one, and device_screenshot or device_snapshot before acting. If the user takes control, wait until they return it.\n\n{prompt}"
+        )
+    } else {
+        prompt
+    }
+}
+
 /// Paths are data, not instructions. JSON escaping prevents path names from
 /// injecting extra lines into the workspace manifest. This does not grant access.
 fn workspace_prompt(primary: &str, additional: &[String], prompt: &str) -> String {
@@ -3956,8 +3983,8 @@ impl Core {
             .into_iter()
             .collect();
         app_mcps.extend(notes_lease.as_ref().map(|lease| lease.descriptor()));
-        app_mcps.extend(computer_lease.as_ref().map(|lease| lease.descriptor()));
         app_mcps.extend(browser_lease.as_ref().map(|lease| lease.descriptor.clone()));
+        app_mcps.extend(computer_lease.as_ref().map(|lease| lease.descriptor()));
         app_mcps.extend(phone_lease.as_ref().map(|lease| lease.descriptor.clone()));
         // A tool the agent cannot reach is left out: the prompt still carries the context.
         let app_mcps: Vec<_> = app_mcps
@@ -3976,29 +4003,7 @@ impl Core {
                 )));
             }
         }
-        let prompt = if let Some(computer) = app_mcps.iter().find(|mcp| mcp.is_computer()) {
-            format!(
-                "[dog.codes computer use enabled]\nCurrent computer-use MCP server: {}. Use its currently published tools, not server names copied from earlier conversation history. If a tool is not found, refresh the published tool catalog or report desktop verification as unavailable; do not keep invoking the missing name.\n{}\n[/dog.codes computer use]\n\n{prompt}",
-                computer.name,
-                include_str!("computer_use/workflow.md")
-            )
-        } else {
-            prompt
-        };
-        let prompt = if app_mcps.iter().any(|mcp| mcp.name == browser_use::MCP_NAME) {
-            format!(
-                "[dog.codes browser]\nWhen asked to use the browser, use the dogcodes_browser MCP tools to open, inspect and interact with the shared conversation page. Wait if the user has taken control.\n[/dog.codes browser]\n\n{prompt}"
-            )
-        } else {
-            prompt
-        };
-        let prompt = if app_mcps.iter().any(|mcp| mcp.name == phone_use::MCP_NAME) {
-            format!(
-                "Device tools are available for this conversation. Use device_list to discover the project's simulators, device_open to attach one, and device_screenshot or device_snapshot before acting. If the user takes control, wait until they return it.\n\n{prompt}"
-            )
-        } else {
-            prompt
-        };
+        let prompt = device_prompt(&app_mcps, prompt);
         let existing_session = snapshot
             .session_maps
             .into_iter()
@@ -5547,6 +5552,34 @@ mod tests {
         ReconcileMissingInstallation, RegisterProject,
     };
     use tokio::sync::Mutex;
+
+    #[test]
+    fn frontend_verification_prefers_browser_and_respects_published_tools() {
+        let browser = driver_api::AppMcp {
+            name: browser_use::MCP_NAME.into(),
+            command: "app".into(),
+            args: vec!["--browser-mcp".into()],
+            directory: "/work".into(),
+        };
+        let computer = driver_api::AppMcp {
+            name: "dogcodes_cu_test".into(),
+            args: vec!["--computer-mcp".into()],
+            ..browser.clone()
+        };
+        let prompt = |servers: &[driver_api::AppMcp]| device_prompt(servers, "verify".into());
+        let both = prompt(&[computer.clone(), browser.clone()]);
+        assert!(
+            both.find("dogcodes_browser first").unwrap() < both.find("dogcodes_cu_test").unwrap()
+        );
+        assert!(both.contains("built-in CEF"));
+        assert!(both.contains("Electron renderers") && both.contains("Rust/Tauri"));
+        assert!(both.ends_with("verify"));
+        assert!(!prompt(&[browser]).contains("computer use enabled"));
+        let desktop = prompt(&[computer]);
+        assert!(!desktop.contains("dogcodes_browser"));
+        assert!(desktop.contains("Do not inspect desktop windows"));
+        assert_eq!(prompt(&[]), "verify");
+    }
 
     fn executor(provider_id: &str) -> ExecutorRef {
         ExecutorRef {

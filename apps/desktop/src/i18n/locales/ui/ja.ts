@@ -251,8 +251,10 @@ export const uiJa: UiMessages = {
     forkContinue: "エージェントはこのコンテキストを把握済みです。下からメッセージを送ると、ここから続けられます。",
   },
   transcript: {
+    thinking: "思考中",
+    runningCommand: "{command} を実行中",
+    currentTask: "進行中：{task}",
     label: "実行履歴",
-    compact: "簡潔",
     standard: "標準",
     detailed: "詳細",
     plan: "タスク一覧",

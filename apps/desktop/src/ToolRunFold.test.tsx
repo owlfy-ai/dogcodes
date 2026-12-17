@@ -234,30 +234,24 @@ it("folds history the same way once the turn is over", async () => {
   expect(titles()).toEqual([]);
 });
 
-it("keeps only the latest update in compact mode and reveals earlier messages on demand", async () => {
+it("keeps all progress messages and groups the intervening calls in standard mode", async () => {
   const many = Array.from({ length: 50 }, (_, i) => [
     message("m" + i, "进度 " + i), tool("a" + i, "ls"), thought("t" + i), tool("b" + i, "pwd"),
   ]).flat();
-  await render(many, "trn_one", "compact");
-  expect(host.querySelectorAll(".turn-process")).toHaveLength(1);
-  expect(host.querySelector(".turn-preview")?.textContent).toBe("进度 49");
-  expect(host.querySelectorAll("[data-kind]")).toHaveLength(0);
-  expect(toggles()).toHaveLength(0);
-  const details = host.querySelector<HTMLDetailsElement>(".turn-process")!;
-  await act(async () => { details.open = true; details.dispatchEvent(new Event("toggle")); });
+  await render(many);
+  expect(host.querySelector(".turn-process")).toBeNull();
   expect(host.querySelectorAll('[data-kind="assistant_message"]')).toHaveLength(50);
   expect(toggles()).toHaveLength(50);
-  await render([...many, message("final", "测试通过")], "trn_one", "compact");
-  expect(host.querySelector(".turn-process")).toBe(details);
-  expect(details.open).toBe(true);
+  expect(toggles().every(toggle => toggle.textContent === "执行了 2 条命令")).toBe(true);
+  await render([...many, message("final", "测试通过")]);
   expect(host.lastElementChild?.textContent).toBe("测试通过");
 });
 
-it("keeps direct replies, approvals, errors and user input visible in compact mode", async () => {
-  await render([message("m", "答案")], "trn_one", "compact");
+it("keeps direct replies, approvals, errors and user input visible in standard mode", async () => {
+  await render([message("m", "答案")]);
   expect(host.querySelector(".turn-process")).toBeNull();
   await render([item("p","user_message","验证"), message("m","检查中"), tool("a","ls"),
-    tool("b","needs approval","needs_approval"), item("e","system_message","已中断")], "trn_one", "compact");
+    tool("b","needs approval","needs_approval"), item("e","system_message","已中断")]);
   expect(host.textContent).toContain("验证");
   expect(host.textContent).toContain("已中断");
   expect(titles()).toEqual(["needs approval"]);

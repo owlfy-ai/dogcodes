@@ -251,8 +251,10 @@ export const uiIt: UiMessages = {
     forkContinue: "L’agente ha già questo contesto. Invia un messaggio qui sotto per continuare da qui.",
   },
   transcript: {
+    thinking: "Sto pensando",
+    runningCommand: "Esecuzione di {command}",
+    currentTask: "In corso: {task}",
     label: "Attività",
-    compact: "Compatta",
     standard: "Standard",
     detailed: "Dettagliata",
     plan: "Elenco attività",

@@ -68,9 +68,11 @@ impl Pool {
 impl Core {
     pub(super) async fn workflow_device_support(&self, executor: &ExecutorRef) -> Grants {
         let mut devices = Grants::new();
-        let drivers = self.drivers.read().await;
-        if let Some(driver) = drivers.get(executor) {
-            if driver.supports_browser_mcp() && self.browser_use.configured() {
+        let driver = self.drivers.read().await.get(executor).cloned();
+        if let Some(driver) = driver {
+            if driver.supports_browser_mcp()
+                && self.browser_use.configured(driver.runs_on_this_machine())
+            {
                 devices.insert(Device::Browser);
             }
             if driver.supports_phone_mcp() && self.history_query_program.is_some() {
@@ -79,6 +81,11 @@ impl Core {
             if driver.supports_computer_mcp()
                 && driver.runs_on_this_machine()
                 && self.computer_use.configured()
+                && self
+                    .repository
+                    .computer_use_enabled()
+                    .await
+                    .unwrap_or(false)
             {
                 devices.insert(Device::Computer);
             }

@@ -1,327 +1,286 @@
-/* Welcome surface tokens: dark by default, light for the OS or an explicit choice. */
 .agent-welcome {
-  --w-bg: #0e0f0e;
-  --w-glow: color-mix(in srgb, var(--green) 16%, transparent);
-  --w-surface: #171917;
-  --w-surface-hover: #1c1f1c;
-  --w-surface-quiet: #131513;
-  --w-border: #262a26;
-  --w-border-strong: #343934;
-  --w-text: #eef0ea;
-  --w-muted: #8b9187;
-  --w-faint: #5e645b;
-  --w-accent: var(--green);
-  --w-primary-bg: var(--green);
-  --w-primary-fg: #121710;
-  --w-ready: #8fd14f;
-  --w-warning: #e2ad5b;
-  --w-shadow: 0 1px 2px #0006, 0 8px 24px #0004;
-  --w-shadow-hover: 0 2px 4px #0006, 0 16px 40px #0006;
-  --w-node: #1b1e1b;
+  --w-bg: #191a19;
+  --w-text: #f4f4f1;
+  --w-muted: #a6aba7;
+  --w-border: #383b38;
+  --w-hover: #242724;
+  --w-accent: #bbea85;
+  --w-selected: #262f23;
+  --w-ready: #98db9b;
+  --w-warning: #f3bc71;
+  --w-scene-shade: linear-gradient(180deg, #0c211fee, #162c29aa 32%, #0f241d28 72%);
+  --w-ink: #fffae8;
+  --w-inset: clamp(28px, 4.5vw, 88px);
+  position: relative;
+  display: grid;
+  grid-template-columns: min(41vw, 75dvh) minmax(0, 1fr);
   height: 100dvh;
-  overflow: auto;
   color: var(--w-text);
-  background:
-    radial-gradient(900px 480px at 78% -8%, var(--w-glow), transparent 70%),
-    radial-gradient(700px 420px at -10% 10%, color-mix(in srgb, var(--w-glow) 45%, transparent), transparent 70%),
-    var(--w-bg);
-  font-size: calc(14px * var(--ui-scale, 1));
-  scroll-behavior: smooth;
+  background: var(--w-bg);
+  font-size: .875rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  hyphens: auto;
 }
 :root[data-theme="light"] .agent-welcome {
-  --w-bg: #f5f5f2;
-  --w-glow: color-mix(in srgb, var(--green) 14%, transparent);
-  --w-surface: #ffffff;
-  --w-surface-hover: #ffffff;
-  --w-surface-quiet: #fafaf8;
-  --w-border: #e7e7e2;
-  --w-border-strong: #d6d6d0;
-  --w-text: #1c1d1a;
-  --w-muted: #74766f;
-  --w-faint: #a3a59e;
-  --w-primary-bg: #1c1d1a;
-  --w-primary-fg: #ffffff;
-  --w-ready: #4f8a12;
-  --w-warning: #b0741b;
-  --w-shadow: 0 1px 2px #1a1a1408, 0 6px 20px #1a1a140a;
-  --w-shadow-hover: 0 2px 4px #1a1a140a, 0 18px 44px #1a1a1414;
-  --w-node: #ffffff;
+  --w-bg: #fff;
+  --w-text: #202320;
+  --w-muted: #636965;
+  --w-border: #e4e6e3;
+  --w-hover: #f6f7f5;
+  --w-accent: #22593b;
+  --w-selected: #f1f7f0;
+  --w-ready: #267446;
+  --w-warning: #995810;
+  --w-scene-shade: linear-gradient(transparent, transparent);
+  --w-ink: #172a20;
 }
 @media (prefers-color-scheme: light) {
   :root:not([data-theme="dark"]) .agent-welcome {
-    --w-bg: #f5f5f2;
-    --w-glow: color-mix(in srgb, var(--green) 14%, transparent);
-    --w-surface: #ffffff;
-    --w-surface-hover: #ffffff;
-    --w-surface-quiet: #fafaf8;
-    --w-border: #e7e7e2;
-    --w-border-strong: #d6d6d0;
-    --w-text: #1c1d1a;
-    --w-muted: #74766f;
-    --w-faint: #a3a59e;
-    --w-primary-bg: #1c1d1a;
-    --w-primary-fg: #ffffff;
-    --w-ready: #4f8a12;
-    --w-warning: #b0741b;
-    --w-shadow: 0 1px 2px #1a1a1408, 0 6px 20px #1a1a140a;
-    --w-shadow-hover: 0 2px 4px #1a1a140a, 0 18px 44px #1a1a1414;
-    --w-node: #ffffff;
+    --w-bg: #fff;
+    --w-text: #202320;
+    --w-muted: #636965;
+    --w-border: #e4e6e3;
+    --w-hover: #f6f7f5;
+    --w-accent: #22593b;
+    --w-selected: #f1f7f0;
+    --w-ready: #267446;
+    --w-warning: #995810;
+    --w-scene-shade: linear-gradient(transparent, transparent);
+    --w-ink: #172a20;
   }
 }
-
-/* Shared controls */
-:where(.agent-welcome) button { color: inherit; font: inherit; cursor: pointer; }
-:where(.agent-welcome) button:disabled { cursor: wait; opacity: .55; }
-.agent-welcome :is(button, a, summary):focus-visible { outline: 2px solid var(--w-accent); outline-offset: 3px; }
-.welcome-button-icon { width: 1.05em; height: 1.05em; flex: none; }
-.welcome-primary, .welcome-rescan, .welcome-skip {
-  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
-  border-radius: 999px; white-space: nowrap;
-  transition: transform .15s ease, background-color .15s, border-color .15s, box-shadow .15s, filter .15s;
+.agent-welcome :is(h1, h2, p) { margin: 0; }
+.agent-welcome button { border: 0; padding: 0; background: transparent; color: inherit; }
+.agent-welcome :is(button, a, summary):focus-visible,
+.welcome-language:has(select:focus-visible),
+.welcome-search:focus-within,
+.welcome-agent-card:has(input:focus-visible) { outline: 2px solid var(--w-accent); outline-offset: 2px; }
+.welcome-icon, .welcome-theme svg { width: 1rem; height: 1rem; flex: none; }
+.welcome-sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.welcome-scene {
+  position: relative;
+  isolation: isolate;
+  padding: max(64px, 9dvh) var(--w-inset) 0;
+  background: #ffe2a1;
+  color: var(--w-ink);
+  user-select: none;
+  container-type: inline-size;
 }
-.welcome-primary {
-  height: 44px; padding: 0 22px; border: 0;
-  color: var(--w-primary-fg); background: var(--w-primary-bg);
-  font-weight: 600; letter-spacing: .01em;
-  box-shadow: 0 6px 18px color-mix(in srgb, var(--w-primary-bg) 28%, transparent);
+.welcome-landscape {
+  --valley: url("./assets/welcome-valley.webp");
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  container-type: size;
+  overflow: hidden;
+  /* Extend just the sky in tall windows. Never crop the flock horizontally. */
+  background: var(--valley) center top / 100% 360%;
 }
-.welcome-primary:hover { transform: translateY(-1px); filter: brightness(1.08); }
-.welcome-primary:active { transform: none; }
-.welcome-primary > span { transition: transform .15s ease; }
-.welcome-primary:hover > span { transform: translateX(3px); }
-.welcome-rescan {
-  height: 44px; padding: 0 18px;
-  border: 1px solid var(--w-border-strong); background: color-mix(in srgb, var(--w-surface) 70%, transparent);
-  backdrop-filter: blur(8px);
+.welcome-landscape::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--w-scene-shade);
+  pointer-events: none;
 }
-.welcome-rescan:hover:not(:disabled) { border-color: var(--w-muted); background: var(--w-surface); }
-
-/* Top bar */
-.welcome-topbar {
-  position: sticky; top: 0; z-index: 5;
-  height: 56px; padding: 0 max(28px, 4vw) 0 max(92px, 5vw);
-  display: flex; align-items: center; justify-content: space-between;
-  background: color-mix(in srgb, var(--w-bg) 72%, transparent);
-  backdrop-filter: saturate(1.4) blur(14px);
-  border-bottom: 1px solid color-mix(in srgb, var(--w-border) 60%, transparent);
+.welcome-hillside {
+  position: absolute;
+  isolation: isolate;
+  right: 0;
+  width: clamp(100%, 66.667cqh, 115%);
+  aspect-ratio: 2 / 3;
+  bottom: min(0px, 40% - 60cqw);
+  background: var(--valley) center / cover;
+  mask-image: linear-gradient(transparent, black 14%);
 }
-.welcome-brand { display: flex; align-items: center; gap: 9px; font-size: 14px; font-weight: 650; letter-spacing: -.01em; }
-.welcome-brand img { width: 24px; height: 24px; border-radius: 6px; object-fit: contain; }
-.welcome-skip { height: 32px; padding: 0 12px; border: 0; color: var(--w-muted); background: transparent; font-size: 13px; }
-.welcome-skip:hover { color: var(--w-text); background: color-mix(in srgb, var(--w-muted) 12%, transparent); }
-
-.welcome-page-body { width: min(1280px, calc(100% - 64px)); margin: 0 auto; padding: 0 clamp(24px, 3vw, 40px) 32px; box-sizing: border-box; }
-
-/* Hero */
-.welcome-hero {
-  display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(280px, .85fr); align-items: center; gap: 28px;
-  padding: clamp(18px, 2.5vh, 28px) 0 12px;
-}
-.welcome-eyebrow {
-  display: inline-flex; align-items: center; gap: 8px; margin: 0 0 12px; padding: 4px 10px;
-  border: 1px solid color-mix(in srgb, var(--w-accent) 30%, var(--w-border)); border-radius: 999px;
-  color: var(--w-ready); background: color-mix(in srgb, var(--w-accent) 8%, transparent);
-  font-size: 12px; font-weight: 550;
-}
-.welcome-eyebrow > span { width: 6px; height: 6px; border-radius: 50%; background: currentColor; box-shadow: 0 0 0 3px color-mix(in srgb, currentColor 22%, transparent); }
-.welcome-hero h1 { margin: 0; font-size: clamp(28px, 3.1vw, 40px); line-height: 1.12; letter-spacing: -.035em; font-weight: 700; }
-.welcome-lede { max-width: 560px; margin: 12px 0 0; color: var(--w-muted); font-size: 14px; line-height: 1.65; }
-.welcome-hero-visual { display: flex; flex-direction: column; align-items: center; gap: 8px; min-width: 0; }
-.welcome-hero-visual .welcome-herd { --herd-size: clamp(260px, 32vw, 440px); aspect-ratio: 10 / 4.4; }
-.welcome-stats {
-  display: grid; grid-template-columns: repeat(3, auto); width: min(100%, 420px); margin: 0; padding: 0; overflow: hidden;
-  border: 1px solid var(--w-border); border-radius: 12px;
-  background: color-mix(in srgb, var(--w-surface) 75%, transparent); backdrop-filter: blur(8px); box-shadow: var(--w-shadow);
-}
-.welcome-stats > div { display: flex; justify-content: center; align-items: baseline; gap: 8px; min-width: 0; padding: 10px; }
-.welcome-stats > div + div { border-left: 1px solid var(--w-border); }
-.welcome-stats dt { color: var(--w-muted); font-size: 12px; white-space: nowrap; }
-.welcome-stats dd { margin: 0; font-size: 20px; line-height: 1.2; font-weight: 650; letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
-.welcome-stats .ready dd { color: var(--w-ready); }
-.welcome-stats .attention dd { color: var(--w-warning); }
-.welcome-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 18px; }
-.welcome-actions :is(.welcome-primary, .welcome-rescan) { height: 40px; }
-
-/* Herd: a meadow seen from the side. Every supported agent has a sheep from the start; unknown ones are
-   dark outlines with a question mark and light up with their logo once found. The flock and the sheepdog
-   walk on the spot while the meadow scrolls left, so the herd reads as driven steadily to the right. */
-.welcome-herd {
-  --herd-size: min(520px, 44vw);
-  --wool: #e9ebe4; --wool-edge: transparent; --sheep-face: #30332e; --unknown-line: color-mix(in srgb, var(--w-muted) 55%, transparent);
-  --dog-coat: #3a3e38; --dog-white: #f4f5f0; --dog-glow: color-mix(in srgb, var(--w-accent) 35%, transparent);
-  --grass: color-mix(in srgb, var(--w-muted) 45%, transparent); --pace: 6s;
-  position: relative; justify-self: center; width: var(--herd-size); aspect-ratio: 10 / 6.4;
-  /* Depth ordering stays inside the herd, so animals never draw over the sticky top bar. */
+.welcome-sheep {
+  --flank-x: 55%;
+  --flank-y: 38%;
+  position: absolute;
+  aspect-ratio: 3 / 2;
+  transform: translate(-50%, -94%);
   isolation: isolate;
 }
-:root[data-theme="light"] .welcome-herd { --wool: #ffffff; --wool-edge: #d9dbd3; --sheep-face: #3a3d37; --dog-coat: #232521; --dog-white: #ffffff; --dog-glow: #1a1a1426; }
-@media (prefers-color-scheme: light) {
-  :root:not([data-theme="dark"]) .welcome-herd { --wool: #ffffff; --wool-edge: #d9dbd3; --sheep-face: #3a3d37; --dog-coat: #232521; --dog-white: #ffffff; --dog-glow: #1a1a1426; }
+.welcome-sheep::before, .welcome-sheep::after {
+  content: "";
+  position: absolute;
+  pointer-events: none;
 }
-.welcome-herd-meadow {
-  position: absolute; left: 50%; top: 58%; width: 96%; height: 62%; translate: -50% -50%; border-radius: 50%;
-  background:
-    radial-gradient(closest-side, color-mix(in srgb, var(--w-accent) 14%, transparent), transparent),
-    radial-gradient(closest-side, color-mix(in srgb, var(--w-surface) 60%, transparent) 40%, transparent);
-  overflow: hidden;
-  /* Soft edges: the grass thins out toward the rim instead of stopping at a line. */
-  -webkit-mask: radial-gradient(closest-side, #000 62%, transparent); mask: radial-gradient(closest-side, #000 62%, transparent);
+.welcome-sheep::before {
+  inset: 85% 10% -6% -9%;
+  z-index: -2;
+  background: radial-gradient(ellipse, #163c1abf 0%, #233f2199 46%, transparent 72%);
+  transform: rotate(-4deg);
 }
-/* Grass tufts scroll left under the herd; the nearer layer is larger and faster for depth. */
-.welcome-herd-ground {
-  position: absolute; inset: 0; background: var(--grass);
-  -webkit-mask: var(--tufts) 0 0 / var(--tile-w) var(--tile-h) repeat; mask: var(--tufts) 0 0 / var(--tile-w) var(--tile-h) repeat;
-  animation: welcome-ground var(--speed) linear infinite;
-  --tufts: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 120 60'%3E%3Cg fill='none' stroke='%23000' stroke-width='1.4' stroke-linecap='round'%3E%3Cpath d='M12 14l-2-5M14 14v-6M16 14l2-5'/%3E%3Cpath d='M70 8l-2-4M72 8v-5M74 8l2-4'/%3E%3Cpath d='M44 38l-2-5M46 38v-6M48 38l2-5'/%3E%3Cpath d='M98 30l-2-4M100 30v-5M102 30l2-4'/%3E%3Cpath d='M24 54l-2-4M26 54v-5M28 54l2-4'/%3E%3Cpath d='M84 52l-2-5M86 52v-6M88 52l2-5'/%3E%3C/g%3E%3C/svg%3E");
+.welcome-sheep::after {
+  inset: 0;
+  z-index: -1;
+  background: url("./assets/welcome-sheep.webp") 0 0 / 200% 200%;
 }
-.welcome-herd-ground.far { --tile-w: calc(var(--herd-size) * .24); --tile-h: calc(var(--herd-size) * .12); --speed: calc(var(--pace) * 1.6); opacity: .55; top: 4%; bottom: 46%; }
-.welcome-herd-ground.near { --tile-w: calc(var(--herd-size) * .34); --tile-h: calc(var(--herd-size) * .17); --speed: var(--pace); top: 44%; }
+.welcome-sheep.walking { --flank-x: 57%; --flank-y: 42%; }
+.welcome-sheep.looking { --flank-x: 57%; --flank-y: 40%; }
+.welcome-sheep.walking::after { background-position: 100% 0; }
+.welcome-sheep.nibbling::after { background-position: 0 100%; }
+.welcome-sheep.looking::after { background-position: 100% 100%; }
+.welcome-sheep.facing-right::after { transform: scaleX(-1); }
+.welcome-sheep .agent-icon.medium {
+  position: absolute;
+  left: var(--flank-x);
+  top: var(--flank-y);
+  width: 30%;
+  height: auto;
+  aspect-ratio: 1;
+  transform: translate(-50%, -50%);
+  border: none;
+  padding: 0;
+  background: none;
+  mix-blend-mode: multiply;
+  opacity: .88;
+  pointer-events: none;
+}
+.welcome-sheep.facing-right .agent-icon { left: calc(100% - var(--flank-x)); }
+/* The wool stays light in both themes. Keep the original mark upright on either flank. */
+:root .welcome-sheep img.agent-icon.agent-icon-monochrome { content: var(--agent-logo-light); }
+.welcome-sheep .agent-icon:is(.agent-kimi, .agent-codebuddy, .agent-workbuddy, .agent-qoder, .agent-qoder-cn, .agent-opencode, .agent-kiro) {
+  width: 25%;
+}
+.welcome-brand { display: flex; align-items: center; gap: 10px; font-size: 22px; font-weight: 660; letter-spacing: -.04em; }
+.welcome-brand img { width: 34px; height: 34px; border-radius: 8px; }
+.welcome-scene > p {
+  margin-top: 5dvh;
+  font-size: clamp(22px, min(10.6cqw, 5.4dvh), 68px);
+  letter-spacing: -.035em;
+  font-weight: 650;
+  line-height: 1.18;
+  text-wrap: balance;
+}
+:lang(de) .welcome-scene > p, :lang(ja) .welcome-scene > p { font-size: min(9cqw, 5dvh); }
+.welcome-topbar {
+  position: absolute;
+  inset: 0 0 auto;
+  height: max(58px, 9dvh);
+}
+.welcome-preferences {
+  position: absolute;
+  top: 0;
+  right: var(--windows-caption-width, 0px);
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 18px;
+  padding: 0 clamp(20px, 2.5vw, 52px);
+  height: max(58px, 9dvh);
+  color: var(--w-muted);
+}
+.welcome-resume { font-size: .8125rem; }
+.welcome-resume:hover { text-decoration: underline; }
+.welcome-language, .welcome-theme { display: flex; align-items: center; }
+.welcome-language { position: relative; gap: 7px; font-size: .8125rem; border-radius: 5px; }
+.welcome-language:hover { color: var(--w-text); }
+.welcome-language select { position: absolute; inset: -6px 0; width: 100%; opacity: 0; cursor: pointer; }
+.welcome-language svg:last-of-type { width: 13px; }
+.welcome-theme { padding: 3px; border-radius: 9px; background: var(--w-hover); border: 1px solid var(--w-border); }
+.welcome-theme button { display: grid; place-items: center; width: 30px; height: 25px; border-radius: 6px; }
+.welcome-theme button:hover { color: var(--w-text); }
+.welcome-theme button[aria-pressed="true"] { background: var(--w-bg); color: var(--w-text); box-shadow: 0 1px 4px #0002; }
 
-/* Animals stand on their feet at (x, y), fixed by the layout in WelcomeHerd. */
-.welcome-sheep, .welcome-herd-dog {
-  position: absolute; left: 50%; top: 66%;
-  transform: translate(calc(var(--x, 0) * var(--herd-size) - 50%), calc(var(--y, 0) * var(--herd-size) - 90%)) scale(var(--depth, 1));
-  transform-origin: 50% 90%;
+/* Keep the page controls stationary. Only the results scroll, even at minimum window height. */
+.welcome-setup {
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  align-self: center;
+  justify-self: center;
+  width: min(540px, 100% - 2 * var(--w-inset));
+  height: min(660px, 80dvh);
+  min-height: 0;
+  margin-top: 3dvh;
 }
-.welcome-sheep { width: calc(var(--herd-size) * var(--size)); aspect-ratio: 60 / 48; }
-.welcome-sheep-body { position: absolute; inset: 0; display: block; }
-.welcome-sheep-shape {
-  position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible;
-  filter: drop-shadow(0 3px 5px #0003);
+.welcome-intro h1 { font-size: 1.875rem; font-weight: 650; letter-spacing: -.035em; line-height: 1.25; }
+.welcome-intro p { margin-top: 10px; color: var(--w-muted); line-height: 1.6; text-wrap: pretty; }
+.welcome-tools, .welcome-actions, .welcome-agent-card > header { display: flex; align-items: center; gap: 12px; }
+.welcome-tools {
+  justify-content: space-between;
+  color: var(--w-muted);
+  margin: clamp(18px, 4dvh, 40px) 0 12px;
+  font-size: .8125rem;
 }
-/* Walking on the spot, each at its own step, drifting a little forward and back within the flock. */
-.welcome-sheep { animation: welcome-sheep-drift var(--drift) ease-in-out var(--drift-delay) infinite alternate; }
-/* The logo rides on the wool: it shares the body's bob, step for step. */
-.welcome-sheep :is(.welcome-sheep-shape, .welcome-sheep-tag) { animation: welcome-sheep-bob calc(var(--step) / 2) ease-in-out var(--step-delay) infinite; }
-.welcome-sheep-legs rect { animation: welcome-sheep-step var(--step) ease-in-out var(--step-delay) infinite alternate; }
-.welcome-sheep-legs rect:nth-child(even) { animation-direction: alternate-reverse; }
-.welcome-sheep-head { animation: welcome-sheep-nod var(--step) ease-in-out var(--step-delay) infinite; }
-.welcome-sheep-wool { fill: var(--wool); transition: fill .7s, stroke .7s; }
-/* The outline layer draws one silhouette around the overlapping puffs; the fill layer covers the inner seams. */
-.welcome-sheep-wool.outline { stroke: var(--wool-edge); stroke-width: 2; }
-.welcome-sheep-legs, .welcome-sheep-face { fill: var(--sheep-face); transition: fill .7s, opacity .7s; }
-.welcome-sheep-eye { fill: var(--wool); transition: fill .7s; }
-.welcome-sheep.unknown .welcome-sheep-shape { filter: none; opacity: .7; }
-.welcome-sheep.unknown .welcome-sheep-wool { fill: color-mix(in srgb, var(--w-muted) 10%, var(--w-bg)); }
-.welcome-sheep.unknown .welcome-sheep-wool.outline { fill: var(--unknown-line); stroke: var(--unknown-line); }
-.welcome-sheep.unknown :is(.welcome-sheep-legs, .welcome-sheep-face) { fill: var(--unknown-line); }
-.welcome-sheep.unknown .welcome-sheep-eye { fill: var(--w-bg); }
-.welcome-sheep-unknown { display: grid; place-items: center; width: 100%; height: 100%; color: var(--unknown-line); font-weight: 700; font-size: calc(var(--herd-size) * var(--size) * .38); line-height: 1; }
-.welcome-sheep.scanning .welcome-sheep-unknown { animation: welcome-sheep-wonder 1.8s ease-in-out infinite; }
-.welcome-sheep.ready .welcome-sheep-body { animation: welcome-sheep-hop .55s ease-out; }
-.welcome-sheep.ready .agent-icon { animation: welcome-sheep-reveal .5s ease-out; }
-.welcome-sheep-head { transform-origin: 47px 24px; }
-.welcome-sheep-legs rect { transform-box: fill-box; transform-origin: 50% 0; }
-/* The icon sits on the wool's centre, which stays put whichever way the sheep faces. */
-.welcome-sheep-tag { position: absolute; left: 50%; top: 50%; width: 42%; aspect-ratio: 1; transform: translate(-50%, -50%); display: grid; }
-.welcome-sheep-tag .agent-icon { width: 100%; height: 100%; border-radius: 24%; }
-
-.welcome-herd-dog { width: calc(var(--herd-size) * .15); aspect-ratio: 72 / 48; pointer-events: none; transform-origin: 50% 88%; }
-.welcome-dog-shape { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; filter: drop-shadow(0 0 6px var(--dog-glow)); }
-.welcome-dog-coat { fill: var(--dog-coat); }
-.welcome-dog-white { fill: var(--dog-white); }
-.welcome-dog-leg line { stroke: var(--dog-coat); stroke-width: 4.2; stroke-linecap: round; }
-.welcome-dog-leg circle { fill: var(--dog-white); }
-.welcome-dog-leg.far { opacity: .75; }
-.welcome-dog-head { transform-origin: 48px 22px; transition: rotate .3s; }
-.side .welcome-dog-tail { transform-origin: 20px 22px; }
-/* The dog trots low behind the flock, head down on the sheep; it looks up when an agent is found. */
-/* A trot: diagonal pairs (near front with far back, near back with far front) step together. Each
-   leg pushes back slowly while planted, then folds at the knee and swings forward; the body rises
-   once per pair, twice a stride. */
-.welcome-herd-dog { --stride: .52s; animation: welcome-dog-pace 4.6s ease-in-out infinite alternate; }
-.welcome-dog-shape { animation: welcome-dog-bound calc(var(--stride) / 2) ease-in-out infinite; }
-.welcome-dog-leg { animation: welcome-dog-thigh var(--stride) linear infinite; }
-.welcome-dog-shin { animation: welcome-dog-shin var(--stride) ease-in-out infinite; }
-.welcome-dog-leg.back { animation-name: welcome-dog-hind-thigh; }
-.welcome-dog-leg.back .welcome-dog-shin { animation-name: welcome-dog-hock; }
-.welcome-dog-leg:is(.back.near, .front.far), .welcome-dog-leg:is(.back.near, .front.far) .welcome-dog-shin { animation-delay: calc(var(--stride) / -2); }
-.welcome-dog-tail { animation: welcome-dog-wag var(--stride) ease-in-out infinite alternate; }
-.welcome-dog-head { rotate: 10deg; }
-.welcome-herd-dog[data-alert] .welcome-dog-head { rotate: -12deg; }
-/* Dust kicked up behind the paws drifts away with the ground. */
-.welcome-dog-dust { position: absolute; left: 4%; bottom: 4%; width: 30%; height: 30%; pointer-events: none; }
-.welcome-dog-dust i { position: absolute; right: 0; bottom: 0; width: 26%; aspect-ratio: 1; border-radius: 50%; background: var(--w-muted); opacity: 0; }
-.welcome-dog-dust i { animation: welcome-dog-dust .88s ease-out infinite; }
-.welcome-dog-dust i:nth-child(2) { animation-delay: -.3s; width: 20%; }
-.welcome-dog-dust i:nth-child(3) { animation-delay: -.6s; width: 16%; }
-
-@keyframes welcome-dog-bound { 0%, 100% { translate: 0 0; } 45% { translate: 0 -4%; } }
-@keyframes welcome-dog-dust { 0% { opacity: .35; translate: 0 0; scale: .6; } 100% { opacity: 0; translate: -260% -60%; scale: 1.4; } }
-@keyframes welcome-dog-thigh { 0% { rotate: -22deg; } 55% { rotate: 20deg; } 70% { rotate: 8deg; } 85% { rotate: -18deg; } 100% { rotate: -22deg; } }
-@keyframes welcome-dog-shin { 0%, 55% { rotate: 0deg; } 65% { rotate: 70deg; } 78% { rotate: 95deg; } 90% { rotate: 30deg; } 100% { rotate: 0deg; } }
-@keyframes welcome-dog-hind-thigh { 0% { rotate: -16deg; } 55% { rotate: 24deg; } 70% { rotate: 10deg; } 85% { rotate: -14deg; } 100% { rotate: -16deg; } }
-@keyframes welcome-dog-hock { 0% { rotate: 4deg; } 55% { rotate: -6deg; } 66% { rotate: 60deg; } 78% { rotate: 85deg; } 90% { rotate: 25deg; } 100% { rotate: 4deg; } }
-@keyframes welcome-dog-wag { from { rotate: -8deg; } to { rotate: 8deg; } }
-@keyframes welcome-dog-pace { from { translate: -8% 0; } to { translate: 4% 0; } }
-@keyframes welcome-ground { to { -webkit-mask-position: calc(-1 * var(--tile-w)) 0; mask-position: calc(-1 * var(--tile-w)) 0; } }
-@keyframes welcome-sheep-drift { from { translate: -7% 0; } to { translate: 7% 0; } }
-@keyframes welcome-sheep-bob { 50% { translate: 0 calc(var(--herd-size) * var(--size) * -.025); } }
-@keyframes welcome-sheep-step { from { rotate: -20deg; } to { rotate: 20deg; } }
-@keyframes welcome-sheep-nod { 50% { rotate: 6deg; } }
-@keyframes welcome-sheep-hop { 40% { translate: 0 -12%; } 70% { translate: 0 2%; } }
-@keyframes welcome-sheep-reveal { from { scale: .4; opacity: 0; } }
-@keyframes welcome-sheep-wonder { 50% { opacity: .45; } }
-
-/* Sections */
-.welcome-section { margin-top: 16px; }
-.welcome-section + .welcome-section { margin-top: 24px; padding-top: 20px; border-top: 1px solid color-mix(in srgb, var(--w-border) 70%, transparent); }
-.welcome-section-heading { display: flex; align-items: end; justify-content: space-between; gap: 16px; margin-bottom: 12px; }
-.welcome-section-heading h2 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 18px; font-weight: 650; letter-spacing: -.02em; }
-.welcome-count {
-  min-width: 22px; height: 22px; padding: 0 7px; box-sizing: border-box; display: inline-grid; place-items: center;
-  border-radius: 999px; color: var(--w-muted); background: color-mix(in srgb, var(--w-muted) 12%, transparent);
-  font-size: 12px; font-weight: 600; letter-spacing: 0; font-variant-numeric: tabular-nums;
+.welcome-tools button, .welcome-actions button, .welcome-install-link, .welcome-retry, .agent-welcome .agent-login-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 32px;
+  border-radius: 7px;
+  font-weight: 500;
 }
-.welcome-section-heading p { margin: 4px 0 0; color: var(--w-muted); font-size: 13px; }
-.welcome-agent-grid, .welcome-available-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
-.welcome-none { padding: 32px; border: 1px dashed var(--w-border-strong); border-radius: 18px; text-align: center; color: var(--w-muted); }
-.welcome-none b { color: var(--w-text); font-size: 15px; }
-.welcome-none p { margin: 6px 0 0; font-size: 13px; }
-
-/* Connected agent card */
+.welcome-tools .welcome-rescan { flex: none; padding: 0 8px; margin-right: 0; color: var(--w-text); }
+.welcome-rescan .welcome-icon { width: .875rem; }
+.welcome-rescan:not(:disabled):hover, .welcome-actions :is(.welcome-secondary,.welcome-skip):hover,
+.welcome-disclosure:hover, .welcome-pending summary:hover { background: var(--w-hover); color: var(--w-text); }
+.agent-welcome .loading-status { color: var(--w-muted); }
+.welcome-rescan .loading-status { animation: none; }
+.welcome-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 12px;
+  border-radius: 8px;
+  border: 1px solid var(--w-border);
+  flex: 1;
+  min-width: 0;
+}
+.welcome-search input { flex: 1; min-width: 0; height: 36px; border: 0; outline: 0; background: transparent; color: var(--w-text); }
+.welcome-search input::placeholder { color: var(--w-muted); }
+.welcome-list { flex: 1; min-height: 0; overflow-y: auto; margin: -4px -8px; padding: 4px 8px; overscroll-behavior: contain; }
+.welcome-list > * + * { margin-top: 8px; }
 .welcome-agent-card {
-  position: relative; display: flex; flex-direction: column; min-width: 0; box-sizing: border-box;
-  padding: 14px 14px 10px; border: 1px solid var(--w-border); border-radius: 16px;
-  background: var(--w-surface); box-shadow: var(--w-shadow);
-  transition: transform .2s ease, box-shadow .2s ease, border-color .2s ease;
-  animation: welcome-rise .45s cubic-bezier(.2, .7, .2, 1) both; animation-delay: calc(var(--stagger, 0) * 35ms);
+  border-radius: 11px;
+  border: 1px solid var(--w-border);
+  position: relative;
+  transition: background .15s, border-color .15s;
+  scroll-margin-block: 6px;
 }
-.welcome-agent-card:not(.uninstalled):hover { transform: translateY(-2px); border-color: var(--w-border-strong); box-shadow: var(--w-shadow-hover); background: var(--w-surface-hover); }
-.welcome-agent-card.ready::before {
-  content: ""; position: absolute; inset: 0 0 auto; height: 64px; border-radius: 16px 16px 0 0; pointer-events: none;
-  background: linear-gradient(180deg, color-mix(in srgb, var(--w-accent) 7%, transparent), transparent);
+.welcome-agent-card:has(input):hover { border-color: var(--w-accent); }
+.welcome-agent-card[data-selected] { border-color: var(--w-accent); background: var(--w-selected); }
+.welcome-agent-card > header { position: relative; min-height: 64px; padding: 12px 13px 12px 18px; }
+.agent-welcome .welcome-agent-card .agent-icon { width: 1.875rem; height: 1.875rem; border: 0; background: none; }
+.welcome-agent-card h2 { font-size: .9375rem; font-weight: 580; line-height: 1.45; letter-spacing: -.015em; flex-wrap: wrap; gap: 3px 8px; }
+.welcome-agent-card .agent-runtime-name { white-space: normal; }
+.welcome-agent-card .agent-runtime-badge { border-color: var(--w-border); margin: 0; max-width: 100%; white-space: normal; }
+.welcome-identity, .uninstalled header > div:first-of-type { flex: 1; min-width: 0; }
+.welcome-agent-card small, .welcome-details, .welcome-pending { color: var(--w-muted); font-size: .78rem; }
+.welcome-agent-card input[type=radio] {
+  appearance: none;
+  margin: 0;
+  width: 17px;
+  height: 17px;
+  flex: none;
+  border-radius: 50%;
+  border: 1.5px solid color-mix(in srgb, var(--w-muted) 55%, transparent);
+  cursor: pointer;
+  outline: none;
 }
-.welcome-agent-card > header { position: relative; display: flex; align-items: center; gap: 8px; }
-.welcome-agent-card > header > div { min-width: 0; flex: 1; }
-.welcome-agent-card h2 { margin: 0; overflow: hidden; font-size: 14px; font-weight: 650; letter-spacing: -.015em; text-overflow: ellipsis; white-space: nowrap; }
-.welcome-agent-card header small { display: block; margin-top: 3px; overflow: hidden; color: var(--w-muted); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
-.welcome-agent-icon {
-  flex: none; width: 34px; height: 34px; display: grid; place-items: center; box-sizing: border-box;
-  border: 1px solid var(--w-border); border-radius: 10px; background: var(--w-surface-quiet);
-}
-.welcome-agent-icon .agent-icon { width: 24px; height: 24px; border-radius: 6px; }
-
-.welcome-status {
-  flex: none; display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 9px;
-  border-radius: 999px; white-space: nowrap; font-size: 12px; font-weight: 550;
-  color: var(--w-muted); background: color-mix(in srgb, var(--w-muted) 12%, transparent);
-}
-.welcome-status > i { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
-.welcome-status.ready { color: var(--w-ready); background: color-mix(in srgb, var(--w-ready) 13%, transparent); }
-.welcome-status.warning, .welcome-status.third-party { color: var(--w-warning); background: color-mix(in srgb, var(--w-warning) 13%, transparent); }
-
-.welcome-provider-balances { display: grid; gap: 12px; padding: 14px; border: 1px solid var(--w-border); border-radius: 14px; background: var(--w-surface-quiet); }
-.welcome-provider-balance { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; font-size: 13px; }
-.welcome-provider-balance > span { min-width: 0; overflow-wrap: anywhere; }
-.welcome-provider-balance > strong { flex: none; font-weight: 600; font-variant-numeric: tabular-nums; }
-.welcome-provider-balances > small { color: var(--w-muted); font-size: 11px; line-height: 1.5; }
-.welcome-card-quotas { flex: 1; display: flex; flex-direction: column; gap: 8px; padding: 12px 0 10px; }
-.welcome-rings { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
-.welcome-window {
-  display: flex; align-items: center; gap: 10px; min-width: 0; padding: 8px 10px;
-  border-radius: 12px; background: var(--w-surface-quiet); border: 1px solid color-mix(in srgb, var(--w-border) 70%, transparent);
-}
+.welcome-agent-card input[type=radio]:checked { border: 5px solid var(--w-accent); background: var(--w-bg); }
+.welcome-agent-card header:has(input) { cursor: pointer; }
+.welcome-list:has(input[type=radio]) .welcome-agent-card > header:not(:has(input)) { padding-left: 47px; }
+.welcome-status { display: inline-flex; align-items: center; gap: 7px; font-size: .78rem; color: var(--w-muted); max-width: 48%; min-width: 0; }
+.welcome-status i { width: 6px; height: 6px; border-radius: 50%; flex: none; background: currentColor; }
+.welcome-status.ready { color: var(--w-ready); }
+.welcome-status.warning, .welcome-error { color: var(--w-warning); }
+.welcome-status:has(.agent-login-feedback) { flex-wrap: wrap; }
+.agent-welcome .agent-login-feedback { scroll-margin-block: 8px; position: static; width: auto; height: auto; margin: 0; white-space: normal; clip-path: none; }
+.welcome-status:has(.agent-login-feedback) .agent-login { max-width: 100%; flex-direction: column; align-items: flex-start; gap: 4px; }
+.welcome-agent-card .welcome-disclosure { display: grid; place-items: center; width: 26px; height: 28px; flex: none; color: var(--w-muted); border-radius: 6px; }
+.welcome-disclosure[aria-expanded=true] svg { transform: rotate(180deg); }
+.welcome-details { padding: 0 18px 16px; }
+.welcome-details > p { padding-top: 12px; border-top: 1px solid var(--w-border); }
+.welcome-details summary, .welcome-pending summary { cursor: pointer; }
+.welcome-details code { display: block; margin-top: 6px; user-select: text; }
+.welcome-card-quotas { color: var(--w-text); margin-block: 10px; display: grid; gap: 6px; }
+.welcome-rings { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(192px, 100%), 1fr)); gap: 8px; }
+.welcome-window { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .welcome-ring { flex: none; position: relative; width: calc(40px * var(--ui-scale, 1)); height: calc(40px * var(--ui-scale, 1)); }
 .welcome-ring svg { width: 100%; height: 100%; transform: rotate(-90deg); fill: none; stroke-width: 7; }
 .welcome-ring-track { stroke: color-mix(in srgb, var(--w-muted) 16%, transparent); }
@@ -332,91 +291,71 @@
 .welcome-ring em { display: none; }
 .welcome-window-copy { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
 .welcome-window-title { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
-.welcome-window-title strong { font-size: 13px; font-weight: 600; }
-.welcome-window-title em { margin-left: auto; flex: none; color: var(--w-muted); font-size: 11px; font-weight: 500; font-style: normal; white-space: nowrap; }
-.welcome-window-copy small { color: var(--w-muted); font-size: 11px; line-height: 1.45; overflow-wrap: anywhere; }
-
-.welcome-empty-quota {
-  flex: 1; display: flex; flex-direction: column; justify-content: center; gap: 8px; min-height: 48px; padding: 8px 10px;
-  border: 1px dashed color-mix(in srgb, var(--w-border-strong) 80%, transparent); border-radius: 14px; color: var(--w-muted);
-}
-.welcome-empty-quota p { margin: 0; font-size: 12px; line-height: 1.6; }
-.welcome-empty-quota.loading { border-style: solid; border-color: transparent; background: var(--w-surface-quiet); }
-.welcome-skeleton { display: grid; gap: 7px; }
-.welcome-skeleton i {
-  display: block; height: 8px; border-radius: 4px;
-  background: linear-gradient(90deg, color-mix(in srgb, var(--w-muted) 12%, transparent) 0%, color-mix(in srgb, var(--w-muted) 24%, transparent) 50%, color-mix(in srgb, var(--w-muted) 12%, transparent) 100%) 0 0 / 200% 100%;
-  animation: welcome-shimmer 1.4s ease-in-out infinite;
-}
-.welcome-skeleton i:first-child { width: 62%; }
-.welcome-skeleton i:last-child { width: 38%; }
-
-.welcome-agent-card > footer { display: grid; gap: 6px; padding-top: 8px; border-top: 1px solid color-mix(in srgb, var(--w-border) 80%, transparent); color: var(--w-muted); font-size: 12px; line-height: 1.6; }
-.welcome-agent-card details summary { width: fit-content; list-style: none; cursor: pointer; color: var(--w-faint); }
-.welcome-agent-card details summary::-webkit-details-marker { display: none; }
-.welcome-agent-card details summary::before { content: "›"; display: inline-block; width: 1em; transition: transform .15s; }
-.welcome-agent-card details[open] summary::before { transform: rotate(90deg); }
-.welcome-agent-card details summary:hover { color: var(--w-text); }
-.welcome-agent-card code { display: block; margin: 6px 0 2px; padding: 8px 10px; border-radius: 8px; background: var(--w-surface-quiet); overflow-wrap: anywhere; font-size: 11px; }
-
-/* Available (not installed) tiles */
-.welcome-agent-card.uninstalled {
-  flex-direction: row; align-items: center; gap: 12px; padding: 12px 12px 12px 14px;
-  border-radius: 14px; background: color-mix(in srgb, var(--w-surface) 55%, transparent); box-shadow: none;
-}
-.welcome-agent-card.uninstalled > header { flex: 1; min-width: 0; gap: 10px; }
-.welcome-agent-card.uninstalled .welcome-agent-icon { width: 34px; height: 34px; border-radius: 10px; }
-.welcome-agent-card.uninstalled .welcome-agent-icon .agent-icon { width: 22px; height: 22px; filter: grayscale(1); opacity: .75; transition: filter .2s, opacity .2s; }
-.welcome-agent-card.uninstalled h2 { font-size: 13px; font-weight: 600; }
-.welcome-agent-card.uninstalled header small { margin-top: 1px; font-size: 11px; color: var(--w-faint); }
-.welcome-agent-card.uninstalled:hover { transform: translateY(-1px); border-color: var(--w-border-strong); background: var(--w-surface); box-shadow: var(--w-shadow); }
-.welcome-agent-card.uninstalled:hover .agent-icon { filter: none; opacity: 1; }
-
-.welcome-install-link {
-  display: inline-flex; align-items: center; gap: 5px; flex: none; color: var(--w-ready);
-  font-size: 12px; font-weight: 550; text-decoration: none;
-}
-.welcome-agent-card.uninstalled .welcome-install-link {
-  height: 28px; padding: 0 11px; border-radius: 999px;
-  background: color-mix(in srgb, var(--w-ready) 11%, transparent);
-  transition: background-color .15s;
-}
-.welcome-agent-card.uninstalled .welcome-install-link:hover { background: color-mix(in srgb, var(--w-ready) 20%, transparent); }
-
-.welcome-error {
-  margin: 0 0 8px; padding: 10px 14px; border: 1px solid color-mix(in srgb, var(--w-warning) 30%, transparent); border-radius: 12px;
-  color: var(--w-warning); background: color-mix(in srgb, var(--w-warning) 8%, transparent); font-size: 13px; line-height: 1.6;
-}
-.welcome-agent-card .welcome-error { margin: 6px 0 0; padding: 0; border: 0; background: none; font-size: 11px; }
-button.welcome-install-link { border: 0; background: transparent; font-family: inherit; cursor: pointer; }
-.welcome-agent-card .agent-install-started { display: block; margin: 6px 0 0; color: var(--w-muted); font-size: 11px; }
-
-
-.welcome-spinner { display: inline-block; flex: 0 0 auto; width: calc(10px * var(--ui-scale, 1)); height: calc(10px * var(--ui-scale, 1)); box-sizing: border-box; border: 1.5px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: welcome-spin .8s linear infinite; }
-@keyframes welcome-spin { to { transform: rotate(360deg); } }
-@keyframes welcome-rise { from { opacity: 0; translate: 0 8px; } to { opacity: 1; translate: none; } }
-@keyframes welcome-shimmer { from { background-position: 100% 0; } to { background-position: -100% 0; } }
-
-@media (max-width: 1000px) {
-  .welcome-hero { grid-template-columns: minmax(0, 1fr); gap: 18px; }
-  .welcome-herd { display: none; }
-  .welcome-stats { width: 100%; }
-}
-@media (max-width: 900px) {
-  .welcome-agent-grid, .welcome-available-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-}
-@media (max-width: 640px) {
-  .welcome-topbar { padding-right: 16px; }
-  .welcome-page-body { width: 100%; padding: 0 16px 32px; }
-  .welcome-stats > div { flex-direction: column; align-items: center; gap: 4px; padding: 10px 6px; }
-  .welcome-agent-grid, .welcome-available-grid { grid-template-columns: minmax(0, 1fr); }
-}
-@media (prefers-reduced-motion: reduce) {
-  .agent-welcome { scroll-behavior: auto; }
-  .welcome-herd *, .welcome-spinner, .welcome-skeleton i, .welcome-agent-card { animation: none; }
-  .welcome-agent-card, .welcome-primary, .welcome-rescan, .welcome-sheep { transition: none; }
-}
-
-/* Outdated reading: kept for reference, visibly not current. */
+.welcome-window-title strong { font-size: .8125rem; font-weight: 600; }
+.welcome-window-title em { margin-left: auto; color: var(--w-muted); font-size: .72rem; font-weight: 500; font-style: normal; }
+.welcome-window-copy small { color: var(--w-muted); font-size: .72rem; line-height: 1.45; overflow-wrap: anywhere; }
 .welcome-card-quotas.outdated .welcome-ring { filter: grayscale(1); opacity: .55; }
 .welcome-card-quotas.outdated .welcome-window-copy { opacity: .7; }
+.welcome-provider-balance { display: flex; justify-content: space-between; gap: 12px; font-variant-numeric: tabular-nums; }
+.welcome-error, .welcome-no-match { padding: 12px 0; font-size: .8125rem; }
+.welcome-pending summary { padding: 12px; border-radius: 7px; }
+.welcome-pending article { margin-top: 6px; }
+.welcome-no-match { text-align: center; color: var(--w-muted); }
+.welcome-install { max-width: 45%; text-align: end; }
+.welcome-install-link, .welcome-agent-card .welcome-retry, .agent-welcome .agent-login-button {
+  color: var(--w-text);
+  background: var(--w-bg);
+  border: 1px solid var(--w-border);
+  padding: 4px 11px;
+  font-size: .8125rem;
+  text-decoration: none;
+  white-space: normal;
+}
+.welcome-install-link:hover, .welcome-agent-card .welcome-retry:hover, .agent-welcome .agent-login-button:hover:not(:disabled) { background: var(--w-hover); text-decoration: none; }
+.welcome-install :is(.welcome-error,.agent-install-started) { display: block; font-size: .75rem; margin-top: 4px; }
+.welcome-agent-card.uninstalled .agent-runtime-badge { font-size: .75rem; padding: 0; border: 0; }
+.welcome-actions { padding-top: clamp(16px, 3dvh, 30px); margin-top: 16px; border-top: 1px solid var(--w-border); }
+.welcome-actions button { min-width: 0; min-height: 44px; padding: 10px 14px; border-radius: 9px; gap: 9px; }
+.welcome-actions .welcome-secondary { margin-left: -12px; color: var(--w-muted); }
+.welcome-actions .welcome-skip { margin-left: auto; border: 1px solid var(--w-border); }
+.welcome-actions .welcome-primary { margin-left: auto; padding-inline: 21px; color: var(--w-bg); background: var(--w-text); font-weight: 600; }
+.welcome-primary:hover { opacity: .88; }
+.welcome-primary:active { opacity: .75; }
+@media (max-width: 1000px) {
+  .agent-welcome { --w-inset: 30px; grid-template-columns: min(35vw, 73dvh) minmax(0, 1fr); }
+}
+@media (max-height: 650px) {
+  .welcome-scene { padding-top: 54px; }
+  .welcome-scene > p { margin-top: 2dvh; }
+  .welcome-setup { height: calc(100dvh - 80px); margin-top: 40px; }
+  .welcome-intro h1 { font-size: 1.5rem; }
+  .welcome-intro p { margin-top: 5px; }
+  .welcome-tools { margin: 12px 0 8px; }
+  .welcome-actions { padding-top: 12px; margin-top: 12px; }
+  .welcome-agent-card > header { min-height: 56px; padding-block: 8px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .welcome-agent-card, .welcome-ring-value { transition: none; }
+}
+
+/* Move long account messages below the name when the user's text scale limits row width. */
+@container (max-width: 28rem) {
+  .welcome-agent-card > header { gap: 7px 10px; }
+  .welcome-list:has(input[type=radio]) .welcome-agent-card > header:not(:has(input)) { padding-left: 45px; }
+  .welcome-agent-card header:has(.welcome-status.warning, .welcome-status.muted) {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
+  }
+  .welcome-agent-card header:has(.warning, .muted) .agent-icon { grid-row: 1 / 3; align-self: start; }
+  .welcome-agent-card header:has(.warning, .muted) .welcome-identity { grid-area: 1 / 2 / 2 / 4; }
+  .welcome-agent-card header:has(.warning, .muted) .welcome-disclosure { grid-area: 1 / 4 / 2 / 5; }
+  .welcome-agent-card :is(.welcome-status.warning, .welcome-status.muted) { grid-area: 2 / 2 / 3 / 5; max-width: none; }
+  .welcome-agent-card header:has(.welcome-retry) .welcome-status { grid-column-end: 3; }
+  .welcome-retry { grid-area: 2 / 3 / 3 / 5; }
+  .welcome-status .agent-login { margin-left: auto; }
+  .welcome-actions button { padding: 8px 10px; line-height: 1.25; }
+  .welcome-actions .welcome-primary { padding-inline: 14px; }
+  .welcome-tools .welcome-rescan { max-width: 54%; }
+  .welcome-intro p { line-height: 1.4; }
+  .welcome-actions button { font-size: .8rem; }
+}

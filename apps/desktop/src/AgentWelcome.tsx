@@ -1,14 +1,17 @@
-import { t, useI18n, type ResolvedLanguage } from "./i18n";
+import { t, useI18n, type ResolvedLanguage, type UiLanguage } from "./i18n";
 import { shownFigure, shownPercent, useQuotaDisplay } from "./quotaDisplay";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { localizedAgentError } from "./agentI18n";
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import type { BootstrapSnapshot, CoreClient, InstallationSummary, QuotaSnapshotView, QuotaWindow } from "@dogcodes/protocol";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import type { BootstrapSnapshot, CoreClient, ExecutorRef, InstallationSummary, QuotaSnapshotView, QuotaWindow } from "@dogcodes/protocol";
 import { quotaScopeLabel, quotaColor, quotaIsStale, quotaNativeResetLabel, quotaWindowHasReset, quotaWindowLabel, formatResetTime, remainingPercent, formatProviderBalance, providerBalanceLabel, balanceKey } from "./quotaPresentation";
 import { quotaRequestTimeoutMs } from "./quotaRefresh";
 import { quotaShowsLastReading, withLastReading } from "./quotaFallback";
 import { AgentLogin, agentAccountIssue, needsAgentLogin } from "./AgentLogin";
-import { WelcomeHerd } from "./WelcomeHerd";
+import { enabledAgents, orderAgents, useAgentPreferences } from "./agentPreferences";
+import { LoadingStatus } from "./LoadingStatus";
+import { ThemeOptionIcon, type UiTheme } from "./ThemeOptionIcon";
+import { WelcomeFlock } from "./WelcomeFlock";
 import { AgentAccessSupportBadge, AgentRuntimeBadge } from "./AgentRuntimeBadge";
 import { agentRequiresCli } from "./agentRuntimeSource";
 import "./agentWelcome.css";
@@ -127,40 +130,43 @@ function awaitDetection<T>(request: Promise<T>, signal: AbortSignal, timeoutMs: 
  * in a terminal. WorkBuddy's app can't be driven, so having only the app still needs CodeBuddy's CLI. */
 const terminalInstalls = new Set(["workbuddy"]);
 
-export function InstallationLink({ url, name, providerId, className = "welcome-install-link", errorClassName = "welcome-error", cli = false }: { url: string; name: string; providerId?: string; className?: string; errorClassName?: string; cli?: boolean }) {
+export function InstallationLink({ url, name, providerId, className = "welcome-install-link", errorClassName = "welcome-error", cli = false, onOpen }: { onOpen?: () => void; url: string; name: string; providerId?: string; className?: string; errorClassName?: string; cli?: boolean }) {
   const { resolvedLanguage: lang } = useI18n();
   const [error, setError] = useState(false);
   const [started, setStarted] = useState(false);
+  const failure = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    if (error) failure.current?.scrollIntoView?.({ block: "nearest" });
+  }, [error]);
   if (providerId && terminalInstalls.has(providerId) && isTauri()) return <>
     <button type="button" className={className} aria-label={t("agentUi.installHere", { name }, lang)} onClick={() => {
       setError(false);
       // Without a terminal to run it in, the vendor's instructions are the next best thing.
-      void invoke("open_agent_install", { providerId }).then(() => setStarted(true),
-        () => invoke("open_website", { url }).catch(() => setError(true)));
+      void invoke("open_agent_install", { providerId }).then(() => { setStarted(true); onOpen?.(); },
+        () => invoke("open_website", { url }).then(onOpen).catch(() => setError(true)));
     }}>{t("agentUi.installCli", undefined, lang)}</button>
     {started && <span className="agent-install-started" role="status">{t("agentUi.installStarted", undefined, lang)}</span>}
-    {error && <span className={errorClassName} role="alert">{t("agentUi.browserFailed", undefined, lang)}</span>}</>;
+    {error && <span ref={failure} className={errorClassName} role="alert">{t("agentUi.browserFailed", undefined, lang)}</span>}</>;
   return <><a className={className} href={url} target="_blank" rel="noopener noreferrer"
     aria-label={t("agentUi.installWebsite", { name }, lang)}
     onClick={event => {
-      if (!isTauri()) return;
+      if (!isTauri()) { onOpen?.(); return; }
       event.preventDefault(); setError(false);
-      void invoke("open_website", { url }).catch(() => setError(true));
+      void invoke("open_website", { url }).then(onOpen).catch(() => setError(true));
     }}>{t(cli ? "agentUi.installCli" : "agentUi.install", undefined, lang)} <span aria-hidden="true">↗</span></a>
-    {error && <span className={errorClassName} role="alert">{t("agentUi.browserFailed", undefined, lang)}</span>}</>;
+    {error && <span ref={failure} className={errorClassName} role="alert">{t("agentUi.browserFailed", undefined, lang)}</span>}</>;
 }
 
-export function AgentWelcome({ client, onContinue, renderIcon, onDetected }: {
-  client: CoreClient; onContinue: () => void; renderIcon: (id: string) => ReactNode;
-  onDetected?: (provider: string, snapshot: BootstrapSnapshot) => void;
-}) {
-  const { resolvedLanguage: lang } = useI18n();
+type DetectionHandler = (provider: string, snapshot: BootstrapSnapshot) => void;
+
+function useWelcomeDetection(client: CoreClient, onDetected?: DetectionHandler) {
   const [readings, setReadings] = useState<Reading[]>([]);
   const [pendingAgents, setPendingAgents] = useState<string[]>(supportedAgents.map(a => a.id));
   const [failedAgents, setFailedAgents] = useState<string[]>([]);
   const [failureDetails, setFailureDetails] = useState<Record<string, unknown>>({});
-  const [refreshing, setRefreshing] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(true);
+  const [rechecking, setRechecking] = useState<string[]>([]);
+  const checks = useRef(new Map<string, AbortController>());
   const mounted = useRef(false);
   const busy = useRef(false);
   const generation = useRef(0);
@@ -174,7 +180,9 @@ export function AgentWelcome({ client, onContinue, renderIcon, onDetected }: {
     activeRun.current = controller;
     const current = () => mounted.current && generation.current === runId;
     setPendingAgents(supportedAgents.map(a => a.id)); setFailedAgents([]);
-    setReadings([]); setFailureDetails({}); setRefreshing(true); setError(null);
+    setReadings([]); setFailureDetails({}); setRefreshing(true);
+    cancelChecks();
+    setRechecking([]);
     const pendingReads = new Map<string, Promise<void>>();
     const scanned = new Set<string>();
     const readQuota = (installation: InstallationSummary): Promise<void> => {
@@ -204,7 +212,7 @@ export function AgentWelcome({ client, onContinue, renderIcon, onDetected }: {
       try {
         const snapshot = await awaitDetection(client.bootstrap(), controller.signal, 35_000);
         if (!current()) return;
-        const installations = snapshot.installations.filter(i => independentAccounts.has(i.providerId)
+        const installations = snapshot.installations.filter(i => !i.targetId && independentAccounts.has(i.providerId)
           && canReadQuota(i) && !scanned.has(i.providerId));
         setReadings(previous => [...previous, ...installations.filter(i => !previous.some(r => r.installation.installationId === i.installationId))
           .map(installation => ({ installation, pending: true }))]);
@@ -216,7 +224,7 @@ export function AgentWelcome({ client, onContinue, renderIcon, onDetected }: {
         try {
           const snapshot = await awaitDetection(client.scanAgent(agent.id, fresh), controller.signal, 100_000);
           if (!current()) return;
-          const installations = snapshot.installations.filter(i => i.providerId === agent.id);
+          const installations = snapshot.installations.filter(i => !i.targetId && i.providerId === agent.id);
           scanned.add(agent.id);
           detectedRef.current?.(agent.id, snapshot);
           setReadings(previous => [...previous.filter(r => r.installation.providerId !== agent.id),
@@ -229,7 +237,6 @@ export function AgentWelcome({ client, onContinue, renderIcon, onDetected }: {
             setFailureDetails(previous => ({ ...previous, [agent.id]: cause }));
             setFailedAgents(previous => [...previous, agent.id]);
             setPendingAgents(previous => previous.filter(id => id !== agent.id));
-            setError("agentUi.partialFailure");
           }
         }
       })]);
@@ -237,18 +244,23 @@ export function AgentWelcome({ client, onContinue, renderIcon, onDetected }: {
       if (current()) { busy.current = false; activeRun.current = null; setRefreshing(false); }
     }
   };
-  // After a login was opened: detect that one agent again and read its quota past the cache,
-  // leaving the other cards as they are. A full scan that is running or starts meanwhile covers it.
+  function cancelChecks() {
+    for (const check of checks.current.values()) check.abort();
+    checks.current.clear();
+  }
+  // A slow probe for another provider must not block login, installation or retry.
   const recheck = async (providerId: string) => {
-    if (busy.current || !mounted.current) return;
-    const runId = generation.current;
-    const current = () => mounted.current && generation.current === runId && !busy.current;
-    const signal = new AbortController().signal;
+    if (!mounted.current || pendingAgents.includes(providerId) || checks.current.has(providerId)) return;
+    const controller = new AbortController();
+    checks.current.set(providerId, controller);
+    setRechecking(ids => [...ids, providerId]);
+    const { signal } = controller;
+    const current = () => mounted.current && !signal.aborted;
     try {
       const snapshot = await awaitDetection(client.scanAgent(providerId), signal, 100_000);
       if (!current()) return;
       detectedRef.current?.(providerId, snapshot);
-      const installations = snapshot.installations.filter(i => i.providerId === providerId);
+      const installations = snapshot.installations.filter(i => !i.targetId && i.providerId === providerId);
       const views = new Map(await Promise.all(installations.filter(canReadQuota).map(async installation => {
         const id = installation.installationId;
         try {
@@ -259,15 +271,25 @@ export function AgentWelcome({ client, onContinue, renderIcon, onDetected }: {
       })));
       if (!current()) return;
       const observedAt = Date.now();
+      setFailedAgents(ids => ids.filter(id => id !== providerId));
       setReadings(previous => [...previous.filter(r => r.installation.providerId !== providerId),
         ...installations.map(installation => {
           const id = installation.installationId;
-          const before = previous.find(r => r.installation.installationId === id);
-          // A quota that could not be read again keeps the card's last reading.
           const view = views.get(id);
-          return view ? { ...before, installation, view, failed: false, observedAt, pending: false } : { ...before, installation, pending: false };
+          return { installation, view, failed: canReadQuota(installation) && !view, observedAt, pending: false };
         })]);
-    } catch { /* The card stays as it was; the next check or a rescan tries again. */ }
+      return installations.length ? "installed" : "absent";
+    } catch (cause) {
+      if (!current()) return;
+      setFailureDetails(previous => ({ ...previous, [providerId]: cause }));
+      setFailedAgents(ids => [...new Set([...ids, providerId])]);
+      return "failed";
+    } finally {
+      if (current()) {
+        checks.current.delete(providerId);
+        setRechecking(ids => ids.filter(id => id !== providerId));
+      }
+    }
   };
   useEffect(() => {
     mounted.current = true;
@@ -278,41 +300,120 @@ export function AgentWelcome({ client, onContinue, renderIcon, onDetected }: {
       mounted.current = false;
       generation.current++;
       activeRun.current?.abort();
+      cancelChecks();
       activeRun.current = null;
       busy.current = false;
     };
   }, [client]);
+  return { readings, pendingAgents, failedAgents, failureDetails, refreshing, rechecking, recheck, run };
+}
+
+export function AgentWelcome({ client, onContinue, renderIcon, onDetected, onLanguage, theme, onTheme, resume }: {
+  resume?: boolean;
+  onLanguage?: (language: UiLanguage) => void;
+  theme?: UiTheme;
+  onTheme?: (theme: UiTheme) => void;
+  client: CoreClient; onContinue: (executor?: ExecutorRef) => void; renderIcon: (id: string) => ReactNode;
+  onDetected?: DetectionHandler;
+}) {
+  const { resolvedLanguage: lang, language, supportedLanguages, t: tr } = useI18n();
+  const preferences = useAgentPreferences();
+  const [chosen, setChosen] = useState<string>();
+  const [expanded, setExpanded] = useState<string>();
+  const [browsing, setBrowsing] = useState(false);
+  const [query, setQuery] = useState("");
+  const [openedInstall, setOpenedInstall] = useState<string>();
+  const { readings, pendingAgents, failedAgents, failureDetails, refreshing, rechecking, recheck, run } =
+    useWelcomeDetection(client, onDetected);
   // Keep reset/expiry labels honest while the welcome page remains open.
   const [, tick] = useState(0);
   useEffect(() => { const timer = setInterval(() => tick(n => n + 1), 30_000); return () => clearInterval(timer); }, []);
+  // The installer opens outside the app. On return, check just that provider once.
+  useEffect(() => {
+    if (!openedInstall) return;
+    const check = () => {
+      setOpenedInstall(undefined);
+      void recheck(openedInstall).then(result => {
+        if (result === "installed" || result === "failed") setBrowsing(false);
+      });
+    };
+    window.addEventListener("focus", check, { once: true });
+    return () => window.removeEventListener("focus", check);
+  }, [openedInstall, recheck]);
+
   const installedAgents = new Set(readings.map(reading => reading.installation.providerId));
-  const installationRank = (id: string) => installedAgents.has(id) ? 0
-    : pendingAgents.includes(id) || failedAgents.includes(id) ? 1 : 2;
-  const orderedAgents = [...supportedAgents].sort((left, right) => installationRank(left.id) - installationRank(right.id));
+  const installationRank = (id: string) => installedAgents.has(id) ? 0 : failedAgents.includes(id) ? 1 : 2;
+  const orderedAgents = orderAgents(supportedAgents, agent => agent.id, preferences)
+    .sort((left, right) => installationRank(left.id) - installationRank(right.id));
   const cards = orderedAgents.map(agent => {
     const reading = readings.find(r => r.installation.providerId === agent.id);
     const scanning = pendingAgents.includes(agent.id) && !reading;
     const failed = failedAgents.includes(agent.id);
     const uninstalled = !reading && !scanning && !failed;
-    const state = scanning ? { label: t("agentUi.waitingDetection", undefined, lang), tone: "muted", detail: t("agentUi.scanningHint", undefined, lang) }
-      : failed ? { label: t("agentUi.detectionFailed", undefined, lang), tone: "warning", detail: t("agentUi.incompleteHint", undefined, lang) } : welcomeStatus(reading, lang);
+    const state = reading && preferences.disabled.includes(agent.id) && !failed
+      ? { label: tr("agentUi.disabled"), tone: "muted", detail: tr("composer.enableInManagement") }
+      : scanning ? { label: tr("agentUi.waitingDetection"), tone: "muted", detail: tr("agentUi.scanningHint") }
+      : failed ? { label: tr("agentUi.detectionFailed"), tone: "warning", detail: tr("agentUi.incompleteHint") } : welcomeStatus(reading, lang);
     return { agent, reading, scanning, failed, uninstalled, state };
   });
-  const connected = cards.filter(card => !card.uninstalled);
+  const connected = cards.filter(card => !card.uninstalled && !card.scanning);
+  const scanning = cards.filter(card => card.scanning);
   const available = cards.filter(card => card.uninstalled);
-  const readyCount = cards.filter(card => card.reading && card.state.tone === "ready").length;
-  const attentionCount = cards.filter(card => card.failed || (card.reading && ["warning", "third-party"].includes(card.state.tone))).length;
-  const scanningCount = pendingAgents.length;
-  const logo = new URL("../src-tauri/icons/128x128.png", import.meta.url).href;
-  const rescan = <button className="welcome-rescan" type="button" disabled={refreshing} onClick={() => void run()}>
-    {refreshing ? <><span className="welcome-spinner" aria-hidden="true" />{t("agentUi.rescanning", undefined, lang)}</> : <><RefreshIcon />{t("agentUi.rescan", undefined, lang)}</>}
-  </button>;
+  // A cached balance can arrive before discovery verifies the local executable.
+  const eligible = enabledAgents(connected.filter(({ reading, state, agent }) =>
+    !pendingAgents.includes(agent.id) && reading?.installation.status === "ready"
+      && (state.tone === "ready" || state.tone === "third-party")),
+    card => card.agent.id, preferences);
+  const selected = eligible.find(card => card.agent.id === chosen) ?? eligible[0];
+  // A late result may insert a row above the current one, but must not change the action.
+  const selectedId = selected?.agent.id;
+  useEffect(() => {
+    if (selectedId && !chosen) setChosen(selectedId);
+  }, [selectedId, chosen]);
+  const empty = !connected.length && !scanning.length;
+  const catalog = empty || (browsing && available.length > 0);
+  const needle = query.trim().toLowerCase();
+  const matches = available.filter(({ agent }) => agent.name.toLowerCase().includes(needle));
+  const search = useRef<HTMLInputElement>(null);
+  const add = useRef<HTMLButtonElement>(null);
+  const wasBrowsing = useRef(false);
+  useEffect(() => {
+    if (catalog && browsing) search.current?.focus();
+    else if (wasBrowsing.current) add.current?.focus();
+    wasBrowsing.current = catalog && browsing;
+    setQuery("");
+  }, [catalog, browsing]);
 
-  const renderCard = ({ agent, reading, scanning, failed, uninstalled, state }: typeof cards[number], index: number) => {
-    if (uninstalled) return <article className="welcome-agent-card uninstalled" key={agent.id} aria-label={agent.name} style={{ "--stagger": index } as CSSProperties}>
-      <header><span className="welcome-agent-icon">{renderIcon(agent.id)}</span><div><h2><span className="agent-runtime-name">{agent.name}</span><AgentAccessSupportBadge providerId={agent.id} /></h2><small>{t(agentRequiresCli(agent.id) ? "agentUi.cliNotDetected" : "agentUi.notInstalled", undefined, lang)}</small></div></header>
-      <InstallationLink url={agent.installUrl} name={agent.name} providerId={agent.id} cli={agentRequiresCli(agent.id)} />
+  function finish() {
+    const installation = selected?.reading?.installation;
+    onContinue(installation ? { providerId: installation.providerId, installationId: installation.installationId } : undefined);
+  }
+
+  const renderCard = ({ agent, reading, scanning, failed, uninstalled, state }: typeof cards[number]) => {
+    const id = agent.id;
+    const checking = rechecking.includes(id);
+    if (uninstalled) return <article className="welcome-agent-card uninstalled" key={id} aria-label={agent.name}>
+      <header>
+        {renderIcon(id)}
+        <div>
+          <h2><span className="agent-runtime-name">{agent.name}</span></h2>
+          <AgentAccessSupportBadge providerId={id} />
+          <small className="welcome-sr-only">{tr(agentRequiresCli(id) ? "agentUi.cliNotDetected" : "agentUi.notInstalled")}</small>
+        </div>
+        <div className="welcome-install">
+          {checking ? <LoadingStatus>{tr("agentUi.rescanning")}</LoadingStatus>
+            : <InstallationLink url={agent.installUrl} name={agent.name} providerId={id} cli={agentRequiresCli(id)} onOpen={() => setOpenedInstall(id)} />}
+        </div>
+      </header>
     </article>;
+    const busy = scanning || checking || Boolean(reading?.pending);
+    const selectable = eligible.some(card => card.agent.id === id);
+    const active = selected?.agent.id === id;
+    const open = expanded === id;
+    const detailLabel = tr(open ? "agentUi.hideDetails" : "agentUi.showDetails", { name: agent.name });
+    const diagnostic = failed ? localizedAgentError(failureDetails[id], "agentUi.scanUnavailable", lang) : state.detail;
+    const login = !failed && !preferences.disabled.includes(id) && !pendingAgents.includes(id)
+      && reading && !reading.pending && needsAgentLogin(reading.installation, reading.view);
     const quota = reading?.view?.quota;
     const displayWindows = (quota?.windows ?? []).filter(w => agent.id !== "antigravity"
       || ((w.scope === "Gemini Models" || w.id.startsWith("Gemini Models:"))
@@ -320,96 +421,148 @@ export function AgentWelcome({ client, onContinue, renderIcon, onDetected }: {
     const groups = [...new Set(displayWindows.map(w => w.scope ?? ""))];
     // A reading that could not be refreshed is shown greyed with its time, never as current.
     const outdated = !scanning && displayWindows.length > 0 && quotaShowsLastReading(reading?.view?.diagnostic);
-    const busy = scanning || Boolean(reading?.pending);
-    const emptyMessage = scanning || reading?.pending ? t("agentUi.waiting", undefined, lang) : failed ? t("agentUi.incomplete", undefined, lang)
-      : withoutQuota.has(agent.id) ? t("agentUi.quotaUnsupported", undefined, lang)
-      : reading?.view?.diagnostic === "opencode_go_not_configured" ? t("agentUi.goMissingEmpty", undefined, lang)
-      : independentAccounts.has(agent.id) ? (reading?.failed ? t("agentUi.quotaFailed", undefined, lang) : state.tone === "warning" ? state.detail : t("agentUi.noBalance", undefined, lang))
-      : t("agentUi.noQuota", undefined, lang);
-    return <article className={`welcome-agent-card ${state.tone}${busy ? " busy" : ""}`} key={agent.id} aria-label={agent.name} style={{ "--stagger": index } as CSSProperties}>
-      <header>
-        <span className="welcome-agent-icon">{renderIcon(agent.id)}</span>
-        <div><h2><span className="agent-runtime-name">{agent.name}</span><AgentRuntimeBadge installation={reading?.installation} /></h2><small>{reading ? t("agentUi.installed", undefined, lang) : scanning ? t("agentUi.finding", undefined, lang) : t("agentUi.installationPending", undefined, lang)}{outdated && quota && ` · ${t("agentUi.lastReading", { time: new Date(quota.collectedAtUnixMs).toLocaleString(lang, { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }) }, lang)}`}</small></div>
-        <span className={`welcome-status ${state.tone}`} data-tooltip={failed ? localizedAgentError(failureDetails[agent.id], "agentUi.scanUnavailable", lang) : state.detail} aria-busy={busy}>
-          {busy ? <span className="welcome-spinner" aria-hidden="true" /> : <i aria-hidden="true" />}{state.label}
-          {!scanning && !failed && reading && needsAgentLogin(reading.installation, reading.view) &&
-            <AgentLogin key={reading.installation.installationId} installationId={reading.installation.installationId} name={agent.name}
-              onRecheck={() => recheck(agent.id)} />}
+    const emptyMessage = failed ? tr("agentUi.incomplete")
+      : withoutQuota.has(agent.id) ? tr("agentUi.quotaUnsupported")
+      : reading?.view?.diagnostic === "opencode_go_not_configured" ? tr("agentUi.goMissingEmpty")
+      : independentAccounts.has(agent.id) ? (reading?.failed ? tr("agentUi.quotaFailed") : state.tone === "warning" ? state.detail : tr("agentUi.noBalance"))
+      : tr("agentUi.noQuota");
+    return <article className="welcome-agent-card" key={id} aria-label={agent.name} data-selected={active || undefined}>
+      <header onClick={event => {
+        if (!selectable || (event.target as Element).closest("button, input")) return;
+        const radio = event.currentTarget.querySelector("input");
+        radio?.focus({ preventScroll: true });
+        radio?.click();
+      }}>
+        {selectable && <input type="radio" name="welcome-agent" checked={active} aria-labelledby={`welcome-name-${id}`}
+          onChange={() => setChosen(id)} />}
+        {renderIcon(id)}
+        <div className="welcome-identity">
+          <h2><span className="agent-runtime-name" id={`welcome-name-${id}`}>{agent.name}</span><AgentRuntimeBadge installation={reading?.installation} /></h2>
+          <small className={outdated ? "" : "welcome-sr-only"}>{tr(reading ? "agentUi.installed" : scanning ? "agentUi.finding" : "agentUi.installationPending")}
+            {outdated && quota && ` · ${tr("agentUi.lastReading", { time: new Date(quota.collectedAtUnixMs).toLocaleString(lang, { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }) })}`}</small>
+        </div>
+        <span className={`welcome-status ${state.tone}`} data-tooltip={diagnostic} aria-busy={busy}>
+          {busy && !scanning ? <LoadingStatus>{checking ? tr("agentUi.rescanning") : state.label}</LoadingStatus> : <><i aria-hidden="true" />{state.label}</>}
+          {login && <AgentLogin inlineError key={reading.installation.installationId} installationId={reading.installation.installationId} name={agent.name}
+            onRecheck={async () => { await recheck(id); }} />}
         </span>
+        {!busy && !login && (failed || state.tone === "warning") &&
+          <button type="button" className="welcome-retry" onClick={() => void recheck(id)}>{tr("agentUi.retry")}</button>}
+        {!scanning && <button type="button" className="welcome-disclosure" aria-expanded={open}
+          aria-controls={`welcome-details-${id}`} data-tooltip={detailLabel} aria-label={detailLabel}
+          onClick={event => {
+            const row = event.currentTarget.closest("article");
+            setExpanded(open ? undefined : id);
+            if (!open) requestAnimationFrame(() => row?.scrollIntoView?.({ block: "nearest" }));
+          }}><WelcomeIcon kind="down" /></button>}
       </header>
-      <div className={`welcome-card-quotas${outdated ? " outdated" : ""}`}>
-        {!scanning && (displayWindows.length > 0 || !!quota?.balances?.length) ? <>
-          {groups.map(group => <section key={group} aria-label={quotaScopeLabel(group) || t("agentUi.accountQuota", undefined, lang)}>
-          <div className="welcome-rings">{displayWindows.filter(w => (w.scope ?? "") === group)
-            .map(w => <WindowRing key={w.id} window={w} quota={quota} scope={agent.id !== "antigravity" ? quotaScopeLabel(group) : ""} />)}</div>
-          </section>)}
-          {!!quota?.balances?.length && <section className="welcome-provider-balances" aria-label={t("agentUi.providerBalance", undefined, lang)}>
-            {quota.balances.map(balance => <div className="welcome-provider-balance" key={balanceKey(balance)}>
-              <span>{providerBalanceLabel(balance, lang)}</span><strong>{formatProviderBalance(balance.amount, balance.currency, lang)}</strong>
-            </div>)}
-            <small>{quotaIsStale(quota.staleAfterUnixMs) ? `${t("agentUi.stale", undefined, lang)} · ` : ""}{t("agentUi.updatedAt", { time: new Date(quota.collectedAtUnixMs).toLocaleTimeString(lang, { hour: "2-digit", minute: "2-digit" }) }, lang)}</small>
-          </section>}
-        </> : <div className={`welcome-empty-quota${busy ? " loading" : ""}`}>
-          {busy && <span className="welcome-skeleton" aria-hidden="true"><i /><i /></span>}
-          <p>{emptyMessage}</p>
-        </div>}
+      <div className="welcome-details" id={`welcome-details-${id}`} hidden={!open}>
+        <p>{diagnostic}</p>
+        <div className={`welcome-card-quotas${outdated ? " outdated" : ""}`}>
+          {!scanning && (displayWindows.length > 0 || !!quota?.balances?.length) ? <>
+            {groups.map(group => <section key={group} aria-label={quotaScopeLabel(group) || tr("agentUi.accountQuota")}>
+            <div className="welcome-rings">{displayWindows.filter(w => (w.scope ?? "") === group)
+              .map(w => <WindowRing key={w.id} window={w} quota={quota} scope={agent.id !== "antigravity" ? quotaScopeLabel(group) : ""} />)}</div>
+            </section>)}
+            {!!quota?.balances?.length && <section className="welcome-provider-balances" aria-label={tr("agentUi.providerBalance")}>
+              {quota.balances.map(balance => <div className="welcome-provider-balance" key={balanceKey(balance)}>
+                <span>{providerBalanceLabel(balance, lang)}</span><strong>{formatProviderBalance(balance.amount, balance.currency, lang)}</strong>
+              </div>)}
+              <small>{quotaIsStale(quota.staleAfterUnixMs) ? `${tr("agentUi.stale")} · ` : ""}{t("agentUi.updatedAt", { time: new Date(quota.collectedAtUnixMs).toLocaleTimeString(lang, { hour: "2-digit", minute: "2-digit" }) }, lang)}</small>
+            </section>}
+          </> : !busy && emptyMessage !== diagnostic && <p>{emptyMessage}</p>}
+        </div>
+        {reading && <details><summary>{tr("agentUi.installationPath")}</summary><code>{reading.installation.executable}</code></details>}
       </div>
-      {reading && <footer>
-        <details><summary>{t("agentUi.installationPath", undefined, lang)}</summary><code>{reading.installation.executable}</code></details>
-      </footer>}
     </article>;
   };
 
-  return <main className="agent-welcome">
-    <header className="welcome-topbar" data-tauri-drag-region="deep">
-      <span className="welcome-brand"><img src={logo} alt="" />dog.codes</span>
-      <button className="welcome-skip" type="button" onClick={onContinue}>{t("agentUi.skip", undefined, lang)} <span aria-hidden="true">→</span></button>
-    </header>
-    <div className="welcome-page-body">
-      <section className="welcome-hero">
-        <div className="welcome-hero-copy">
-          <p className="welcome-eyebrow"><span aria-hidden="true" />{t("agentUi.welcome", undefined, lang)}</p>
-          <h1>{t("agentUi.heroFirst", undefined, lang)}<br />{t("agentUi.heroSecond", undefined, lang)}</h1>
-          <p className="welcome-lede">{t("agentUi.intro", undefined, lang)}</p>
-          <div className="welcome-actions">
-            <button className="welcome-primary" type="button" onClick={onContinue}>{t("agentUi.start", undefined, lang)} <span aria-hidden="true">→</span></button>
-            {rescan}
-          </div>
-        </div>
-        <div className="welcome-hero-visual">
-          <WelcomeHerd renderIcon={renderIcon} agents={supportedAgents.map(agent => {
-            const card = cards.find(item => item.agent.id === agent.id)!;
-            return { id: agent.id, tone: card.reading ? "installed" : card.scanning ? "scanning" : card.failed ? "failed" : "missing" };
-          })} />
-          <dl className="welcome-stats" aria-live="polite">
-            <div className="ready"><dt>{t("agentUi.ready", undefined, lang)}</dt><dd>{readyCount}</dd></div>
-            <div className="attention"><dt>{t("agentUi.attention", undefined, lang)}</dt><dd>{attentionCount}</dd></div>
-            <div><dt>{scanningCount ? t("agentUi.scanning", undefined, lang) : t("agentUi.addable", undefined, lang)}</dt><dd>{scanningCount || available.length}</dd></div>
-          </dl>
-        </div>
-      </section>
-
-      {error && <p className="welcome-error" role="alert">{t(error, undefined, lang)}</p>}
-
-      <section className="welcome-section" aria-labelledby="welcome-connected-title">
-        <header className="welcome-section-heading">
-          <div><h2 id="welcome-connected-title">{t("agentUi.yourAgents", undefined, lang)}<span className="welcome-count">{connected.length}</span></h2><p>{refreshing ? t("agentUi.checkingConnections", undefined, lang) : t("agentUi.discovered", { count: installedAgents.size }, lang)}</p></div>
-        </header>
-        {connected.length ? <div className="welcome-agent-grid">{connected.map(renderCard)}</div>
-          : <div className="welcome-none"><b>{t("agentUi.noneFound", undefined, lang)}</b><p>{t("agentUi.noneFoundHint", undefined, lang)}</p></div>}
-      </section>
-
-      {available.length > 0 && <section className="welcome-section" aria-labelledby="welcome-available-title">
-        <header className="welcome-section-heading">
-          <div><h2 id="welcome-available-title">{t("agentUi.moreAgents", undefined, lang)}<span className="welcome-count">{available.length}</span></h2><p>{t("agentUi.moreAgentsHint", undefined, lang)}</p></div>
-        </header>
-        <div className="welcome-available-grid">{available.map(renderCard)}</div>
-      </section>}
-
+  const heading = catalog ? (empty ? "agentUi.noneFound" : "agentUi.moreAgents")
+    : selected ? "agentUi.chooseAgent" : "agentWelcome.title";
+  const hint = catalog ? (empty ? "agentUi.noneFoundHint" : "agentUi.moreAgentsHint")
+    : selected ? "agentUi.intro" : connected.length === 0 ? "agentUi.discoveryHint" : "agentUi.connectHint";
+  const logo = new URL("../src-tauri/icons/128x128.png", import.meta.url).href;
+  return <main className="agent-welcome" onKeyDown={event => {
+    if (event.key === "Escape" && browsing && !event.nativeEvent.isComposing && !query) setBrowsing(false);
+  }}>
+    <aside className="welcome-scene">
+      <WelcomeFlock agents={supportedAgents} renderIcon={renderIcon} />
+      <div className="welcome-brand"><img src={logo} alt="" draggable={false} />dog.codes</div>
+      <p>{tr("agentUi.heroFirst")}<br />{tr("agentUi.heroSecond")}</p>
+    </aside>
+    <header className="welcome-topbar" data-tauri-drag-region="deep" />
+    <div className="welcome-preferences">
+      {resume && selected && <button type="button" className="welcome-resume" onClick={() => onContinue()}>{tr("agentUi.skip")}</button>}
+      {onLanguage && <label className="welcome-language">
+        <WelcomeIcon kind="globe" />
+        <span>{supportedLanguages.find(item => item.id === lang)?.nativeLabel}</span>
+        <WelcomeIcon kind="down" />
+        <select aria-label={tr("preferences.language")} value={language} onChange={event => onLanguage(event.target.value as UiLanguage)}>
+          {supportedLanguages.map(item => <option key={item.id} value={item.id}>{item.id === "system" ? tr("preferences.system") : item.nativeLabel}</option>)}
+        </select>
+      </label>}
+      {onTheme && <div className="welcome-theme" role="group" aria-label={tr("preferences.theme")}>
+        {(["system", "light", "dark"] as const).map(kind => {
+          const label = tr(kind === "system" ? "preferences.system" : `common.${kind}`);
+          return <button type="button" key={kind} aria-pressed={theme === kind} aria-label={label} data-tooltip={label}
+            onClick={() => onTheme(kind)}><ThemeOptionIcon kind={kind} /></button>;
+        })}
+      </div>}
     </div>
+    <section className="welcome-setup" aria-labelledby="welcome-title">
+      <div className="welcome-intro">
+        <h1 id="welcome-title">{tr(heading)}</h1>
+        <p>{tr(hint)}</p>
+      </div>
+      <div className="welcome-tools">
+        {catalog ? <label className="welcome-search">
+          <WelcomeIcon kind="search" />
+          <input type="search" ref={search} value={query} onChange={event => setQuery(event.target.value)}
+            aria-label={tr("agentUi.searchAgents")} placeholder={tr("agentUi.searchAgents")} />
+        </label> : <span role="status">{scanning.length && !installedAgents.size
+          ? tr("agentUi.yourAgents") : tr("agentUi.discovered", { count: installedAgents.size })}</span>}
+        <button className="welcome-rescan" type="button" disabled={refreshing} onClick={() => {
+          setBrowsing(false); setExpanded(undefined); setOpenedInstall(undefined); void run();
+        }}>
+          {refreshing ? <LoadingStatus>{tr("agentUi.rescanning")}{!!pendingAgents.length && ` ${supportedAgents.length - pendingAgents.length} / ${supportedAgents.length}`}</LoadingStatus> : <><WelcomeIcon kind="refresh" />{tr("agentUi.rescan")}</>}
+        </button>
+      </div>
+      <div className="welcome-list" hidden={catalog}>
+        {!!failedAgents.length && <p className="welcome-error" role="alert">{tr("agentUi.partialFailure")}</p>}
+        {connected.map(renderCard)}
+        {!!scanning.length && <details className="welcome-pending">
+          <summary>{tr("agentUi.waitingDetection")} ({scanning.length})</summary>
+          {scanning.map(renderCard)}
+        </details>}
+      </div>
+      <div className="welcome-list" hidden={!catalog}>
+        {matches.map(renderCard)}
+        {!matches.length && <p className="welcome-no-match" role="status">{tr("agentUi.noAgentsMatch")}</p>}
+      </div>
+      <footer className="welcome-actions">
+        {catalog && !empty ? <button className="welcome-secondary" type="button" onClick={() => setBrowsing(false)}>
+          <WelcomeIcon kind="back" />{tr("agentUi.back")}</button>
+          : !catalog && !!available.length && <button ref={add} className="welcome-secondary" type="button" onClick={() => setBrowsing(true)}>
+            <WelcomeIcon kind="add" />{tr("agentUi.moreAgents")}</button>}
+        <button className={selected ? "welcome-primary" : "welcome-skip"} type="button" onClick={finish}>
+          {selected ? tr("agentUi.startWith", { name: selected.agent.name }) : tr("agentUi.skip")}<WelcomeIcon kind="next" />
+        </button>
+      </footer>
+    </section>
   </main>;
 }
 
-function RefreshIcon() {
-  return <svg className="welcome-button-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.5 2.5v3h-3" /></svg>;
+const icons = {
+  globe: <><circle cx="10" cy="10" r="7.5" /><ellipse cx="10" cy="10" rx="3.25" ry="7.5" /><path d="M2.5 10h15" /></>,
+  down: <path d="m5.5 8 4.5 4.5L14.5 8" />,
+  add: <path d="M4 10h12M10 4v12" />,
+  next: <path d="M3 10h14m-6-6 6 6-6 6" />,
+  back: <path d="M17 10H3m6-6-6 6 6 6" />,
+  search: <><circle cx="8.5" cy="8.5" r="5.75" /><path d="m13 13 4.5 4.5" /></>,
+  refresh: <path d="M17 10a7 7 0 1 1-2-5l1.5 1.5m0-4v4h-4" />,
+};
+
+function WelcomeIcon({ kind }: { kind: keyof typeof icons }) {
+  return <svg className="welcome-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6"
+    strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{icons[kind]}</svg>;
 }

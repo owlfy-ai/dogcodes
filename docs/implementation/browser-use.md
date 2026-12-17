@@ -14,15 +14,15 @@ pinned SHA-256 before extracting the runtime into browser-profiles/runtime.
 A partial file can resume. Download and installation do not start Chromium.
 Open the Browser tab to see progress or retry after failure.
 
-The local sidebar waits for installation. A new manual navigation requires
-CEF and cannot fall back to a simulated mouse or keyboard on a system
-browser. Agents can still use an existing browser during installation.
-If a conversation already has a fallback page, open a new Chromium tab
-to leave that page intact. An existing session cannot migrate engines.
+Local desktop navigation, Agent browser tools and automated UI acceptance
+require the built-in CEF browser. If CEF is unavailable, finish installation
+or retry from the Browser tab. An existing system-browser page cannot migrate
+engines. Use a new tab for CEF.
 
-**Browser → More → Browser engine** manages the Agent fallback. For that
-path, the desktop uses your selection first, then DOGCODES_CHROMIUM_PATH
-or a detected system browser. Changes apply to new processes.
+For Web, Electron renderer and Rust/Tauri frontend checks, serve the frontend
+separately and use `dogcodes_browser` to inspect and interact with the preview.
+Automatic checks use private CEF pages. A failed preview does not trigger
+desktop control. Report any unverified native behavior separately.
 
 Temporary CEF contexts use in-memory storage and a mock keychain. Named
 profiles use a separate cef directory and the DogCodes Browser Safe Storage
@@ -190,6 +190,14 @@ The paired API excludes profile changes, imports and Agent access settings.
 After a transport change the phone subscribes again without replaying inputs.
 
 ## Verification
+
+To check local Agent navigation and acceptance with the installed CEF engine,
+set `DOGCODES_TEST_CEF_PROFILES` to the desktop's `browser-profiles` directory.
+The tests use temporary pages and local fixtures.
+
+```sh
+cargo test --locked -p agent-core --lib -- --ignored --test-threads=1 acceptance_uses_installed_cef embedded_agent_yields_and_resumes
+```
 
 Run the agent-core browser_use tests, including ignored Chromium cases on
 a host with Chromium installed. The desktop paired_browser_subscription

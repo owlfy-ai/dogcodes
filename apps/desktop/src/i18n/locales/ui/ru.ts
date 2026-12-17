@@ -251,8 +251,10 @@ export const uiRu: UiMessages = {
     forkContinue: "Агент уже знает этот контекст. Отправьте сообщение ниже, чтобы продолжить отсюда.",
   },
   transcript: {
+    thinking: "Размышляю",
+    runningCommand: "Выполняется {command}",
+    currentTask: "В работе: {task}",
     label: "Ход работы",
-    compact: "Кратко",
     standard: "Обычно",
     detailed: "Подробно",
     plan: "Список задач",
