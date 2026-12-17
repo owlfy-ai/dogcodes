@@ -53,6 +53,9 @@ pub struct BotProfile {
     pub thinking: Option<String>,
     #[serde(default, skip_serializing_if = "Autonomy::is_default")]
     pub autonomy: Autonomy,
+    /// Share bounded project notes, never personal or directory memories.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub share_project_memory: bool,
     pub learn: bool,
     pub recall: bool,
 }
@@ -71,6 +74,7 @@ impl Default for BotProfile {
             model: None,
             thinking: None,
             autonomy: Autonomy::default(),
+            share_project_memory: false,
             learn: true,
             recall: true,
         }
@@ -706,24 +710,23 @@ impl Core {
         } else {
             vec![]
         };
-        let mut saved = None;
-        let explicit = paths.is_empty()
-            && (text.starts_with("记住")
-                || text.starts_with("请记住")
-                || text.to_lowercase().starts_with("remember "));
-        if profile.learn
-            && paths.is_empty()
-            && let Some((global, fact)) = extract_fact(text, scope.is_some())
+        // Explicit note commands stay offline even when learning is disabled.
+        if paths.is_empty()
+            && let Some(body) = explicit_note(text.trim())
         {
+            let Some((global, fact)) = extract_fact(body, scope.is_some())
+                .filter(|_| profile.learn && eligible_fact(text))
+            else {
+                return Ok(json!({"error":"not_saved"}));
+            };
             let project_id = if global { None } else { scope.cloned() };
             let id = if let Some(existing) = notes.iter().find(|n| {
                 n.project_id == project_id && n.kind == MemoryKind::Note && n.text == fact
             }) {
-                if explicit
-                    && existing
-                        .meta
-                        .as_ref()
-                        .is_some_and(|m| m.expires_at.is_some())
+                if existing
+                    .meta
+                    .as_ref()
+                    .is_some_and(|m| m.expires_at.is_some())
                 {
                     let confirmed = MemoryEntry {
                         meta: Some(agent_protocol::workflow::MemoryMeta {
@@ -743,7 +746,7 @@ impl Core {
                 let entry = MemoryEntry {
                     meta: Some(agent_protocol::workflow::MemoryMeta {
                         bot_id: profile.bot_id.clone(),
-                        ..super::memory::learned(explicit, request)
+                        ..super::memory::learned(true, request)
                     }),
                     id: MemoryId::new(),
                     project_id: project_id.clone(),
@@ -756,15 +759,7 @@ impl Core {
                 self.repository.edit_workflow_memory(&entry, false).await?;
                 entry.id
             };
-            saved = Some(json!({"id":id,"projectId":project_id}));
-        }
-        // An explicit memory command never needs to leave this computer.
-        if explicit {
-            return Ok(if saved.is_some() {
-                json!({"saved":saved})
-            } else {
-                json!({"error":"not_saved"})
-            });
+            return Ok(json!({"saved":{"id":id,"projectId":project_id}}));
         }
         let mut projects = self.bot_projects(scope, profile.bot_id.as_deref()).await?;
         let mut missing = vec![];
@@ -788,7 +783,7 @@ impl Core {
             Vec::new()
         };
         let mut references = super::memory::references(&selected);
-        let memory = super::memory::context(&selected);
+        let memory = super::memory::indexed_context(&selected, 0);
         let events = self
             .repository
             .bot_events(profile.bot_id.as_deref(), false, None, None, 160)
@@ -844,6 +839,9 @@ impl Core {
             "canRememberDirectory":local && profile.learn && profile.recall,
             "agents": agents,
             "referenceNotes": memory,
+            "canLearn":local && profile.learn && paths.is_empty() && eligible_fact(text),
+            "canRecall":profile.recall,
+            "canForget":local && profile.recall,
             "conversation": history,
             "selectedWorkflow": context,
             "user": text,
@@ -858,6 +856,9 @@ impl Core {
         let turn = super::tools::Turn {
             paired: actor != &ActorRef::LocalUser,
             previous_folder,
+            request,
+            notes: selected,
+            scope,
             projects: &projects,
             agents,
             selected: workflow,
@@ -869,9 +870,12 @@ impl Core {
             .run_bot_tools(profile, turn)
             .await
             .unwrap_or_else(|_| json!({"error":"unavailable"}));
-        answer["saved"] = json!(saved);
         if let Some(other) = answer["recalled"].as_array() {
-            references.extend(other.iter().cloned());
+            for item in other {
+                if !references.contains(item) {
+                    references.push(item.clone());
+                }
+            }
         }
         answer["recalled"] = json!(references);
         Ok(answer)
@@ -912,6 +916,7 @@ fn conversation(
         // after the user edits, deletes or disables those notes.
         if e.event_type == "bot.reply"
             && p["response"]["saved"].is_null()
+            && p["response"]["memoryChange"].is_null()
             && p["response"]["readDirectories"].is_null()
             && p["response"]["readProjectId"]
                 .as_str()
@@ -945,11 +950,9 @@ fn conversation(
     history
 }
 
-// Only explicit preferences or stable facts from the user's own message
-// qualify. Reports, model output, quoted snippets and questions never do.
-fn extract_fact(text: &str, has_project: bool) -> Option<(bool, &str)> {
-    let text = text.trim();
-    if text.len() > 1024
+// The model selects facts. The host accepts only safe spans from this user turn.
+pub(super) fn eligible_fact(text: &str) -> bool {
+    !(text.len() > 1024
         || text.contains(['\n', '?', '？', '`', '“', '”', '"'])
         || [
             "不要记",
@@ -965,73 +968,40 @@ fn extract_fact(text: &str, has_project: bool) -> Option<(bool, &str)> {
             "忽略之前",
         ]
         .iter()
-        .any(|s| text.to_lowercase().contains(s))
-    {
-        return None;
-    }
-    let fact = text
-        .strip_prefix("请记住")
+        .any(|s| text.to_lowercase().contains(s)))
+}
+
+fn explicit_note(text: &str) -> Option<&str> {
+    text.strip_prefix("请记住")
         .or_else(|| text.strip_prefix("记住"))
-        .or_else(|| text.strip_prefix("Remember "))
-        .or_else(|| text.strip_prefix("remember "));
-    let body = fact
-        .unwrap_or(text)
-        .trim_start_matches(['：', ':', ' ', '，', ',']);
-    let (global, body) = if fact.is_some()
-        && let Some(s) = body
-            .strip_prefix("全局：")
-            .or_else(|| body.strip_prefix("全局:"))
-            .or_else(|| body.strip_prefix("global:"))
-            .or_else(|| body.strip_prefix("Global:"))
+        .or_else(|| {
+            text.get(..9)
+                .filter(|s| s.eq_ignore_ascii_case("remember "))
+                .map(|_| &text[9..])
+        })
+}
+
+fn extract_fact(body: &str, has_project: bool) -> Option<(bool, &str)> {
+    let body = body.trim_start_matches(['：', ':', ' ', '，', ',']);
+    let (global, body) = if let Some(s) = body
+        .strip_prefix("全局：")
+        .or_else(|| body.strip_prefix("全局:"))
+        .or_else(|| body.strip_prefix("global:"))
+        .or_else(|| body.strip_prefix("Global:"))
     {
         (true, s)
-    } else if fact.is_some()
-        && let Some(s) = body
-            .strip_prefix("项目：")
-            .or_else(|| body.strip_prefix("项目:"))
-            .or_else(|| body.strip_prefix("project:"))
-            .or_else(|| body.strip_prefix("Project:"))
+    } else if let Some(s) = body
+        .strip_prefix("项目：")
+        .or_else(|| body.strip_prefix("项目:"))
+        .or_else(|| body.strip_prefix("project:"))
+        .or_else(|| body.strip_prefix("Project:"))
     {
         if !has_project {
             return None;
         }
         (false, s)
-    } else if [
-        "这个项目使用",
-        "这个项目采用",
-        "这个项目约定",
-        "本项目使用",
-        "本项目采用",
-        "本项目约定",
-        "项目使用",
-        "项目采用",
-        "项目约定",
-        "this project uses ",
-    ]
-    .iter()
-    .any(|s| body.to_lowercase().starts_with(s))
-    {
-        if !has_project {
-            return None;
-        }
-        (false, body)
-    } else if fact.is_some()
-        || [
-            "我喜欢",
-            "我习惯",
-            "我偏好",
-            "我希望以后",
-            "以后请",
-            "以后都",
-            "i prefer ",
-            "i always ",
-        ]
-        .iter()
-        .any(|s| body.to_lowercase().starts_with(s))
-    {
-        (!has_project, body)
     } else {
-        return None;
+        (!has_project, body)
     };
     let body = body.trim();
     (!body.is_empty()).then_some((global, body))

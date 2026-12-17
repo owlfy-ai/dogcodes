@@ -19,10 +19,16 @@ import { pickCopy } from "../i18n/workflowDetail";
 import { AgentIcon, providerLabel } from "../agentPresentation";
 import { BotModelPicker, useBotRuntimes } from "./BotModelPicker";
 import { BotSettings, type Settings } from "./BotSettings";
-import type { Plan, Workflow, WorkflowControl, WorkflowRequest } from "./types";
+import type { MemoryEntry, Plan, Workflow, WorkflowControl, WorkflowRequest } from "./types";
 import "./bot.css";
 import { deliveryIssue } from "../i18n/delivery";
 import { BotRun } from "./BotRun";
+
+type MemoryChange = { projectId: string | null } & (
+  | { action: "alias"; text: string }
+  | { action: "update"; id: string; version: number; text: string }
+  | { action: "forget"; id: string; version: number }
+);
 
 export type Item = {
   sequence: number;
@@ -44,6 +50,7 @@ export type Item = {
       text?: string;
       dispatch?: { id: string; plan: Plan; directory?: ProjectSummary };
       directoryLink?: string;
+      memoryChange?: MemoryChange;
       readDirectories?: string[];
       started?: string;
       tools?: string[];
@@ -119,11 +126,14 @@ export function BotHome({
   const [settings, setSettings] = useState<Settings | null>(null);
   const [editing, setEditing] = useState<"main" | "memory" | "agent" | null>(null);
   const editTrigger = useRef<HTMLButtonElement>(null);
+  const memoryTrigger = useRef<HTMLButtonElement>(null);
   const [items, setItems] = useState<Item[]>([]);
   const [more, setMore] = useState(false);
   const [pending, setPending] = useState(false);
   const [busy, setBusy] = useState(false);
   const [savedLink, setSavedLink] = useState("");
+  const [memoryDialog, setMemoryDialog] = useState<{ sequence: number; change: MemoryChange; old?: string } | null>(null);
+  const [appliedChange, setAppliedChange] = useState<number | null>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
     setEditing(null);
@@ -366,6 +376,47 @@ export function BotHome({
       setBusy(false);
     }
   }
+  function memoryTitle(change: MemoryChange) {
+    return change.action === "forget" ? c.forgetMemory : change.action === "alias" ? c.aliasMemory : c.changeMemory;
+  }
+  async function previewMemory(sequence: number, change: MemoryChange) {
+    setBusy(true);
+    setError("");
+    try {
+      const rows = await request<MemoryEntry[]>({ type: "memories", projectId: change.projectId });
+      const old = change.action === "alias" ? undefined : rows.find((n) =>
+        n.id === change.id && n.version === change.version && n.kind === "note" && n.projectId === change.projectId);
+      if (change.action !== "alias" && !old) return setError(c.changed);
+      if (change.action === "alias" && rows.some(n => n.kind === "alias" && n.text === change.text))
+        return setAppliedChange(sequence);
+      setMemoryDialog({ sequence, change, old: old?.text });
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function confirmMemory() {
+    if (!memoryDialog || busy || pending || memoryDialog.sequence !== lastTurn?.sequence) return;
+    const { change, sequence } = memoryDialog;
+    setBusy(true);
+    try {
+      await request({
+        type: change.action === "forget" ? "delete_memory" : "save_memory",
+        projectId: change.projectId,
+        ...(change.action === "alias"
+          ? { id: "mem_" + ulid(), version: 0, kind: "alias" }
+          : { id: change.id, version: change.version, kind: "note" }),
+        ...(change.action !== "forget" ? { text: change.text } : {}),
+      });
+      setAppliedChange(sequence);
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setMemoryDialog(null);
+      setBusy(false);
+    }
+  }
   async function rememberDirectory(text: string) {
     if (busy || pending) return;
     setBusy(true);
@@ -485,6 +536,8 @@ export function BotHome({
     const targetId =
       data.response?.dispatch?.plan.projectId ??
       data.response?.readProjectId ??
+      data.response?.memoryChange?.projectId ??
+      data.response?.saved?.projectId ??
       workflows.find((w) => w.id === data.response?.decision?.id)?.plan.projectId ??
       (data.response?.started && workflows.find((w) => w.id === data.response?.started)?.plan.projectId) ??
       data.projectId ??
@@ -530,6 +583,12 @@ export function BotHome({
               {workflows.find((w) => w.id === reply.decision!.id)?.plan.goal ?? c.changed}
             </button>
           )}
+          {reply?.memoryChange && (appliedChange === sequence ? <small>{c.memoryDone}</small> :
+            item === lastTurn ? (
+              <button ref={memoryTrigger} disabled={busy || pending} onClick={() => void previewMemory(sequence, reply.memoryChange!)}>
+                {memoryTitle(reply.memoryChange)}
+              </button>
+            ) : <small>{memoryTitle(reply.memoryChange)}</small>)}
           {reply?.directoryLink && (
             <>
               <p>{reply.directoryLink}</p>
@@ -546,6 +605,7 @@ export function BotHome({
             <p role="alert">
               {reply.error === "not_saved"
                 ? c.notSaved
+                : reply.error === "quota_exhausted" ? c.quotaExhausted
                 : reply.error === "runtime_unavailable"
                 ? c.runtimeUnavailable
                 : reply.error === "project_changed"
@@ -771,6 +831,24 @@ export function BotHome({
           </form>
         </div>
       </div>
+      {memoryDialog && (
+        <ConfirmDialog
+          returnFocus={memoryTrigger}
+          title={memoryTitle(memoryDialog.change)}
+          confirmLabel={memoryTitle(memoryDialog.change)}
+          busy={busy}
+          disabled={pending || memoryDialog.sequence !== lastTurn?.sequence}
+          onCancel={() => setMemoryDialog(null)}
+          onConfirm={() => void confirmMemory()}
+          tone={memoryDialog.change.action === "forget" ? "danger" : "primary"}
+        >
+          <small>{memoryDialog.change.projectId
+            ? projects.find(p => p.projectId === memoryDialog.change.projectId)?.displayName ?? a.scoped
+            : a.global}</small>
+          {memoryDialog.old && <p>{memoryDialog.old}</p>}
+          {memoryDialog.change.action !== "forget" && <p>{memoryDialog.old && "→ "}{memoryDialog.change.text}</p>}
+        </ConfirmDialog>
+      )}
       {confirm && selected && (
         <ConfirmDialog
           title={title}

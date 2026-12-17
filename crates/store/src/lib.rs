@@ -532,6 +532,27 @@ impl CoreRepository for SqliteStore {
         let db = self.connection.lock().map_err(poison_error)?;
         workflows::memories(&db, project)
     }
+    async fn extend_memory(
+        &self,
+        entry: &agent_protocol::workflow::MemoryEntry,
+        until: i64,
+    ) -> Result<(), RepositoryError> {
+        let db = self.connection.lock().map_err(poison_error)?;
+        let Some(meta) = &entry.meta else {
+            return Ok(());
+        };
+        if meta.source != agent_protocol::workflow::MemorySource::Inferred
+            || !meta.expires_at.is_some_and(|at| at < until)
+        {
+            return Ok(());
+        }
+        db.execute("UPDATE workflow_memory_meta SET metadata=json_set(metadata,'$.expiresAt',?3)
+            WHERE memory_id=?1 AND json_extract(metadata,'$.expiresAt')=?4
+            AND json_extract(metadata,'$.botId') IS ?5 AND json_extract(metadata,'$.source')='inferred'
+            AND EXISTS (SELECT 1 FROM workflow_memory WHERE id=?1 AND version=?2 AND deleted=0)",
+            params![entry.id.as_str(),entry.version,until,meta.expires_at,meta.bot_id]).map_err(storage_error)?;
+        Ok(())
+    }
     async fn edit_workflow_memory(
         &self,
         entry: &agent_protocol::workflow::MemoryEntry,
@@ -4600,7 +4621,7 @@ mod tests {
 
     /// Submits a turn through the same optimistic-concurrency contract the UI
     /// uses: the envelope must carry the task's current stream version.
-    async fn submit_turn(core: &Arc<Core>, task_id: &TaskId, prompt: &str) {
+    pub(super) async fn submit_turn(core: &Arc<Core>, task_id: &TaskId, prompt: &str) {
         let expected = tokio::time::timeout(std::time::Duration::from_secs(2), async {
             loop {
                 let snapshot = core.bootstrap().await.unwrap();

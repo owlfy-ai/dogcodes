@@ -223,11 +223,21 @@ impl Core {
         change: Change,
         artifact: Option<NewArtifact>,
     ) -> Result<(), CoreError> {
+        let acceptance = matches!(
+            &change,
+            Change::Delivery {
+                step: super::delivery::Step::Ready { .. }
+            }
+        );
         let outcome = self
             .repository
             .append(Self::workflow_request(id, version, change, artifact)?)
             .await?;
         self.publish(&outcome.events);
+        // A memory write must never block acceptance or be repeated during replay.
+        if acceptance && let Ok(w) = self.workflow(id).await {
+            let _ = self.remember_verification(&w).await;
+        }
         Ok(())
     }
 

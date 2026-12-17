@@ -376,6 +376,24 @@ it("saves Bot identity, system prompt and automatic recall preference", async ()
   expect(onName).toHaveBeenLastCalledWith("Milo");
 });
 
+it("keeps sharing project memory opt-in and dependent on recall", async () => {
+  const { client, workflow } = homeClient();
+  await act(async () => root.render(<WorkflowAssistant client={client} projects={projects} onOpenTask={vi.fn()} />));
+  await click(buttonNamed("Bot 设置"));
+  await click(buttonNamed("风格与记忆"));
+  const share = document.querySelector<HTMLInputElement>("[name=bot-share-memory]")!;
+  expect(share.checked).toBe(false);
+  await click(document.querySelector("[name=bot-recall]")!);
+  expect(share.disabled).toBe(true);
+  await click(document.querySelector("[name=bot-recall]")!);
+  await click(share);
+  await click(document.querySelector("dialog button[type=submit]")!);
+  expect(workflow).toHaveBeenCalledWith({
+    type: "bot",
+    request: expect.objectContaining({ profile: expect.objectContaining({ shareProjectMemory: true }) }),
+  });
+});
+
 it("confirms pause for the linked workflow and returns to global scope on a new topic", async () => {
   const { client, workflow } = homeClient({ decision: { id: "draft", version: 1, control: { action: "pause" } } });
   await act(async () => root.render(<WorkflowAssistant client={client} projects={projects} onOpenTask={vi.fn()} />));
@@ -697,7 +715,8 @@ function inlineRun(join: boolean, otherIds: string[] = []) {
       flow.status = status[action];
       return structuredClone(flow);
     }
-    if (call.type === "memories") return [];
+    if (call.type === "memories") return [{ id: "m1", version: 2, kind: "note", projectId: "one", text: "退款按支付时间统计" }];
+    if (call.type === "delete_memory") return {};
     if (call.type === "save_memory") return { id: call.id, version: 1 };
     if (call.type === "screenshot") return "anBlZw==";
     if (call.type === "approval_history") return [{node:"n0",attempt:1,at:10,state:"resolved"}];
@@ -724,6 +743,30 @@ function inlineRun(join: boolean, otherIds: string[] = []) {
     });
   return { api, step, add, render, open, flow };
 }
+
+it("shows the current project note and waits for confirmation before forgetting it", async () => {
+  const { add, api, render } = inlineRun(false);
+  add("bot.reply", { name: "Milo", response: { memoryChange: { action: "forget", id: "m1", version: 2, projectId: "one" } } });
+  await render();
+  await click(buttonNamed("删除记忆"));
+  expect(document.querySelector("dialog")?.textContent).toContain("退款按支付时间统计");
+  expect(api).not.toHaveBeenCalledWith(expect.objectContaining({ type: "delete_memory" }));
+  await click(document.querySelector("dialog footer .app-dialog-button--danger")!);
+  expect(api).toHaveBeenCalledWith({ type: "delete_memory", id: "m1", version: 2, projectId: "one", kind: "note" });
+  expect(host.textContent).toContain("记忆已更新");
+});
+
+it("never applies a memory correction to a newer version", async () => {
+  const { add, api, render } = inlineRun(false);
+  add("bot.reply", { name: "Milo", response: {
+    memoryChange: { action: "update", id: "m1", version: 1, projectId: "one", text: "按退款时间统计" },
+  } });
+  await render();
+  await click(buttonNamed("更新记忆"));
+  expect(api).toHaveBeenCalledWith({ type: "memories", projectId: "one" });
+  expect(document.querySelector("dialog")).toBeNull();
+  expect(api).not.toHaveBeenCalledWith(expect.objectContaining({ type: "save_memory" }));
+});
 
 it("identifies both sources and remembers the folder only after confirmation", async () => {
   const { add, api, render } = inlineRun(false);

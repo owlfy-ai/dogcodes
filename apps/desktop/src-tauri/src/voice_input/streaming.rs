@@ -6,27 +6,33 @@
 //! stretch is only cut, and its text locked, once it grows too long to
 //! re-decode cheaply; the cut goes where the recording is quietest.
 //!
+//! Even a cut at a real pause costs accuracy: the model settles unclear words
+//! from the whole utterance, and a few seconds of earlier audio do not bring
+//! that back. The live text is therefore a preview, and the result is one
+//! more pass over the whole recording once the microphone stops.
+//!
 //! Loudness is not used to decide whether someone is speaking: on a quiet
 //! microphone in a noisy room, speech can sit barely above the noise, and an
 //! energy threshold then cuts sentences in half or holds back their drafts.
 
 use super::inference::Server;
-use super::recording::{Audio, has_signal, wav};
+use super::recording::{Audio, MAX_SECONDS, has_signal, wav};
 use anyhow::Result;
 use serde::Serialize;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tauri::ipc::Channel;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
 const FRAMES_PER_SECOND: usize = 50; // 20 ms frames
-/// Time between two recognitions of the open stretch.
+/// Shortest pause between two recognitions of the open stretch.
 const HOP: Duration = Duration::from_millis(600);
 /// Past this length the open stretch is cut, to bound the re-decoding cost.
-/// Metal re-decodes 20 s in about 0.4 s; the CPU build takes about 2 s.
+/// Metal re-decodes a whole 50 s recording in about 1 s, so there it is never
+/// cut; the CPU build takes about 1 s for 12 s, and much longer on slow PCs.
 const MAX_OPEN_FRAMES: usize = if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
-    24 * FRAMES_PER_SECOND
+    (MAX_SECONDS as usize + 1) * FRAMES_PER_SECOND
 } else {
     12 * FRAMES_PER_SECOND
 };
@@ -85,19 +91,19 @@ impl Dictation {
         &self.levels
     }
 
-    /// Recognizes `audio`, which starts at the open stretch, and records the step.
+    /// Recognizes `audio`, which starts at sample `from`, and records the step.
     #[allow(clippy::cast_precision_loss)]
     async fn recognize(
         &mut self,
         kind: &'static str,
         server: &Server,
         audio: &[i16],
+        from: usize,
         heard: usize,
         prompt: Option<&str>,
     ) -> Result<String> {
-        let started = std::time::Instant::now();
+        let started = Instant::now();
         let text = server.transcribe(wav(audio, self.rate)?, prompt).await?;
-        let from = self.start_sample();
         let seconds = |samples: usize| samples as f32 / self.rate as f32;
         self.steps.push(Step {
             kind,
@@ -272,7 +278,15 @@ async fn run(
         let offset = dictation.start_sample();
         let samples = audio.snapshot(offset);
         dictation.feed(&samples, offset);
-        let text = match hop(&server, &mut dictation, &samples, offset, prompt.as_deref()).await {
+        let started = Instant::now();
+        // Stopping drops the hop in flight: the final pass recognizes everything
+        // again, and should not wait behind a preview nobody will see.
+        let result = tokio::select! {
+            result = hop(&server, &mut dictation, &samples, offset, prompt.as_deref()) => result,
+            _ = stopped.wait_for(|stop| *stop) => break,
+        };
+        let busy = started.elapsed();
+        let text = match result {
             Ok(text) => text,
             Err(error) => {
                 eprintln!("voice input live recognition failed: {error:#}");
@@ -287,7 +301,7 @@ async fn run(
         }
         tokio::select! {
             _ = stopped.wait_for(|stop| *stop) => {}
-            () = tokio::time::sleep(HOP) => {}
+            () = tokio::time::sleep(pause(busy)) => {}
         }
     }
     Outcome {
@@ -295,6 +309,12 @@ async fn run(
         server: Some(server),
         prompt,
     }
+}
+
+/// Time to wait after a hop that took `busy`: at least as long as the hop
+/// itself, so live recognition keeps a slow device busy at most half the time.
+fn pause(busy: Duration) -> Duration {
+    HOP.max(busy)
 }
 
 /// Recognizes the open stretch once, cutting it first if it grew too long.
@@ -307,50 +327,49 @@ async fn hop(
     prompt: Option<&str>,
 ) -> Result<Option<String>> {
     let heard = offset + samples.len();
+    let mut committed = false;
     if let Some(end) = dictation.boundary() {
         let audio = dictation.sentence(samples, offset, Some(end));
         let text = if has_signal(audio, dictation.rate) {
+            let from = dictation.start_sample();
             dictation
-                .recognize("commit", server, audio, heard, prompt)
+                .recognize("commit", server, audio, from, heard, prompt)
                 .await?
         } else {
             String::new()
         };
         dictation.commit(end, &text);
-        return Ok(Some(dictation.text("")));
+        committed = true;
     }
+    // After a cut, the rest is recognized right away: showing the locked text
+    // alone would make everything after the cut vanish until the next hop.
     let audio = dictation.sentence(samples, offset, None);
     if !dictation.has_audio() || !has_signal(audio, dictation.rate) {
-        return Ok(None);
+        return Ok(committed.then(|| dictation.text("")));
     }
+    let from = dictation.start_sample();
     let draft = dictation
-        .recognize("draft", server, audio, heard, prompt)
+        .recognize("draft", server, audio, from, heard, prompt)
         .await?;
     Ok(Some(dictation.text(&draft)))
 }
 
-/// Recognizes what is left of the recording once the microphone has stopped.
+/// Recognizes the whole recording once the microphone has stopped, so no
+/// word is left settled without the context of the rest.
 pub(super) async fn finish(
     server: &Server,
     dictation: &mut Dictation,
     audio: &Audio,
     prompt: Option<&str>,
 ) -> Result<String> {
-    // One pass over everything still open, including a sentence that ended
-    // while the last hop was running: fewer calls make the result arrive sooner.
-    let offset = dictation.start_sample();
-    let rest = audio.snapshot(offset);
-    dictation.feed(&rest, offset);
-    // The tail may be quieter than the speech threshold and still hold a word:
-    // recognize it unless it is plain silence.
-    let tail = if has_signal(&rest, audio.rate) {
-        dictation
-            .recognize("final", server, &rest, offset + rest.len(), prompt)
-            .await?
-    } else {
-        String::new()
-    };
-    Ok(dictation.text(&tail))
+    let samples = audio.snapshot(0);
+    if !has_signal(&samples, audio.rate) {
+        return Ok(String::new());
+    }
+    let text = dictation
+        .recognize("final", server, &samples, 0, samples.len(), prompt)
+        .await?;
+    Ok(text.trim().to_owned())
 }
 
 #[cfg(test)]
@@ -437,6 +456,20 @@ mod tests {
     }
 
     #[test]
+    fn slow_recognition_lengthens_the_pause_between_hops() {
+        assert_eq!(pause(Duration::from_millis(100)), HOP);
+        assert_eq!(pause(Duration::from_secs(2)), Duration::from_secs(2));
+    }
+
+    #[test]
+    fn apple_silicon_never_cuts_a_recording_within_its_limit() {
+        if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+            let dictation = fed(&signal(&[(MAX_SECONDS as f32, true)]));
+            assert!(dictation.boundary().is_none());
+        }
+    }
+
+    #[test]
     fn transcripts_join_with_spaces_only_between_latin_words() {
         assert_eq!(join("你好。", "今天"), "你好。今天");
         assert_eq!(join("Hello.", "world"), "Hello. world");
@@ -503,6 +536,12 @@ mod tests {
             stopping.elapsed().as_secs_f32(),
             outcome.dictation.committed
         );
+        for step in outcome.dictation.steps.iter().filter(|s| s.kind != "draft") {
+            println!(
+                "{} {:.2}s..{:.2}s {}",
+                step.kind, step.from, step.to, step.text
+            );
+        }
         assert!(!partials.lock().unwrap().is_empty());
         assert!(!text.is_empty());
     }

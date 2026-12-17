@@ -30,6 +30,7 @@ export interface Settings {
     thinking?: string | null;
     fullAccess?: boolean;
     autonomy?: "suggest" | "collaborate" | "develop" | "deliver";
+    shareProjectMemory?: boolean;
     learn: boolean;
     recall: boolean;
   };
@@ -241,6 +242,11 @@ export function BotSettings({ initial, client, request, onClose, section = "main
             </label>
             <label className="be-switch">{c.recallLabel}
               <input role="switch" type="checkbox" name="bot-recall" checked={profile.recall} onChange={e => update({ recall: e.target.checked })} />
+            </label>
+            <label className="be-switch">
+              <span>{c.shareProjectMemory}<small>{c.shareHint}</small></span>
+              <input role="switch" type="checkbox" name="bot-share-memory" checked={!!profile.shareProjectMemory && profile.recall}
+                disabled={!profile.recall} onChange={e => update({ shareProjectMemory: e.target.checked })} />
             </label>
             <small>{c.privacy}</small>
           </SettingRow>

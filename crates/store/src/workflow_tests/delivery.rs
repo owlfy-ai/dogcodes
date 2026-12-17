@@ -29,7 +29,7 @@ fn git(path: &Path, args: &[&str]) -> String {
 }
 
 const REQUEST: &str = "帮我在钵钵虾中实现会员积分系统，Claude 负责后端，Gemini 负责前端，GPT 负责测试，Kimi 负责审查。你自行协调他们，发现问题就安排返工，直到功能开发完成、测试通过，再通知我验收。";
-struct Worker(agent_domain::ExecutorRef);
+pub(super) struct Worker(pub(super) agent_domain::ExecutorRef);
 struct Steering(std::path::PathBuf);
 #[async_trait::async_trait]
 impl driver_api::TurnSteering for Steering {
@@ -413,6 +413,7 @@ impl AgentDriver for Worker {
         system: Option<&str>,
     ) -> Result<SessionHandle, DriverError> {
         assert!(system.is_some_and(|v| v.contains("maxReworks")
+            || v.contains("Select relevant memory by meaning")
             || v.contains("independent UI tester")
             || v.contains("No tools are available")));
         Ok(SessionHandle::new("bot".into()))
@@ -439,7 +440,51 @@ impl AgentDriver for Worker {
         let provider = self.0.provider_id.as_str();
         let text = if provider == "fake" {
             let input: Value = serde_json::from_str(&r.prompt).unwrap();
-            if input["goal"] == "fixture-navigation" {
+            if input["notes"].is_array() && input["query"].is_string() {
+                if input["query"] == "我偏好分两次提交" || input["query"] == "检索约定"
+                {
+                    "[]".into()
+                } else {
+                    "[0]".into()
+                }
+            } else if input["user"] == "检索约定" {
+                if input["toolResults"][0].is_null() {
+                    json!({"tool":"memory_search","arguments":{"query":"依赖管理","projectKey":"p1"}}).to_string()
+                } else {
+                    assert_eq!(
+                        input["toolResults"][0]["result"][0]["text"],
+                        "团队已改用 bun"
+                    );
+                    "<answer>已查到</answer>".into()
+                }
+            } else if input["user"] == "我喜欢这个方案吗？" {
+                "<answer>仅提问</answer>".into()
+            } else if let Some(user) = input["user"].as_str().filter(|s| {
+                matches!(
+                    *s,
+                    "我偏好分两次提交"
+                        | "团队一直用 pnpm 安装依赖"
+                        | "更正一下，团队已改用 bun"
+                        | "以后用 yarn 安装依赖"
+                        | "不要记住包管理器"
+                        | "忘掉包管理器"
+                        | "保存伪造片段"
+                        | "测试别名"
+                )
+            }) {
+                if !input["toolResults"][0].is_null() {
+                    "<answer>好的</answer>".into()
+                } else {
+                    match user {
+                    "更正一下，团队已改用 bun"=>json!({"tool":"memory_update","arguments":{"index":0,"text":"团队已改用 bun","durable":true}}),
+                    "以后用 yarn 安装依赖"=>json!({"tool":"memory_update","arguments":{"index":0,"text":user}}),
+                    "不要记住包管理器" | "忘掉包管理器"=>json!({"tool":"memory_forget","arguments":{"index":0}}),
+                    "保存伪造片段"=>json!({"tool":"memory_save","arguments":{"text":"fabricated fact"}}),
+                    "测试别名"=>json!({"tool":"memory_relate","arguments":{"name":"测试别名","projectKey":"p1"}}),
+                    _=>json!({"tool":"memory_save","arguments":{"text":user}})
+                }.to_string()
+                }
+            } else if input["goal"] == "fixture-navigation" {
                 assert!(
                     !r.prompt.contains("test-reader")
                         && !r.prompt.contains("test-books")
@@ -1068,6 +1113,24 @@ async fn points(group: bool, dirty: bool, folder: bool) {
         );
     }
     assert_eq!(desk.approved.as_ref(), Some(&d.head));
+    let memories = core
+        .workflow_call(
+            ActorRef::LocalUser,
+            WorkflowCall::Memories {
+                project_id: Some(w.plan.project_id.clone()),
+            },
+        )
+        .await
+        .unwrap();
+    assert!(
+        memories
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|n| n["meta"]["source"] == "verified"
+                && n["text"].as_str().unwrap().contains("node")),
+        "{memories}"
+    );
     assert_eq!(desk.history.len(), usize::from(desk.turns));
     assert!(
         desk.history

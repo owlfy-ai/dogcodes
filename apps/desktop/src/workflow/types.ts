@@ -116,7 +116,7 @@ export interface Workflow {
 }
 export type WorkflowControl = { action: "pause" | "resume" | "cancel" } | { action: "retry"; nodeId: string };
 export interface MemoryEntry {
-  meta?: { source: "inferred" | "manual" | "conversation"; expiresAt: number | null; requestId?: string };
+  meta?: { source: "inferred" | "manual" | "conversation" | "verified"; expiresAt: number | null; requestId?: string };
   id: string;
   projectId: string | null;
   kind: "note" | "alias";

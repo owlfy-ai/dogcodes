@@ -53,7 +53,7 @@ pub(super) fn detect(root: &Path) -> Vec<Check> {
     checks
 }
 
-fn argv(check: Check) -> &'static [&'static str] {
+pub(in crate::workflow) fn argv(check: Check) -> &'static [&'static str] {
     match check {
         Check::Flutter => &[
             "flutter",

@@ -1,5 +1,9 @@
 const zh = {
   scheduled: "定时巡检", interval: " 分钟一次", nextRun: "下次 ",
+  shareProjectMemory: "让执行 Agent 使用项目记忆",
+  shareHint: "只提供当前项目的笔记和验收经验。默认 Bot 的设置也适用于独立对话。",
+  changeMemory: "更新记忆", forgetMemory: "删除记忆", aliasMemory: "添加项目别名", memoryDone: "记忆已更新",
+  verified: "验收经验",
   inferred: "推断", expiredMemory: "已过期",
   routedSteps: (n: number) => `自动选人 ${n} 步`, switches: (n: number) => `交接 ${n} 次`,
   queueTime: "累计等待", workerCost: "已知执行费用",
@@ -76,6 +80,7 @@ const zh = {
   backupHint: "主助手额度耗尽时，允许备用助手使用默认模型接收当前对话、项目上下文和工作报告。额度恢复后，下一轮优先使用主助手。",
   removeBackup: "取消备用",
   quotaWait: "等待额度恢复",
+  quotaExhausted: "助手额度已用完，请切换助手或在额度恢复后重试。",
   resumeAt: "预计重试",
   switchedBack: "已恢复主助手",
   resumedStep: "已自动续跑",
@@ -145,6 +150,10 @@ const zh = {
 };
 const en: typeof zh = {
   scheduled: "Scheduled inspection", interval: " min interval", nextRun: "Next ",
+  shareProjectMemory: "Share project notes with executing agents",
+  shareHint: "Only this project's notes and verified checks are shared. The default bot also covers standalone chats.",
+  changeMemory: "Update memory", forgetMemory: "Delete memory", aliasMemory: "Add project alias", memoryDone: "Memory updated",
+  verified: "Verified checks",
   inferred: "Inferred", expiredMemory: "Expired",
   routedSteps: n => `${n} auto-routed`, switches: n => `${n} switches`,
   queueTime: "Queue", workerCost: "Reported worker cost",
@@ -222,6 +231,7 @@ const en: typeof zh = {
   backupHint: "When the primary runs out of quota, allow this agent’s default model to receive the conversation, project context and reports. The primary gets priority on the next turn after reset.",
   removeBackup: "Remove backup",
   quotaWait: "Waiting for quota",
+  quotaExhausted: "The assistant is out of quota. Switch assistants or try again after the reset.",
   resumeAt: "Retry scheduled for",
   switchedBack: "Primary restored",
   resumedStep: "Resumed automatically",

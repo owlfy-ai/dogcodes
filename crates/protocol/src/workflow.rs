@@ -321,6 +321,7 @@ pub struct MemoryEntry {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MemorySource {
+    Verified,
     Manual,
     Conversation,
     Inferred,

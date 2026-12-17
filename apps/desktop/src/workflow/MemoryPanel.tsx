@@ -76,6 +76,7 @@ export function MemoryPanel({
               <span>
                 <small>{m.kind === "alias" ? c.alias : m.projectId ? c.scoped : c.global}
                   {" · v"}{m.version}{" · "}{new Date(m.updatedAt).toLocaleDateString(resolvedLanguage)}
+                  {m.meta?.source === "verified" && " · " + botCopy(resolvedLanguage).verified}
                   {m.meta?.source === "inferred" && " · " + botCopy(resolvedLanguage).inferred}
                   {m.meta?.expiresAt && (m.meta.expiresAt <= Date.now()
                     ? " · " + botCopy(resolvedLanguage).expiredMemory

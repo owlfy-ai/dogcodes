@@ -1069,7 +1069,14 @@ async fn bot_inbox_drains_bursts_in_order_and_supports_scrollback() {
 async fn bot_scopes_automatic_learning_to_explicit_user_preferences() {
     use serde_json::json;
     let store = Arc::new(SqliteStore::open_in_memory().unwrap());
-    let (core, _, plan) = setup(&store).await;
+    let core = Arc::new(Core::new(store.clone()));
+    register(
+        &core,
+        store.as_ref(),
+        Arc::new(delivery::Worker(executor("fake"))),
+    )
+    .await;
+    let plan = test_plan(&core, "/tmp/workflow-fixture").await;
     for text in [
         "Remember global: use Chinese",
         "我偏好分两次提交",
@@ -1116,6 +1123,205 @@ async fn bot_scopes_automatic_learning_to_explicit_user_preferences() {
             .iter()
             .any(|n| n["text"] == "我偏好分两次提交")
     );
+}
+
+#[tokio::test]
+async fn bot_semantic_memory_updates_are_scoped_and_grounded() {
+    use serde_json::json;
+    let store = Arc::new(SqliteStore::open_in_memory().unwrap());
+    let core = Arc::new(Core::new(store.clone()));
+    register(
+        &core,
+        store.as_ref(),
+        Arc::new(delivery::Worker(executor("fake"))),
+    )
+    .await;
+    let plan = test_plan(&core, "/tmp/workflow-fixture").await;
+    let ask = |text: &str| {
+        bot(
+            &core,
+            json!({"action":"send","version":0,"requestId":agent_domain::CommandId::new(),"projectId":plan.project_id,"text":text}),
+        )
+    };
+    let notes = || {
+        core.workflow_call(
+            ActorRef::LocalUser,
+            WorkflowCall::Memories {
+                project_id: Some(plan.project_id.clone()),
+            },
+        )
+    };
+    ask("团队一直用 pnpm 安装依赖").await.unwrap();
+    let first = wait_bot(&core).await;
+    let id = &first["items"][0]["data"]["response"]["saved"]["id"];
+    assert!(id.is_string(), "{first}");
+    ask("更正一下，团队已改用 bun").await.unwrap();
+    wait_bot(&core).await;
+    let rows = notes().await.unwrap();
+    assert_eq!(rows.as_array().unwrap().len(), 1);
+    assert_eq!(rows[0]["text"], "团队已改用 bun");
+    assert_eq!(rows[0]["id"], *id);
+    assert_eq!(rows[0]["version"], 2);
+    assert_eq!(rows[0]["meta"]["source"], "inferred");
+    assert_eq!(
+        rows[0]["meta"]["expiresAt"].as_i64().unwrap() - rows[0]["updatedAt"].as_i64().unwrap(),
+        90 * 86_400_000i64
+    );
+    for (text, action) in [
+        ("忘掉包管理器", "forget"),
+        ("不要记住包管理器", "forget"),
+        ("测试别名", "alias"),
+    ] {
+        ask(text).await.unwrap();
+        let inbox = wait_bot(&core).await;
+        assert_eq!(
+            inbox["items"][0]["data"]["response"]["memoryChange"]["action"], action,
+            "{inbox}"
+        );
+    }
+    ask("保存伪造片段").await.unwrap();
+    let inbox = wait_bot(&core).await;
+    assert_eq!(inbox["items"][0]["data"]["response"]["error"], "not_saved");
+    assert_eq!(notes().await.unwrap(), rows);
+
+    // Simulate an inferred fact nearing expiry. Search can find it even if
+    // initial recall found nothing. Extending its lifetime keeps pinned versions valid.
+    let soon = chrono::Utc::now().timestamp_millis() + 86_400_000;
+    store.connection.lock().unwrap().execute(
+        "UPDATE workflow_memory_meta SET metadata=json_set(metadata,'$.expiresAt',?1) WHERE memory_id=?2",
+        rusqlite::params![soon,id.as_str().unwrap()],
+    ).unwrap();
+    ask("检索约定").await.unwrap();
+    let inbox = wait_bot(&core).await;
+    let response = &inbox["items"][0]["data"]["response"];
+    assert_eq!(response["text"], "已查到", "{response}");
+    assert_eq!(response["recalled"][0]["id"], *id);
+    let refreshed = notes().await.unwrap();
+    assert_eq!(refreshed[0]["version"], 2);
+    assert!(refreshed[0]["meta"]["expiresAt"].as_i64().unwrap() > soon);
+    ask("记住项目：团队已改用 bun").await.unwrap();
+    wait_bot(&core).await;
+    let confirmed = notes().await.unwrap();
+    assert_eq!(confirmed[0]["meta"]["source"], "conversation");
+    assert!(confirmed[0]["meta"]["expiresAt"].is_null());
+    ask("以后用 yarn 安装依赖").await.unwrap();
+    let inbox = wait_bot(&core).await;
+    assert_eq!(
+        inbox["items"][0]["data"]["response"]["memoryChange"]["action"],
+        "update"
+    );
+    assert_eq!(notes().await.unwrap(), confirmed);
+}
+
+#[tokio::test]
+async fn bot_worker_context_is_project_only_and_opt_in() {
+    use serde_json::json;
+    let store = Arc::new(SqliteStore::open_in_memory().unwrap());
+    let (core, driver, plan) = setup(&store).await;
+    for text in ["记住全局：个人偏好", "记住项目：退款按支付时间统计"] {
+        bot(&core,json!({"action":"send","version":0,"requestId":agent_domain::CommandId::new(),"projectId":plan.project_id,"text":text})).await.unwrap();
+        wait_bot(&core).await;
+    }
+    let mut profile = bot(&core, json!({"action":"profile"})).await.unwrap()["profile"].clone();
+    for i in 0..2 {
+        if i == 1 {
+            profile["shareProjectMemory"] = json!(true);
+            bot(
+                &core,
+                json!({"action":"save","version":0,"profile":profile}),
+            )
+            .await
+            .unwrap();
+        }
+        let id = WorkflowId::new();
+        core.start_workflow(&id, ActorRef::LocalUser, plan.clone())
+            .await
+            .unwrap();
+        assert_eq!(finish(&core, &id).await.status, Status::Completed);
+        let requests = driver.received_requests().await;
+        assert_eq!(requests.len(), 4 * (i + 1));
+        for r in &requests[i * 4..] {
+            assert_eq!(r.prompt.contains("退款按支付时间统计"), i == 1);
+            assert!(!r.prompt.contains("个人偏好"));
+        }
+    }
+    let task_id = agent_domain::TaskId::new();
+    core.execute(CommandEnvelope::local(CoreCommand::CreateTask(
+        agent_protocol::CreateTask {
+            task_id: task_id.clone(),
+            project_id: plan.project_id,
+            title: "退款".into(),
+            preferred_executor: executor("fake"),
+        },
+    )))
+    .await
+    .unwrap();
+    crate::tests::submit_turn(&core, &task_id, "退款时间").await;
+    tokio::time::timeout(std::time::Duration::from_secs(3), async {
+        loop {
+            if let Some(req) = driver.received_requests().await.get(8) {
+                assert!(req.prompt.contains("退款按支付时间统计"));
+                assert!(!req.prompt.contains("个人偏好"));
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+#[ignore = "real local agent with synthetic project facts only"]
+async fn bot_live_semantic_memory() {
+    use serde_json::json;
+    let store = Arc::new(SqliteStore::open_in_memory().unwrap());
+    let core = Arc::new(Core::new(store.clone()));
+    let ex = if let Ok(provider) = std::env::var("DOGCODES_BOT_PROVIDER") {
+        let driver = local_bot_driver(
+            &provider,
+            std::env::var_os("DOGCODES_BOT_BIN").unwrap().into(),
+            std::env::var("DOGCODES_BOT_VERSION").unwrap(),
+            None,
+        )
+        .await;
+        register(&core, store.as_ref(), driver).await;
+        executor(&provider)
+    } else {
+        register_live_claude(&core, &store).await
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let plan = test_plan(&core, tmp.path().to_str().unwrap()).await;
+    let profile = json!({"name":"Milo","persona":"","systemPrompt":"","learn":true,"recall":true,"model":null,"executor":ex});
+    bot(
+        &core,
+        json!({"action":"save","version":0,"profile":profile}),
+    )
+    .await
+    .unwrap();
+    for text in [
+        "咱们团队的每份验收报告都必须在页脚附上归档编号 YX-718，以后交付时也要遵守。",
+        "验收报告页脚应附上什么编号？",
+    ] {
+        bot(&core,json!({"action":"send","version":1,"requestId":agent_domain::CommandId::new(),"projectId":plan.project_id,"text":text})).await.unwrap();
+        let inbox = wait_bot(&core).await;
+        let answer = &inbox["items"][0]["data"]["response"];
+        if text.contains("718") {
+            assert!(answer["saved"].is_object(), "{answer}");
+            bot(
+                &core,
+                json!({"action":"reset","requestId":agent_domain::CommandId::new()}),
+            )
+            .await
+            .unwrap();
+        } else {
+            assert!(answer["recalled"][0]["id"].is_string(), "{answer}");
+            assert!(
+                answer["text"].as_str().unwrap_or_default().contains("718"),
+                "{answer}"
+            );
+        }
+    }
 }
 
 #[tokio::test]

@@ -22,7 +22,7 @@ mod runtime;
 pub use git::configure_git;
 pub(super) mod shadow;
 pub(super) mod snapshot;
-mod verify;
+pub(super) mod verify;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
