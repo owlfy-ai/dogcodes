@@ -72,7 +72,7 @@ it("marks the time only where little is left", async () => {
 it("previews account windows in the shared picker without the old quota table", async () => {
   const option = (id: string, windows: unknown[]) => ({ key: id, executor: { providerId: id, installationId: id }, quota: quota(windows) });
   const show = (options: ReturnType<typeof option>[]) => act(async () => root.render(<AgentPickerMenu options={options} selectedKey="" onSelect={() => {}} title="选择" label="选择" />));
-  const columns = () => document.querySelector(".composer-agent-list .model-quota-summary")?.textContent;
+  const columns = () => document.querySelector(".composer-model-list .model-quota-summary")?.textContent;
   await show([option("deepseek-harness", [])]);
   expect(columns()).toBe("额度暂无读数");
   await show([option("deepseek-harness", []), option("codex", [{ id: "primary", windowMinutes: 300, usedPercent: 22 }])]);

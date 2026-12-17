@@ -7,6 +7,7 @@ impl Core {
         changes: String,
         language: Option<&str>,
         model: Option<&str>,
+        thinking: Option<&str>,
     ) -> Result<String, String> {
         let admitted = self
             .admit_execution(&executor)
@@ -15,7 +16,15 @@ impl Core {
         let execution = admitted.execution();
         drop(admitted);
         let lifetime = execution.auxiliary_activity.lease(None);
-        summarize_with_driver(execution.driver, &changes, language, model, Some(lifetime)).await
+        summarize_with_driver(
+            execution.driver,
+            &changes,
+            language,
+            model,
+            thinking,
+            Some(lifetime),
+        )
+        .await
     }
 }
 
@@ -38,14 +47,26 @@ pub(super) async fn summarize_with_driver(
     changes: &str,
     language: Option<&str>,
     model: Option<&str>,
+    thinking: Option<&str>,
     lifetime: Option<std::sync::Arc<dyn crate::AnalysisLifetime>>,
 ) -> Result<String, String> {
     let prompt = summary_prompt(language.unwrap_or("zh-CN"), changes)?;
-    run_text_session(driver, prompt, model, lifetime, TextPurpose::Commit).await
+    run_text_session(
+        driver,
+        prompt,
+        model,
+        lifetime,
+        TextPurpose::Commit {
+            thinking: thinking.map(str::to_owned),
+        },
+    )
+    .await
 }
 
 pub(super) enum TextPurpose {
-    Commit,
+    Commit {
+        thinking: Option<String>,
+    },
     Workflow,
     Bot {
         system: String,
@@ -136,7 +157,7 @@ pub(super) async fn run_text_session_typed(
                 .await
                 .map_err(|e| e.to_string())?;
             start.check()?;
-            if !matches!(purpose, TextPurpose::Commit) {
+            let TextPurpose::Commit { thinking } = purpose else {
                 if !driver.supports_tool_free_session()
                     || requested.as_ref().is_some_and(|id| {
                         !catalog
@@ -151,15 +172,21 @@ pub(super) async fn run_text_session_typed(
                     .create_tool_free_session(&cwd, requested.as_deref(), None)
                     .await
                     .map_err(|e| e.to_string());
-            }
+            };
             // A chosen model no longer offered falls back to the native default.
             let model = requested
-                .filter(|id| catalog.models.iter().any(|model| &model.id == id))
+                .as_ref()
+                .filter(|id| catalog.models.iter().any(|model| &model.id == *id))
+                .cloned()
                 .or_else(|| catalog.default_model.clone());
-            let thinking = model
+            let lowest = model
                 .as_ref()
                 .and_then(|id| catalog.models.iter().find(|option| &option.id == id))
                 .and_then(|option| lowest_thinking(&option.thinking_options));
+            let thinking = thinking
+                .as_deref()
+                .filter(|_| model == requested)
+                .or(lowest);
             driver
                 .create_selected_session(
                     SessionRequest {
@@ -488,7 +515,7 @@ mod tests {
             events: std::sync::Mutex::new(None),
             prompts: std::sync::Mutex::new(vec![]),
         });
-        let summary = summarize_with_driver(driver.clone(), "diff data", None, None, None)
+        let summary = summarize_with_driver(driver.clone(), "diff data", None, None, None, None)
             .await
             .unwrap();
         assert!(!summary.is_empty());
@@ -502,11 +529,21 @@ mod tests {
         assert!(driver.stopped.load(std::sync::atomic::Ordering::SeqCst));
     }
     #[tokio::test]
-    async fn chosen_model_uses_its_lowest_thinking_and_unknown_falls_back() {
-        for (requested, expected) in [
-            (Some("fast"), (Some("fast".into()), Some("low".into()))),
+    async fn chosen_model_uses_explicit_or_lowest_thinking_and_unknown_falls_back() {
+        for (requested, thinking, expected) in [
+            (
+                Some("fast"),
+                None,
+                (Some("fast".into()), Some("low".into())),
+            ),
+            (
+                Some("fast"),
+                Some("medium"),
+                (Some("fast".into()), Some("medium".into())),
+            ),
             (
                 Some("gone"),
+                Some("medium"),
                 (Some("native-default".into()), Some("none".into())),
             ),
         ] {
@@ -517,7 +554,7 @@ mod tests {
                 events: std::sync::Mutex::new(None),
                 prompts: std::sync::Mutex::new(vec![]),
             });
-            summarize_with_driver(driver.clone(), "diff", None, requested, None)
+            summarize_with_driver(driver.clone(), "diff", None, requested, thinking, None)
                 .await
                 .unwrap();
             assert_eq!(*driver.selection.lock().unwrap(), Some(expected));
@@ -533,7 +570,7 @@ mod tests {
                 events: std::sync::Mutex::new(None),
                 prompts: std::sync::Mutex::new(vec![]),
             });
-            summarize_with_driver(driver.clone(), "diff", language, None, None)
+            summarize_with_driver(driver.clone(), "diff", language, None, None, None)
                 .await
                 .unwrap();
             driver
@@ -579,7 +616,7 @@ mod tests {
             prompts: std::sync::Mutex::new(vec![]),
         });
         assert_eq!(
-            summarize_with_driver(driver.clone(), "diff", None, None, None)
+            summarize_with_driver(driver.clone(), "diff", None, None, None, None)
                 .await
                 .unwrap(),
             "提高重试次数"
@@ -599,7 +636,7 @@ mod tests {
             prompts: std::sync::Mutex::new(vec![]),
         });
         assert!(
-            summarize_with_driver(driver.clone(), "diff", None, None, None)
+            summarize_with_driver(driver.clone(), "diff", None, None, None, None)
                 .await
                 .unwrap_err()
                 .contains("backendText.m8d6fff46")

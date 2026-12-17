@@ -1,8 +1,20 @@
-import type { ExecutorRef, ModelCatalog, TaskId } from "@dogcodes/protocol";
+import type { CoreClient, ExecutorRef, ModelCatalog, TaskId } from "@dogcodes/protocol";
 const FAILURE_TTL_MS = 30_000;
 /** Managed accounts of one installation may offer different models. */
 const accountInstallation = (executor: ExecutorRef) => executor.accountId ? `${executor.installationId ?? ""}#${executor.accountId}` : executor.installationId;
 export interface ModelCatalogScope { model?: string | null; taskId?: TaskId }
+const auxiliaryCatalogs = new WeakMap<CoreClient, ModelCatalogCache>();
+
+export function auxiliaryModelCache(client: CoreClient) {
+  const read = client.availableModels;
+  if (!read) return;
+  let cache = auxiliaryCatalogs.get(client);
+  if (!cache) {
+    cache = new ModelCatalogCache((executor, model, taskId, refresh) => read.call(client, executor, model, taskId, refresh), []);
+    auxiliaryCatalogs.set(client, cache);
+  }
+  return cache;
+}
 interface Priority { foreground: boolean }
 /** Successful scopes last for the Core lifetime; refresh keeps visible values. */
 export class ModelCatalogCache {

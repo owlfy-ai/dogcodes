@@ -91,6 +91,8 @@ enum Ask {
         language: Option<String>,
         #[serde(default)]
         model: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        thinking: Option<String>,
     },
     ReviewRunExists {
         task: TaskId,
@@ -326,12 +328,14 @@ impl ReviewFacts for AskingFacts {
         changes: String,
         language: Option<String>,
         model: Option<String>,
+        thinking: Option<String>,
     ) -> Result<String, String> {
         self.ask(Ask::SummarizeCommit {
             executor,
             changes,
             language,
             model,
+            thinking,
         })
         .await
     }
@@ -483,9 +487,10 @@ async fn answer(
             changes,
             language,
             model,
+            thinking,
         } => value(
             facts
-                .summarize_commit(executor, changes, language, model)
+                .summarize_commit(executor, changes, language, model, thinking)
                 .await?,
         ),
         Ask::ReviewRunExists { task, run } => value(facts.review_run_exists(&task, &run).await?),
@@ -621,6 +626,7 @@ impl ReviewFacts for NoFacts {
         _changes: String,
         _language: Option<String>,
         _model: Option<String>,
+        _thinking: Option<String>,
     ) -> Result<String, String> {
         Err("not available here".into())
     }

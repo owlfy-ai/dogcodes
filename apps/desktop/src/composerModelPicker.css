@@ -17,7 +17,8 @@
   width: min(calc(600px * var(--ui-scale, 1)), calc(100vw - 32px)); height: min(calc(420px * var(--ui-scale, 1)), 70vh);
   padding: 0; border: 1px solid var(--cmm-border); border-radius: 14px; background: var(--cmm-bg); color: var(--cmm-fg);
   box-shadow: 0 1px 2px #0000000d, 0 18px 44px -12px var(--cmm-shadow);
-  font-size: calc(14px * var(--ui-scale, 1)); line-height: 1.4; text-align: left;
+  font-size: calc(14px * var(--ui-scale, 1)); font-weight: 400; line-height: 1.4;
+  letter-spacing: normal; text-align: left; text-transform: none;
 }
 @media (prefers-color-scheme: light) {
   :root:not([data-theme="dark"]) .composer-model-menu { --cmm-bg: #fff; --cmm-fg: #2f2f2b; --cmm-muted: #8d8d87; --cmm-border: #e6e6e1; --cmm-hover: #f4f4f1; --cmm-active: #ebebe7; --cmm-shadow: #0000002e; }
@@ -30,7 +31,11 @@
 .composer-model-search input::placeholder { color: var(--cmm-muted); }
 .composer-model-search input::-webkit-search-cancel-button { display: none; }
 
-.composer-model-body { display: grid; grid-template-columns: calc(56px * var(--ui-scale, 1)) minmax(0, 1fr) minmax(calc(170px * var(--ui-scale, 1)), .72fr); flex: 1; min-height: 0; }
+.composer-model-body {
+  --cmm-rail-width: calc(56px * var(--ui-scale, 1));
+  display: grid; grid-template-columns: var(--cmm-rail-width) minmax(0, 1fr) minmax(calc(170px * var(--ui-scale, 1)), .72fr);
+  flex: 1; min-height: 0;
+}
 .composer-model-body > * { min-height: 0; overflow-y: auto; scrollbar-width: thin; }
 
 .composer-model-rail { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px 0; border-right: 1px solid var(--cmm-border); }
@@ -84,7 +89,7 @@
   position: absolute; width: 90%; height: 90%; transform: rotate(-90deg); pointer-events: none;
   fill: none; stroke: color-mix(in srgb, var(--cmm-muted) 24%, transparent); stroke-width: 2; stroke-linecap: round;
 }
-.model-quota-arc[data-stale] { opacity: .45; }
+.model-quota-arc[data-exhausted] > circle[stroke] { stroke-width: 2.5; }
 .model-quota-summary {
   grid-column: 1 / -1; display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 10px;
   padding-bottom: 3px; color: color-mix(in srgb, var(--cmm-muted) 68%, var(--cmm-fg));
@@ -130,43 +135,13 @@
   .composer-model-list > button.composer-model-option, .model-quota-summary { column-gap: 6px; }
   .composer-model-efforts > header > small { display: none; }
   .composer-model-efforts > header > span { white-space: nowrap; }
-  .composer-model-body { grid-template-columns: calc(52px * var(--ui-scale, 1)) minmax(0, 1fr) minmax(calc(120px * var(--ui-scale, 1)), .6fr); }
+  .composer-model-body {
+    --cmm-rail-width: calc(52px * var(--ui-scale, 1));
+    grid-template-columns: var(--cmm-rail-width) minmax(0, 1fr) minmax(calc(120px * var(--ui-scale, 1)), .6fr);
+  }
 }
 
-.composer-model-body[data-effort="false"] { grid-template-columns: calc(56px * var(--ui-scale, 1)) minmax(0, 1fr); }
+.composer-model-body[data-effort="false"] { grid-template-columns: var(--cmm-rail-width) minmax(0, 1fr); }
 .composer-model-body[data-effort="false"] .composer-model-list { border-right: 0; }
-.composer-model-menu:has(.composer-model-body[data-effort="false"]) { width: min(420px, calc(100vw - 32px)); }
 .app-dialog-body label.composer-model-search { display: flex; color: inherit; }
 .app-dialog-body .composer-model-search input { padding: 0; border: 0; background: transparent; box-shadow: none; }
-
-
-/* An executor-only destination expands the rail into a single click target per account. */
-.composer-model-menu[data-agent-only] {
-  width: min(calc(354px * var(--ui-scale, 1)), calc(100vw - 32px)); height: auto;
-  font-weight: 400; letter-spacing: normal; text-transform: none;
-}
-.composer-agent-list { display: flex; flex-direction: column; min-height: 0; max-height: min(calc(375px * var(--ui-scale, 1)), 58vh); }
-.composer-agent-list > header {
-  display: grid; gap: 2px; padding: 8px 16px 6px; color: var(--cmm-muted); flex: none;
-  border-bottom: 1px solid var(--cmm-border); font-size: calc(12.5px * var(--ui-scale, 1));
-}
-.composer-agent-list > header > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.composer-agent-list > header > span.model-quota-summary { display: block; }
-.composer-model-rail[data-expanded] {
-  min-height: 0; overflow-y: auto; scrollbar-width: thin; align-items: stretch;
-  gap: 0; padding: 4px 0; border: 0;
-}
-.composer-model-rail[data-expanded] > button:is(.agent-picker-option, .composer-agent-reset) {
-  display: flex; align-items: center; gap: 9px; width: 100%; height: auto; flex: none;
-  padding: 3px 16px 3px 9px; color: inherit; border: none; border-radius: 0;
-  background: transparent; font: inherit; text-align: start; cursor: pointer;
-}
-.composer-model-rail[data-expanded] > button.composer-agent-reset {
-  padding-block: 10px; border-bottom: 1px solid var(--cmm-border);
-}
-.composer-model-rail[data-expanded] > button.composer-agent-reset > svg:first-child {
-  width: calc(40px * var(--ui-scale, 1)); height: calc(18px * var(--ui-scale, 1)); color: var(--cmm-muted);
-}
-.composer-model-rail[data-expanded] > button:hover { background: var(--cmm-hover); }
-.composer-model-rail[data-expanded] > button[aria-pressed="true"] { background: var(--cmm-active); }
-.composer-model-rail[data-expanded] .model-option-label { gap: 1px; }

@@ -76,6 +76,7 @@ import { ConversationLoading } from "./ConversationLoading";
 import { StreamingTimeline, isTimelineDelta } from "./streamingTimeline";
 import { ConversationPages } from "./ConversationPages";
 import { StreamingMarkdownMessage } from "./MarkdownMessage";
+import { TranscriptModeContext, transcriptModes, type TranscriptMode } from "./AgentPlan";
 import { ConversationContent, SubagentPanel, activityOf } from "./ConversationActivity";
 import { lazy, memo, Suspense, Fragment, type ReactNode, type RefObject, FormEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -124,7 +125,7 @@ import { formatResetTime, formatProviderBalance, providerBalanceLabel, balanceKe
 import { createQuotaRefresh, type AgentRefreshProgress } from "./quotaRefresh";
 import { useLoadingVisibility } from "./useLoadingVisibility";
 import { accountQuotaReading, quotaShowsLastReading } from "./quotaFallback";
-import { currentAgentExecutor, readyAgentInstallations, installationsOnTarget, quotaBelongsTo, sameExecutor, executorKey as signInKey, visibleAgentInstallations } from "./agentOptions";
+import { currentAgentExecutor, readyAgentExecutors, readyAgentInstallations, installationsOnTarget, quotaBelongsTo, sameExecutor, executorKey as signInKey } from "./agentOptions";
 import { useAgentAccounts } from "./agentAccounts";
 import { AgentAccountsContext, agentPickerOptions } from "./agentPickerOptions";
 import { ComposerQuotaBar } from "./ComposerQuotaBar";
@@ -235,7 +236,7 @@ type ExecutorOption = {
 };
 
 type UiTheme = "system" | "light" | "dark";
-type PreferencesSection = "language" | null;
+type PreferencesSection = "transcript" | "language" | null;
 
 function readPreference<T extends string>(key: string, fallback: T): T {
   if (typeof window === "undefined") return fallback;
@@ -255,9 +256,9 @@ function isMacPlatform(): boolean {
   return typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
 }
 
-function PreferencesIcon({ kind }: { kind: "language" | "theme" | "scale" | "quota" | "notifications" }) {
+function PreferencesIcon({ kind }: { kind: "transcript" | "language" | "theme" | "scale" | "quota" | "notifications" }) {
   return <svg className="preferences-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-    {kind === "language" ? <>
+    {kind === "transcript" ? <path d="M3 5h14M3 10h9M3 15h12" /> : kind === "language" ? <>
       {/* 文 / A: translation glyph pair. */}
       <path d="M2.5 4.5h8M6.5 2.75V4.5M4.25 4.5c.7 2.9 2.6 5 5.25 6M8.75 4.5c-.6 3.2-2.7 5.6-6 6.9" />
       <path d="m10.5 17.25 3.25-7.5 3.25 7.5M11.6 14.75h4.3" />
@@ -304,6 +305,8 @@ function PreferencesMenu({
   onSection,
   onLanguage,
   onTheme,
+  mode,
+  onMode,
   onQuotaDisplay,
   onScale,
   anchorRef,
@@ -322,13 +325,15 @@ function PreferencesMenu({
   onSection: (section: PreferencesSection) => void;
   onLanguage: (value: UiLanguage) => void;
   onTheme: (value: UiTheme) => void;
+  mode: TranscriptMode;
+  onMode: (value: TranscriptMode) => void;
   onQuotaDisplay: (value: QuotaDisplay) => void;
   onScale: (value: ScaleAction) => void;
 }) {
   const labels = getPreferenceLabels(language);
   const quotaDisplay = useQuotaDisplay();
   const modifier = isMacPlatform() ? "⌘" : "Ctrl";
-  const [position, setPosition] = useState<{ left: number; bottom: number; width: number; maxHeight: number } | null>(null);
+  const [position, setPosition] = useState<{ left: number; bottom: number; width: number } | null>(null);
   // Float above the rail's gear in the document layer, wide enough for its rows.
   useLayoutEffect(() => {
     if (!open) return;
@@ -342,7 +347,6 @@ function PreferencesMenu({
         left: Math.max(margin, Math.min(anchor.left, window.innerWidth - width - margin)),
         bottom,
         width,
-        maxHeight: Math.max(0, window.innerHeight - bottom - margin),
       });
     };
     place();
@@ -350,6 +354,31 @@ function PreferencesMenu({
     return () => window.removeEventListener("resize", place);
   }, [open, anchorRef, scale]);
   const submenuRef = useRef<HTMLDivElement | null>(null);
+  useLayoutEffect(() => {
+    const menu = popoverRef.current;
+    const submenu = submenuRef.current;
+    const row = menu?.querySelector<HTMLElement>('[data-section][aria-expanded="true"]');
+    if (!open || !menu || !submenu || !row) return;
+    // Align the first option with its trigger. A tall language list can extend
+    // above the parent menu, but must stay inside the window.
+    const place = () => {
+      const margin = 12;
+      const parent = menu.getBoundingClientRect();
+      const { width, height } = submenu.getBoundingClientRect();
+      const inset = submenu.clientTop + (submenu.firstElementChild as HTMLElement).offsetTop;
+      const top = row.getBoundingClientRect().top - inset;
+      const right = parent.right - 1;
+      const left = right + width + margin > window.innerWidth && parent.left >= width + margin
+        ? parent.left - width + 1 : right;
+      submenu.style.left = `${Math.max(margin, Math.min(left, window.innerWidth - width - margin))}px`;
+      submenu.style.top = `${Math.max(margin, Math.min(top, window.innerHeight - height - margin))}px`;
+    };
+    place();
+    const observer = new ResizeObserver(place);
+    observer.observe(menu);
+    observer.observe(submenu);
+    return () => observer.disconnect();
+  }, [open, section, position, popoverRef]);
   const lastPointer = useRef<{ x: number; y: number } | null>(null);
   const pendingSection = useRef<number | undefined>(undefined);
   useEffect(() => () => window.clearTimeout(pendingSection.current), []);
@@ -361,9 +390,10 @@ function PreferencesMenu({
   // away, so wait until the pointer pauses or turns away before switching.
   const headingToSubmenu = (x: number, y: number) => {
     const from = lastPointer.current, rect = submenuRef.current?.getBoundingClientRect();
-    if (!from || !rect || rect.left < from.x) return false;
+    if (!from || !rect || (from.x > rect.left && from.x < rect.right)) return false;
+    const edge = from.x <= rect.left ? rect.left : rect.right;
     const slack = 6;
-    const a = from, b = { x: rect.left, y: rect.top - slack }, c = { x: rect.left, y: rect.bottom + slack };
+    const a = from, b = { x: edge, y: rect.top - slack }, c = { x: edge, y: rect.bottom + slack };
     const side = (p: { x: number; y: number }, q: { x: number; y: number }) => (q.x - p.x) * (y - p.y) - (q.y - p.y) * (x - p.x);
     const d1 = side(a, b), d2 = side(b, c), d3 = side(c, a);
     return !((d1 < 0 || d2 < 0 || d3 < 0) && (d1 > 0 || d2 > 0 || d3 > 0));
@@ -391,8 +421,17 @@ function PreferencesMenu({
     if (event.detail === 0) onToggle(next); else onSection(next);
   };
 
-  const optionMenu = section === "language" ? (
-    <div ref={submenuRef} className="preferences-submenu" role="menu" aria-label={labels.language}>
+  const transcriptLabel = (key: string) => t("transcript." + key, undefined, resolveLanguage(language));
+  const optionMenu = section === "transcript" ? (
+    <div key="transcript" ref={submenuRef} className="preferences-submenu" role="menu" aria-label={transcriptLabel("label")}>
+      {transcriptModes.map(value => (
+        <button key={value} type="button" role="menuitemradio" aria-checked={mode === value} onClick={() => onMode(value)}>
+          <span>{transcriptLabel(value)}</span>{mode === value && <span aria-hidden="true">✓</span>}
+        </button>
+      ))}
+    </div>
+  ) : section === "language" ? (
+    <div key="language" ref={submenuRef} className="preferences-submenu" role="menu" aria-label={labels.language}>
       {SUPPORTED_LANGUAGES.map((item) => (
         <button key={item.id} type="button" role="menuitemradio" aria-checked={language === item.id} onClick={() => onLanguage(item.id)}>
           <span>{item.nativeLabel}</span>{language === item.id && <span aria-hidden="true">✓</span>}
@@ -402,9 +441,12 @@ function PreferencesMenu({
   ) : null;
 
   return createPortal(
-    <div ref={popoverRef} className="preferences-popover" role="menu" onPointerMove={trackPointer} style={{ left: position.left, bottom: position.bottom, width: position.width, "--preferences-menu-max-height": `${position.maxHeight}px` } as React.CSSProperties}>
+    <div ref={popoverRef} className="preferences-popover" role="menu" onPointerMove={trackPointer} style={position}>
       <button type="button" role="menuitem" data-section="language" aria-haspopup="menu" aria-expanded={section === "language"} className={section === "language" ? "selected" : ""} onClick={openSection("language")}>
         <PreferencesIcon kind="language" /><span>{labels.language}</span><span aria-hidden="true">›</span>
+      </button>
+      <button type="button" role="menuitem" data-section="transcript" aria-haspopup="menu" aria-expanded={section === "transcript"} className={section === "transcript" ? "selected" : ""} onClick={openSection("transcript")}>
+        <PreferencesIcon kind="transcript" /><span>{transcriptLabel("label")}</span><span>{transcriptLabel(mode)} ›</span>
       </button>
       <div className="preferences-inline" role="group" aria-label={labels.theme}>
         <PreferencesIcon kind="theme" /><span>{labels.theme}</span>
@@ -602,6 +644,10 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
     } }).catch(() => {});
   }, [native, resolvedLang]);
   const labels = getPreferenceLabels(uiLanguage);
+  const [transcriptMode, setTranscriptMode] = useState<TranscriptMode>(() => {
+    const stored = readPreference<TranscriptMode>("dogcodes.ui.transcript", "standard");
+    return transcriptModes.includes(stored) ? stored : "standard";
+  });
   const [uiTheme, setUiTheme] = useState<UiTheme>(() => readPreference("dogcodes.ui.theme", "system"));
   const [uiScale, setUiScale] = useState(() => parseUiScale(readPreference("dogcodes.ui.scale", "100")));
   const preferencesRef = useRef<HTMLDivElement | null>(null);
@@ -638,11 +684,12 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
     try {
       window.localStorage.setItem("dogcodes.ui.language", uiLanguage);
       window.localStorage.setItem("dogcodes.ui.theme", uiTheme);
+      window.localStorage.setItem("dogcodes.ui.transcript", transcriptMode);
       window.localStorage.setItem("dogcodes.ui.scale", String(uiScale));
     } catch {
       // Preferences still apply for the current session when storage is unavailable.
     }
-  }, [uiLanguage, uiTheme, uiScale, sidebarCollapsed]);
+  }, [uiLanguage, uiTheme, uiScale, sidebarCollapsed, transcriptMode]);
 
   useEffect(() => {
     if (!preferencesOpen) return;
@@ -1054,19 +1101,9 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
     ? Object.fromEntries(Object.entries(nextExecutors).map(([taskId, executor]) => [taskId, currentAgentExecutor(executor, installationsOnTarget(snapshot.installations, projectTarget(snapshot, snapshot.tasks.find(task => task.taskId === taskId)?.projectId)))]))
     : {}, [nextExecutors, snapshot]);
   const executorOptions = useMemo(() => {
-    const executors: ExecutorRef[] = [];
     const onTarget = installationsOnTarget(snapshot?.installations ?? [], selectedProjectTarget);
-    const ready = new Set(readyAgentInstallations(onTarget).map(installation => installation.installationId));
-    const readyAccounts = (installationId: string, providerId: string) => selectedProjectTarget ? [] : agentAccounts.accounts.filter(account => account.ready && account.providerId === providerId)
-      .map(account => ({ providerId, installationId, accountId: account.accountId }));
-    // A managed account signs in on its own, so it is offered even when the default login is not.
-    const candidates = enabledAgents(visibleAgentInstallations(onTarget).filter(installation => ready.has(installation.installationId)
-      || readyAccounts(installation.installationId, installation.providerId).length > 0), item => item.providerId, agentPreferences);
-    for (const installation of candidates) {
-      const { providerId, installationId } = installation;
-      if (ready.has(installationId)) executors.push({ providerId, installationId });
-      executors.push(...readyAccounts(installationId, providerId));
-    }
+    const executors = enabledAgents(readyAgentExecutors(onTarget, agentAccounts.accounts.filter(account => account.ready)),
+      item => item.providerId, agentPreferences);
     return agentPickerOptions(executors, agentAccounts, quotaViews, t("agentUi.defaultAccount", undefined, resolvedLang),
       t("agentUi.unnamedAccount", undefined, resolvedLang)).map(option => ({
         ...option, key: executorKey(option.executor),
@@ -1545,6 +1582,8 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
               onToggle={(next) => setPreferencesSection((current) => current === next ? null : next)}
               onSection={setPreferencesSection}
               onLanguage={(next) => { setUiLanguage(next); setPreferencesOpen(false); setPreferencesSection(null); }}
+              mode={transcriptMode}
+              onMode={value => { setTranscriptMode(value); setPreferencesOpen(false); setPreferencesSection(null); }}
               onTheme={setUiTheme}
               onQuotaDisplay={setQuotaDisplay}
               onScale={action => setUiScale(current => adjustUiScale(current, action))}
@@ -1620,7 +1659,7 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
         {draggingFiles && <div className="attachment-drop-overlay">{t("welcome.dropFiles", undefined, resolvedLang)}</div>}
         <input ref={attachmentInput} type="file" multiple hidden onChange={event => { if (!sending) void attachments.add(Array.from(event.target.files ?? [])); event.target.value = ""; }} />
 
-        <RemoteConversationContext.Provider value={!!selectedProjectTarget}><PendingExecutorContext.Provider value={pendingExecutors}><ConversationPages transient={!selectedTaskId} taskId={showConversation ? selectedTask.taskId : null} revision={displayedTimeline} status={conversationStatus} latestUserMessageId={latestUserMessageId}>
+        <RemoteConversationContext.Provider value={!!selectedProjectTarget}><PendingExecutorContext.Provider value={pendingExecutors}><TranscriptModeContext.Provider value={transcriptMode}><ConversationPages transient={!selectedTaskId} taskId={showConversation ? selectedTask.taskId : null} revision={displayedTimeline} status={conversationStatus} latestUserMessageId={latestUserMessageId}>
           {<ConversationContent onForked={async taskId => {
             const next = await client.bootstrap();
             if (!next.tasks.some(task => task.taskId === taskId)) throw new Error(t("app.forkOpenFailed"));
@@ -1634,7 +1673,7 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
             selectWorkspace("changes"); setSubagentItemId(null); setReviewOpen(true);
             if (reviewWindow.detached) void reviewWindow.dock();
           }} renderAgent={renderResponseAgent} pendingAgent={pendingAgent} items={visibleTimeline} client={client} activeTurnId={selectedTask.activePrimaryRun?.state === "disconnected" ? undefined : selectedTask.activePrimaryRun?.turnId} onSubagent={openSubagent} renderEntry={item => <TimelineEntry item={item} active={!!selectedTask.activePrimaryRun && selectedTask.activePrimaryRun.state !== "disconnected" && item.turnId === selectedTask.activePrimaryRun.turnId} key={item.itemId} />} />}
-          </ConversationPages></PendingExecutorContext.Provider></RemoteConversationContext.Provider>
+          </ConversationPages></TranscriptModeContext.Provider></PendingExecutorContext.Provider></RemoteConversationContext.Provider>
         {!showConversation && selectedTaskId && conversationLoader.pending ? <ConversationLoading visible={conversationLoader.visible} />
         : !showConversation && timelineError ? <div className="conversation-loading"><InlineError onRetry={() => { setTimelineLoading(true); void loadConversation(selectedTask.taskId); }} retryLabel={t("welcome.retry", undefined, resolvedLang)}>{timelineError}</InlineError></div>
         : !showConversation ? <div className="welcome-stage">

@@ -279,6 +279,7 @@ pub async fn core_review_commit_summary(
     executor: agent_domain::ExecutorRef,
     language: Option<String>,
     model: Option<String>,
+    thinking: Option<String>,
 ) -> Result<String, String> {
     require_task_window(window.label(), &task_id)?;
     state
@@ -289,6 +290,7 @@ pub async fn core_review_commit_summary(
             executor,
             language,
             model,
+            thinking,
         })
         .await
 }

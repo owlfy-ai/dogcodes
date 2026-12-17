@@ -11,6 +11,10 @@ pub struct AnalyzeRequest {
     pub task_id: String,
     pub expected_generation: String,
     pub executor: Option<ExecutorRef>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thinking: Option<String>,
     pub overwrite_generation: Option<String>,
 }
 #[derive(Clone, Debug, Deserialize, Serialize)]

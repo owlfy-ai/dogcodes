@@ -464,6 +464,8 @@ async fn review_rpc_builds_project_packet_in_service_and_replays_without_gui_sna
     f.core.register_driver(driver.clone()).await;
     let snapshot = query(&f.client, &task).await;
     let request = agent_core::turn_review::ReviewRequest {
+        model: None,
+        thinking: None,
         task_id: task.clone(),
         turn_id: None,
         source_snapshot: Some(snapshot["id"].as_str().unwrap().into()),

@@ -29,17 +29,27 @@ export function readSummaryLanguage(): SummaryLanguage {
   try { const value = localStorage.getItem(COMMIT_LANGUAGE_KEY); return SUMMARY_LANGUAGES.some(option => option.id === value) ? value as SummaryLanguage : "zh-CN"; } catch { return "zh-CN"; }
 }
 export const COMMIT_MODEL_KEY = "dogcodes.git.summaryModels";
-function readSummaryModels(): Record<string, string> {
-  try { const value = JSON.parse(localStorage.getItem(COMMIT_MODEL_KEY) ?? "{}"); return value && typeof value === "object" && !Array.isArray(value) ? value : {}; } catch { return {}; }
+type StoredModel = string | { model: string; thinking: string };
+function readSummaryModels(): Record<string, StoredModel> {
+  try {
+    const value = JSON.parse(localStorage.getItem(COMMIT_MODEL_KEY) ?? "{}");
+    return value && typeof value === "object" && !Array.isArray(value) ? value : {};
+  } catch { return {}; }
 }
-/** The model chosen for one Agent's commit messages; null keeps the Agent's default. */
+/** Older choices store just a model ID. */
 export function readSummaryModel(executor: SummaryExecutor | null | undefined): string | null {
   if (!executor) return null;
   const value = readSummaryModels()[summaryAgentKey(executor)];
-  return typeof value === "string" && value ? value : null;
+  const model = typeof value === "string" ? value : value?.model;
+  return typeof model === "string" && model ? model : null;
 }
-export function saveSummaryModel(executor: SummaryExecutor, model: string | null) {
-  const all = readSummaryModels();
-  if (model) all[summaryAgentKey(executor)] = model; else delete all[summaryAgentKey(executor)];
-  try { localStorage.setItem(COMMIT_MODEL_KEY, JSON.stringify(all)); } catch { /* Selection still works for this panel. */ }
+export function readSummaryThinking(executor: SummaryExecutor, model: string | null): string | null {
+  const value = readSummaryModels()[summaryAgentKey(executor)];
+  return model && typeof value === "object" && value?.model === model && typeof value.thinking === "string" ? value.thinking : null;
+}
+export function saveSummaryModel(executor: SummaryExecutor, model: string, thinking: string | null) {
+  const key = summaryAgentKey(executor);
+  const models = readSummaryModels();
+  models[key] = thinking ? { model, thinking } : model;
+  try { localStorage.setItem(COMMIT_MODEL_KEY, JSON.stringify(models)); } catch { /* Optional preference. */ }
 }

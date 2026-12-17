@@ -41,7 +41,7 @@ it.each([false,true])("collapses work before the final answer and keeps prompt/f
   expect(details.open).toBe(true);
   await act(async()=>details.dispatchEvent(new Event("toggle")));
   expect(details.textContent).toContain("我先检查文件");
-  expect(details.textContent).toContain("2 次工具调用");
+  expect(details.textContent).toContain("读取了 2 个文件");
   const body = details.querySelector(".turn-process-body");
   await act(async()=>{ details.open = false; details.dispatchEvent(new Event("toggle")); });
   expect(details.querySelector(".turn-process-body")).toBe(body);

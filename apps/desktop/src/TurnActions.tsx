@@ -1,16 +1,15 @@
 import { ReviewStartRecovery, usePendingReview } from "./ReviewStartRecovery";
 import { ReviewStartPending, reviewStartOperations } from "./reviewStartOperations";
 import { useEnabledAgents } from "./agentPreferences";
-import { useContext, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ulid } from "ulid";
 import type { BootstrapSnapshot, CoreClient, ExecutorRef, HistoricalReviewKind, ReviewKind, TaskId, TimelineItem, TurnReviewRequest, TurnReviewRun } from "@dogcodes/protocol";
 import { reviewFindingPath } from "./reviewTarget";
 import { ReviewResult } from "./ReviewResult";
 import { ReviewFailure } from "./reviewFailure";
 import { AgentIcon, providerLabel } from "./agentPresentation";
-import { installationsForTask, reviewAgentExecutors } from "./agentOptions";
-import { AgentQuotaContext } from "./AgentQuotaRing";
-import { ActionIcon, ReviewActionButton, ReviewAgentPicker, reviewKinds } from "./ReviewActions";
+import { installationsForTask, readyAgentExecutors } from "./agentOptions";
+import { ActionIcon, ReviewActionButton, ReviewAgentPicker, useReviewChoice, reviewKinds } from "./ReviewActions";
 import "./turnActions.css";
 import { TurnForkAction } from "./TurnForkAction";
 import { TurnStatistics } from "./TurnStatistics";
@@ -25,14 +24,14 @@ const states = { queued: "queued", running: "running", cancelling: "cancelling",
 const active = (r: TurnReviewRun) => ["queued", "running", "cancelling"].includes(r.status);
 // A failed or interrupted review offers retry inside its failure notice instead of the footer.
 const stopped = (r: TurnReviewRun) => r.status === "failed" || r.status === "interrupted";
-import { executorKey } from "./agentOptions";
 const executorCache = new WeakMap<CoreClient, { at: number; promise: Promise<[BootstrapSnapshot, ExecutorRef[]]> }>();
 function availableReviewExecutors(client: CoreClient, taskId: string, refresh = false): Promise<ExecutorRef[]> {
-  if (!client.reviewExecutors) return Promise.resolve([]);
+  const ready = client.modelReadyExecutors ?? client.reviewExecutors;
+  if (!ready) return Promise.resolve([]);
   const cached = executorCache.get(client);
-  const promise = !refresh && cached && Date.now() - cached.at < 1000 ? cached.promise : Promise.all([client.bootstrap(), client.reviewExecutors()]);
+  const promise = !refresh && cached && Date.now() - cached.at < 1000 ? cached.promise : Promise.all([client.bootstrap(), ready.call(client)]);
   if (promise !== cached?.promise) executorCache.set(client, { at: Date.now(), promise });
-  return promise.then(([snapshot, connected]) => reviewAgentExecutors(installationsForTask(snapshot, taskId), connected));
+  return promise.then(([snapshot, connected]) => readyAgentExecutors(installationsForTask(snapshot, taskId), connected));
 }
 const cache = new WeakMap<CoreClient, Map<TaskId, { at: number; promise: Promise<TurnReviewRun[]> }>>();
 function reviews(client: CoreClient, taskId: TaskId, force = false) {
@@ -45,10 +44,9 @@ export function TurnActions({ client, items, turnId, completedAt, startedAt, onR
   client: CoreClient; items: TimelineItem[]; turnId: string; completedAt: string; startedAt: string; onReviewFile?: (path: string) => void; onForked?: (taskId: TaskId) => Promise<void> | void;
 }) {
   const taskId = items[0].taskId;
-  const quotaViews = useContext(AgentQuotaContext);
   const [discoveredAgents, setExecutors] = useState<ExecutorRef[]>([]);
   const executors = useEnabledAgents(discoveredAgents);
-  const [selected, setSelected] = useState(() => { try { return localStorage.getItem("dogcodes.review.executor") ?? ""; } catch { return ""; } });
+  const { choice, executor, choose } = useReviewChoice(executors);
   const [runs, setRuns] = useState<TurnReviewRun[]>([]);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -63,13 +61,13 @@ export function TurnActions({ client, items, turnId, completedAt, startedAt, onR
     mounted.current = true;
     void availableReviewExecutors(client, taskId).then(list => { if (mounted.current) setExecutors(list); }).catch(() => { if (mounted.current) setError(t("turnActions.agentsFailed")); });
     return () => { mounted.current = false; };
-  }, [client]);
+  }, [client, taskId]);
   useEffect(() => {
     if (!agentMenu) return;
     let valid = true;
     void availableReviewExecutors(client, taskId, true).then(list => { if (valid) setExecutors(list); }).catch(() => { if (valid) setError(t("turnActions.agentsFailed")); });
     return () => { valid = false; };
-  }, [agentMenu, client]);
+  }, [agentMenu, client, taskId]);
   useEffect(() => {
     if (!client.turnReviews) return;
     let valid = true; let timer: ReturnType<typeof setTimeout>;
@@ -79,11 +77,10 @@ export function TurnActions({ client, items, turnId, completedAt, startedAt, onR
     };
     void load(); return () => { valid = false; clearTimeout(timer); };
   }, [client, taskId, turnId, busy]);
-  const executor = executors.find(e => executorKey(e) === selected) ?? executors.find(e => e.providerId === selected.split(":")[0]) ?? executors[0];
   async function start(kind: ReviewKind, retryOf: string | null = null) {
     if (!executor || !client.startTurnReview || busyRef.current || pending) return;
     busyRef.current = true; setBusy(true); setError("");
-    const request: TurnReviewRequest = { taskId, turnId, runId: `run_${ulid()}`, executor, kind, retryOf, recheckOf: runs.find(run => run.request.runId === retryOf)?.request.recheckOf ?? null };
+    const request: TurnReviewRequest = { taskId, turnId, runId: `run_${ulid()}`, executor, ...(choice?.model ? { model: choice.model, thinking: choice.thinking } : {}), kind, retryOf, recheckOf: runs.find(run => run.request.runId === retryOf)?.request.recheckOf ?? null };
     try { const run = await reviewStartOperations.send(client, scope, request); freshRuns.current.add(run.request.runId); if (mounted.current) setRuns(previous => [...previous.filter(r => r.request.runId !== run.request.runId), run]); await reviews(client, taskId, true); }
     catch (e) { if (mounted.current && !(e instanceof ReviewStartPending)) setError(userFacingError(e, t("turnActions.startFailed"))); }
     finally { busyRef.current = false; if (mounted.current) setBusy(false); }
@@ -111,7 +108,7 @@ export function TurnActions({ client, items, turnId, completedAt, startedAt, onR
       </div>
       <div className="turn-actions-right">
         {reviewKinds.map(action)}
-        <ReviewAgentPicker executors={executors} executor={executor} quotas={quotaViews} open={agentMenu} onOpenChange={setAgentMenu} onSelect={setSelected}/>
+        <ReviewAgentPicker client={client} taskId={taskId} executors={executors} choice={choice} open={agentMenu} onOpenChange={setAgentMenu} onSelect={choose}/>
       </div>
     </div>
     {copied && <span role="status" className="turn-action-feedback">{t("markdown.copy.copied")}</span>}

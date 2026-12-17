@@ -68,6 +68,7 @@ impl ReviewFacts for Arc<Core> {
         changes: String,
         language: Option<String>,
         model: Option<String>,
+        thinking: Option<String>,
     ) -> Result<String, String> {
         Core::summarize_commit(
             self,
@@ -75,6 +76,7 @@ impl ReviewFacts for Arc<Core> {
             changes,
             language.as_deref(),
             model.as_deref(),
+            thinking.as_deref(),
         )
         .await
     }

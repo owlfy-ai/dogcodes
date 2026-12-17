@@ -95,10 +95,33 @@ describe("UiLanguage switching across international languages", () => {
     expect(row("language").getAttribute("aria-expanded")).toBe("true");
   });
 
+  it("aligns the submenu's first option with its own row and clamps tall lists on resize", async () => {
+    vi.stubGlobal("innerHeight", 700);
+    const rect = HTMLElement.prototype.getBoundingClientRect;
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      if (this.classList.contains("preferences-popover")) return new DOMRect(12, 470, 280, 204);
+      if (this.dataset.section) return new DOMRect(18, this.dataset.section === "language" ? 476 : 507, 268, 31);
+      if (this.classList.contains("preferences-submenu")) return new DOMRect(0, 0, 196, this.children.length === 3 ? 105 : 384);
+      return rect.call(this);
+    });
+    vi.spyOn(HTMLElement.prototype, "offsetTop", "get").mockReturnValue(5);
+    await click(element.querySelector(".preferences-trigger")!);
+    const submenu = () => document.body.querySelector<HTMLElement>(".preferences-submenu")!;
+    await click(document.body.querySelector('[data-section="transcript"]')!);
+    expect(submenu().style.top).toBe("502px");
+    expect(submenu().style.left).toBe("291px");
+    await click(document.body.querySelector('[data-section="language"]')!);
+    expect(submenu().style.top).toBe("304px");
+    vi.stubGlobal("innerHeight", 1000);
+    await act(async () => { window.dispatchEvent(new Event("resize")); });
+    expect(submenu().style.top).toBe("471px");
+  });
+
   it("switches theme, scale and quota display inline without a submenu", async () => {
     await click(element.querySelector<HTMLButtonElement>(".preferences-trigger")!);
     const popover = () => document.body.querySelector<HTMLElement>(".preferences-popover");
-    expect(popover()!.querySelectorAll("[data-section]").length).toBe(1);
+    expect([...popover()!.querySelectorAll<HTMLElement>("[data-section]")].map(row => row.dataset.section))
+      .toEqual(["language", "transcript"]);
     const groups = [...popover()!.querySelectorAll<HTMLElement>(".preferences-inline")];
     expect(groups).toHaveLength(3);
     const [theme, scale, quota] = groups.map(group => [...group.querySelectorAll<HTMLButtonElement>(".preferences-segments button")]);

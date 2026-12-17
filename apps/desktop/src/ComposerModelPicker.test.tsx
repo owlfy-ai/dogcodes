@@ -108,6 +108,7 @@ it("keeps both periods in the header but only the tightest window in each accoun
   expect(summary()?.textContent).toBe("剩余5 小时 68%每周 6%");
   expect(summary()?.getAttribute("data-tooltip-rows")).toContain("重置时间");
   expect(arc()?.getAttribute("stroke-dasharray")).toBe("6 100");
+  const freshRing = arc()?.closest("svg")?.outerHTML;
   expect(document.querySelectorAll(".model-quota-arc")).toHaveLength(2);
   expect(document.querySelectorAll(".composer-model-account")).toHaveLength(2);
   expect(document.querySelector(".composer-model-option .model-quota-value")).toBeNull();
@@ -116,7 +117,7 @@ it("keeps both periods in the header but only the tightest window in each accoun
   expect(arc()?.getAttribute("stroke-dasharray")).toBe("68 100");
   expect(container.querySelector(".model-trigger-icon[data-low]")).toBeNull();
   await show(claude, { ...both, staleAfterUnixMs: 1 });
-  expect(document.querySelector(".model-quota-arc[data-stale]")).not.toBeNull();
+  expect(arc()?.closest("svg")?.outerHTML).toBe(freshRing);
   expect(summary()?.getAttribute("data-tooltip-rows")).toContain("读数已过期");
   expect(container.querySelector(".model-trigger-icon[data-low]")).toBeNull();
   await show(claude, snapshot({ ...week, usedPercent: 100, resetsAtUnix: 1 }, five));
@@ -125,6 +126,35 @@ it("keeps both periods in the header but only the tightest window in each accoun
   await show(codex, both);
   expect(summary()).toBeNull();
   expect(arc()).toBeNull();
+});
+
+it("marks an exhausted Agent in the rail in both quota display modes", async () => {
+  const showCodexQuota = async (quota: QuotaSnapshot) => act(async () => root.render(<ComposerModelPicker
+    options={[{ key: "claude", executor: claude }, { key: "codex", executor: codex, quota }]}
+    current={claude} catalog={claudeModels} model="opus" thinking="high" loading={false} error={null} disabled={false}
+    onRetry={() => {}} onSelectAgent={selectAgent} onChoose={choose} />));
+  const exhaustedQuota = snapshot(five, { ...week, usedPercent: 100 });
+  await showCodexQuota(exhaustedQuota);
+  await click(container.querySelector(".composer-model-trigger")!);
+  const codexOption = document.querySelector('.agent-picker-option[aria-label="Codex"]')!;
+  const exhaustedRing = () => codexOption.querySelector(".model-quota-arc[data-exhausted] circle[stroke]");
+  expect(exhaustedRing()?.getAttribute("stroke-dasharray")).toBe("6 4");
+  const freshRing = exhaustedRing()?.closest("svg")?.outerHTML;
+  expect(codexOption.getAttribute("aria-description")).toContain("用尽");
+  expect(document.querySelector('.agent-picker-option[aria-label="Claude Code"] .model-quota-arc')).toBeNull();
+  try {
+    await act(async () => setQuotaDisplay("used"));
+    expect(exhaustedRing()?.getAttribute("stroke-dasharray")).toBe("6 4");
+  } finally { await act(async () => setQuotaDisplay("remaining")); }
+  await showCodexQuota({ ...exhaustedQuota, staleAfterUnixMs: 1 });
+  expect(exhaustedRing()?.closest("svg")?.outerHTML).toBe(freshRing);
+  expect(codexOption.getAttribute("aria-description")).toContain("读数已过期");
+  await showCodexQuota(exhaustedQuota);
+  expect(exhaustedRing()?.closest("svg")?.outerHTML).toBe(freshRing);
+  expect(codexOption.getAttribute("aria-description")).not.toContain("读数已过期");
+  await showCodexQuota(snapshot(five, { ...week, usedPercent: 99.9 }));
+  expect(exhaustedRing()).toBeNull();
+  expect(codexOption.querySelector("circle[stroke]")?.getAttribute("stroke-dasharray")).toBe("0.1 100");
 });
 
 it("uses live model pools for Antigravity without assigning unknown models a percentage", async () => {

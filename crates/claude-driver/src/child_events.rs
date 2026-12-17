@@ -108,6 +108,36 @@ impl ChildEvents {
                 if raw["type"] == "user"
                     && let DriverEvent::Presentation { item_id, data } = &mut event
                 {
+                    if parent.is_empty()
+                        && data["status"] == "completed"
+                        && let Some(name @ ("TaskCreate" | "TaskList" | "TaskUpdate" | "TodoWrite")) =
+                            self.tool_names.get(item_id).map(String::as_str)
+                    {
+                        // The session owns task IDs, which can repeat after switching sessions.
+                        // Only copy checklist fields from a result paired unambiguously to its call.
+                        if let Some(session) = raw["session_id"].as_str() {
+                            data["planSessionId"] = json!(session);
+                        }
+                        let native = raw.get("tool_use_result").unwrap_or(&raw["toolUseResult"]);
+                        if raw["message"]["content"].as_array().is_some_and(|blocks| {
+                            blocks.iter().filter(|b| b["type"] == "tool_result").count() == 1
+                        }) {
+                            if name == "TaskCreate"
+                                && let Some(id) = native["task"]["id"].as_str()
+                            {
+                                data["planTaskId"] = json!(id);
+                            }
+                            if name == "TaskList"
+                                && let Some(tasks) = native["tasks"].as_array()
+                                && tasks.len() <= 80
+                            {
+                                data["planTasks"] = Value::Array(tasks.iter().map(|task| json!({
+                                    "id":task["id"].as_str(), "subject":task["subject"].as_str(),
+                                    "status":task["status"].as_str()
+                                })).collect());
+                            }
+                        }
+                    }
                     if self.settled.contains(item_id) {
                         continue;
                     }
@@ -190,6 +220,26 @@ fn preserve_tool_kind(data: &mut Value, name: Option<&String>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn checklist_receives_the_created_task_id_only_on_root_success() {
+        for (parent, failed, expected) in [
+            ("", false, true),
+            ("child", false, false),
+            ("", true, false),
+        ] {
+            let (sink, mut rx) = tokio::sync::mpsc::unbounded_channel();
+            let mut children = ChildEvents::default();
+            children.dispatch(&json!({"type":"assistant","parent_tool_use_id":parent,"message":{"content":[{"type":"tool_use","id":"call","name":"TaskCreate","input":{"subject":"Build"}}]}}),Some(&sink));
+            rx.try_recv().unwrap();
+            children.dispatch(&json!({"type":"user","parent_tool_use_id":parent,"session_id":"test","message":{"content":[{"type":"tool_result","tool_use_id":"call","is_error":failed}]},"tool_use_result":{"task":{"id":"42","other":"not displayed"}}}),Some(&sink));
+            let DriverEvent::Presentation { data, .. } = rx.try_recv().unwrap() else {
+                panic!()
+            };
+            assert_eq!(data["planTaskId"] == "42", expected);
+            assert_eq!(data["planSessionId"] == "test", expected);
+            assert!(!data.to_string().contains("not displayed"));
+        }
+    }
     #[test]
     fn background_shell_stays_a_tool_in_its_original_turn() {
         for name in ["Bash", "Agent", "Task"] {

@@ -51,6 +51,10 @@ pub struct RunCatalog {
     pub shell: String,
     pub generation: String,
     pub executor: Option<ExecutorRef>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thinking: Option<String>,
     pub directories: Vec<RunDirectory>,
 }
 #[derive(Clone)]
@@ -582,6 +586,14 @@ async fn analyze_recorded(
     let execution = agent_admission
         .as_ref()
         .map(agent_core::ExecutionAdmission::execution);
+    let (model, thinking) = match &operation {
+        Some(request) => (request.model.clone(), request.thinking.clone()),
+        None => cached
+            .as_ref()
+            .filter(|cached| cached.executor == chosen)
+            .map(|cached| (cached.model.clone(), cached.thinking.clone()))
+            .unwrap_or_default(),
+    };
     let generation = uuid::Uuid::new_v4().to_string();
     let mut catalog = RunCatalog {
         project_id: id.clone(),
@@ -589,6 +601,8 @@ async fn analyze_recorded(
         shell: shell_for(&project).into(),
         generation: generation.clone(),
         executor: chosen.clone(),
+        model: model.clone(),
+        thinking: thinking.clone(),
         directories: vec![],
     };
     {
@@ -676,7 +690,7 @@ async fn analyze_recorded(
                 };
                 if files.is_empty() { return Ok(vec![]); }
                 let packet = serde_json::json!({ "platform": packet_platform, "shell": packet_shell, "files": files }).to_string();
-                let response = execution.analyze_project_commands_with_lifetime(packet, running.clone()).await?;
+                let response = execution.analyze_project_commands_with_lifetime(packet, model.clone(), thinking.clone(), running.clone()).await?;
                 parse_commands(&response, &root, &files, on_target.is_none())
             }.await;
             if running.stopped.load(std::sync::atomic::Ordering::Acquire)
@@ -1226,6 +1240,8 @@ mod tests {
                 platform: platform.into(),
                 shell: "POSIX sh".into(),
                 executor: None,
+                model: None,
+                thinking: None,
                 generation: "saved".into(),
                 directories: vec![],
             }
@@ -1250,6 +1266,8 @@ mod tests {
             platform: std::env::consts::OS.into(),
             shell: shell().into(),
             executor: None,
+            model: None,
+            thinking: None,
             generation: "new".into(),
             directories: vec![RunDirectory {
                 path: "/repo".into(),

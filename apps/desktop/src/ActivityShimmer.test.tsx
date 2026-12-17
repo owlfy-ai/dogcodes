@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { CoreClient, TimelineItem } from "@dogcodes/protocol";
+import { TranscriptModeContext } from "./AgentPlan";
 import { ConversationContent } from "./ConversationActivity";
 
 // The shimmer is CSS on `.activity-running .activity-text`; these tests pin
@@ -31,8 +32,8 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 const render = (items: TimelineItem[], activeTurnId?: string) => act(async () => root.render(
-  <ConversationContent items={items} client={{} as CoreClient} activeTurnId={activeTurnId} onSubagent={() => {}}
-    renderEntry={(i) => <p key={i.itemId}>{i.text}</p>} />,
+  <TranscriptModeContext.Provider value="detailed"><ConversationContent items={items} client={{} as CoreClient} activeTurnId={activeTurnId} onSubagent={() => {}}
+    renderEntry={(i) => <p key={i.itemId}>{i.text}</p>} /></TranscriptModeContext.Provider>,
 ));
 const running = () => [...host.querySelectorAll(".activity-running")];
 

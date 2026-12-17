@@ -195,6 +195,8 @@ async fn run() -> Result<(), Error> {
     )))
     .await?;
     let request = ReviewRequest {
+        model: None,
+        thinking: None,
         recheck_of: None,
         task_id: task.clone(),
         turn_id: None,

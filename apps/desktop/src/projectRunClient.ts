@@ -5,11 +5,14 @@ import { invoke } from "@tauri-apps/api/core";
 import type { ExecutorRef } from "@dogcodes/protocol";
 import { terminalClient, followTerminal, terminalEnded, type TerminalApi, type TerminalInfo } from "./terminalClient";
 import { translate as t } from "./i18n";
+import type { AgentModelChoice } from "./AuxiliaryModelPicker";
+import { auxiliaryModelCache } from "./modelCatalogCache";
+import { TauriCoreClient } from "./tauriClient";
 
 export interface ProjectRunCommand { id: string; label: string; command: string; cwd: string; source: string; pinned?: boolean }
 export interface ProjectRunDirectory { path: string; status: "analyzing" | "ready" | "error"; commands: ProjectRunCommand[]; error: string | null; userModified?: boolean }
 export type ProjectRunEdit = { action: "rename"; label: string } | { action: "delete" } | { action: "pin"; pinned: boolean };
-export interface ProjectRunCatalog { projectId: string; platform: string; shell: string; generation: string; executor: ExecutorRef | null; directories: ProjectRunDirectory[] }
+export interface ProjectRunCatalog { projectId: string; platform: string; shell: string; generation: string; executor: ExecutorRef | null; model?: string | null; thinking?: string | null; directories: ProjectRunDirectory[] }
 export interface RunProcess { id: string; api: TerminalApi; stop: () => Promise<void> }
 function process(id: string, onExit: () => void, start?: (cols: number, rows: number) => Promise<TerminalInfo>, restored?: TerminalInfo): RunProcess {
   let stopping = false, attempted = false, canceledBeforeStart = false;
@@ -70,8 +73,9 @@ const subscribe = createInvalidationSubscriber("core_project_runs_watch", "core_
 export const projectRunClient = {
   watch: (taskId: string, refresh: () => void, error?: (message: string) => void) => subscribe(taskId, { taskId }, refresh, error),
   ...runOperations,
+  modelCache: auxiliaryModelCache(new TauriCoreClient()),
   get: (taskId: string) => invoke<ProjectRunCatalog>("core_project_runs", { taskId }),
-  analyze: (taskId: string, executor: ExecutorRef | null, overwriteGeneration: string | undefined, expectedGeneration: string) => runOperations.mutate("core_project_runs_analyze", { operationId: crypto.randomUUID(), taskId, executor, overwriteGeneration: overwriteGeneration ?? null, expectedGeneration }),
+  analyze: (taskId: string, executor: ExecutorRef | null, overwriteGeneration: string | undefined, expectedGeneration: string, selection?: Pick<AgentModelChoice, "model" | "thinking">) => runOperations.mutate("core_project_runs_analyze", { operationId: crypto.randomUUID(), taskId, executor, overwriteGeneration: overwriteGeneration ?? null, expectedGeneration, ...selection }),
   edit: (taskId: string, generation: string, directoryIndex: number, commandId: string, edit: ProjectRunEdit) => runOperations.mutate("core_project_run_edit", { operationId: crypto.randomUUID(), taskId, generation, directoryIndex, commandId, edit }),
   executors: availableAgentExecutors,
   list: terminalClient.list,
@@ -83,4 +87,4 @@ export const projectRunClient = {
     }));
   },
 };
-export type ProjectRunApi = typeof projectRunClient;
+export type ProjectRunApi = Omit<typeof projectRunClient, "modelCache"> & Partial<Pick<typeof projectRunClient, "modelCache">>;

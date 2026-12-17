@@ -1,9 +1,9 @@
-import type { ReactNode } from "react";
+import type { ComponentProps, ReactNode } from "react";
 import type { ComposerModelOption } from "./ComposerModelPicker";
 import { AgentMark } from "./AgentMark";
 import { providerLabel } from "./agentPresentation";
 import { FloatingPopover } from "./FloatingPopover";
-import { PickerQuotaArc, type PickerReading } from "./ModelPickerQuota";
+import { PickerQuotaArc, PickerQuotaHeader, type PickerReading } from "./ModelPickerQuota";
 import { useI18n } from "./i18n";
 import "./composerModelPicker.css";
 
@@ -15,9 +15,9 @@ export function PickerCheck() {
   return <svg className="composer-model-check" viewBox="0 0 16 16" aria-hidden="true"><path d="m3.5 8.5 3 3 6-7" /></svg>;
 }
 
-export function ComposerPickerMenu({ label, placeholder, query, onQuery, onEnter, onDown, children, agentOnly, placement, role = "dialog" }: {
+export function ComposerPickerMenu({ label, placeholder, query, onQuery, onEnter, children, agentOnly, placement, role = "dialog" }: {
   label: string; placeholder: string; query: string; onQuery: (value: string) => void;
-  onEnter: () => void; onDown: () => void; children: ReactNode;
+  onEnter: () => void; children: ReactNode;
   agentOnly?: boolean; placement?: "bottom"; role?: "group" | "dialog";
 }) {
   return <FloatingPopover className="composer-model-menu" data-agent-only={agentOnly || undefined}
@@ -35,7 +35,9 @@ export function ComposerPickerMenu({ label, placeholder, query, onQuery, onEnter
           } else if (event.key === "ArrowDown") {
             event.preventDefault();
             event.stopPropagation();
-            onDown();
+            const menu = event.currentTarget.closest(".composer-model-menu");
+            (menu?.querySelector<HTMLButtonElement>(".composer-model-list > button.composer-model-option:not(:disabled)")
+              ?? menu?.querySelector<HTMLButtonElement>(".composer-model-rail > button:not(:disabled)"))?.focus();
           }
         }} />
     </label>
@@ -43,12 +45,31 @@ export function ComposerPickerMenu({ label, placeholder, query, onQuery, onEnter
   </FloatingPopover>;
 }
 
-/** Expand the same rail with account names when the destination takes only an executor. */
-export function PickerAgentRail({ agents, selectedKey, readingFor, onSelect, onPreview, children }: {
+export function PickerColumns({ children, allowEffort = false, ...rail }: ComponentProps<typeof PickerAgentRail> & { children: ReactNode; allowEffort?: boolean }) {
+  return <div className="composer-model-body" data-effort={allowEffort}>
+    <PickerAgentRail {...rail} />
+    {children}
+  </div>;
+}
+
+export function PickerListHeader({ name, reading, actions, quotaFallback }: {
+  name: string; reading?: PickerReading; actions?: ReactNode; quotaFallback?: string;
+}) {
+  return <header>
+    <span data-tooltip-overflow="">{name}</span>
+    {actions}
+    {reading?.rows.length ? <PickerQuotaHeader reading={reading} name={name} />
+      : quotaFallback && <span className="model-quota-summary" data-tooltip={name} data-tooltip-rows={reading?.tooltip}>
+        {reading?.description || quotaFallback}
+      </span>}
+  </header>;
+}
+
+function PickerAgentRail({ agents, selectedKey, readingFor, onSelect, onPreview }: {
   agents: ComposerModelOption[]; selectedKey: string;
   readingFor: (option: ComposerModelOption) => PickerReading | undefined;
   onSelect: (option: ComposerModelOption) => void;
-  onPreview?: (key: string) => void; children?: ReactNode;
+  onPreview?: (key: string) => void;
 }) {
   const { t } = useI18n();
   const accountBadge = (option: ComposerModelOption) => {
@@ -60,7 +81,7 @@ export function PickerAgentRail({ agents, selectedKey, readingFor, onSelect, onP
   };
 
   return <nav className="composer-model-rail" aria-label={t("composer.selectAgent")} data-popover-scroll=""
-    data-expanded={onPreview ? true : undefined} onMouseLeave={() => onPreview?.("")}
+    onMouseLeave={() => onPreview?.("")}
     onKeyDown={event => {
       if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
       const buttons = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>("button:not(:disabled)"));
@@ -70,7 +91,6 @@ export function PickerAgentRail({ agents, selectedKey, readingFor, onSelect, onP
       event.stopPropagation();
       buttons[(index + (event.key === "ArrowUp" ? -1 : 1) + buttons.length) % buttons.length]?.focus();
     }}>
-    {children}
     {agents.map(option => {
       const active = option.key === selectedKey;
       const label = agentLabel(option);
@@ -82,14 +102,8 @@ export function PickerAgentRail({ agents, selectedKey, readingFor, onSelect, onP
         <span className="composer-agent-mark">
           <PickerQuotaArc reading={reading} />
           <AgentMark providerId={option.executor.providerId} />
-          {option.detail && !onPreview && <span className="composer-model-account" aria-hidden="true">{accountBadge(option)}</span>}
+          {option.detail && <span className="composer-model-account" aria-hidden="true">{accountBadge(option)}</span>}
         </span>
-        {onPreview && <>
-          <span className="model-option-label">{providerLabel(option.executor.providerId)}
-            {option.detail && <small>{option.detail}</small>}
-          </span>
-          {active && <PickerCheck />}
-        </>}
       </button>;
     })}
   </nav>;

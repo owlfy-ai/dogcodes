@@ -11,6 +11,7 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("./gitOperations", async importOriginal => ({ ...await importOriginal<typeof import("./gitOperations")>(), gitOperations: { run: (args: Record<string, unknown>) => invoke("core_review_git_action", args), advance: (taskId: string, operationId: string) => invoke("core_review_git_advance", { taskId, operationId }) } }));
 let container: HTMLDivElement, reactRoot: Root;
 const executor = { providerId: "codex", installationId: "ins_test" };
+const catalog = { defaultModel: "test-model", models: [{ id: "test-model", label: "Test Model", thinkingOptions: [] }] };
 const changed = vi.fn(), onBusy = vi.fn();
 const root = { id: "repo", path: "/repo", git: true, scopes: [""] };
 const render = (disabled = false, git = true, key = "repo", hasChanges = true, snapshotId = "snapshot", pulledRevision = 0, syncedRevision = 0) => act(async () => {
@@ -27,7 +28,12 @@ const type = (value: string) => act(async () => {
 });
 beforeEach(async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); vi.mocked(invoke).mockReset(); changed.mockReset(); onBusy.mockReset(); localStorage.clear();
-  vi.mocked(invoke).mockImplementation(async command => command === "core_bootstrap" ? { installations: [{ ...executor, status: "ready" }] } : command === "core_model_ready_executors" ? [executor] : true);
+  vi.mocked(invoke).mockImplementation(async command => {
+    if (command === "core_bootstrap") return { installations: [{ ...executor, status: "ready" }] };
+    if (command === "core_model_ready_executors") return [executor];
+    if (command === "core_available_models") return catalog;
+    return true;
+  });
   container = document.createElement("div"); document.body.append(container); reactRoot = createRoot(container);
   await render();
 });
@@ -40,24 +46,50 @@ it("renders an inline composer without the old dialogs or standalone icons", () 
   expect(container.querySelector('[aria-label="Git Push"]')).toBeNull();
   expect(container.querySelector<HTMLButtonElement>(".review-commit-buttons > button")!.disabled).toBe(true);
 });
-it("picks an Agent on first generate, then generates directly and preserves the draft on failure", async () => {
-  vi.mocked(invoke).mockImplementation(async command => command === "core_bootstrap" ? { installations: [{ ...executor, status: "ready" }] } : command === "core_model_ready_executors" ? [executor] : "修复图片预览");
+it("picks a model on first generate, then generates directly and preserves the draft on failure", async () => {
+  const invokeDefault = vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation((command, args) => command === "core_review_commit_summary" ? Promise.resolve("修复图片预览") : invokeDefault(command, args));
   await click("生成提交说明");
-  await click("Codex");
-  expect(invoke).toHaveBeenLastCalledWith("core_review_commit_summary", { taskId: "task", rootId: "repo", executor, language: "zh-CN", model: null });
+  await click("Test Model");
+  expect(invoke).toHaveBeenLastCalledWith("core_review_commit_summary", { taskId: "task", rootId: "repo", executor, language: "zh-CN", model: "test-model" });
   expect(container.querySelector("input")!.value).toBe("修复图片预览");
   expect(JSON.parse(localStorage.getItem(COMMIT_AGENT_KEY)!)).toEqual(executor);
   vi.mocked(invoke).mockReset().mockRejectedValueOnce("Agent 离线");
   await click("生成提交说明");
-  expect(invoke).toHaveBeenCalledExactlyOnceWith("core_review_commit_summary", { taskId: "task", rootId: "repo", executor, language: "zh-CN", model: null });
+  expect(invoke).toHaveBeenCalledExactlyOnceWith("core_review_commit_summary", { taskId: "task", rootId: "repo", executor, language: "zh-CN", model: "test-model" });
   expect(container.querySelector("input")!.value).toBe("修复图片预览");
   expect(container.textContent).toContain("Agent 离线"); expect(changed).not.toHaveBeenCalled();
 });
-it("choosing an Agent only changes the selection without generating", async () => {
-  await click("选择提交说明 Agent"); await click("Codex");
+it("choosing a model only changes the selection without generating", async () => {
+  await click("选择提交说明 Agent");
+  expect(container.querySelector('.composer-model-body .composer-model-rail [aria-label="Codex"]')).not.toBeNull();
+  const models = [...container.querySelectorAll(".composer-model-list .composer-model-option")];
+  expect(models.map(button => button.textContent)).toEqual(["Test Model"]);
+  await click("Test Model");
   expect(vi.mocked(invoke).mock.calls.map(([name]) => name)).toEqual(["core_bootstrap", "core_model_ready_executors", "core_available_models"]);
   expect(JSON.parse(localStorage.getItem(COMMIT_AGENT_KEY)!)).toEqual(executor);
-  expect(container.querySelector(".commit-summary-picker .composer-model-trigger")!.textContent).toContain("Codex");
+  expect(container.querySelector(".commit-summary-picker .composer-model-trigger")!.textContent).toContain("Test Model");
+});
+it("shows the shared Agent rail even when the saved Agent's model catalog fails", async () => {
+  const claude = { providerId: "claude-code", installationId: "claude" };
+  localStorage.setItem(COMMIT_AGENT_KEY, JSON.stringify(executor));
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === "core_bootstrap") return { installations: [executor, claude].map(item => ({ ...item, status: "ready" })) };
+    if (command === "core_model_ready_executors") return [executor, claude];
+    if ((args as { executor: typeof executor }).executor.providerId === "codex") throw new Error("offline catalog");
+    return { defaultModel: "sonnet", models: [{ id: "sonnet", label: "Sonnet", thinkingOptions: [] }] };
+  });
+  await render(false, true, "unavailable-catalog");
+  await act(async () => container.querySelector<HTMLButtonElement>(".composer-model-trigger")!.click());
+  const rail = container.querySelector(".composer-model-body .composer-model-rail")!;
+  expect([...rail.querySelectorAll("button")].map(button => button.getAttribute("aria-label"))).toEqual(["Codex", "Claude Code"]);
+  expect(container.querySelector(".composer-model-list .composer-model-option")).toBeNull();
+  await click("Claude Code");
+  const sonnet = container.querySelector<HTMLButtonElement>(".composer-model-list .composer-model-option")!;
+  expect(sonnet.textContent).toBe("Sonnet");
+  await act(async () => sonnet.click());
+  expect(JSON.parse(localStorage.getItem(COMMIT_AGENT_KEY)!)).toEqual(claude);
+  expect(JSON.parse(localStorage.getItem(COMMIT_MODEL_KEY)!)).toEqual({ "claude-code:claude": "sonnet" });
 });
 it("defaults to the first model, remembers a chosen one per Agent and generates with it", async () => {
   localStorage.setItem(COMMIT_AGENT_KEY, JSON.stringify(executor));
@@ -71,12 +103,14 @@ it("defaults to the first model, remembers a chosen one per Agent and generates 
   expect(invoke).toHaveBeenLastCalledWith("core_review_commit_summary", { taskId: "task", rootId: "model-agent", executor, language: "zh-CN", model: "big" });
   await act(async () => picker.querySelector<HTMLButtonElement>(".composer-model-trigger")!.click());
   expect([...picker.querySelectorAll(".composer-model-option")].map(button => button.textContent)).toEqual(["Big", "Fast"]);
-  expect(picker.querySelector(".composer-model-efforts")).toBeNull();
+  expect(picker.querySelector(".composer-model-efforts")).not.toBeNull();
   await click("Fast");
-  expect(JSON.parse(localStorage.getItem(COMMIT_MODEL_KEY)!)).toEqual({ "codex:ins_test": "fast" });
-  expect(picker.querySelector(".composer-model-trigger")!.textContent).toBe("Fast");
+  await click("低");
+  expect(JSON.parse(localStorage.getItem(COMMIT_MODEL_KEY)!)).toEqual({ "codex:ins_test": { model: "fast", thinking: "low" } });
+  expect(picker.querySelector(".composer-model-name")!.textContent).toBe("Fast");
+  expect(picker.querySelector(".composer-model-effort")!.textContent).toBe("低");
   await click("生成提交说明");
-  expect(invoke).toHaveBeenLastCalledWith("core_review_commit_summary", { taskId: "task", rootId: "model-agent", executor, language: "zh-CN", model: "fast" });
+  expect(invoke).toHaveBeenLastCalledWith("core_review_commit_summary", { taskId: "task", rootId: "model-agent", executor, language: "zh-CN", model: "fast", thinking: "low" });
 });
 it("searches across sign-ins and keeps summary models scoped to each account", async () => {
   const second = { ...executor, accountId: "acc_managed" };
@@ -113,9 +147,10 @@ it("remembers the chosen summary language and generates with it", async () => {
   await click("English");
   expect(container.querySelector(".review-language-menu")).toBeNull();
   expect(localStorage.getItem(COMMIT_LANGUAGE_KEY)).toBe("en");
-  vi.mocked(invoke).mockImplementation(async command => command === "core_bootstrap" ? { installations: [{ ...executor, status: "ready" }] } : command === "core_model_ready_executors" ? [executor] : "Fix image preview");
-  await click("生成提交说明"); await click("Codex");
-  expect(invoke).toHaveBeenLastCalledWith("core_review_commit_summary", { taskId: "task", rootId: "repo", executor, language: "en", model: null });
+  const invokeDefault = vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation((command, args) => command === "core_review_commit_summary" ? Promise.resolve("Fix image preview") : invokeDefault(command, args));
+  await click("生成提交说明"); await click("Test Model");
+  expect(invoke).toHaveBeenLastCalledWith("core_review_commit_summary", { taskId: "task", rootId: "repo", executor, language: "en", model: "test-model" });
   expect(container.querySelector("input")!.value).toBe("Fix image preview");
 });
 it("locks language selection while loading a saved Agent and unlocks after generation", async () => {
@@ -130,7 +165,7 @@ it("locks language selection while loading a saved Agent and unlocks after gener
   await click("选择提交说明语言");
   expect(container.querySelector(".review-language-menu")).toBeNull();
   await act(async () => release({ installations: [{ ...executor, status: "ready" }] }));
-  expect(invoke).toHaveBeenLastCalledWith("core_review_commit_summary", { taskId: "task", rootId: "saved-agent", executor, language: "zh-CN", model: null });
+  expect(invoke).toHaveBeenLastCalledWith("core_review_commit_summary", { taskId: "task", rootId: "saved-agent", executor, language: "zh-CN", model: "test-model" });
   expect(container.querySelector<HTMLButtonElement>('[aria-label="选择提交说明语言"]')!.disabled).toBe(false);
   await click("选择提交说明语言"); await click("English");
   expect(localStorage.getItem(COMMIT_LANGUAGE_KEY)).toBe("en");
@@ -298,7 +333,7 @@ it("rejects duplicate submits while an operation is pending", async () => {
   await act(async () => resolve(true)); expect(onBusy.mock.calls.map(([busy]) => busy)).toEqual([true, false]);
 });
 it("does not apply a late summary to another repository", async () => {
-  await click("选择提交说明 Agent"); await click("Codex"); let resolve!: (value: string) => void;
+  await click("选择提交说明 Agent"); await click("Test Model"); let resolve!: (value: string) => void;
   vi.mocked(invoke).mockReturnValueOnce(new Promise(done => { resolve = done; }));
   await click("生成提交说明"); await render(false, true, "other");
   await act(async () => resolve("old repo")); expect(container.querySelector("input")!.value).toBe("");
@@ -312,7 +347,7 @@ it("disables busy workspaces and hides non-Git or empty workspaces", async () =>
 });
 
 it("does not reuse a disabled saved Agent for summary generation", async () => {
-  await click("选择提交说明 Agent"); await click("Codex");
+  await click("选择提交说明 Agent"); await click("Test Model");
   await act(async () => setAgentEnabled("codex", false));
   await click("生成提交说明");
   expect(vi.mocked(invoke).mock.calls.some(([command]) => command === "core_review_commit_summary")).toBe(false);

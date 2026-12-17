@@ -1328,6 +1328,7 @@ mod workspace_operations {
             _: String,
             _: Option<String>,
             _: Option<String>,
+            _: Option<String>,
         ) -> Result<String, String> {
             Err("unused".into())
         }

@@ -7,6 +7,7 @@ import { ProjectRunPanel } from "./ProjectRunPanel";
 import { ContextMenuHost } from "./ContextMenu";
 import { WorkspaceTabs } from "./WorkspaceTabs";
 import type { ProjectRunApi, ProjectRunCatalog } from "./projectRunClient";
+import { ModelCatalogCache } from "./modelCatalogCache";
 vi.mock("./TerminalDock", () => ({ TerminalPane: ({ visible }: { visible: boolean }) => <div data-terminal hidden={!visible} />, terminalClient: {} }));
 let root: Root, element: HTMLDivElement;
 beforeEach(() => { HTMLDialogElement.prototype.showModal = function () { this.open = true; }; HTMLDialogElement.prototype.close = function () { this.open = false; }; vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); element = document.createElement("div"); document.body.append(element); root = createRoot(element); });
@@ -60,7 +61,7 @@ it("shows analysis, empty and error states and reanalyzes with the chosen Agent"
   vi.mocked(api.get).mockResolvedValue({ ...catalog, directories: [ { ...catalog.directories[0], commands: [], status: "ready" }, { ...catalog.directories[1], commands: [], status: "error", error: "Agent 额度已耗尽" } ] });
   await act(async () => root.render(<ProjectRunPanel taskId="task" visible api={api} />));
   expect(element.textContent).toContain("未找到适合当前系统的运行命令"); expect(element.textContent).toContain("Agent 额度已耗尽");
-  await click("重新分析运行命令"); expect(api.analyze).toHaveBeenCalledWith("task", catalog.executor, undefined, expect.any(String));
+  await click("重新分析运行命令"); expect(api.analyze).toHaveBeenCalledWith("task", catalog.executor, undefined, expect.any(String), undefined);
   expect(api.launch).not.toHaveBeenCalled();
 });
 it("polls pending analyses but pauses when the panel is hidden", async () => {
@@ -76,19 +77,26 @@ it("keeps the chosen Agent across polling, excludes automatic and offline option
   vi.useFakeTimers();
   const { api } = fixture();
   const claude = { providerId: "claude-code", installationId: "two" };
+  api.modelCache = new ModelCatalogCache(async executor => executor.providerId === "claude-code"
+    ? { defaultModel: "sonnet", models: [{ id: "sonnet", label: "Sonnet", thinkingOptions: [{ id: "high", label: "High" }], defaultThinking: "high" }] }
+    : { defaultModel: null, models: [] }, []);
   vi.mocked(api.executors).mockResolvedValue([{ providerId: "fake", installationId: null }, catalog.executor!, claude]);
   await act(async () => root.render(<ProjectRunPanel taskId="task" visible api={api} />));
   await click("运行命令分析 Agent");
-  expect(element.querySelector(".composer-model-menu[data-agent-only] .agent-icon.small")).not.toBeNull();
+  expect(element.querySelector(".composer-model-body .composer-model-rail .agent-icon.small")).not.toBeNull();
+  expect(element.querySelector(".composer-model-list header")?.textContent).toContain("Codex");
   expect(element.textContent).not.toContain("自动选择可用 Agent");
   expect(element.textContent).not.toContain("离线模式");
   await click("Claude Code");
+  expect([...element.querySelectorAll(".composer-model-list .composer-model-option")].map(button => button.textContent)).toEqual(["Sonnet"]);
+  await click("Sonnet");
+  await click("高默认");
   await act(async () => vi.advanceTimersByTime(10000));
   await click("重新分析运行命令");
-  expect(api.analyze).toHaveBeenCalledWith("task", claude, undefined, expect.any(String));
+  expect(api.analyze).toHaveBeenCalledWith("task", claude, undefined, expect.any(String), { model: "sonnet", thinking: "high" });
   await click("运行命令分析 Agent");
   await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
-  expect(element.querySelector(".composer-model-menu[data-agent-only]")).toBeNull();
+  expect(element.querySelector(".composer-model-menu")).toBeNull();
   expect(document.activeElement?.getAttribute("aria-label")).toBe("运行命令分析 Agent");
 });
 
@@ -139,7 +147,7 @@ it("edits, pins and deletes items without launching them and confirms overwritin
   expect(document.querySelector("dialog")).toBeNull();
   await click("重新分析运行命令");
   await click("重新分析");
-  expect(api.analyze).toHaveBeenCalledWith("task", catalog.executor, current.generation, current.generation);
+  expect(api.analyze).toHaveBeenCalledWith("task", catalog.executor, current.generation, current.generation, undefined);
 });
 
 it("cancels renaming and rejects empty names without saving", async () => {
@@ -166,7 +174,7 @@ it("requests fresh confirmation if another window edits the saved list", async (
   await click("重新分析运行命令");
   expect(document.querySelector("dialog[open]")).not.toBeNull();
   await click("重新分析");
-  expect(api.analyze).toHaveBeenLastCalledWith("task", catalog.executor, "newer", "newer");
+  expect(api.analyze).toHaveBeenLastCalledWith("task", catalog.executor, "newer", "newer", undefined);
 });
 
 it("centers one empty state for all empty directories and reuses analysis without launching", async () => {
@@ -178,7 +186,7 @@ it("centers one empty state for all empty directories and reuses analysis withou
   expect(element.querySelector(".project-run-directory")).toBeNull();
   expect(element.querySelector(".review-empty-state h3")?.textContent).toBe("暂无运行命令");
   await click("重新分析");
-  expect(api.analyze).toHaveBeenCalledWith("task", catalog.executor, undefined, expect.any(String));
+  expect(api.analyze).toHaveBeenCalledWith("task", catalog.executor, undefined, expect.any(String), undefined);
   expect(api.launch).not.toHaveBeenCalled();
 });
 

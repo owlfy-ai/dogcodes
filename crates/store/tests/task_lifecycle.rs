@@ -83,6 +83,8 @@ fn review(task: &TaskId) -> ReviewRun {
         activity_revision: 0,
         workspace_review: false,
         request: ReviewRequest {
+            model: None,
+            thinking: None,
             task_id: task.clone(),
             turn_id: None,
             source_snapshot: Some("frozen".into()),

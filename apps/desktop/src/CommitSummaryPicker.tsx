@@ -3,18 +3,17 @@ import { invoke } from "@tauri-apps/api/core";
 import type { ModelCatalog, ModelOption } from "@dogcodes/protocol";
 import { availableAgentExecutors } from "./availableAgentExecutors";
 import { enabledAgents, readAgentPreferences, useAgentPreferences, type AgentPreferences } from "./agentPreferences";
-import { AgentPickerMenu, agentChoiceKey } from "./AgentPickerMenu";
-import { AgentIcon, providerLabel } from "./agentPresentation";
+import { executorKey } from "./agentOptions";
 import { ComposerModelPicker } from "./ComposerModelPicker";
 import { ModelCatalogCache } from "./modelCatalogCache";
 import { useModelCatalog } from "./useModelCatalog";
 import { useAgentPickerOptions } from "./agentPickerOptions";
-import { COMMIT_AGENT_KEY, readSummaryAgent, readSummaryModel, saveSummaryModel, type SummaryExecutor } from "./CommitSummarySettings";
+import { COMMIT_AGENT_KEY, readSummaryAgent, readSummaryModel, readSummaryThinking, saveSummaryModel, type SummaryExecutor } from "./CommitSummarySettings";
 import { translate as t } from "./i18n";
 import "./commitSummaryPicker.css";
 
 /** What a commit message is generated with. A null model lets the Agent use its own default. */
-export interface SummaryChoice { executor: SummaryExecutor; model: string | null }
+export interface SummaryChoice { executor: SummaryExecutor; model: string | null; thinking?: string | null }
 
 const usableModels = (catalog: ModelCatalog | null | undefined): ModelOption[] =>
   Array.isArray(catalog?.models) ? catalog.models.filter(option => !option.unavailableReason) : [];
@@ -26,8 +25,8 @@ function modelFor(executor: SummaryExecutor, catalog: ModelCatalog | null | unde
 }
 function agentFor(agents: SummaryExecutor[] | null, saved: SummaryExecutor | null, preferences: AgentPreferences, fallbackProviderId?: string) {
   const visible = agents ? enabledAgents(agents, item => item.providerId, preferences) : [];
-  if (saved && !preferences.disabled.includes(saved.providerId) && (!agents || visible.some(item => agentChoiceKey(item) === agentChoiceKey(saved))))
-    return agents ? visible.find(item => agentChoiceKey(item) === agentChoiceKey(saved))! : saved;
+  if (saved && !preferences.disabled.includes(saved.providerId) && (!agents || visible.some(item => executorKey(item) === executorKey(saved))))
+    return agents ? visible.find(item => executorKey(item) === executorKey(saved))! : saved;
   if (fallbackProviderId === undefined || !agents) return null;
   return visible.find(item => item.providerId === fallbackProviderId) ?? visible[0] ?? null;
 }
@@ -41,7 +40,7 @@ export function useCommitSummaryChoice(taskId: string, options: { fallbackProvid
   const [loadingAgents, setLoadingAgents] = useState(false);
   const [saved, setSaved] = useState(readSummaryAgent);
   const [agentMenu, setAgentMenuState] = useState(false);
-  // Summaries only accept an Agent and model. Both search and generation use this task's catalog.
+  // Search and generation use this task's model catalog.
   const cache = useMemo(() => new ModelCatalogCache(async (executor, _, __, refresh) => {
     const catalog = await invoke<ModelCatalog>("core_available_models", { executor, selectedModel: null, taskId, refresh: !!refresh });
     return { defaultModel: catalog?.defaultModel ?? null, models: usableModels(catalog) };
@@ -80,7 +79,8 @@ export function useCommitSummaryChoice(taskId: string, options: { fallbackProvid
     const items = agents ?? await loadAgents();
     const executor = agentFor(items, readSummaryAgent(), readAgentPreferences(), fallbackProviderId);
     if (!executor) return null;
-    return { executor, model: modelFor(executor, await cache.get(executor, null).catch(() => null)) };
+    const model = modelFor(executor, await cache.get(executor, null).catch(() => null));
+    return { executor, model, thinking: readSummaryThinking(executor, model) };
   };
   const chooseAgent = (executor: SummaryExecutor) => {
     setSaved(executor); setAgentMenuState(false);
@@ -88,62 +88,46 @@ export function useCommitSummaryChoice(taskId: string, options: { fallbackProvid
     const generate = generateOnPick.current; generateOnPick.current = false;
     return generate;
   };
-  const chooseModel = (executor: SummaryExecutor, id: string | null) => {
-    chooseAgent(executor);
-    saveSummaryModel(executor, id);
+  const chooseModel = (executor: SummaryExecutor, model: string, thinking: string | null) => {
+    const generate = chooseAgent(executor);
+    saveSummaryModel(executor, model, thinking);
     setRevision(n => n + 1);
+    return generate;
   };
   const setAgentMenu = (open: boolean, generate = false) => {
     generateOnPick.current = open && generate;
     setAgentMenuState(open);
   };
-  const refreshAgents = () => { void loadAgents(true).catch(cause => onError.current?.(cause)); };
-  return { agents: agents ?? [], loadingAgents, selected, cache, refreshAgents,
-    agentMenu, resolve, chooseAgent, chooseModel, setAgentMenu, close: () => setAgentMenu(false) };
+  return { agents: agents ?? [], loadingAgents, selected, cache,
+    agentMenu, resolve, chooseModel, setAgentMenu, close: () => setAgentMenu(false) };
 }
 export type CommitSummaryChoiceState = ReturnType<typeof useCommitSummaryChoice>;
 
-/** First-time Generate only needs an Agent. Subsequent changes use the conversation picker. */
+/** The same Agent, model and effort control as the conversation composer. */
 export function CommitSummaryPicker({ choice, disabled, reason, onGenerate }: {
   choice: CommitSummaryChoiceState; disabled: boolean; reason?: string;
   onGenerate?: (choice: SummaryChoice) => void;
 }) {
-  const root = useRef<HTMLDivElement>(null), agentTrigger = useRef<HTMLButtonElement>(null);
   const { selected, agentMenu, cache } = choice;
-  const [browse, setBrowse] = useState<SummaryExecutor | null>(null);
-  const options = useAgentPickerOptions(enabledAgents(choice.agents, e => e.providerId, useAgentPreferences()));
-  const current = options.find(o => o.key === agentChoiceKey(browse))?.executor ?? selected;
-  const catalog = useModelCatalog(cache, current ?? undefined, null, undefined, null, !!current, disabled);
+  const [browse, setBrowse] = useState<SummaryExecutor>();
+  const options = useAgentPickerOptions(enabledAgents(choice.agents, executor => executor.providerId, useAgentPreferences()));
+  const current = options.find(option => option.key === executorKey(browse))?.executor ?? selected ?? options[0]?.executor;
+  const catalog = useModelCatalog(cache, current, null, undefined, null, !!current, disabled);
   const model = current ? modelFor(current, catalog.hasCatalog ? catalog.catalog : null) : null;
-  useEffect(() => {
-    if (!agentMenu) return;
-    const outside = (event: PointerEvent) => { if (!root.current?.contains(event.target as Node)) choice.close(); };
-    const escape = (event: KeyboardEvent) => { if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); choice.close(); agentTrigger.current?.focus(); } };
-    document.addEventListener("pointerdown", outside); document.addEventListener("keydown", escape, true);
-    return () => { document.removeEventListener("pointerdown", outside); document.removeEventListener("keydown", escape, true); };
-  }, [agentMenu]);
-  useEffect(() => { if (disabled) { choice.close(); setBrowse(null); } }, [disabled]);
-  const agentName = selected ? providerLabel(selected.providerId) : t("gitCommit.selectAgent");
-  const chevron = <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true"><path d="m4.5 6.5 3.5 3.5 3.5-3.5" /></svg>;
-  return <div className="commit-summary-picker" ref={root}>
-    {current && selected && !agentMenu ? <ComposerModelPicker
-      options={options} current={current} model={model} thinking={null} allowEffort={false}
-      currentDetail={options.find(o => o.key === agentChoiceKey(current))?.detail}
+  const choose = (executor: SummaryExecutor, model: string, thinking: string | null) => {
+    if (choice.chooseModel(executor, model, thinking)) onGenerate?.({ executor, model, thinking });
+  };
+  return <div className="commit-summary-picker">
+    <ComposerModelPicker options={options} current={current} model={model}
+      thinking={current ? readSummaryThinking(current, model) : null}
+      currentDetail={options.find(option => option.key === executorKey(current))?.detail}
+      label={t("review.selectCommitAgent")} triggerLabel={!selected ? t("gitCommit.selectAgent") : undefined}
+      triggerTooltip={reason || undefined} placement="bottom" returnToComposer={false}
+      open={agentMenu} onOpenChange={choice.setAgentMenu} loadingOptions={choice.loadingAgents}
       catalog={catalog.catalog} loading={catalog.loading} refreshing={catalog.refreshing}
       modelCache={cache} versionOf={() => null} error={catalog.error} disabled={disabled}
-      onRetry={catalog.refresh} onOpen={() => { choice.refreshAgents(); catalog.check(); }}
-      onDismiss={() => setBrowse(null)} onSelectAgent={setBrowse} onChoose={choice.chooseModel}
-      onChooseDefault={!catalog.loading && !catalog.catalog.models.length ? executor => choice.chooseModel(executor, null) : undefined}
-    /> : <button ref={agentTrigger} type="button" className="commit-summary-choice commit-summary-agent" aria-label={t("review.selectCommitAgent")} data-tooltip={reason || t("gitCommit.agentTooltip", { agent: agentName })}
-      aria-expanded={agentMenu} aria-haspopup="dialog" disabled={disabled} onClick={() => choice.setAgentMenu(!agentMenu)}>
-      {selected && <AgentIcon providerId={selected.providerId} size="small"/>}
-      <span>{agentName}</span>{chevron}
-    </button>}
-    {agentMenu && <AgentPickerMenu options={options}
-      selectedKey={agentChoiceKey(selected)} title={t("gitCommit.chooseAgent")} label={t("gitCommit.agentListLabel")} role="dialog" placement="bottom" loading={choice.loadingAgents}
-      onSelect={option => {
-        if (choice.chooseAgent(option.executor) && onGenerate) void choice.resolve().then(resolved => { if (resolved) onGenerate(resolved); });
-        else agentTrigger.current?.focus();
-      }}/>}
+      onRetry={catalog.refresh} onOpen={catalog.check}
+      onDismiss={() => setBrowse(undefined)} onSelectAgent={setBrowse} onChoose={choose}
+    />
   </div>;
 }

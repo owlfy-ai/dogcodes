@@ -976,7 +976,13 @@ impl CoreClient {
         #[cfg(any(test, feature = "review-acceptance"))]
         if let Self::Local(core, _) = self {
             return core
-                .summarize_commit(executor, changes, language.as_deref(), model.as_deref())
+                .summarize_commit(
+                    executor,
+                    changes,
+                    language.as_deref(),
+                    model.as_deref(),
+                    None,
+                )
                 .await;
         }
         self.call(
@@ -1465,7 +1471,13 @@ async fn dispatch(core: &Arc<Core>, method: &str, args: Value) -> Result<Value, 
                 Option<String>,
             ) = serde_json::from_value(args).map_err(|e| e.to_string())?;
             let result = core
-                .summarize_commit(executor, changes, language.as_deref(), model.as_deref())
+                .summarize_commit(
+                    executor,
+                    changes,
+                    language.as_deref(),
+                    model.as_deref(),
+                    None,
+                )
                 .await?;
             serde_json::to_value(result).map_err(|e| e.to_string())
         }
@@ -3542,7 +3554,7 @@ mod tests {
             let executor = driver.executor.clone();
             let caller = tokio::spawn(async move {
                 if summary {
-                    core.summarize_commit(executor, "private diff".into(), Some("en"), None)
+                    core.summarize_commit(executor, "private diff".into(), Some("en"), None, None)
                         .await
                 } else {
                     core.analyze_project_commands(executor, "private packet".into())

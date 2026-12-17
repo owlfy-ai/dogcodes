@@ -47,7 +47,7 @@ function fixture() {
 it("uses the chosen reviewer and retries the original run without changing the main Agent", async () => {
   const f = fixture(); await mount(f.core);
   await click(button("选择审查 Agent"));
-  const claude = [...container.querySelectorAll<HTMLButtonElement>(".composer-model-menu[data-agent-only] button")].find(b => b.textContent?.includes("Claude"))!;
+  const claude = container.querySelector<HTMLButtonElement>('.composer-model-rail button[aria-label="Claude Code"]')!;
   await click(claude); await click(button("审查代码"));
   const request = f.client.startTurnReview.mock.calls[0][0];
   expect(request).toMatchObject({ taskId: "tsk_source", turnId: "trn_old", kind: "code", executor: { providerId: "claude-code" }, retryOf: null });
@@ -105,8 +105,8 @@ it("shows the backend-selected Agent and dispatches Kimi", async () => {
   await mount(f.core); await click(button("审查代码"));
   expect(f.client.startTurnReview.mock.calls[0][0].executor.installationId).toBe("new");
   await click(button("选择审查 Agent"));
-  const choices = [...container.querySelectorAll<HTMLButtonElement>(".composer-model-menu[data-agent-only] button[aria-pressed]")];
-  expect(choices.map(b => b.querySelector(".model-option-label")?.textContent)).toEqual(["Codex", "Kimi"]);
+  const choices = [...container.querySelectorAll<HTMLButtonElement>(".composer-model-body .composer-model-rail button[aria-pressed]")];
+  expect(choices.map(b => b.getAttribute("aria-label"))).toEqual(["Codex", "Kimi"]);
   await click(choices[1]); await click(button("安全检查"));
   expect(f.client.startTurnReview.mock.calls[1][0].executor.providerId).toBe("kimi");
 });
@@ -118,19 +118,19 @@ it("shares live quota readings with cached conversations and closes without a Cl
   const revision = {};
   const render = async (used: number) => act(async () => root.render(<AgentQuotaContext.Provider value={views(used)}><ConversationPages taskId="tsk_source" revision={revision}><TurnActions client={f.core} items={items} turnId="trn_old" startedAt={date} completedAt={date}/></ConversationPages></AgentQuotaContext.Provider>));
   await render(25); await click(button("选择审查 Agent"));
-  expect(container.querySelector('.composer-model-menu[data-agent-only] .model-quota-value')?.textContent).toBe("75%");
-  expect(container.querySelector('.composer-model-menu[data-agent-only] .model-quota-summary')?.textContent).toContain("5 小时");
-  expect(container.querySelector('.composer-model-menu[data-agent-only]')?.textContent).not.toContain("关闭");
+  expect(container.querySelector('.composer-model-menu .model-quota-value')?.textContent).toBe("75%");
+  expect(container.querySelector('.composer-model-menu .model-quota-summary')?.textContent).toContain("5 小时");
+  expect(container.querySelector('.composer-model-menu')?.textContent).not.toContain("关闭");
   await render(40);
-  expect(container.querySelector('.composer-model-menu[data-agent-only] .model-quota-value')?.textContent).toBe("60%");
-  const rings = container.querySelectorAll('.composer-model-menu[data-agent-only] .agent-picker-option');
+  expect(container.querySelector('.composer-model-menu .model-quota-value')?.textContent).toBe("60%");
+  const rings = container.querySelectorAll('.composer-model-menu .agent-picker-option');
   expect(rings[1].getAttribute('aria-description')).toContain("额度暂无读数");
   await act(async () => document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true})));
-  expect(container.querySelector('.composer-model-menu[data-agent-only]')).toBeNull();
+  expect(container.querySelector('.composer-model-menu')).toBeNull();
   expect(document.activeElement).toBe(button("选择审查 Agent"));
   await click(button("选择审查 Agent"));
   await act(async () => document.body.dispatchEvent(new Event('pointerdown',{bubbles:true})));
-  expect(container.querySelector('.composer-model-menu[data-agent-only]')).toBeNull();
+  expect(container.querySelector('.composer-model-menu')).toBeNull();
 });
 
 it("offers only the three supported checks and keeps retired results readable without retry", async () => {

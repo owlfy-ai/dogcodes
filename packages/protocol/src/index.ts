@@ -820,6 +820,7 @@ export interface ReviewRepair { turnId: string; findingIndices: number[]; status
 export interface TurnReviewRequest {
   recheckOf?: ReviewRecheck | null;
   taskId: TaskId; turnId: string; runId: string; executor: ExecutorRef; kind: ReviewKind; retryOf: string | null;
+  model?: string | null; thinking?: string | null;
 }
 export interface ProjectReviewRequest extends Omit<TurnReviewRequest, "turnId"> {
   turnId: null; sourceSnapshot: string;

@@ -71,6 +71,10 @@ pub struct ReviewRequest {
     pub source_snapshot: Option<String>,
     pub run_id: RunId,
     pub executor: ExecutorRef,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thinking: Option<String>,
     pub kind: ReviewKind,
     pub retry_of: Option<RunId>,
 }

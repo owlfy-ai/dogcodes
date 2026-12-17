@@ -25,6 +25,7 @@ const HISTORICAL_FILE_CONTENT: &str = "fixture-only-historical-file-content";
 
 struct Reviewer {
     executor: ExecutorRef,
+    selection: Mutex<Option<(String, String)>>,
     mode: AtomicUsize,
     calls: Mutex<Vec<(String, PromptRequest)>>,
     stopped: Mutex<Vec<String>>,
@@ -77,6 +78,18 @@ impl AgentDriver for Reviewer {
         directory: &str,
         _: &[String],
     ) -> Result<SessionHandle, DriverError> {
+        self.create_analysis_session(directory).await
+    }
+    async fn create_selected_review_session(
+        &self,
+        directory: &str,
+        _: &[String],
+        model: Option<&str>,
+        thinking: Option<&str>,
+    ) -> Result<SessionHandle, DriverError> {
+        *self.selection.lock().unwrap() = model
+            .zip(thinking)
+            .map(|(model, thinking)| (model.to_owned(), thinking.to_owned()));
         self.create_analysis_session(directory).await
     }
     async fn respond_to_interaction(
@@ -338,6 +351,7 @@ async fn fixture_with_capture(capture: bool) -> Fixture {
         stopped: Mutex::default(),
         create_gate: Semaphore::new(0),
         creates: AtomicUsize::new(0),
+        selection: Mutex::default(),
         reject_creation: AtomicBool::new(false),
         hold_shutdown: AtomicBool::new(false),
         shutdown_gate: Semaphore::new(0),
@@ -394,6 +408,8 @@ async fn fixture_with_capture(capture: bool) -> Fixture {
         .find_map(|i| i.turn_id)
         .unwrap();
     let request = ReviewRequest {
+        model: None,
+        thinking: None,
         recheck_of: None,
         task_id: task,
         turn_id: Some(turn),
@@ -436,12 +452,19 @@ async fn settled(f: &Fixture, id: &RunId) -> ReviewRun {
 }
 #[tokio::test]
 async fn reviews_live_workspace_in_a_separate_session_and_retries_scope() {
-    let f = fixture().await;
+    let mut f = fixture().await;
+    f.request.model = Some("review-model".into());
+    f.request.thinking = Some("high".into());
     let before = f.core.bootstrap().await.unwrap();
     std::fs::write(f.dir.path().join("a.rs"), "later live version").unwrap();
     f.core.start_turn_review(f.request.clone()).await.unwrap();
     let done = settled(&f, &f.request.run_id).await;
     assert_eq!(done.status, ReviewStatus::Completed);
+    assert_eq!(done.request, f.request);
+    assert_eq!(
+        *f.driver.selection.lock().unwrap(),
+        Some(("review-model".into(), "high".into()))
+    );
     assert!(done.workspace_review);
     assert!(done.workflow.is_none());
     assert!(done.source_artifact.is_none());
@@ -1038,6 +1061,8 @@ async fn existing_agents_reuse_session_apis_without_a_readonly_capability_gate()
         f.core.register_driver(driver).await;
         assert!(f.core.review_executors().await.unwrap().contains(&executor));
         let request = ReviewRequest {
+            model: None,
+            thinking: None,
             recheck_of: None,
             executor,
             run_id: RunId::new(),
@@ -1336,6 +1361,8 @@ async fn selected_findings_repair_and_recheck_current_code_survive_rebuild() {
     assert!(fix_prompt.contains("返回错误"));
     let repair_turn = parent.repairs[0].turn_id.clone();
     let mut request = ReviewRequest {
+        model: None,
+        thinking: None,
         run_id: RunId::new(),
         turn_id: Some(repair_turn.clone()),
         recheck_of: Some(ReviewRecheck {

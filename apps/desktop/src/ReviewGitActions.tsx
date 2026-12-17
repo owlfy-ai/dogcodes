@@ -86,11 +86,11 @@ export function ReviewGitActions({ taskId, root, snapshotId, syncedRevision = 0,
       if (mounted.current) setBusy(false);
     }
   };
-  const summarize = async ({ executor, model }: SummaryChoice) => {
+  const summarize = async ({ executor, model, thinking }: SummaryChoice) => {
     if (!root?.git || guard.current || locked || pushPending) return;
     guard.current = true; setSummarizing(true); onBusy?.(true); choice.close(); setLangMenu(false); setError(null);
     try {
-      const summary = await invoke<string>("core_review_commit_summary", { taskId, rootId: root.id, executor, language, model });
+      const summary = await invoke<string>("core_review_commit_summary", { taskId, rootId: root.id, executor, language, model, ...(thinking ? { thinking } : {}) });
       if (mounted.current) { setMessage(summary.replace(/[\r\n]+/g, " ").trim()); setStageAll(null); }
     } catch (cause) { if (mounted.current) setError({ message: userFacingError(cause, t("gitCommit.generateFailed")) }); }
     finally { guard.current = false; onBusy?.(false); if (mounted.current) setSummarizing(false); }

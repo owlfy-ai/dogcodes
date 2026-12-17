@@ -29,22 +29,30 @@ beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); localStorage
 afterEach(async () => { await act(async () => root.unmount()); container.remove(); vi.unstubAllGlobals(); });
 const render = (client: CoreClient, value: ReviewSnapshot | null = snapshot, disabled = false) => act(async () => root.render(<ProjectReviewActions taskId="tsk_task" snapshot={value} disabled={disabled} client={client}/>));
 it("reviews the full comparison with the chosen Agent and uses the current snapshot after refresh", async () => {
-  const f = fixture(); await render(f.core);
+  const f = fixture();
+  f.core.availableModels = vi.fn(async () => ({ defaultModel: "kimi", models: [
+    { id: "kimi", label: "Kimi Review", thinkingOptions: [{ id: "high", label: "High" }], defaultThinking: "high" },
+  ] }));
+  await render(f.core);
   for (const label of ["审查代码", "安全检查", "性能分析"]) {
     const button = container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
     expect(button.textContent).toBe("");
     expect(button.querySelector("svg")).not.toBeNull();
   }
   await click("选择项目审查 Agent");
-  expect(container.querySelector(".composer-model-menu[data-agent-only] .model-quota-summary")).not.toBeNull();
-  expect(container.querySelector(".composer-model-menu[data-agent-only]")?.textContent).not.toContain("关闭");
+  expect(container.querySelector(".composer-model-body .composer-model-list .model-quota-summary")).not.toBeNull();
+  expect([...container.querySelectorAll(".composer-model-list .composer-model-option")].map(button => button.textContent)).toEqual(["Kimi Review"]);
+  expect(container.querySelector(".composer-model-list .composer-model-option[aria-pressed='true']")).toBeNull();
+  expect(container.querySelector(".composer-model-menu")?.textContent).not.toContain("关闭");
   await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })));
-  expect(container.querySelector(".composer-model-menu[data-agent-only]")).toBeNull();
+  expect(container.querySelector(".composer-model-menu")).toBeNull();
   expect(document.activeElement?.getAttribute("aria-label")).toBe("选择项目审查 Agent");
   await click("选择项目审查 Agent");
-  await act(async () => container.querySelector<HTMLButtonElement>(".composer-model-menu[data-agent-only] button")!.click());
+  await act(async () => container.querySelector<HTMLButtonElement>('.composer-model-rail button[aria-label="Kimi"]')!.click());
+  await click("Kimi Review");
+  await click("高默认");
   await click("审查代码");
-  expect(f.client.startProjectReview.mock.calls[0][0]).toMatchObject({ turnId: null, sourceSnapshot: "snapshot-staged", kind: "code", executor: { providerId: "kimi", installationId: "k" } });
+  expect(f.client.startProjectReview.mock.calls[0][0]).toMatchObject({ turnId: null, sourceSnapshot: "snapshot-staged", kind: "code", executor: { providerId: "kimi", installationId: "k" }, model: "kimi", thinking: "high" });
   expect(container.textContent).not.toContain("发现边界问题");
   const execution = container.querySelector<HTMLDetailsElement>(".review-execution")!;
   expect(execution.open).toBe(false);
@@ -118,7 +126,7 @@ it("shows shared quota readings on first opening and follows updates without que
   ));
   await show(views);
   await click("选择项目审查 Agent");
-  const reading = () => container.querySelector(".composer-model-menu[data-agent-only] .model-quota-value")?.textContent;
+  const reading = () => container.querySelector(".composer-model-menu .model-quota-value")?.textContent;
   expect(reading()).toBe("82%");
   expect(f.client.quotaSnapshots).not.toHaveBeenCalled();
 

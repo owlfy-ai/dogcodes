@@ -8,7 +8,8 @@ const key = (task: string, scope: string) => `${prefix}${task}:${scope}`;
 function emit() { listeners.forEach(listener => listener()); }
 function identity(request: TurnReviewRun["request"]) {
   return JSON.stringify([request.taskId, request.turnId, request.runId, request.kind, request.executor.providerId,
-    request.executor.installationId ?? null, request.retryOf ?? null, request.sourceSnapshot ?? null,
+    request.executor.installationId ?? null, request.executor.accountId ?? null,
+    request.model ?? null, request.thinking ?? null, request.retryOf ?? null, request.sourceSnapshot ?? null,
     request.recheckOf?.runId ?? null, request.recheckOf?.repairTurnId ?? null]);
 }
 /** A review request kept for recovery: its start reply was lost or it failed. */
@@ -21,6 +22,9 @@ function read(task: string, scope: string): ReviewStartRequest | null {
   if (!value || value.taskId !== task || typeof value.runId !== "string" || !value.runId || !["code", "security", "performance"].includes(value.kind)
     || typeof value.executor?.providerId !== "string" || !value.executor.providerId
     || (value.executor.installationId != null && typeof value.executor.installationId !== "string")
+    || (value.executor.accountId != null && typeof value.executor.accountId !== "string")
+    || (value.model != null && typeof value.model !== "string")
+    || (value.thinking != null && typeof value.thinking !== "string")
     || (value.retryOf != null && typeof value.retryOf !== "string")
     || (value.recheckOf != null && (typeof value.recheckOf.runId !== "string" || typeof value.recheckOf.repairTurnId !== "string"))
     || (value.turnId === null ? !value.sourceSnapshot || typeof value.sourceSnapshot !== "string" : !value.turnId || typeof value.turnId !== "string")) {

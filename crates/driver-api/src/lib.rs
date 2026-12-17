@@ -681,6 +681,32 @@ pub trait AgentDriver: Send + Sync {
         .await
     }
 
+    async fn create_selected_analysis_session(
+        &self,
+        directory: &str,
+        model: Option<&str>,
+        thinking: Option<&str>,
+    ) -> Result<SessionHandle, DriverError> {
+        if model.is_none() && thinking.is_none() {
+            return self.create_analysis_session(directory).await;
+        }
+        let permission_mode = self
+            .permission_catalog(Some(directory))
+            .await?
+            .analysis_mode()?;
+        self.create_selected_session(
+            SessionRequest {
+                working_directory: directory.into(),
+                additional_directories: vec![],
+                app_mcps: vec![],
+                permission_mode,
+            },
+            model,
+            thinking,
+        )
+        .await
+    }
+
     /// Analysis sessions need the same selected project directories as normal sessions.
     async fn create_analysis_session_with_directories(
         &self,
@@ -709,17 +735,31 @@ pub trait AgentDriver: Send + Sync {
         directory: &str,
         additional: &[String],
     ) -> Result<SessionHandle, DriverError> {
+        self.create_selected_review_session(directory, additional, None, None)
+            .await
+    }
+
+    async fn create_selected_review_session(
+        &self,
+        directory: &str,
+        additional: &[String],
+        model: Option<&str>,
+        thinking: Option<&str>,
+    ) -> Result<SessionHandle, DriverError> {
         let permission_mode = self
             .permission_catalog(Some(directory))
             .await?
             .review_mode();
-        self.create_session(SessionRequest {
+        let request = SessionRequest {
             working_directory: directory.into(),
             additional_directories: additional.to_vec(),
             app_mcps: vec![],
             permission_mode,
-        })
-        .await
+        };
+        if model.is_none() && thinking.is_none() {
+            return self.create_session(request).await;
+        }
+        self.create_selected_session(request, model, thinking).await
     }
     fn review_prompt_permission_mode(&self) -> Option<&str> {
         None

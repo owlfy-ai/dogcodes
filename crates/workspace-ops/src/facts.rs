@@ -57,6 +57,7 @@ pub trait ReviewFacts: Send + Sync {
         changes: String,
         language: Option<String>,
         model: Option<String>,
+        thinking: Option<String>,
     ) -> Result<String, String>;
     async fn review_run_exists(&self, task: &TaskId, run: &RunId) -> Result<bool, String>;
     /// `request` is the core's own review request, which only it interprets.

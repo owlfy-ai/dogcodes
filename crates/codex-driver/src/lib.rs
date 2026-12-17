@@ -715,10 +715,31 @@ impl AgentDriver for CodexDriver {
         .await
     }
 
-    async fn create_review_session(
+    async fn create_selected_analysis_session(
+        &self,
+        directory: &str,
+        model: Option<&str>,
+        thinking: Option<&str>,
+    ) -> Result<SessionHandle, DriverError> {
+        self.open_thread(
+            &SessionRequest {
+                working_directory: directory.into(),
+                additional_directories: vec![],
+                app_mcps: vec![],
+                permission_mode: Some("hub-analysis".into()),
+            },
+            model,
+            thinking,
+        )
+        .await
+    }
+
+    async fn create_selected_review_session(
         &self,
         directory: &str,
         additional: &[String],
+        model: Option<&str>,
+        thinking: Option<&str>,
     ) -> Result<SessionHandle, DriverError> {
         self.open_thread(
             &SessionRequest {
@@ -727,8 +748,8 @@ impl AgentDriver for CodexDriver {
                 app_mcps: vec![],
                 permission_mode: Some("hub-review".into()),
             },
-            None,
-            None,
+            model,
+            thinking,
         )
         .await
     }
@@ -1885,6 +1906,9 @@ async fn handle_frame(
 ) -> bool {
     match frame {
         IncomingFrame::Notification { method, params } => {
+            if method == "turn/plan/updated" && !connection.live_usage.accepts(&params) {
+                return false;
+            }
             let previous = connection
                 .quota
                 .as_ref()

@@ -70,10 +70,12 @@ export function useModelPickerQuota(agents: ComposerModelOption[], open: boolean
 export function PickerQuotaArc({ reading }: { reading?: PickerReading }) {
   if (!reading || reading.remaining === null) return null;
   const { remaining, mode } = reading;
-  return <svg className="model-quota-arc" data-stale={reading.stale || undefined} viewBox="0 0 36 36" aria-hidden="true">
+  const exhausted = remaining === 0;
+  const percent = shownPercent(remaining, mode);
+  return <svg className="model-quota-arc" data-exhausted={exhausted || undefined} viewBox="0 0 36 36" aria-hidden="true">
     <circle cx="18" cy="18" r="16" />
-    {shownPercent(remaining, mode) > 0 && <circle cx="18" cy="18" r="16" pathLength="100" stroke={quotaColor(remaining)}
-      strokeDasharray={shownPercent(remaining, mode) + " 100"} />}
+    {(exhausted || percent > 0) && <circle cx="18" cy="18" r="16" pathLength="100" stroke={quotaColor(remaining)}
+      strokeDasharray={exhausted ? "6 4" : `${percent} 100`} />}
   </svg>;
 }
 

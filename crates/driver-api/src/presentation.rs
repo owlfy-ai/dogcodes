@@ -85,6 +85,35 @@ fn tool(
     }
     event(id, data)
 }
+// One stable row per turn. Both protocols replace the entire checklist,
+// including when an empty snapshot clears it.
+fn plan(entries: &Value, title_key: &str, explanation: &str) -> Option<DriverEvent> {
+    let steps = entries
+        .as_array()?
+        .iter()
+        .map(|entry| {
+            let title = entry[title_key].as_str()?.trim();
+            let status = match s(entry, "status") {
+                "pending" => "pending",
+                "inProgress" | "in_progress" => "in_progress",
+                "completed" => "completed",
+                _ => return None,
+            };
+            (!title.is_empty()).then(|| json!({"title":title,"status":status}))
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let mut snapshot = event(
+        "plan:current",
+        json!({"type":"plan","entries":steps,"title":explanation}),
+    );
+    // Store merges patches. Clear stale truncation when a later snapshot fits.
+    if let DriverEvent::Presentation { data, .. } = &mut snapshot
+        && data["partial"].is_null()
+    {
+        data["partial"] = json!(false);
+    }
+    Some(snapshot)
+}
 /// Only documented display text, tool inputs/results and explicit relationships.
 pub fn presentation_events(provider: &str, method: &str, v: &Value) -> Vec<DriverEvent> {
     let mut out = vec![];
@@ -224,6 +253,8 @@ pub fn presentation_events(provider: &str, method: &str, v: &Value) -> Vec<Drive
                     "subAgentActivity"=>out.push(event(s(i,"agentThreadId"),json!({"type":"subagent","childId":s(i,"agentThreadId"),"title":s(i,"agentPath"),"status":s(i,"kind"),"details":"history"}))),
                     _=>{}
                 }
+            } else if method == "turn/plan/updated" {
+                out.extend(plan(&v["plan"], "step", s(v, "explanation")));
             } else if method == "item/reasoning/summaryTextDelta" {
                 out.push(event(
                     &format!("thought:{}", s(v, "itemId")),
@@ -288,6 +319,7 @@ pub fn presentation_events(provider: &str, method: &str, v: &Value) -> Vec<Drive
             let session = s(v, "sessionId");
             let id = format!("{session}:{}", s(u, "toolCallId"));
             match s(u,"sessionUpdate") {
+                "plan" => out.extend(plan(&u["entries"], "content", "")),
                 "tool_call"|"tool_call_update"=>{
                     let mut data=json!({"type":"tool","sessionId":session,"nativeToolId":s(u,"toolCallId")});
                     for (src,dst) in [("title","name"),("kind","category"),("status","status"),("rawInput","input"),("rawOutput","output"),("content","content"),("locations","locations")] {if let Some(x)=u.get(src)&& !x.is_null(){data[dst]=x.clone();}}
@@ -378,6 +410,35 @@ mod tests {
             DriverEvent::Presentation { data, .. } => data,
             _ => panic!("display event"),
         }
+    }
+    #[test]
+    fn plan_snapshots_share_a_row_and_allow_explicit_clearing() {
+        let codex = presentation_events(
+            "codex",
+            "turn/plan/updated",
+            &json!({
+                "explanation":"Ship", "plan":[{"step":"Build","status":"inProgress","other":"omit"}]
+            }),
+        );
+        let acp = presentation_events(
+            "acp",
+            "session/update",
+            &json!({
+                "update":{"sessionUpdate":"plan","entries":[{"content":"Build","status":"in_progress"}]}
+            }),
+        );
+        for events in [&codex, &acp] {
+            assert!(
+                matches!(&events[0], DriverEvent::Presentation {item_id,..} if item_id == "plan:current")
+            );
+            assert_eq!(
+                data(&events[0])["entries"],
+                json!([{"title":"Build","status":"in_progress"}])
+            );
+        }
+        let cleared = presentation_events("codex", "turn/plan/updated", &json!({"plan":[]}));
+        assert_eq!(data(&cleared[0])["entries"], json!([]));
+        assert_eq!(data(&cleared[0])["title"], "");
     }
     #[test]
     fn antigravity_launch_finishes_while_its_child_runs() {

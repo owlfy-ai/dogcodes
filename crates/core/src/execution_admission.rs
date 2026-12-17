@@ -30,7 +30,8 @@ pub(crate) fn installation_is_ready(
     installations: &[InstallationSummary],
 ) -> bool {
     installations.iter().any(|installation| {
-        installation.status == InstallationStatus::Ready
+        (installation.status == InstallationStatus::Ready
+            || (executor.account_id.is_some() && installation.target_id.is_none()))
             && installation.provider_id == executor.provider_id.as_str()
             && executor.installation_id.as_deref() == Some(installation.installation_id.as_str())
     })

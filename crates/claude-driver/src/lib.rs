@@ -1002,6 +1002,13 @@ async fn spawn_selected(
     for variable in ENV_ALLOWLIST.iter().chain(environment::AUTH_VARIABLES) {
         command.inherit(variable);
     }
+    if !analysis_only && !tool_free {
+        // Newer models require an opt-in. Respect explicit target preferences.
+        command
+            .env("CLAUDE_CODE_ENABLE_TODO_TOOLS", "1")
+            .inherit("CLAUDE_CODE_ENABLE_TODO_TOOLS")
+            .inherit("CLAUDE_CODE_ENABLE_TASKS");
+    }
     let desktop_auth = desktop_auth::apply(
         &launch.executable,
         launch.native_version.as_deref(),
@@ -1620,6 +1627,48 @@ fn user_message(blocks: Vec<Value>) -> Value {
 }
 
 impl ClaudeDriver {
+    async fn restricted_session(
+        &self,
+        directory: &str,
+        additional: &[String],
+        permission: &str,
+        model: Option<&str>,
+        thinking: Option<&str>,
+    ) -> Result<SessionHandle, DriverError> {
+        let id = uuid::Uuid::new_v4().to_string();
+        let child = spawn_selected(
+            &ClaudeLaunch {
+                executable: self.executable.clone(),
+                native_version: self.native_version.clone(),
+            },
+            &id,
+            false,
+            Some(directory),
+            additional,
+            SessionSelection {
+                analysis_only: true,
+                permission: Some(permission),
+                model,
+                thinking,
+                ..SessionSelection::default()
+            },
+            &[],
+        )
+        .await?;
+        let process = self
+            .install_session(&id, child, directory.into(), Some(permission.into()), &[])
+            .await?;
+        let mut admission = NativeAttempt::new(&process);
+        if (model.is_some() || thinking.is_some())
+            && let Err(error) = process.verify_selection(model, thinking).await
+        {
+            process.request_close();
+            return Err(error);
+        }
+        admission.confirm();
+        Ok(process.handle())
+    }
+
     async fn isolated_session(
         &self,
         directory: &str,
@@ -1709,34 +1758,26 @@ impl AgentDriver for ClaudeDriver {
         directory: &str,
         additional: &[String],
     ) -> Result<SessionHandle, DriverError> {
-        let id = uuid::Uuid::new_v4().to_string();
-        let child = spawn_selected(
-            &ClaudeLaunch {
-                executable: self.executable.clone(),
-                native_version: self.native_version.clone(),
-            },
-            &id,
-            false,
-            Some(directory),
-            additional,
-            SessionSelection {
-                analysis_only: true,
-                permission: Some("plan"),
-                ..SessionSelection::default()
-            },
-            &[],
-        )
-        .await?;
-        let process = self
-            .install_session(&id, child, directory.into(), Some("plan".into()), &[])
-            .await?;
-        Ok(process.handle())
+        self.restricted_session(directory, additional, "plan", None, None)
+            .await
     }
 
-    async fn create_review_session(
+    async fn create_selected_analysis_session(
+        &self,
+        directory: &str,
+        model: Option<&str>,
+        thinking: Option<&str>,
+    ) -> Result<SessionHandle, DriverError> {
+        self.restricted_session(directory, &[], "plan", model, thinking)
+            .await
+    }
+
+    async fn create_selected_review_session(
         &self,
         directory: &str,
         additional: &[String],
+        model: Option<&str>,
+        thinking: Option<&str>,
     ) -> Result<SessionHandle, DriverError> {
         // Without a usable bypass the review runner answers native approvals.
         let review_permission = if bypass_permissions_available(&self.executable.target) {
@@ -1744,34 +1785,8 @@ impl AgentDriver for ClaudeDriver {
         } else {
             "default"
         };
-        let id = uuid::Uuid::new_v4().to_string();
-        let child = spawn_selected(
-            &ClaudeLaunch {
-                executable: self.executable.clone(),
-                native_version: self.native_version.clone(),
-            },
-            &id,
-            false,
-            Some(directory),
-            additional,
-            SessionSelection {
-                analysis_only: true,
-                permission: Some(review_permission),
-                ..SessionSelection::default()
-            },
-            &[],
-        )
-        .await?;
-        let process = self
-            .install_session(
-                &id,
-                child,
-                directory.into(),
-                Some(review_permission.into()),
-                &[],
-            )
-            .await?;
-        Ok(process.handle())
+        self.restricted_session(directory, additional, review_permission, model, thinking)
+            .await
     }
 
     async fn permission_catalog(

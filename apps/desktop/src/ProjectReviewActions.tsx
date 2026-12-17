@@ -1,14 +1,13 @@
 import { ReviewStartRecovery, usePendingReview } from "./ReviewStartRecovery";
 import { ReviewStartPending, reviewStartOperations } from "./reviewStartOperations";
 import { useEnabledAgents } from "./agentPreferences";
-import { useContext, useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { ulid } from "ulid";
 import type { CoreClient, ExecutorRef, ProjectReviewRequest, ReviewKind, ReviewFinding, TaskId, TurnReviewRun } from "@dogcodes/protocol";
-import { AgentQuotaContext } from "./AgentQuotaRing";
 import { TauriCoreClient } from "./tauriClient";
-import { installationsForTask, reviewAgentExecutors } from "./agentOptions";
+import { installationsForTask, readyAgentExecutors } from "./agentOptions";
 import { ProjectReviewHistory, ProjectReviewPage, ReviewHistoryTitle, newestReviews, reviewActive as active } from "./ProjectReviewHistory";
-import { ReviewActionButton, ReviewAgentPicker, reviewKinds, reviewLabels as labels } from "./ReviewActions";
+import { ReviewActionButton, ReviewAgentPicker, useReviewChoice, reviewKinds, reviewLabels as labels } from "./ReviewActions";
 import { ReviewResult } from "./ReviewResult";
 import { ReviewFailure } from "./reviewFailure";
 import { InlineError } from "./InlineError";
@@ -18,7 +17,6 @@ import "./projectReview.css";
 import { translate as t } from "./i18n";
 
 export const projectAnalysisClient = new TauriCoreClient();
-import { executorKey as key } from "./agentOptions";
 const COLLAPSED_KEY = "dogcodes.review.collapsed";
 
 export function ProjectReviewActions({ taskId, snapshot, disabled, onReviewFinding, onExpandedChange, onInitialLoad, visible = true, client = projectAnalysisClient }: {
@@ -26,8 +24,7 @@ export function ProjectReviewActions({ taskId, snapshot, disabled, onReviewFindi
 }) {
   const [discoveredAgents, setExecutors] = useState<ExecutorRef[]>([]);
   const executors = useEnabledAgents(discoveredAgents);
-  const [selected, setSelected] = useState(() => { try { return localStorage.getItem("dogcodes.review.executor") ?? ""; } catch { return ""; } });
-  const quotas = useContext(AgentQuotaContext);
+  const { choice, executor, choose } = useReviewChoice(executors);
   const [menu, setMenu] = useState(false);
   const [runs, setRuns] = useState<TurnReviewRun[]>([]);
   const [error, setError] = useState("");
@@ -56,8 +53,8 @@ export function ProjectReviewActions({ taskId, snapshot, disabled, onReviewFindi
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   useEffect(() => {
     let valid = true;
-    void Promise.all([client.bootstrap(), client.reviewExecutors?.() ?? []]).then(([bootstrap, connected]) => {
-      if (valid) { setExecutors(reviewAgentExecutors(installationsForTask(bootstrap, taskId), connected)); setAgentError(""); }
+    void Promise.all([client.bootstrap(), client.modelReadyExecutors?.() ?? client.reviewExecutors?.() ?? []]).then(([bootstrap, connected]) => {
+      if (valid) { setExecutors(readyAgentExecutors(installationsForTask(bootstrap, taskId), connected)); setAgentError(""); }
     }).catch(() => { if (valid) setAgentError(t("projectReview.agentsFailed")); })
       .finally(() => { if (valid) setAgentsLoaded(true); });
     return () => { valid = false; };
@@ -82,7 +79,6 @@ export function ProjectReviewActions({ taskId, snapshot, disabled, onReviewFindi
     void load();
     return () => { valid = false; clearTimeout(timer); };
   }, [client, taskId, revision, visible]);
-  const executor = executors.find(e => key(e) === selected) ?? executors.find(e => e.providerId === selected.split(":")[0]) ?? executors[0];
   const count = snapshot?.roots.reduce((total, root) => total + root.files.length, 0) ?? 0;
   const reason = disabled ? t("projectReview.waitDiff") : !snapshot || !count ? t("projectReview.noChanges") : snapshot.roots.some(root => root.error) ? t("projectReview.partialRead") : !executor ? t("projectReview.noAgent") : !client.startProjectReview ? t("turnActions.desktopOnly") : "";
   async function start(kind: ReviewKind, retry?: TurnReviewRun) {
@@ -90,7 +86,7 @@ export function ProjectReviewActions({ taskId, snapshot, disabled, onReviewFindi
     const sourceSnapshot = retry?.workspaceReview ? retry.request.sourceSnapshot : snapshot?.id;
     if (!sourceSnapshot) return;
     const retryOf = retry?.workspaceReview ? retry.request.runId : null;
-    const request: ProjectReviewRequest = { taskId: taskId as TaskId, turnId: null, sourceSnapshot, kind, executor, runId: `run_${ulid()}`, retryOf };
+    const request: ProjectReviewRequest = { taskId: taskId as TaskId, turnId: null, sourceSnapshot, kind, executor, ...(choice?.model ? { model: choice.model, thinking: choice.thinking } : {}), runId: `run_${ulid()}`, retryOf };
     guard.current = true; setBusy(true); setError(""); setCollapsed(false);
     try {
       const run = await reviewStartOperations.send(client, "project", request);
@@ -114,7 +110,7 @@ export function ProjectReviewActions({ taskId, snapshot, disabled, onReviewFindi
         : <span className="project-review-toggle" aria-disabled="true">{title}<small className="project-review-hint" data-tooltip={reason || undefined}>{reason || t("projectReview.startHint", { count })}</small></span>}
       <div className="project-review-toolbar">
         {reviewKinds.map(kind => <ReviewActionButton key={kind} kind={kind} disabled={busy || !!pending || !!reason || runs.some(run => active(run) && run.request.sourceSnapshot === snapshot?.id && run.request.kind === kind)} tooltip={reason || t("projectReview.kindTooltip", { kind: labels[kind], count })} onClick={() => void start(kind)}/>)}
-        <ReviewAgentPicker executors={executors} executor={executor} quotas={quotas} open={menu} onOpenChange={setMenu} onSelect={setSelected} label={t("projectReview.selectAgent")}/>
+        <ReviewAgentPicker client={client} taskId={taskId as TaskId} executors={executors} choice={choice} open={menu} onOpenChange={setMenu} onSelect={choose} label={t("projectReview.selectAgent")}/>
       </div>
     </header>
     {(error || readError || agentError) && <div className="project-review-messages"><ReviewFailure error={error}/>{readError && <InlineError role="status">{readError}</InlineError>}{agentError && <InlineError role="status">{agentError}</InlineError>}</div>}

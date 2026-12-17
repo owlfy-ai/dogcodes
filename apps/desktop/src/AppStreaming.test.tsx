@@ -83,6 +83,13 @@ it("updates only the live thought preview while composing a draft", async () => 
     return update;
   };
   await deliver([thought(1)]);
+  expect(preview).not.toHaveBeenCalled();
+  await act(async () => host.querySelector<HTMLButtonElement>(".preferences-trigger")!.click());
+  await act(async () => document.querySelector<HTMLButtonElement>('[data-section="transcript"]')!.click());
+  const options = document.querySelectorAll<HTMLButtonElement>('.preferences-submenu [role="menuitemradio"]');
+  expect(options[1].getAttribute("aria-checked")).toBe("true");
+  await act(async () => options[2].click());
+  expect(localStorage.getItem("dogcodes.ui.transcript")).toBe("detailed");
   expect(host.querySelector(".thought-marquee")?.textContent).toBe("第一段");
   const input = host.querySelector<HTMLTextAreaElement>(".composer textarea")!;
   input.focus();

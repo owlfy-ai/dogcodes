@@ -1,12 +1,12 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { BootstrapSnapshot, ExecutorRef } from "@dogcodes/protocol";
-import { installationsForTask, reviewAgentExecutors } from "./agentOptions";
+import { installationsForTask, readyAgentExecutors } from "./agentOptions";
 
-/** Registered drivers can outlive an installation; intersect with current discovery. */
+/** Use installation readiness for native logins and live drivers for separate sign-ins. */
 export async function availableAgentExecutors(taskId?: string): Promise<ExecutorRef[]> {
   const [snapshot, connected] = await Promise.all([
     invoke<BootstrapSnapshot>("core_bootstrap"),
     invoke<ExecutorRef[]>("core_model_ready_executors"),
   ]);
-  return reviewAgentExecutors(taskId ? installationsForTask(snapshot, taskId) : snapshot.installations, connected);
+  return readyAgentExecutors(taskId ? installationsForTask(snapshot, taskId) : snapshot.installations, connected);
 }
