@@ -88,7 +88,8 @@
   position: absolute;
   isolation: isolate;
   right: 0;
-  width: clamp(100%, 66.667cqh, 115%);
+  /* Keep the dog's silhouette inside the left edge even in tall windows. */
+  width: clamp(100%, 66.667cqh, 105%);
   aspect-ratio: 2 / 3;
   bottom: min(0px, 40% - 60cqw);
   background: var(--valley) center / cover;
@@ -155,7 +156,11 @@
   line-height: 1.18;
   text-wrap: balance;
 }
-:lang(de) .welcome-scene > p, :lang(ja) .welcome-scene > p { font-size: min(9cqw, 5dvh); }
+.welcome-scene > p:lang(zh) {
+  font-size: min(8.5cqw, 5.4dvh, 68px);
+  white-space: nowrap;
+}
+.welcome-scene > p:is(:lang(de), :lang(ja)) { font-size: min(9cqw, 5dvh); }
 .welcome-topbar {
   position: absolute;
   inset: 0 0 auto;

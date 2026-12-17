@@ -14,6 +14,8 @@ use std::sync::Arc;
 
 const CHAT: &str = "global-bot-chat";
 const SETTINGS: &str = "global-bot-profile";
+// Persisted IDs in BotAvatar.tsx: the app mark (0) and fifteen dog breeds.
+const LAST_BOT_AVATAR: u8 = 15;
 const PAGE: usize = 48;
 #[derive(Clone, Copy, Default, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -450,7 +452,7 @@ impl Core {
             } => {
                 profile.bot_id = bot_id.clone();
                 let _guard = turn.try_lock().map_err(|_| invalid("bot busy"))?;
-                if profile.avatar.is_some_and(|id| id > 5)
+                if profile.avatar.is_some_and(|id| id > LAST_BOT_AVATAR)
                     || profile.name.trim().is_empty()
                     || profile.name.len() > 120
                     || profile.persona.len() > 2048

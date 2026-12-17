@@ -495,12 +495,40 @@ it("creates a named bot with defaults and a persisted portrait in one dialog", a
   await enterText("  Atlas  ", "[name=bot-name]");
   expect(submit.disabled).toBe(false);
   await click(buttonNamed("更换头像"));
+  const portraits = Array.from(document.querySelectorAll('dialog [role="group"][aria-label="更换头像"] button'));
+  const labels = portraits.map(button => button.getAttribute("aria-label"));
+  expect(labels).toHaveLength(16);
+  expect(new Set(labels).size).toBe(labels.length);
+  expect(labels.slice(0, 6)).toEqual(["DogCodes", "边牧", "德牧", "古牧", "澳大利亚牧羊犬", "苏格兰牧羊犬"]);
+  expect(buttonNamed("柯基").getAttribute("aria-pressed")).toBe("true");
+  for (const button of portraits) {
+    expect(button.getAttribute("data-tooltip")).toBe(button.getAttribute("aria-label"));
+  }
   await click(buttonNamed("金毛"));
   await click(submit);
   expect(onClose).toHaveBeenCalledOnce();
   expect(workflow).toHaveBeenCalledWith({type:"bot", request:{action:"save",version:0,profile:{
     ...mockProfile.profile, name:"Atlas", avatar:3,
   }}});
+});
+
+it("reopens an existing sheepdog portrait and saves a different breed when editing a bot", async () => {
+  const { client, workflow } = homeClient();
+  const profile = { ...mockProfile.profile, avatar: 7 };
+  await act(async () => root.render(<BotSettings client={client} request={client.workflow!}
+    initial={{ version: 3, profile }} onClose={vi.fn()} />));
+  const trigger = buttonNamed("更换头像");
+  await click(trigger);
+  expect(buttonNamed("古牧").getAttribute("aria-pressed")).toBe("true");
+  await click(buttonNamed("德牧"));
+  expect(document.activeElement).toBe(trigger);
+  await click(trigger);
+  expect(buttonNamed("德牧").getAttribute("aria-pressed")).toBe("true");
+  await click(buttonNamed("腊肠犬"));
+  await click(document.querySelector("dialog button[type=submit]")!);
+  expect(workflow).toHaveBeenLastCalledWith({ type: "bot", request: {
+    action: "save", version: 3, profile: { ...profile, avatar: 15 },
+  }});
 });
 
 it("retains the draft when the automatic coordinator is disabled", async () => {

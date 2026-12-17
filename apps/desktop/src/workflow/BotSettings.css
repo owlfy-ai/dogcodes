@@ -80,7 +80,13 @@
 }
 .be-avatar i svg { width: 13px; height: 13px; }
 .be-avatar:is(:hover,[aria-expanded="true"]) i { background: var(--green-soft); }
-.be-portraits { display: grid; grid-template-columns: repeat(6,minmax(0,46px)); justify-content: space-evenly; gap: 9px; padding: 5px; }
+.be-portraits {
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 46px));
+  justify-content: space-between;
+  gap: 14px 10px;
+  padding: 5px;
+}
 .be-portraits button[aria-pressed=true] { outline: 2px solid var(--green); outline-offset: 3px; }
 .be-portraits button:hover { transform: translateY(-2px); }
 .bot-settings textarea, .bot-settings input[name="bot-name"], .be-choice, .be-field .composer-model-trigger {
@@ -174,6 +180,7 @@
   @keyframes be-reveal { from { opacity: 0; transform: translateY(-3px); } }
 }
 @media (max-width: 440px) {
+  .be-portraits { grid-template-columns: repeat(4, minmax(0, 46px)); justify-content: space-evenly; }
   .be-avatar { width: 48px; }
   .be-identity { gap: 12px; }
   .be-summary { gap: 7px; padding: 10px; }

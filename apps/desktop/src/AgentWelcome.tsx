@@ -488,7 +488,7 @@ export function AgentWelcome({ client, onContinue, renderIcon, onDetected, onLan
     <aside className="welcome-scene">
       <WelcomeFlock agents={supportedAgents} renderIcon={renderIcon} />
       <div className="welcome-brand"><img src={logo} alt="" draggable={false} />dog.codes</div>
-      <p>{tr("agentUi.heroFirst")}<br />{tr("agentUi.heroSecond")}</p>
+      <p lang={lang}>{tr("agentUi.heroFirst")}{!lang.startsWith("zh") && <br />}{tr("agentUi.heroSecond")}</p>
     </aside>
     <header className="welcome-topbar" data-tauri-drag-region="deep" />
     <div className="welcome-preferences">

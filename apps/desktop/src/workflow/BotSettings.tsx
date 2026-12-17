@@ -13,7 +13,7 @@ import type { WorkflowRequest } from "./types";
 
 import { AppDialog, ConfirmDialog, DialogButton } from "../AppDialog";
 import { DropdownChevron } from "../DropdownChevron";
-import { BotAvatar, portraitCount } from "./BotAvatar";
+import { BotAvatar, portraitOptions } from "./BotAvatar";
 import { BotIcon } from "./BotNavigation";
 import "./BotSettings.css";
 
@@ -185,8 +185,9 @@ export function BotSettings({ initial, client, request, onClose, section = "main
           </label>
         </div>
         {portraits && <div className="be-portraits" role="group" aria-label={c.portrait}>
-          {Array.from({length: portraitCount}, (_, id) =>
-            <button key={id} type="button" aria-pressed={avatar === id} aria-label={c.portraits[id]}
+          {portraitOptions.map(({ breed, id }) =>
+            <button key={breed} type="button" aria-pressed={avatar === id}
+              aria-label={c.portraits[breed]} data-tooltip={c.portraits[breed]}
               onClick={() => { update({ avatar: id }); dismissPortraits(); }}>
               <BotAvatar avatar={id} />
             </button>)}

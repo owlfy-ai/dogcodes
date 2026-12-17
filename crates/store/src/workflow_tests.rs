@@ -762,7 +762,17 @@ async fn scoped_bot_isolates_profiles_history_tasks_and_memory_writes() {
     let profile = bot(&core, json!({"action":"profile"})).await.unwrap()["profile"].clone();
     let mut other = profile.clone();
     other["name"] = json!("Planner");
-    other["avatar"] = json!(3);
+    other["avatar"] = json!(16);
+    let invalid_portrait = serde_json::from_value(
+        json!({"type":"bot","request":{"action":"save","profile":other,"version":0}}),
+    )
+    .unwrap();
+    assert!(
+        core.workflow_call(local.clone(), scoped(invalid_portrait))
+            .await
+            .is_err()
+    );
+    other["avatar"] = json!(15);
     other["fullAccess"] = json!(true);
     let save = serde_json::from_value(
         json!({"type":"bot","request":{"action":"save","profile":other,"version":0}}),
@@ -849,7 +859,7 @@ async fn scoped_bot_isolates_profiles_history_tasks_and_memory_writes() {
             .workflow_call(local.clone(), WorkflowCall::Bots {})
             .await
             .unwrap()[1],
-        json!({"name":"Planner","id":id,"avatar":3})
+        json!({"name":"Planner","id":id,"avatar":15})
     );
     assert_eq!(
         reopened

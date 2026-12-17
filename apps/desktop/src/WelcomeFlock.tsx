@@ -6,22 +6,22 @@ import type { supportedAgents } from "./AgentWelcome";
 type Pose = "grazing" | "walking" | "nibbling" | "looking";
 type Placement = [x: number, y: number, width: number, pose: Pose, faceRight?: boolean];
 const flock: Record<typeof supportedAgents[number]["id"], Placement> = {
-  "qoder-cn":         [942, 1048,  88, "grazing"],
-  workbuddy:          [852, 1067,  90, "walking", true],
-  muse:               [720, 1071,  91, "nibbling"],
-  pi:                 [613, 1098,  93, "looking"],
-  qoder:              [956, 1127, 101, "looking"],
-  zcode:              [813, 1143, 107, "grazing"],
-  codebuddy:          [709, 1159, 100, "walking", true],
-  kiro:               [493, 1161, 109, "grazing"],
-  "minimax-code":     [601, 1172, 103, "nibbling", true],
-  opencode:           [933, 1222, 139, "nibbling", true],
-  "deepseek-harness": [496, 1234, 128, "walking", true],
-  kimi:               [761, 1238, 129, "looking"],
-  antigravity:        [649, 1255, 135, "grazing"],
-  grok:               [912, 1340, 164, "walking"],
-  codex:              [518, 1353, 188, "looking"],
-  "claude-code":      [729, 1384, 188, "grazing", true],
+  "qoder-cn":         [910,  862,  80, "grazing"],
+  workbuddy:          [794,  888,  90, "walking", true],
+  muse:               [571,  869,  84, "nibbling"],
+  pi:                 [469,  902,  92, "looking"],
+  qoder:              [947,  960, 104, "looking"],
+  zcode:              [837,  992, 112, "grazing"],
+  codebuddy:          [662,  966, 110, "walking", true],
+  kiro:               [458, 1012, 107, "grazing"],
+  "minimax-code":     [566, 1034, 113, "nibbling", true],
+  opencode:           [922, 1099, 148, "nibbling", true],
+  "deepseek-harness": [478, 1132, 143, "walking", true],
+  kimi:               [720, 1069, 132, "looking", true],
+  antigravity:        [624, 1154, 154, "grazing"],
+  grok:               [801, 1213, 164, "walking"],
+  codex:              [550, 1295, 195, "looking"],
+  "claude-code":      [890, 1348, 211, "grazing", true],
 };
 
 export function WelcomeFlock({ agents, renderIcon }: {
@@ -34,7 +34,12 @@ export function WelcomeFlock({ agents, renderIcon }: {
         const [x, y, width, pose, faceRight] = flock[id];
         return <span key={id} data-agent={id} data-tooltip={name}
           className={`welcome-sheep ${pose}${faceRight ? " facing-right" : ""}`}
-          style={{ left: `${100 * x / 1024}%`, top: `${100 * y / 1536}%`, width: `${100 * width / 1024}%`, zIndex: y }}>
+          style={{
+            left: `${100 * x / 1024}%`, top: `${100 * y / 1536}%`,
+            width: `${100 * width / 1024}%`, zIndex: y,
+            // Let the distant sheep pick up a little of the pasture's colour.
+            opacity: width < 100 ? 0.86 : width < 140 ? 0.93 : 1,
+          }}>
           {renderIcon(id)}
         </span>;
       })}
