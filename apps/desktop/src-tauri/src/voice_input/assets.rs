@@ -30,62 +30,90 @@ const RETIRED_MODEL_FILES: [&str; 2] = [
 ];
 
 // Upstream release assets are pinned by both URL and digest. Only these archives are executed.
-const RUNTIMES: [(&str, &str, Asset); 6] = [
-    (
-        "macos",
-        "aarch64",
-        Asset {
+const RUNTIMES: [Runtime; 6] = [
+    Runtime {
+        os: "macos",
+        arch: "aarch64",
+        vulkan: false,
+        archive: Asset {
             name: "llama-b13171-bin-macos-arm64.tar.gz",
             bytes: 17_281_988,
             sha256: "2aabc6be47f7287c30c734c6af2118a765b8e1db17bde84af3a34c134561d84b",
         },
-    ),
-    (
-        "macos",
-        "x86_64",
-        Asset {
+    },
+    Runtime {
+        os: "macos",
+        arch: "x86_64",
+        vulkan: false,
+        archive: Asset {
             name: "llama-b13171-bin-macos-x64.tar.gz",
             bytes: 12_864_698,
             sha256: "bae9cd399cb4d676a85c736edbc7c0ef4e186a5be615efd0b8d17bdaaff04b86",
         },
-    ),
-    (
-        "windows",
-        "aarch64",
-        Asset {
+    },
+    Runtime {
+        os: "windows",
+        arch: "aarch64",
+        vulkan: false,
+        archive: Asset {
             name: "llama-b13171-bin-win-cpu-arm64.zip",
             bytes: 13_681_975,
             sha256: "ce9979d10ef19cda45ffcec16fe32ccb390ab25b3316ddf2ccf4246cbbd12c98",
         },
-    ),
-    (
-        "windows",
-        "x86_64",
-        Asset {
-            name: "llama-b13171-bin-win-cpu-x64.zip",
-            bytes: 25_741_203,
-            sha256: "5d91f747a77f5418ba825ec7f6b7a51c31fdbada720a51ad6ba3c3982525fbef",
+    },
+    Runtime {
+        os: "windows",
+        arch: "x86_64",
+        vulkan: true,
+        archive: Asset {
+            name: "llama-b13171-bin-win-vulkan-x64.zip",
+            bytes: 39_010_051,
+            sha256: "71436f810fce3195ce5f90603184cc14da31f5401c60d1624ef8c723ff74a0cd",
         },
-    ),
-    (
-        "linux",
-        "aarch64",
-        Asset {
+    },
+    Runtime {
+        os: "linux",
+        arch: "aarch64",
+        vulkan: false,
+        archive: Asset {
             name: "llama-b13171-bin-ubuntu-arm64.tar.gz",
             bytes: 19_460_825,
             sha256: "3e4742f96a224d3e28f5eddb9e35dbe69927e63f9abde50fd42231038c4e237d",
         },
-    ),
-    (
-        "linux",
-        "x86_64",
-        Asset {
-            name: "llama-b13171-bin-ubuntu-x64.tar.gz",
-            bytes: 23_947_989,
-            sha256: "9dfd06783e12d2d03db426fa77497f380acea847b8b3ce1c24b9d6b11b401e9b",
+    },
+    Runtime {
+        os: "linux",
+        arch: "x86_64",
+        vulkan: true,
+        archive: Asset {
+            name: "llama-b13171-bin-ubuntu-vulkan-x64.tar.gz",
+            bytes: 36_947_787,
+            sha256: "40233e459624654c2d05cc4e43df51c3072be4ac255e3d83e69380fe1a2708b0",
         },
-    ),
+    },
 ];
+
+/// A llama.cpp release build for one platform.
+#[derive(Clone, Copy)]
+struct Runtime {
+    os: &'static str,
+    arch: &'static str,
+    /// Whether the build carries the Vulkan backend as a library it loads at startup.
+    vulkan: bool,
+    archive: Asset,
+}
+
+impl Runtime {
+    /// Builds go to different folders, so a CPU build left by an earlier
+    /// release is not taken for the Vulkan one.
+    fn dir(self) -> &'static str {
+        if self.vulkan { VULKAN_DIR } else { RUNTIME_TAG }
+    }
+}
+
+const VULKAN_DIR: &str = "b13171-vulkan";
+/// Where a Vulkan build keeps its copy without the Vulkan backend.
+const CPU_ONLY_DIR: &str = "cpu-only";
 
 #[derive(Clone, Copy)]
 pub(super) struct Asset {
@@ -101,21 +129,53 @@ pub(crate) struct Progress {
     total: u64,
 }
 
+#[derive(Clone)]
 pub(super) struct Assets {
     pub root: PathBuf,
-    runtime: Asset,
+    runtime: Runtime,
 }
 
 impl Assets {
     pub fn for_platform(root: PathBuf) -> Option<Self> {
-        let (_, _, runtime) = RUNTIMES
-            .into_iter()
-            .find(|(os, arch, _)| *os == std::env::consts::OS && *arch == std::env::consts::ARCH)?;
+        let runtime = RUNTIMES.into_iter().find(|runtime| {
+            runtime.os == std::env::consts::OS && runtime.arch == std::env::consts::ARCH
+        })?;
         Some(Self { root, runtime })
     }
 
     fn runtime_dir(&self) -> PathBuf {
-        self.root.join(RUNTIME_TAG)
+        self.root.join(self.runtime.dir())
+    }
+
+    /// Whether the runtime can use the GPU through Vulkan.
+    pub fn vulkan(&self) -> bool {
+        self.runtime.vulkan
+    }
+
+    /// A llama-server that cannot load the Vulkan backend, made on first use
+    /// from the installed runtime. A Vulkan build loads every backend it
+    /// finds next to the executable before it reads `--device none`, so a
+    /// driver that crashes on load would take the CPU fallback down too.
+    pub fn cpu_only_server(&self) -> Result<PathBuf> {
+        let server = self.server();
+        if !self.runtime.vulkan {
+            return Ok(server);
+        }
+        let name = server.file_name().context("llama-server file name")?;
+        let dest = self.runtime_dir().join(CPU_ONLY_DIR);
+        if dest.join(name).is_file() {
+            return Ok(dest.join(name));
+        }
+        let staging = tempfile::tempdir_in(self.runtime_dir())?;
+        copy_without_vulkan(
+            server.parent().context("missing llama-server directory")?,
+            staging.path(),
+        )?;
+        if dest.exists() {
+            std::fs::remove_dir_all(&dest)?;
+        }
+        std::fs::rename(staging.keep(), &dest)?;
+        Ok(dest.join(name))
     }
 
     pub fn server(&self) -> PathBuf {
@@ -131,7 +191,7 @@ impl Assets {
         let runtime = if self.server().is_file() {
             0
         } else {
-            self.runtime.bytes
+            self.runtime.archive.bytes
         };
         runtime
             + MODEL_FILES
@@ -149,26 +209,28 @@ impl Assets {
             .build()?;
         let mut stats = Progress {
             received: 0,
-            total: self.runtime.bytes + MODEL_FILES.iter().map(|asset| asset.bytes).sum::<u64>(),
+            total: self.runtime.archive.bytes
+                + MODEL_FILES.iter().map(|asset| asset.bytes).sum::<u64>(),
         };
 
         if self.server().is_file() {
-            stats.received += self.runtime.bytes;
+            stats.received += self.runtime.archive.bytes;
         } else {
             let staging = tempfile::tempdir_in(&self.root)?;
             self.runtime
+                .archive
                 .download(
                     &client,
                     format!(
                         "https://github.com/ggml-org/llama.cpp/releases/download/{RUNTIME_TAG}/{}",
-                        self.runtime.name
+                        self.runtime.archive.name
                     ),
-                    &staging.path().join(self.runtime.name),
+                    &staging.path().join(self.runtime.archive.name),
                     &progress,
                     stats,
                 )
                 .await?;
-            let archive = staging.path().join(self.runtime.name);
+            let archive = staging.path().join(self.runtime.archive.name);
             let dest = self.runtime_dir();
             tokio::task::spawn_blocking(move || {
                 let extracted = staging.path().join("extracted");
@@ -184,7 +246,7 @@ impl Assets {
                 Ok::<_, anyhow::Error>(())
             })
             .await??;
-            stats.received += self.runtime.bytes;
+            stats.received += self.runtime.archive.bytes;
         }
 
         for asset in MODEL_FILES {
@@ -214,6 +276,11 @@ impl Assets {
         }
         for name in RETIRED_MODEL_FILES {
             let _ = tokio::fs::remove_file(self.root.join(name)).await;
+        }
+        for dir in [RUNTIME_TAG, VULKAN_DIR] {
+            if dir != self.runtime.dir() {
+                let _ = tokio::fs::remove_dir_all(self.root.join(dir)).await;
+            }
         }
         Ok(())
     }
@@ -270,6 +337,36 @@ fn server_relative_path() -> PathBuf {
     }
 }
 
+/// Copies the runtime in `source` to `dest`, leaving out the Vulkan backend.
+/// Files are hard-linked where the file system allows it.
+fn copy_without_vulkan(source: &Path, dest: &Path) -> Result<()> {
+    for entry in std::fs::read_dir(source)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let kind = entry.file_type()?;
+        let to = dest.join(&name);
+        if is_vulkan_backend(&name.to_string_lossy()) || kind.is_dir() {
+            continue;
+        }
+        if kind.is_symlink() {
+            #[cfg(unix)]
+            std::os::unix::fs::symlink(std::fs::read_link(entry.path())?, &to)?;
+            #[cfg(not(unix))]
+            std::fs::copy(entry.path(), &to)?;
+        } else if std::fs::hard_link(entry.path(), &to).is_err() {
+            std::fs::copy(entry.path(), &to)?;
+        }
+    }
+    Ok(())
+}
+
+/// ggml loads a backend from any `[lib]ggml-<name>-*` or `[lib]ggml-<name>` library.
+fn is_vulkan_backend(file: &str) -> bool {
+    let file = file.strip_prefix("lib").unwrap_or(file);
+    file.strip_prefix("ggml-vulkan")
+        .is_some_and(|rest| rest.starts_with(['.', '-']))
+}
+
 #[cfg(not(windows))]
 fn unpack_archive(archive: &Path, destination: &Path) -> Result<()> {
     let file = std::fs::File::open(archive)?;
@@ -289,6 +386,92 @@ fn unpack_archive(archive: &Path, destination: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn x64_windows_and_linux_use_vulkan_builds_and_arm64_windows_stays_on_cpu() {
+        let runtime = |os: &str, arch: &str| {
+            RUNTIMES
+                .into_iter()
+                .find(|runtime| runtime.os == os && runtime.arch == arch)
+                .unwrap()
+        };
+        assert!(runtime("windows", "x86_64").vulkan);
+        assert!(runtime("linux", "x86_64").vulkan);
+        let arm = runtime("windows", "aarch64");
+        assert!(!arm.vulkan && arm.archive.name.contains("-cpu-"));
+        assert!(!runtime("macos", "aarch64").vulkan);
+        for runtime in RUNTIMES {
+            assert!(runtime.archive.name.contains(RUNTIME_TAG));
+            assert_eq!(runtime.archive.name.contains("vulkan"), runtime.vulkan);
+            assert!(runtime.dir().starts_with(RUNTIME_TAG));
+        }
+    }
+
+    #[test]
+    fn vulkan_backend_libraries_are_recognized_by_ggml_names() {
+        for name in [
+            "ggml-vulkan.dll",
+            "libggml-vulkan.so",
+            "ggml-vulkan-x64.dll",
+        ] {
+            assert!(is_vulkan_backend(name), "{name}");
+        }
+        for name in [
+            "ggml-cpu-haswell.dll",
+            "libggml-base.so.1",
+            "llama-server.exe",
+            "vulkan-1.dll",
+            "ggml-vulkanish.dll",
+        ] {
+            assert!(!is_vulkan_backend(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn cpu_only_server_is_the_runtime_without_its_vulkan_backend() {
+        let temp = tempfile::tempdir().unwrap();
+        let vulkan = RUNTIMES.into_iter().find(|runtime| runtime.vulkan).unwrap();
+        let assets = Assets {
+            root: temp.path().to_owned(),
+            runtime: vulkan,
+        };
+        let dir = assets.server().parent().unwrap().to_owned();
+        std::fs::create_dir_all(&dir).unwrap();
+        for name in [
+            "ggml-cpu-haswell.dll",
+            "ggml-vulkan.dll",
+            "libggml-vulkan.so",
+        ] {
+            std::fs::write(dir.join(name), name).unwrap();
+        }
+        std::fs::write(assets.server(), b"server").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink("ggml-cpu-haswell.dll", dir.join("libggml.so.1")).unwrap();
+
+        let server = assets.cpu_only_server().unwrap();
+        let cpu = server.parent().unwrap();
+        assert_eq!(cpu, assets.runtime_dir().join(CPU_ONLY_DIR));
+        assert_eq!(std::fs::read(&server).unwrap(), b"server");
+        assert!(cpu.join("ggml-cpu-haswell.dll").is_file());
+        assert!(!cpu.join("ggml-vulkan.dll").exists());
+        assert!(!cpu.join("libggml-vulkan.so").exists());
+        #[cfg(unix)]
+        assert_eq!(
+            std::fs::read(cpu.join("libggml.so.1")).unwrap(),
+            b"ggml-cpu-haswell.dll"
+        );
+        // Made once, then reused.
+        assert_eq!(assets.cpu_only_server().unwrap(), server);
+
+        let plain = Assets {
+            root: temp.path().to_owned(),
+            runtime: RUNTIMES
+                .into_iter()
+                .find(|runtime| !runtime.vulkan)
+                .unwrap(),
+        };
+        assert_eq!(plain.cpu_only_server().unwrap(), plain.server());
+    }
 
     /// Downloads the pinned model into `DOGCODES_TEST_ASR_DIR` and checks that
     /// files of the retired model there are removed.
