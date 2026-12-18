@@ -3,9 +3,51 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
 import { WorkspaceFiles } from "./WorkspaceFiles";
+import { bindRuntime, ProjectRuntime } from "./projectRuntime";
 import { ContextMenuHost } from "./ContextMenu";
 const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke, Channel: class { onmessage = () => {}; } }));
+it("reads a quiet LAN folder and its file preview without waiting for a change", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const runtime = new ProjectRuntime({ key: "Windows", project: "p", task: "tsk_42" });
+  const release = bindRuntime(runtime);
+  const notifications: ((changed: boolean) => void)[] = [];
+  let text = "first snapshot";
+  invoke.mockImplementation(async (method, { call }) => {
+    if (method !== "core_lan_control") throw new Error("unexpected local read");
+    const { kind, args } = call.operation;
+    if (kind === "roots") return { Runtime: { data: ["C:\\work\\dogcodes"] } };
+    if (kind === "watchDirectory") {
+      const data = await new Promise<boolean>(resolve => notifications.push(resolve));
+      return { Runtime: { data } };
+    }
+    if (kind === "directory") return { Runtime: { data: args.path === ""
+      ? [{ name: "src", path: "src", directory: true }]
+      : [{ name: "hello.txt", path: "src/hello.txt", directory: false }] } };
+    if (kind === "preview") return { Runtime: { data: { text, image: null } } };
+    throw new Error(kind);
+  });
+  const container = document.createElement("div"); document.body.append(container);
+  const root = createRoot(container);
+  const click = (selector: string) => act(async () => container.querySelector<HTMLElement>(selector)!.click());
+  try {
+    await act(async () => root.render(<WorkspaceFiles taskId={runtime.id} remote />));
+    await click(".review-folder");
+    expect(container.querySelector('[data-tooltip="src"]')).not.toBeNull();
+    await click('[data-tooltip="src"]');
+    await click('[data-tooltip="src/hello.txt"]');
+    expect(container.textContent).toContain("first snapshot");
+    expect(notifications).toHaveLength(2);
+    text = "updated file";
+    await act(async () => notifications[1](true));
+    expect(container.textContent).toContain("updated file");
+  } finally {
+    await act(async () => root.unmount());
+    notifications.forEach(resolve => resolve(false));
+    release(); container.remove(); vi.unstubAllGlobals();
+  }
+});
+
 it("loads multiple roots lazily and previews highlighted source", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   invoke.mockImplementation((command: string, args: { path?: string }) => {

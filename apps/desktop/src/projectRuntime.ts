@@ -147,21 +147,27 @@ export function watchRuntime(id: string, refresh: () => void, error?: (message: 
   const listener = { refresh, error };
   const listeners = streams.get(key) ?? new Set<Listener>();
   listeners.add(listener);
+  let recovering = false;
   async function watch() {
     if (streams.get(key) !== listeners) return;
     const runtime = runtimeFor(id);
     let delay = 120;
     if (directory && activeDirectories >= 4) {
-      listeners.forEach(l => l.refresh());
-      setTimeout(watch, 4500);
+      setTimeout(() => {
+        listeners.forEach(l => l.refresh());
+        void watch();
+      }, 4500);
       return;
     }
     if (directory) activeDirectories++;
     try {
       if (!runtime) throw new Error(translate("app.taskMissing"));
       const changed = await runtime.call<boolean>(directory ? "watchDirectory" : "watchChanges", directory && runtime.ids(directory));
-      if (changed) listeners.forEach(l => l.refresh());
+      if (recovering) listeners.forEach(l => l.error?.(""));
+      if (changed || recovering) listeners.forEach(l => l.refresh());
+      recovering = false;
     } catch (e) {
+      recovering = true;
       listeners.forEach(l => l.error?.(String(e)));
       delay = 3000;
     } finally {
@@ -173,6 +179,9 @@ export function watchRuntime(id: string, refresh: () => void, error?: (message: 
     streams.set(key, listeners);
     queueMicrotask(() => void watch());
   }
+  // LAN directory polls only report changes. Every subscriber needs its own
+  // initial read, including a preview joining an already open folder's poll.
+  if (directory) queueMicrotask(() => { if (listeners.has(listener)) refresh(); });
   return () => {
     listeners.delete(listener);
     if (!listeners.size && streams.get(key) === listeners) streams.delete(key);

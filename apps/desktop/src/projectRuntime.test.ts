@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { bindRuntime, invoke, ProjectRuntime } from "./projectRuntime";
+import { bindRuntime, invoke, ProjectRuntime, watchRuntime } from "./projectRuntime";
 import { lanTerminal } from "./terminalClient";
 const api = vi.hoisted(() => vi.fn());
 vi.mock("@tauri-apps/api/core", () => ({ invoke: api, isTauri: () => true }));
@@ -11,6 +11,29 @@ describe("project runtime", () => {
   let release: () => void;
   beforeEach(() => { api.mockReset(); release = bindRuntime(runtime); });
   afterEach(() => release());
+
+  it("reads once on subscribe, skips idle polls and resyncs after a LAN interruption", async () => {
+    vi.useFakeTimers();
+    const refresh = vi.fn(), error = vi.fn(), cancelled = vi.fn();
+    const directory = { taskId, root: 0, path: "" };
+    api.mockResolvedValue({ Runtime: { data: false } })
+      .mockResolvedValueOnce({ Runtime: { data: false } })
+      .mockRejectedValueOnce(new Error("offline"));
+    const stop = watchRuntime(taskId, refresh, error, directory);
+    watchRuntime(taskId, cancelled, undefined, directory)();
+    try {
+      await vi.advanceTimersByTimeAsync(0);
+      expect(cancelled).not.toHaveBeenCalled();
+      expect(refresh).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(120);
+      expect(error).toHaveBeenLastCalledWith(expect.stringContaining("offline"));
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(error).toHaveBeenLastCalledWith("");
+      expect(refresh).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(120);
+      expect(refresh).toHaveBeenCalledTimes(2);
+    } finally { stop(); vi.useRealTimers(); }
+  });
 
   it("routes a native id only locally, and never falls back when unbound", async () => {
     await invoke("core_workspace_roots", { taskId: scope.task });
