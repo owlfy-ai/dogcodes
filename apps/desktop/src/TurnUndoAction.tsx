@@ -1,6 +1,6 @@
 import { AppDialog, DialogButton } from "./AppDialog";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "./projectRuntime";
 import { subscribeReviewChanges } from "./reviewWatch";
 import { mutationArguments, reviewMutations, type PendingMutation } from "./reviewMutations";
 import { ReviewMutationRecovery } from "./ReviewMutationRecovery";

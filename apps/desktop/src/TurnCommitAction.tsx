@@ -1,7 +1,7 @@
 import { focusDialogTitle } from "./dialogFocus";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "./projectRuntime";
 import { reviewClient } from "./reviewClient";
 import { gitOperations, GitResultUnknown } from "./gitOperations";
 import { reviewGitFailure } from "./reviewGitError";

@@ -6,7 +6,7 @@ import { userFacingError } from "./userFacingError";
 import { readSummaryLanguage, summaryLanguageLabel, COMMIT_LANGUAGE_KEY, SUMMARY_LANGUAGES, type SummaryLanguage } from "./CommitSummarySettings";
 import { CommitSummaryPicker, useCommitSummaryChoice, type SummaryChoice } from "./CommitSummaryPicker";
 import { useEffect, useRef, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "./projectRuntime";
 import { FloatingPopover } from "./FloatingPopover";
 import { readSkipStageAllConfirmation, setSkipStageAllConfirmation, useSkipStageAllConfirmation } from "./gitCommitPreferences";
 import { providerLabel } from "./agentPresentation";

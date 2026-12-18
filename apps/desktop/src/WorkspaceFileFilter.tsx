@@ -4,7 +4,7 @@ import { InlineError } from "./InlineError";
 import { userFacingError } from "./userFacingError";
 import { ReviewEmptyState } from "./ReviewEmptyState";
 import { useEffect, useState, useRef, type ReactNode } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "./projectRuntime";
 import { FileIcon } from "./FileIcon";
 import { directoryName } from "./ReviewFileTree";
 import { showContextMenu, type ContextMenuEntry } from "./ContextMenu";

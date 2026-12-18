@@ -63,7 +63,7 @@ pub enum CoreClient {
 }
 #[cfg(any(test, feature = "review-acceptance"))]
 pub struct EmbeddedServices {
-    control: ServiceControl,
+    control: Arc<ServiceControl>,
     _directory: Option<tempfile::TempDir>,
 }
 
@@ -73,7 +73,7 @@ impl CoreClient {
     #[cfg(any(test, feature = "review-acceptance"))]
     pub fn local(core: Arc<Core>) -> Arc<Self> {
         let directory = tempfile::tempdir().expect("isolated service directory");
-        let control = ServiceControl::new(directory.path());
+        let control = ServiceControl::shared(directory.path());
         Arc::new(Self::Local(
             core,
             Arc::new(EmbeddedServices {
@@ -87,7 +87,7 @@ impl CoreClient {
         Arc::new(Self::Local(
             core,
             Arc::new(EmbeddedServices {
-                control: ServiceControl::new(directory),
+                control: ServiceControl::shared(directory),
                 _directory: None,
             }),
         ))
@@ -1599,6 +1599,11 @@ struct ServiceControl {
     shutdown: tokio::sync::Notify,
 }
 impl ServiceControl {
+    fn shared(directory: &Path) -> Arc<Self> {
+        let control = Arc::new(Self::new(directory));
+        control.lan.attach(&control);
+        control
+    }
     fn new(directory: &Path) -> Self {
         let review = crate::review::ReviewHost::new(directory.join("review"));
         let changes = review.changes.source();
@@ -1697,6 +1702,7 @@ async fn dispatch_service(
         {
             let _projects = control.projects.lock().await;
             // Same gate as frozen snapshot reads/writes: scope cannot change mid-operation.
+            let _lan = control.lan.project_gate.write().await;
             let _scope = control.review.gate.lock().await;
             crate::project_registry::update(core, request).await?;
         }
@@ -1718,8 +1724,8 @@ async fn dispatch_service(
             return execute_task_delete(core, control, envelope).await;
         }
         if matches!(envelope.payload, CoreCommand::UpdateProject(_)) {
+            lan_scope = Some(control.lan.project_gate.write().await);
             scope_guard = Some(control.review.gate.lock().await);
-            lan_scope = Some(control.lan.project_gate.lock().await);
         }
     }
     if matches!(
@@ -2181,7 +2187,7 @@ async fn run_service(directory: PathBuf, owned: bool) -> Result<(), String> {
     .await;
     initialize_builtin_installations(&core).await;
     tokio::spawn(Core::run_workflows(Arc::downgrade(&core)));
-    let control = Arc::new(ServiceControl::new(&directory));
+    let control = ServiceControl::shared(&directory);
     if owned {
         watch_parent(std::io::stdin(), control.clone());
     }
@@ -2378,7 +2384,7 @@ mod tests {
         )
         .unwrap();
         let service = core.clone();
-        let control = Arc::new(ServiceControl::new(dir.path()));
+        let control = ServiceControl::shared(dir.path());
         let fixture_control = control.clone();
         let token = Arc::new(endpoint.token);
         let worker = tokio::spawn(async move {

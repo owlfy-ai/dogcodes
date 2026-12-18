@@ -13,7 +13,7 @@ import { WorkspaceFileFilter } from "./WorkspaceFileFilter";
 import { WorkspaceFilePreview } from "./WorkspaceFilePreview";
 import { FileIcon } from "./FileIcon";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "./projectRuntime";
 import { directoryName } from "./ReviewFileTree";
 import { showContextMenu } from "./ContextMenu";
 import { workspaceEntryMenu } from "./workspaceFileMenu";

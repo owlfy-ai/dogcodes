@@ -488,7 +488,16 @@ impl Core {
         }
     }
 
-    pub async fn phone_use(&self, task: &TaskId, mut request: Value) -> Result<Value, String> {
+    pub async fn phone_use(&self, task: &TaskId, request: Value) -> Result<Value, String> {
+        self.phone_use_in(task, request, None).await
+    }
+
+    pub(crate) async fn phone_use_in(
+        &self,
+        task: &TaskId,
+        mut request: Value,
+        isolated: Option<crate::TaskWorkspace>,
+    ) -> Result<Value, String> {
         let expected = request
             .as_object_mut()
             .and_then(|args| args.remove("expectedTarget"))
@@ -508,13 +517,16 @@ impl Core {
                 }
             });
         }
-        let workspace = self
-            .repository
-            .task_execution_state(task)
-            .await
-            .map_err(|e| e.to_string())?
-            .ok_or("Conversation unavailable.")?
-            .workspace;
+        let workspace = if let Some(workspace) = isolated {
+            workspace
+        } else {
+            self.repository
+                .task_execution_state(task)
+                .await
+                .map_err(|e| e.to_string())?
+                .ok_or("Conversation unavailable.")?
+                .workspace
+        };
         let session = self.phone_use.session(task).await;
         if let Call::Discover { target } = call {
             let driver = self.phone_use.driver(target.as_ref())?;

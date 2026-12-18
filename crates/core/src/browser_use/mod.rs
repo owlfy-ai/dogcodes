@@ -8,6 +8,7 @@ mod live_picker;
 mod profiles;
 pub mod runtime;
 mod snapshot;
+mod ssh_preview;
 mod tools;
 
 use crate::Core;
@@ -75,6 +76,7 @@ impl Default for Host {
 
 #[derive(Default)]
 struct TaskBrowser {
+    preview: tokio::sync::OnceCell<ssh_preview::Preview>,
     runtime: Option<runtime::BrowserRuntime>,
     policy: Option<Arc<Mutex<BTreeMap<String, bool>>>>,
     project: tokio::sync::OnceCell<String>,
@@ -368,7 +370,15 @@ impl Core {
         let Some(program) = &self.browser_use.program else {
             return Ok(None);
         };
-        let target = workspace.target_id.as_ref();
+        let local = self
+            .browser_use
+            .tasks
+            .lock()
+            .await
+            .get(task_id)
+            .and_then(|t| t.preview.get())
+            .is_some_and(|p| Some(&p.target) == workspace.target_id.as_ref());
+        let target = workspace.target_id.as_ref().filter(|_| !local);
         let project = project_key(project_id);
         if !self
             .browser_use
@@ -409,7 +419,48 @@ impl Core {
         Ok(Some(endpoint.lease()?))
     }
 
-    pub async fn browser_use(&self, task_id: &TaskId, mut call: Value) -> Result<Value, String> {
+    pub async fn browser_use(&self, task_id: &TaskId, call: Value) -> Result<Value, String> {
+        if call["type"] == "device_source" {
+            let state = self
+                .repository
+                .task_execution_state(task_id)
+                .await
+                .map_err(|e| e.to_string())?
+                .ok_or("Conversation unavailable.")?;
+            let target = state.workspace.target_id.ok_or("Only for SSH projects.")?;
+            if let Some(local) = call["local"].as_bool() {
+                if state.task.active_primary_run.is_some() {
+                    return Err("Wait until the current turn ends.".into());
+                }
+                self.browser_use.remove(task_id).await;
+                if local {
+                    let mut tasks = self.browser_use.tasks.lock().await;
+                    let task = self.browser_use.task(&mut tasks, task_id, None);
+                    let _ = task.project.set(project_key(&state.task.project_id));
+                    let _ = task.preview.set(ssh_preview::Preview::new(
+                        target,
+                        self.browser_use.targets.clone(),
+                    ));
+                }
+            }
+            return Ok(json!(
+                self.browser_use
+                    .tasks
+                    .lock()
+                    .await
+                    .get(task_id)
+                    .is_some_and(|t| t.preview.get().is_some())
+            ));
+        }
+        self.browser_use_in(task_id, call, None).await
+    }
+
+    pub(crate) async fn browser_use_in(
+        &self,
+        task_id: &TaskId,
+        mut call: Value,
+        isolated: Option<&agent_domain::ProjectId>,
+    ) -> Result<Value, String> {
         let expected = call
             .as_object_mut()
             .and_then(|o| o.remove("expectedTab"))
@@ -426,7 +477,15 @@ impl Core {
                 .await
                 .map_err(|e| e.to_string())?
                 .ok_or("Conversation unavailable.")?;
-            if let Some(id) = state.workspace.target_id {
+            if let Some(id) = state.workspace.target_id
+                && self
+                    .browser_use
+                    .tasks
+                    .lock()
+                    .await
+                    .get(task_id)
+                    .is_none_or(|t| t.preview.get().is_none())
+            {
                 let target = self
                     .browser_use
                     .targets
@@ -471,16 +530,27 @@ impl Core {
                 | Action::Access { .. }
                 | Action::NewTab
         ) {
-            let state = self
-                .repository
-                .task_execution_state(task_id)
-                .await
-                .map_err(|error| error.to_string())?
-                .ok_or("Conversation unavailable.")?;
-            let key = project_key(&state.task.project_id);
-            let task = self
-                .browser_use
-                .task(&mut tasks, task_id, state.workspace.target_id);
+            let (key, target) = if let Some(id) = isolated {
+                (project_key(id), None)
+            } else {
+                let state = self
+                    .repository
+                    .task_execution_state(task_id)
+                    .await
+                    .map_err(|error| error.to_string())?
+                    .ok_or("Conversation unavailable.")?;
+                (
+                    project_key(&state.task.project_id),
+                    state.workspace.target_id,
+                )
+            };
+            let target = target.filter(|id| {
+                tasks
+                    .get(task_id)
+                    .and_then(|t| t.preview.get())
+                    .is_none_or(|p| p.target != *id)
+            });
+            let task = self.browser_use.task(&mut tasks, task_id, target);
             let _ = task.project.set(key);
             task
         } else if let Some(task) = tasks.get(task_id) {
@@ -1437,6 +1507,11 @@ impl TaskBrowser {
         }
         match action {
             Action::Navigate { url, embedded } => {
+                let url = if let Some(preview) = self.preview.get() {
+                    preview.map(url).await?
+                } else {
+                    url
+                };
                 page.generation = page.generation.wrapping_add(1);
                 page.stop_picker().await;
                 let target = self.remote.as_ref().map(|(id, targets)| {

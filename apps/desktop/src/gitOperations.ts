@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "./projectRuntime";
 import { translate as t } from "./i18n";
 import { GitCommandFailed } from "./reviewGitError";
 export type GitAction = "commit" | "push" | "pull" | "sync";

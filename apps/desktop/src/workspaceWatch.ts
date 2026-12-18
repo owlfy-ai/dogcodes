@@ -1,8 +1,10 @@
+import { isLanTask, watchRuntime } from "./projectRuntime";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { translate as t } from "./i18n";
 export type WorkspaceWatchMessage = { kind: "invalidated" | "heartbeat" } | { kind: "error"; code: string; message: string };
 type Request = { taskId: string; root: number; path: string };
 export function watchWorkspaceDirectory(request: Request, callbacks: { refresh: () => void; error: (message: string) => void; scopeChanged: () => void }): () => void {
+  if (isLanTask(request.taskId)) return watchRuntime(request.taskId, callbacks.refresh, callbacks.error, request);
   let stopped = false, attempt = 0, failures = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let id: string | undefined;

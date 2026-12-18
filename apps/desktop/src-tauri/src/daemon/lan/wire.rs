@@ -1,4 +1,4 @@
-//! One bounded request per Noise connection. The discovery record and the
+//! Pair once and multiplex bounded RPCs over an authenticated Noise session. The discovery record and the
 //! hello are untrusted. Pairing requires comparing the transcript on screen.
 //! Subsequent reads are always pinned to the key saved at confirmation.
 use super::{Error, Identity, Result, Shared, chat::TaskEdit, decode_key, discovery};
@@ -14,6 +14,17 @@ use tokio::{
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) enum Request {
+    Provide(super::bridge::Scope),
+    Forward {
+        scope: super::bridge::Scope,
+        port: u16,
+    },
+    Runtime {
+        link: String,
+        project: String,
+        task: String,
+        operation: super::runtime::Operation,
+    },
     Pair {
         name: String,
     },
@@ -67,6 +78,7 @@ pub(super) enum Request {
 }
 #[derive(Serialize, Deserialize, Debug)]
 pub(super) enum Reply {
+    Runtime(serde_json::Value),
     Requested,
     Renamed,
     Cancelled,
@@ -140,7 +152,7 @@ impl From<dogcodes_endpoint::Error> for Error {
         Self::Denied
     }
 }
-async fn receive(stream: &mut TcpStream, max: usize) -> Result<Vec<u8>> {
+async fn receive(stream: &mut (impl tokio::io::AsyncRead + Unpin), max: usize) -> Result<Vec<u8>> {
     let size = stream.read_u16().await? as usize;
     if size == 0 || size > max {
         return Err(Error::Invalid);
@@ -149,7 +161,7 @@ async fn receive(stream: &mut TcpStream, max: usize) -> Result<Vec<u8>> {
     stream.read_exact(&mut data).await?;
     Ok(data)
 }
-async fn send(stream: &mut TcpStream, data: &[u8]) -> Result<()> {
+async fn send(stream: &mut (impl tokio::io::AsyncWrite + Unpin), data: &[u8]) -> Result<()> {
     stream
         .write_u16(data.len().try_into().map_err(|_| Error::Invalid)?)
         .await?;
@@ -163,7 +175,7 @@ async fn handshake(
     client: bool,
     pin: Option<[u8; 32]>,
 ) -> Result<Session> {
-    const MAGIC: &[u8] = b"DogCodes/LAN/1";
+    const MAGIC: &[u8] = b"DogCodes/LAN/2";
     if client {
         stream.write_all(MAGIC).await?;
         stream.write_all(&me.public).await?;
@@ -193,16 +205,26 @@ async fn handshake(
     Ok(noise)
 }
 
-pub(super) async fn serve(shared: Arc<Shared>, mut stream: TcpStream) -> Result<()> {
-    let mut noise = handshake(&mut stream, &shared.identity, false, None).await?;
-    let peer = hex::encode(noise.authenticated_peer()?);
-    let raw = noise.open(&receive(&mut stream, 60_000).await?)?;
-    let request = serde_json::from_slice(&raw).map_err(|_| Error::Invalid)?;
+async fn handle(
+    shared: Arc<Shared>,
+    peer: String,
+    binding: String,
+    request: Request,
+) -> Result<Reply> {
     let response = match request {
-        Request::Pair { name } => {
+        Request::Forward { .. } | Request::Provide(_) => return Err(Error::Denied),
+        Request::Runtime {
+            link,
+            project,
+            task,
+            operation,
+        } => {
             shared
-                .pending(hex::encode(noise.binding()?), peer, name, None)
-                .await?;
+                .runtime(&peer, &link, &project, &task, operation)
+                .await?
+        }
+        Request::Pair { name } => {
+            shared.pending(binding, peer, name, None).await?;
             Reply::Pair {
                 name: shared.name.clone(),
             }
@@ -259,74 +281,320 @@ pub(super) async fn serve(shared: Arc<Shared>, mut stream: TcpStream) -> Result<
             shared.read(&peer, request).await.unwrap_or(Reply::Denied)
         }
     };
-    let bytes = serde_json::to_vec(&response).map_err(|_| Error::Invalid)?;
-    if bytes.len() > FRAME {
-        if bytes.len() > MAX_REPLY {
-            return Err(Error::Invalid);
-        }
-        // A leading NUL cannot begin JSON. Authenticate both the length and
-        // each ordered chunk, retaining single-frame replies for small payloads.
-        let mut header = vec![0];
-        let size = u32::try_from(bytes.len()).map_err(|_| Error::Invalid)?;
-        header.extend_from_slice(&size.to_be_bytes());
-        send(&mut stream, &noise.seal(&header)?).await?;
-        for chunk in bytes.chunks(FRAME) {
-            send(&mut stream, &noise.seal(chunk)?).await?;
-        }
-        Ok(())
-    } else {
-        send(&mut stream, &noise.seal(&bytes)?).await
-    }
+    Ok(response)
 }
 
+use std::collections::BTreeMap;
+use tokio::sync::{Mutex, mpsc, oneshot};
 const FRAME: usize = 60_000;
 pub(super) const MAX_REPLY: usize = 8 * 1024 * 1024;
+const MAX_REQUEST: usize = 512 * 1024;
+const CONNECT: Duration = Duration::from_secs(5);
+const IDLE: Duration = Duration::from_mins(1);
+pub(super) type Cipher = Arc<Mutex<Session>>;
 
+// Length and correlation id are inside the authenticated envelope. A single
+// writer serializes nonce use, independently of task completion order.
+pub(super) async fn write_packet(
+    w: &mut (impl tokio::io::AsyncWrite + Unpin),
+    cipher: &Cipher,
+    id: u64,
+    data: &[u8],
+) -> Result<()> {
+    let mut header = id.to_be_bytes().to_vec();
+    header.extend_from_slice(
+        &u32::try_from(data.len())
+            .map_err(|_| Error::Invalid)?
+            .to_be_bytes(),
+    );
+    let sealed = cipher.lock().await.seal(&header)?;
+    send(w, &sealed).await?;
+    for part in data.chunks(FRAME) {
+        let sealed = cipher.lock().await.seal(part)?;
+        send(w, &sealed).await?;
+    }
+    Ok(())
+}
+pub(super) async fn read_packet(
+    r: &mut (impl tokio::io::AsyncRead + Unpin),
+    cipher: &Cipher,
+    max: usize,
+) -> Result<(u64, Vec<u8>)> {
+    let raw = receive(r, 32).await?;
+    let header = cipher.lock().await.open(&raw)?;
+    if header.len() != 12 {
+        return Err(Error::Invalid);
+    }
+    let id = u64::from_be_bytes(header[..8].try_into().map_err(|_| Error::Invalid)?);
+    let size = u32::from_be_bytes(header[8..].try_into().map_err(|_| Error::Invalid)?) as usize;
+    if size == 0 || size > max {
+        return Err(Error::Invalid);
+    }
+    let mut data = Vec::with_capacity(size);
+    while data.len() < size {
+        let raw = receive(r, FRAME + 16).await?;
+        let part = cipher.lock().await.open(&raw)?;
+        if part.len() != FRAME.min(size - data.len()) {
+            return Err(Error::Invalid);
+        }
+        data.extend(part);
+    }
+    Ok((id, data))
+}
+
+pub(super) async fn serve(shared: Arc<Shared>, mut stream: TcpStream) -> Result<()> {
+    stream.set_nodelay(true)?;
+    let noise = timeout(
+        CONNECT,
+        handshake(&mut stream, &shared.identity, false, None),
+    )
+    .await
+    .map_err(|_| Error::Network)??;
+    let peer = hex::encode(noise.authenticated_peer()?);
+    let binding = hex::encode(noise.binding()?);
+    let cipher = Arc::new(Mutex::new(noise));
+    let paired = shared.state.lock().await.config.grants.contains_key(&peer);
+    let (first_id, raw) = timeout(
+        CONNECT,
+        read_packet(
+            &mut stream,
+            &cipher,
+            if paired { MAX_REQUEST } else { 4096 },
+        ),
+    )
+    .await
+    .map_err(|_| Error::Network)??;
+    let request = serde_json::from_slice(&raw).map_err(|_| Error::Invalid)?;
+    if let Request::Forward { scope, port } = request {
+        if !paired {
+            return Err(Error::Denied);
+        }
+        return shared.forward(&peer, &scope, port, stream, cipher).await;
+    }
+    if let Request::Provide(scope) = request {
+        if !paired {
+            return Err(Error::Denied);
+        }
+        return shared.receive_provider(&peer, scope, stream, cipher).await;
+    }
+    let mut first = Some((first_id, request));
+    let (mut reader, mut writer) = stream.into_split();
+    let (tx, mut rx) = mpsc::channel::<(u64, Vec<u8>)>(4);
+    let write = async {
+        while let Some((id, bytes)) = rx.recv().await {
+            timeout(IDLE, write_packet(&mut writer, &cipher, id, &bytes))
+                .await
+                .map_err(|_| Error::Network)??;
+        }
+        Ok(())
+    };
+    let read = async {
+        let mut jobs = tokio::task::JoinSet::new();
+        loop {
+            while jobs.try_join_next().is_some() {}
+            if jobs.len() >= 12 {
+                jobs.join_next().await;
+            }
+            let paired = shared.state.lock().await.config.grants.contains_key(&peer);
+            let (id, request) = if let Some(first) = first.take() {
+                first
+            } else {
+                let (id, raw) = timeout(
+                    if paired { IDLE } else { CONNECT },
+                    read_packet(
+                        &mut reader,
+                        &cipher,
+                        if paired { MAX_REQUEST } else { 4096 },
+                    ),
+                )
+                .await
+                .map_err(|_| Error::Network)??;
+                let request: Request = serde_json::from_slice(&raw).map_err(|_| Error::Invalid)?;
+                (id, request)
+            };
+            let once = matches!(request, Request::Pair { .. } | Request::Check { .. });
+            let output = tx.clone();
+            let future = handle(shared.clone(), peer.clone(), binding.clone(), request);
+            jobs.spawn(async move {
+                let reply = match future.await {
+                    Ok(value) => value,
+                    Err(Error::Conflict) => Reply::Conflict,
+                    Err(_) => Reply::Denied,
+                };
+                let bytes = serde_json::to_vec(&reply)
+                    .ok()
+                    .filter(|v| v.len() <= MAX_REPLY)
+                    .unwrap_or_else(|| br#""Denied""#.to_vec());
+                let _ = output.send((id, bytes)).await;
+            });
+            if once || !paired {
+                while jobs.join_next().await.is_some() {}
+                drop(tx);
+                return Ok::<(), Error>(());
+            }
+        }
+    };
+    tokio::pin!(write);
+    tokio::select! {result=&mut write=>result, result=read=>{result?; write.await}}
+}
+
+struct Job {
+    data: Vec<u8>,
+    reply: oneshot::Sender<Result<Reply>>,
+}
+type Pipe = mpsc::Sender<Job>;
+#[derive(Default)]
+pub(super) struct Pool(Mutex<BTreeMap<String, (SocketAddrV4, Pipe)>>);
+
+async fn connect(
+    me: &Identity,
+    address: SocketAddrV4,
+    pin: Option<&str>,
+) -> Result<(String, String, Pipe)> {
+    if !discovery::local(address) {
+        return Err(Error::Invalid);
+    }
+    let mut stream = TcpStream::connect(address).await?;
+    stream.set_nodelay(true)?;
+    let noise = handshake(&mut stream, me, true, pin.map(decode_key).transpose()?).await?;
+    let binding = hex::encode(noise.binding()?);
+    let peer = hex::encode(noise.authenticated_peer()?);
+    let cipher = Arc::new(Mutex::new(noise));
+    let (mut reader, mut writer) = stream.into_split();
+    let (tx, mut rx) = mpsc::channel::<Job>(24);
+    tokio::spawn(async move {
+        let pending = Mutex::new(BTreeMap::new());
+        let write = async {
+            let mut seq = 0u64;
+            while let Some(job) = rx.recv().await {
+                seq += 1;
+                if job.reply.is_closed() {
+                    continue;
+                }
+                {
+                    let mut map = pending.lock().await;
+                    if map.len() >= 16 {
+                        let _ = job.reply.send(Err(Error::Busy));
+                        continue;
+                    }
+                    map.insert(seq, job.reply);
+                }
+                if write_packet(&mut writer, &cipher, seq, &job.data)
+                    .await
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        };
+        let read = async {
+            while let Ok(Ok((id, data))) =
+                timeout(IDLE, read_packet(&mut reader, &cipher, MAX_REPLY)).await
+            {
+                let Some(reply) = pending.lock().await.remove(&id) else {
+                    break;
+                };
+                let _ = reply.send(serde_json::from_slice(&data).map_err(|_| Error::Invalid));
+            }
+        };
+        tokio::select! {()=write=>{},()=read=>{}}
+    });
+    Ok((binding, peer, tx))
+}
+async fn submit(pipe: Pipe, request: &Request) -> Result<Reply> {
+    let data = serde_json::to_vec(request).map_err(|_| Error::Invalid)?;
+    if data.len() > MAX_REQUEST {
+        return Err(Error::Invalid);
+    }
+    let (reply, rx) = oneshot::channel();
+    pipe.send(Job { data, reply })
+        .await
+        .map_err(|_| Error::Network)?;
+    rx.await.map_err(|_| Error::Network)?
+}
+impl Pool {
+    pub(super) async fn call(
+        &self,
+        me: &Identity,
+        address: SocketAddrV4,
+        key: &str,
+        request: &Request,
+    ) -> Result<Reply> {
+        let cached = self
+            .0
+            .lock()
+            .await
+            .get(key)
+            .filter(|(a, pipe)| *a == address && !pipe.is_closed())
+            .map(|(_, p)| p.clone());
+        let pipe = if let Some(p) = cached {
+            p
+        } else {
+            let (_, _, p) = timeout(CONNECT, connect(me, address, Some(key)))
+                .await
+                .map_err(|_| Error::Network)??;
+            let mut pool = self.0.lock().await;
+            pool.retain(|_, (_, p)| !p.is_closed());
+            let entry = pool.entry(key.to_owned()).or_insert((address, p.clone()));
+            if entry.0 != address {
+                *entry = (address, p);
+            }
+            entry.1.clone()
+        };
+        timeout(Duration::from_secs(45), submit(pipe, request))
+            .await
+            .map_err(|_| Error::Network)?
+    }
+}
 pub(super) async fn exchange(
     me: &Identity,
     address: SocketAddrV4,
     pin: Option<&str>,
     request: &Request,
 ) -> Result<(String, String, Reply)> {
-    if !discovery::local(address) || (pin.is_none() != matches!(request, Request::Pair { .. })) {
+    if pin.is_none() != matches!(request, Request::Pair { .. }) {
         return Err(Error::Invalid);
     }
-    timeout(Duration::from_secs(5), async {
-        let mut stream = TcpStream::connect(address).await?;
-        let mut noise = handshake(&mut stream, me, true, pin.map(decode_key).transpose()?).await?;
-        let bytes = serde_json::to_vec(request).map_err(|_| Error::Invalid)?;
-        if bytes.len() > 59_980 {
-            return Err(Error::Invalid);
-        }
-        send(&mut stream, &noise.seal(&bytes)?).await?;
-        let mut raw = noise.open(&receive(&mut stream, u16::MAX as usize).await?)?;
-        if raw.first() == Some(&0) {
-            let size =
-                u32::from_be_bytes(raw[1..].try_into().map_err(|_| Error::Invalid)?) as usize;
-            if !(FRAME + 1..=MAX_REPLY).contains(&size)
-                || !matches!(
-                    request,
-                    Request::Conversation { .. } | Request::History { .. } | Request::Models { .. }
-                )
-            {
-                return Err(Error::Invalid);
-            }
-            raw.clear();
-            while raw.len() < size {
-                let chunk = noise.open(&receive(&mut stream, FRAME + 16).await?)?;
-                if chunk.len() != FRAME.min(size - raw.len()) {
-                    return Err(Error::Invalid);
-                }
-                raw.extend_from_slice(&chunk);
-            }
-        }
-        let reply = serde_json::from_slice(&raw).map_err(|_| Error::Invalid)?;
-        Ok((
-            hex::encode(noise.binding()?),
-            hex::encode(noise.authenticated_peer()?),
-            reply,
-        ))
+    timeout(CONNECT, async {
+        let (binding, peer, pipe) = connect(me, address, pin).await?;
+        Ok((binding, peer, submit(pipe, request).await?))
     })
+    .await
+    .map_err(|_| Error::Network)?
+}
+
+pub(super) async fn open_channel(
+    shared: &Shared,
+    key: &str,
+    link: &super::Link,
+    request: &Request,
+) -> Result<(TcpStream, Cipher)> {
+    timeout(
+        if matches!(request, Request::Forward { .. }) {
+            Duration::from_secs(42)
+        } else {
+            CONNECT
+        },
+        async {
+            let mut stream = TcpStream::connect(link.address).await?;
+            stream.set_nodelay(true)?;
+            let noise =
+                handshake(&mut stream, &shared.identity, true, Some(decode_key(key)?)).await?;
+            let cipher = Arc::new(Mutex::new(noise));
+            write_packet(
+                &mut stream,
+                &cipher,
+                0,
+                &serde_json::to_vec(request).map_err(|_| Error::Invalid)?,
+            )
+            .await?;
+            let (_, ack) = read_packet(&mut stream, &cipher, 16).await?;
+            if ack != b"ok" {
+                return Err(Error::Denied);
+            }
+            Ok((stream, cipher))
+        },
+    )
     .await
     .map_err(|_| Error::Network)?
 }

@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "./projectRuntime";
 import type { ProjectRunCatalog } from "./projectRunClient";
 import { translate as t } from "./i18n";
 export interface RunOperation { operationId: string; generation: string; status: "running" | "succeeded" | "failed" | "interrupted" | "superseded"; error: string | null }

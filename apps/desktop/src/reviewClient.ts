@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "./projectRuntime";
 import { reviewMutations } from "./reviewMutations";
 
 export type ReviewMode = "uncommitted" | "unstaged" | "staged" | "committed" | "branch" | "session";

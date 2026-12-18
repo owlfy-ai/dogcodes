@@ -110,7 +110,11 @@ export function useLanConversation(project: LanProject, copy: LanCopy) {
         setReadError("");
         setConversation(state);
         setSyncing(false);
-        if (state.running) timer = setTimeout(() => void poll(task), 1200);
+        // A single subscription per open task. Re-read the canonical timeline
+        // after reconnect or a missed event, never append untrusted event data.
+        const changed = await lan.runtime?.call<boolean>("wait", state.version).catch(() => false);
+        if (stopped) return;
+        timer = setTimeout(() => void poll(task), changed ? 140 : state.running ? 1200 : 6000);
       } catch (e) {
         if (stopped) return;
         if (String(e) !== "Network") setConversation(undefined);

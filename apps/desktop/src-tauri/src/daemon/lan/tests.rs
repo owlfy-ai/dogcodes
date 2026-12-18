@@ -2,28 +2,37 @@ use super::*;
 use agent_domain::{ExecutorRef, ProjectId, ProviderId, TaskId};
 use agent_protocol::{CommandEnvelope, CoreCommand, CreateTask, RegisterProject};
 use agent_store::SqliteStore;
+use tokio::time::timeout;
 
 struct Computer {
     core: Arc<Core>,
     lan: Lan,
     key: String,
     address: SocketAddrV4,
+    _services: Arc<super::super::ServiceControl>,
     _dir: tempfile::TempDir,
 }
 impl Computer {
     async fn boot(name: &str) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let lan = Lan::new(dir.path().into());
-        let core = Arc::new(Core::new(Arc::new(SqliteStore::open_in_memory().unwrap())));
+        let core = Arc::new(
+            Core::new(Arc::new(SqliteStore::open_in_memory().unwrap()))
+                .with_history_query_program(std::env::current_exe().unwrap()),
+        );
         let identity = Identity::generate().unwrap();
         let key = hex::encode(identity.public);
+        let services = super::super::ServiceControl::shared(dir.path());
         let shared = Arc::new(Shared {
+            pool: wire::Pool::default(),
+            control: Arc::downgrade(&services),
             project_gate: lan.project_gate.clone(),
             core: core.clone(),
             directory: lan.directory.clone(),
             name: name.into(),
             identity,
             state: Mutex::new(State {
+                access: access::Access::default(),
                 config: Config {
                     identity: key.clone(),
                     ..Config::default()
@@ -41,6 +50,7 @@ impl Computer {
             lan,
             key,
             address,
+            _services: services,
             _dir: dir,
         }
     }
@@ -51,6 +61,10 @@ impl Computer {
         self.call(json!({"type":"status"})).await
     }
     async fn project(&self, title: &str) -> (ProjectId, TaskId) {
+        self.project_at(title, format!("/private/no-disclosure/{title}"))
+            .await
+    }
+    async fn project_at(&self, title: &str, path: String) -> (ProjectId, TaskId) {
         let project_id = ProjectId::new();
         let task_id = TaskId::new();
         self.core
@@ -59,7 +73,7 @@ impl Computer {
                     target_id: None,
                     project_id: project_id.clone(),
                     display_name: title.into(),
-                    path: format!("/private/no-disclosure/{title}"),
+                    path,
                     additional_directories: vec![],
                 },
             )))
@@ -730,6 +744,17 @@ async fn project_history_and_followups_include_existing_host_chats_only_after_co
     assert_eq!(items[0]["text"], "continue the host conversation");
     assert_eq!(items[1]["attachments"], json!([]));
     assert!(!reply.to_string().contains("no-disclosure"));
+    let run = |kind: &str, args: Value| json!({"type":"runtime","key":b.key,"project":project,"task":local,"operation":{"kind":kind,"args":args}});
+    let new = TaskId::new();
+    let fork=a.call(run("fork",json!({"taskId":local,"turnId":items[0]["turnId"],"environment":"workspace","newTaskId":new}))).await;
+    assert_eq!(fork["Runtime"]["data"], json!(new), "{fork}");
+    let receipt = a.call(run("forkReceipt", json!(new))).await;
+    assert_eq!(receipt["Runtime"]["data"]["completed"], true, "{receipt}");
+    assert_eq!(
+        a.call(run("forkTarget", json!(new))).await["Runtime"]["data"]["id"],
+        json!(project)
+    );
+    assert!(a.core.bootstrap().await.unwrap().tasks.is_empty());
     b.call(json!({"type":"revokeProject","key":a.key,"revision":status["grants"][0]["revision"],"project":project})).await;
     assert_eq!(a.call(list).await["History"]["tasks"], json!([]));
     assert_eq!(
@@ -784,4 +809,346 @@ async fn long_conversations_cross_noise_frames_without_shortening_messages() {
             .count(),
         6
     );
+}
+
+#[tokio::test]
+async fn runtime_multiplexes_workspace_reads_while_waiting_on_host_changes() {
+    let a = Computer::boot("client").await;
+    let b = Computer::boot("host").await;
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("hello.txt"), "remote body").unwrap();
+    let (project, task) = b
+        .project_at("demo", root.path().to_string_lossy().into_owned())
+        .await;
+    let (_, other) = b.project("private").await;
+    a.connect(&b).await;
+    let action = |op: Value| json!({"type":"runtime","key":b.key,"project":project,"task":task,"operation":op});
+    let caps = a.call(action(json!({"kind":"capabilities"}))).await;
+    assert_eq!(caps["Runtime"]["data"]["protocol"], 2);
+    let wait = a.call(action(json!({"kind":"wait","args":1})));
+    let change = async {
+        let directory = a
+            .call(action(
+                json!({"kind":"directory","args":{"taskId":task,"root":0,"path":""}}),
+            ))
+            .await;
+        assert_eq!(directory["Runtime"]["data"][0]["name"], "hello.txt");
+        let read = |path: &str, id: &TaskId| {
+            action(json!({"kind":"preview","args":{"taskId":id,"root":0,"path":path}}))
+        };
+        let preview = a.call(read("hello.txt", &task)).await;
+        assert_eq!(preview["Runtime"]["data"]["text"], "remote body");
+        for invalid in [
+            read("../hello.txt", &task),
+            read("hello.txt", &other),
+            action(
+                json!({"kind":"review","args":{"operation":"query","arguments":{"taskId":other,"mode":"uncommitted"}}}),
+            ),
+        ] {
+            assert!(a.call(invalid).await["Runtime"]["error"].is_string());
+        }
+        a.call(json!({"type":"rename","key":b.key,"project":project,"task":task,"expected":1,"title":"next"})).await
+    };
+    let (event, result) = timeout(Duration::from_secs(5), async { tokio::join!(wait, change) })
+        .await
+        .unwrap();
+    assert_eq!(event["Runtime"]["data"], true);
+    assert_eq!(result, "Renamed");
+    let mut swapped = action(json!({"kind":"roots"}));
+    swapped["task"] = json!(other);
+    assert_eq!(a.lan.call(&a.core, swapped).await.unwrap_err(), "Denied");
+    for kind in ["execute", "computer", "terminal_start", "remote_control"] {
+        assert!(
+            a.lan
+                .call(&a.core, action(json!({"kind":kind})))
+                .await
+                .is_err()
+        );
+    }
+}
+
+#[tokio::test]
+async fn lan_devices_require_individual_consent_and_revoke_without_repairing() {
+    let a = Computer::boot("client").await;
+    let b = Computer::boot("host").await;
+    let (project, task) = b.project("demo").await;
+    a.connect(&b).await;
+    let action = |kind: &str, args: Value| json!({"type":"runtime","key":b.key,"project":project,"task":task,"operation":{"kind":kind,"args":args}});
+    let status = action("browser", json!({"type":"status"}));
+    assert_eq!(
+        a.lan.call(&a.core, status.clone()).await.unwrap_err(),
+        "Denied"
+    );
+    let decide = async |allow: bool| {
+        loop {
+            let pending = b.status().await;
+            if let Some(id) = pending["deviceRequests"][0]["id"].as_str() {
+                b.call(json!({"type":"deviceDecision","id":id,"allow":allow,"always":false}))
+                    .await;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    let (answer, ()) = timeout(Duration::from_secs(4), async {
+        tokio::join!(a.call(action("devices", json!("browser"))), decide(true))
+    })
+    .await
+    .unwrap();
+    assert_eq!(answer["Runtime"]["data"], true);
+    assert_eq!(
+        a.call(status.clone()).await["Runtime"]["data"]["open"],
+        false
+    );
+    assert_eq!(
+        a.lan
+            .call(&a.core, action("phone", json!({"type":"status"})))
+            .await
+            .unwrap_err(),
+        "Denied"
+    );
+    let state = b.status().await;
+    let grant = &state["grants"][0];
+    assert_eq!(grant["sharing"], true);
+    b.call(json!({"type":"releaseDevices","key":a.key,"revision":grant["revision"]}))
+        .await;
+    assert_eq!(a.lan.call(&a.core, status).await.unwrap_err(), "Denied");
+    let open = action(
+        "terminal",
+        json!({"action":"open","id":uuid::Uuid::new_v4(),"directoryIndex":0,"cols":80,"rows":24}),
+    );
+    let (answer, ()) = timeout(Duration::from_secs(4), async {
+        tokio::join!(a.call(open.clone()), decide(false))
+    })
+    .await
+    .unwrap();
+    assert_eq!(answer["Runtime"]["error"], "Rejected");
+    b.call(
+        json!({"type":"terminalPolicy","policy":"deny","key":a.key,"revision":grant["revision"]}),
+    )
+    .await;
+    assert_eq!(a.call(open).await["Runtime"]["error"], "Denied");
+}
+
+#[tokio::test]
+async fn borrowed_phone_is_task_bound_and_released_with_its_channel() {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    let a = Computer::boot("viewer").await;
+    let b = Computer::boot("host").await;
+    let (project, task) = b.project("project").await;
+    a.connect(&b).await;
+    let session = uuid::Uuid::new_v4();
+    let action = |action: Value| json!({"type":"provide","key":b.key,"task":task,"project":project,"session":session,"device":"phone","action":action});
+    assert!(
+        a.lan
+            .call(&a.core, action(json!({"type":"status"})))
+            .await
+            .is_err()
+    );
+    assert_eq!(a.call(action(json!("start"))).await, true);
+    let host = b.lan.running.lock().await.as_ref().unwrap().shared.clone();
+    let snapshot = catalog::snapshot(&host.core).await.unwrap();
+    let p = catalog::projects(&snapshot)
+        .find(|p| p.id == project.as_str())
+        .unwrap();
+    let state = host.state.lock().await;
+    let link = &state.config.grants[&a.key].id;
+    assert!(state.access.tools(link, &p, "wrong").providers.is_empty());
+    let tools = state.access.tools(link, &p, task.as_str());
+    drop(state);
+    assert!(tools.phone.is_none() && tools.browser.is_none());
+    let (endpoint, _) = &tools.providers[0];
+    assert_eq!(endpoint.name, "dogcodes_phone");
+    let mut client = tokio::net::TcpStream::connect(&endpoint.args[1])
+        .await
+        .unwrap();
+    let request = json!({"token":endpoint.args[2],"request":{"method":"tools/list","id":1}});
+    client
+        .write_all(format!("{request}\n").as_bytes())
+        .await
+        .unwrap();
+    let mut response = String::new();
+    timeout(
+        Duration::from_secs(4),
+        BufReader::new(client).read_line(&mut response),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let reply: Value = serde_json::from_str(&response).unwrap();
+    assert!(
+        reply["result"]["tools"]
+            .as_array()
+            .is_some_and(|t| !t.is_empty())
+    );
+    a.call(action(json!("stop"))).await;
+    timeout(Duration::from_secs(3), async {
+        while host.state.lock().await.access.sharing(&a.key) {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(
+        a.lan
+            .call(&a.core, action(json!({"type":"status"})))
+            .await
+            .is_err()
+    );
+}
+
+#[tokio::test]
+#[ignore = "opens a temporary interactive PTY"]
+async fn terminal_ownership_and_revoke() {
+    let a = Computer::boot("viewer").await;
+    let b = Computer::boot("host").await;
+    let c = Computer::boot("other viewer").await;
+    let dir = tempfile::tempdir().unwrap();
+    let (project, task) = b
+        .project_at("project", dir.path().to_string_lossy().into_owned())
+        .await;
+    a.connect(&b).await;
+    let revision = b.status().await["grants"][0]["revision"].clone();
+    let policy = |policy: &str| json!({"type":"terminalPolicy","key":a.key,"revision":revision,"policy":policy});
+    b.call(policy("allow")).await;
+    c.connect(&b).await;
+    let action = |args: Value| json!({"type":"runtime","key":b.key,"project":project,"task":task,"operation":{"kind":"terminal","args":args}});
+    let id = uuid::Uuid::new_v4();
+    let open = action(json!({"action":"open","id":id,"directoryIndex":0,"cols":80,"rows":24}));
+    let resp = a.call(open).await;
+    assert_eq!(resp["Runtime"]["data"]["id"], json!(id), "{resp}");
+    let get = action(json!({"action":"get","id":id}));
+    assert!(a.call(get.clone()).await["Runtime"]["data"]["epoch"].is_string());
+    assert!(c.call(get.clone()).await["Runtime"]["error"].is_string());
+    assert_eq!(
+        c.call(action(json!({"action":"list"}))).await["Runtime"]["data"],
+        json!([])
+    );
+    b.call(policy("deny")).await;
+    assert!(a.call(get).await["Runtime"]["error"].is_string());
+}
+
+#[tokio::test]
+async fn preview_tunnel_only_for_approved_loopback_port_and_active_device() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let a = Computer::boot("viewer").await;
+    let b = Computer::boot("host").await;
+    let (project, task) = b.project("project").await;
+    a.connect(&b).await;
+    let viewer = a.lan.running.lock().await.as_ref().unwrap().shared.clone();
+    let link = viewer.state.lock().await.config.links[&b.key].clone();
+    let scope = bridge::Scope {
+        link: link.id.clone(),
+        project: project.to_string(),
+        task: task.to_string(),
+        device: access::Device::Browser,
+    };
+    let server = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let port = server.local_addr().unwrap().port();
+    let preview = preview::Preview {
+        host: Arc::downgrade(&viewer),
+        key: b.key.clone(),
+        link: link.clone(),
+        scope: scope.clone(),
+        ports: Default::default(),
+    };
+    let mut url = json!(format!("http://localhost:{port}/ui"));
+    assert!(preview.map(&mut url).await.is_err());
+    let channel = wire::open_channel(&viewer, &b.key, &link, &Request::Provide(scope))
+        .await
+        .unwrap();
+    let allow = async {
+        loop {
+            let state = b.status().await;
+            let ticket = &state["deviceRequests"][0];
+            if let Some(id) = ticket["id"].as_str() {
+                assert_eq!(ticket["device"], "preview");
+                assert_eq!(ticket["detail"], format!("127.0.0.1:{port}"));
+                b.call(json!({"type":"deviceDecision","id":id,"allow":true,"always":false}))
+                    .await;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    timeout(Duration::from_secs(6), async {
+        let (result, ()) = tokio::join!(preview.map(&mut url), allow);
+        result.unwrap();
+        let url = tauri::Url::parse(url.as_str().unwrap()).unwrap();
+        assert_eq!(url.path(), "/ui");
+        assert_ne!(url.port(), Some(port));
+        let (mut remote, _) = server.accept().await.unwrap();
+        let mut local = tokio::net::TcpStream::connect(("127.0.0.1", url.port().unwrap()))
+            .await
+            .unwrap();
+        let data = vec![17u8; 99000];
+        let mut reply = vec![0; data.len()];
+        local.write_all(&data).await.unwrap();
+        remote.read_exact(&mut reply).await.unwrap();
+        assert_eq!(data, reply);
+        remote.write_all(b"pong").await.unwrap();
+        local.read_exact(&mut reply[..4]).await.unwrap();
+        assert_eq!(&reply[..4], b"pong");
+        drop(channel);
+        assert_eq!(local.read(&mut reply).await.unwrap_or(0), 0);
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn git_snapshot_stage_and_run_catalog_belong_to_the_host() {
+    let a = Computer::boot("viewer").await;
+    let b = Computer::boot("host").await;
+    let dir = tempfile::tempdir().unwrap();
+    let git = |args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .args(args)
+            .current_dir(dir.path())
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8(out.stdout).unwrap()
+    };
+    git(&["init", "--quiet"]);
+    std::fs::write(dir.path().join("file.txt"), "before\n").unwrap();
+    git(&["add", "file.txt"]);
+    git(&[
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.com",
+        "-c",
+        "commit.gpgsign=false",
+        "-c",
+        "core.hooksPath=/dev/null",
+        "commit",
+        "--quiet",
+        "-m",
+        "base",
+    ]);
+    std::fs::write(dir.path().join("file.txt"), "after\n").unwrap();
+    let (project, task) = b
+        .project_at("app", dir.path().to_string_lossy().into_owned())
+        .await;
+    a.connect(&b).await;
+    let operation = |op: Value| json!({"type":"runtime","key":b.key,"project":project,"task":task,"operation":op});
+    let review = |name: &str, args: Value| {
+        operation(json!({"kind":"review","args":{"operation":name,"arguments":args}}))
+    };
+    let response = a
+        .call(review("query", json!({"taskId":task,"mode":"uncommitted"})))
+        .await;
+    let data = &response["Runtime"]["data"];
+    assert_eq!(
+        data["roots"][0]["files"][0]["path"], "file.txt",
+        "{response}"
+    );
+    let op = uuid::Uuid::new_v4();
+    let staged=a.call(review("index",json!({"taskId":task,"operationId":op,"snapshotId":data["id"],"rootId":data["roots"][0]["root"]["id"],"paths":["file.txt"],"action":"stage"}))).await;
+    assert!(staged["Runtime"]["error"].is_null(), "{staged}");
+    assert_eq!(git(&["diff", "--cached", "--name-only"]).trim(), "file.txt");
+    let runs = a.call(operation(json!({"kind":"runs"}))).await;
+    assert!(runs["Runtime"]["data"]["directories"].is_array(), "{runs}");
+    assert!(a.core.bootstrap().await.unwrap().tasks.is_empty());
 }

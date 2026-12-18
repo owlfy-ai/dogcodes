@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "./projectRuntime";
 
 type Platform = "ios" | "android";
 export type DeviceRef = { platform: Platform; id: string };

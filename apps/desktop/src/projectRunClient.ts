@@ -1,9 +1,9 @@
 import { createInvalidationSubscriber } from "./invalidationWatch";
 import { runOperations } from "./projectRunOperations";
 import { availableAgentExecutors } from "./availableAgentExecutors";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke, watchRuntime, type ProjectRuntime } from "./projectRuntime";
 import type { ExecutorRef } from "@dogcodes/protocol";
-import { terminalClient, followTerminal, terminalEnded, type TerminalApi, type TerminalInfo } from "./terminalClient";
+import { terminalClient, lanTerminal, followTerminal, terminalEnded, type TerminalApi, type TerminalInfo } from "./terminalClient";
 import { translate as t } from "./i18n";
 import type { AgentModelChoice } from "./AuxiliaryModelPicker";
 import { auxiliaryModelCache } from "./modelCatalogCache";
@@ -14,7 +14,7 @@ export interface ProjectRunDirectory { path: string; status: "analyzing" | "read
 export type ProjectRunEdit = { action: "rename"; label: string } | { action: "delete" } | { action: "pin"; pinned: boolean };
 export interface ProjectRunCatalog { projectId: string; platform: string; shell: string; generation: string; executor: ExecutorRef | null; model?: string | null; thinking?: string | null; directories: ProjectRunDirectory[] }
 export interface RunProcess { id: string; api: TerminalApi; stop: () => Promise<void> }
-function process(id: string, onExit: () => void, start?: (cols: number, rows: number) => Promise<TerminalInfo>, restored?: TerminalInfo): RunProcess {
+function process(id: string, onExit: () => void, start?: (cols: number, rows: number) => Promise<TerminalInfo>, restored?: TerminalInfo, terminal = terminalClient): RunProcess {
   let stopping = false, attempted = false, canceledBeforeStart = false;
   let opening: Promise<TerminalInfo> | undefined, closing: Promise<void> | undefined;
   let target = restored && { id: restored.id, epoch: restored.epoch };
@@ -26,13 +26,13 @@ function process(id: string, onExit: () => void, start?: (cols: number, rows: nu
   };
   const closeTarget = () => {
     if (!target) throw new Error(t("runClient.startUnconfirmed"));
-    closing ??= terminalClient.close(id, target.epoch).catch(error => { closing = undefined; throw error; });
+    closing ??= terminal.close(id, target.epoch).catch(error => { closing = undefined; throw error; });
     return closing;
   };
   return {
     id,
     api: {
-      ...terminalClient,
+      ...terminal,
       open: async (_projectId, _index, cols, rows, receive) => {
         if (stopping && !attempted && start) { onExit(); throw new Error(t("runClient.cancelled")); }
         dimensions ??= { cols, rows };
@@ -40,7 +40,7 @@ function process(id: string, onExit: () => void, start?: (cols: number, rows: nu
         attempted = true;
         const pending = (async () => {
           let info: TerminalInfo | undefined;
-          try { info = await terminalClient.get(id); } catch (error) { if (reconnectOnly) throw error; }
+          try { info = await terminal.get(id); } catch (error) { if (reconnectOnly) throw error; }
           if (!info && stopping) { canceledBeforeStart = true; onExit(); throw new Error(t("runClient.cancelled")); }
           return bind(info ?? await start!(dimensions!.cols, dimensions!.rows));
         })();
@@ -48,10 +48,10 @@ function process(id: string, onExit: () => void, start?: (cols: number, rows: nu
         try {
           const info = await pending;
           if (stopping) await closeTarget();
-          return followTerminal(info, event => { receive(event); if (event.kind === "state" && terminalEnded(event.info)) onExit(); });
+          return terminal === terminalClient ? followTerminal(info, event => { receive(event); if (event.kind === "state" && terminalEnded(event.info)) onExit(); }) : terminal.attach(info.id, event => { receive(event); if (event.kind === "state" && terminalEnded(event.info)) onExit(); });
         } finally { if (opening === pending) opening = undefined; }
       },
-      attach: async (_id, receive) => followTerminal(bind(await terminalClient.get(id)), event => {
+      attach: async (_id, receive) => terminal.attach(bind(await terminal.get(id)).id, event => {
         receive(event); if (event.kind === "state" && terminalEnded(event.info)) onExit();
       }),
     },
@@ -88,3 +88,21 @@ export const projectRunClient = {
   },
 };
 export type ProjectRunApi = Omit<typeof projectRunClient, "modelCache"> & Partial<Pick<typeof projectRunClient, "modelCache">>;
+
+export function lanRunClient(runtime: ProjectRuntime): ProjectRunApi {
+  const terminal = lanTerminal(runtime);
+  return {
+    ...projectRunClient,
+    modelCache: auxiliaryModelCache(runtime.client),
+    executors: () => runtime.client.reviewExecutors!(),
+    watch: (id, refresh, error) => watchRuntime(id, refresh, error),
+    list: terminal.list,
+    restore: (info, onExit) => process(info.id, onExit, undefined, info, terminal),
+    launch(_, catalog, directoryIndex, commandId, onExit) {
+      const operationId = crypto.randomUUID();
+      return process(operationId, onExit, (cols, rows) => runtime.call("terminal", { action: "run",
+        taskId: runtime.scope.task, generation: catalog.generation, directoryIndex, commandId, cols, rows, operationId,
+      }), undefined, terminal);
+    },
+  };
+}

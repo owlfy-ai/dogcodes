@@ -26,7 +26,10 @@ pub(super) struct Turn {
     pub thinking: Option<String>,
 }
 
-async fn executors(core: &Core, snapshot: &BootstrapSnapshot) -> Result<Vec<ExecutorRef>> {
+pub(super) async fn executors(
+    core: &Core,
+    snapshot: &BootstrapSnapshot,
+) -> Result<Vec<ExecutorRef>> {
     Ok(core
         .available_execution_candidates()
         .await
@@ -90,7 +93,7 @@ impl Shared {
         task: &str,
         edit: TaskEdit,
     ) -> Result<Reply> {
-        let _gate = self.project_gate.lock().await;
+        let _gate = self.project_gate.read().await;
         let state = self.state.lock().await;
         let grant = state
             .config
@@ -150,7 +153,7 @@ impl Shared {
         }
         // Serialize project edits and permission changes through durable admission,
         // never through the actual agent run.
-        let _project = self.project_gate.lock().await;
+        let _project = self.project_gate.read().await;
         let state = self.state.lock().await;
         let grant = state
             .config
@@ -249,7 +252,7 @@ impl Shared {
         );
         submit.expected_stream_version = Some(turn.expected.unwrap_or(1));
         self.core
-            .execute(submit)
+            .execute_lan_turn(submit, state.access.tools(link, &project, task_id.as_str()))
             .await
             .map_err(|_| Error::Conflict)?;
         Ok(Reply::Sent {
@@ -258,7 +261,7 @@ impl Shared {
     }
 }
 
-fn checked_task<'a>(
+pub(super) fn checked_task<'a>(
     snapshot: &'a BootstrapSnapshot,
     grant: &Grant,
     project: &str,
@@ -323,6 +326,14 @@ pub(super) async fn conversation(
         }
         match item.kind.as_str() {
             "assistant_message" | "user_message" => {}
+            "turn_files" => {
+                let Ok(metadata) =
+                    serde_json::from_str::<agent_protocol::ArtifactMetadata>(&item.text)
+                else {
+                    continue;
+                };
+                item.text = serde_json::to_string(&metadata).map_err(|_| Error::Storage)?;
+            }
             "activity" => {
                 // Some drivers emit the assistant reply as a message activity.
                 let Ok(activity) = serde_json::from_str::<serde_json::Value>(&item.text) else {

@@ -2,7 +2,7 @@
 //! registration. The desktop uploads it and starts it for each connection.
 use sha2::{Digest, Sha256};
 use std::{
-    io::{self, Read},
+    io::{self, Read, Write},
     process::ExitCode,
 };
 use target_wire::{CHECK_PREFIX, PROTOCOL_VERSION, TargetInfo};
@@ -21,11 +21,44 @@ fn main() -> ExitCode {
         ["--self-check"] => self_check(),
         ["serve", "--nonce", nonce] if valid_nonce(nonce) => serve_main(nonce),
         ["manage"] => manage_main(),
+        ["preview-loopback", port] => preview_loopback(port),
         #[cfg(unix)]
         ["mcp-relay", socket, token] => relay_main(socket, token),
         _ => {
             eprintln!("usage: dogcodes-shim --self-check | serve --nonce <hex>");
             ExitCode::from(64)
+        }
+    }
+}
+
+/// One development server connection over the existing target stream.
+fn preview_loopback(port: &str) -> ExitCode {
+    let Some(port) = port.parse::<u16>().ok().filter(|p| *p >= 1024) else {
+        return ExitCode::from(64);
+    };
+    // Do not leave a blocking stdin read in the runtime's shutdown path
+    // when a server closes its response before the client closes its socket.
+    let Ok(mut socket) = std::net::TcpStream::connect(("127.0.0.1", port)) else {
+        return ExitCode::FAILURE;
+    };
+    let Ok(mut writer) = socket.try_clone() else {
+        return ExitCode::FAILURE;
+    };
+    std::thread::spawn(move || {
+        let _ = io::copy(&mut io::stdin().lock(), &mut writer);
+        let _ = writer.shutdown(std::net::Shutdown::Write);
+    });
+    let mut out = io::stdout().lock();
+    let mut chunk = [0u8; 16384];
+    loop {
+        match socket.read(&mut chunk) {
+            Ok(0) => return ExitCode::SUCCESS,
+            Ok(n)
+                if out
+                    .write_all(&chunk[..n])
+                    .and_then(|()| out.flush())
+                    .is_ok() => {}
+            _ => return ExitCode::FAILURE,
         }
     }
 }

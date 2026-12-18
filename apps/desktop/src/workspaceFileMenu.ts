@@ -1,5 +1,5 @@
 import { createContext } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "./projectRuntime";
 import { copyPendingText, copyText } from "./clipboard";
 import { replaceContextMenu, type ContextMenuEntry } from "./ContextMenu";
 import { translate as t } from "./i18n";

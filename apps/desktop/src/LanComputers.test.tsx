@@ -69,6 +69,20 @@ function button(text: string) {
 const click = async (selector: string) => act(async () => node.querySelector<HTMLButtonElement>(selector)!.click());
 
 describe("LAN computers", () => {
+  it.each(["terminal", "preview", "browser", "phone", "run"])("prompts for %s without opening LAN settings", async device => {
+    const pending = { id: "ticket", name: "Windows", project, device, detail: "127.0.0.1:8765" };
+    let decision: unknown;
+    invoke.mockImplementation(async (_, { call }) => {
+      if (call.type === "deviceDecision") decision = call;
+      return { ...base, deviceRequests: decision ? [] : [pending] };
+    });
+    await mount(<div/>);
+    expect(document.querySelector("dialog")?.textContent).toContain(pending.detail);
+    expect(document.querySelector("dialog")?.textContent?.includes("始终允许")).toBe(device === "terminal");
+    await act(async () => button("仅本次允许").click());
+    expect(decision).toEqual({ type: "deviceDecision", id: pending.id, allow: true, always: false });
+  });
+
   it("starts discovery on mount without a click and only polls status thereafter", async () => {
     vi.useFakeTimers();
     invoke.mockResolvedValue(base);
@@ -272,7 +286,7 @@ describe("LAN computers", () => {
   it("has one access setting for all conversations in an authorized project", async () => {
     invoke.mockResolvedValue({ ...base, grants: [{ name: "Windows", key: "pin", revision: "link", mode: "all", approved: [] }] });
     await mount();
-    expect(node.querySelectorAll(".lan-grant option")).toHaveLength(2);
+    expect(node.querySelectorAll(".lan-grant .lan-row > select > option")).toHaveLength(2);
     expect(node.querySelector(".lan-grant input[type=checkbox]")).toBeNull();
     expect(node.textContent).toContain("已有会话");
   });

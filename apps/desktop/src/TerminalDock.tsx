@@ -232,8 +232,8 @@ export function TerminalPane({ projectId, directoryIndex, visible, api, resource
   </div>;
 }
 
-export function TerminalDock({ projectId, directories, open, onClose, api = terminalClient, onEditProject }: {
-  projectId: string; directories: string[]; open: boolean; onClose: () => void; api?: TerminalApi; onEditProject?: () => void;
+export function TerminalDock({ singleInitialShell, projectId, directories, open, onClose, api = terminalClient, onEditProject }: {
+  singleInitialShell?: boolean; projectId: string; directories: string[]; open: boolean; onClose: () => void; api?: TerminalApi; onEditProject?: () => void;
 }) {
   const { t } = useI18n();
   const [opened, setOpened] = useState(open);
@@ -265,7 +265,7 @@ export function TerminalDock({ projectId, directories, open, onClose, api = term
         }
         // Opening the panel with nothing to show starts a shell instead of an empty state.
         if (!next.some(tab => !tab.closed)) {
-          if (!loaded && current.length === 0) directories.forEach((_, directoryIndex) => next.push({ id: crypto.randomUUID(), directoryIndex, ordinal: 1 }));
+          if (!singleInitialShell && !loaded && current.length === 0) directories.forEach((_, directoryIndex) => next.push({ id: crypto.randomUUID(), directoryIndex, ordinal: 1 }));
           else if (directories.length) next.push({ id: crypto.randomUUID(), directoryIndex: 0, ordinal: 1 });
         }
         return next;

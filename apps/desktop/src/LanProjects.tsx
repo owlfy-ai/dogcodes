@@ -1,5 +1,7 @@
-import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { lanCall, type Action, type Mode, type LanTurn } from "./lanApi";
+import { bindRuntime, ProjectRuntime, lanTaskId } from "./projectRuntime";
+export { lanTaskId } from "./projectRuntime";
+import { createContext, useLayoutEffect, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { lanCall, type Action, type TerminalPolicy, type Mode, type LanTurn } from "./lanApi";
 import type { ProjectId, TaskId, TaskSummary, ProjectSummary } from "@dogcodes/protocol";
 import { SidebarNavIcon } from "./SidebarNavIcon";
 
@@ -12,7 +14,8 @@ type Status = { enabled: false; name: string; startupError?: string } | {
   pending: Pending[]; pairError?: string;
   links: (Computer & { nearby: boolean; revision: string })[];
   requests: (Computer & { id: string; project: Project })[];
-  grants: (Computer & { mode: Mode; approved: Project[]; revision: string })[];
+  deviceRequests?: { id: string; name: string; device: "terminal" | "preview" | "run" | "browser" | "phone"; project: Project; detail: string }[];
+  grants: (Computer & { sharing?: boolean; terminal: TerminalPolicy; mode: Mode; approved: Project[]; revision: string })[];
 };
 type Project = { id: string; name: string; version: number };
 export type LanTask = {
@@ -25,6 +28,7 @@ type Catalog = { projects: LanProject[]; error?: string; name?: string };
 
 type Draft = { text: string; retry?: LanTurn; choice?: { provider: string; model?: string; thinking?: string } };
 type Connection = {
+  runtime?: ProjectRuntime;
   drafts: Map<string, Draft>;
   status?: Status; error: string; busy: boolean;
   run: (action: Action) => void;
@@ -108,6 +112,9 @@ function HostHistory({ peer, revision, update }: {
 export function LanProvider({ children, enabled, open, selected }: {
   children: ReactNode; enabled: boolean; open: Connection["open"]; selected?: LanProject;
 }) {
+  const runtime = useMemo(() => selected?.task && new ProjectRuntime({ key: selected.key, project: selected.id, task: selected.task.id }),
+    [selected?.key, selected?.id, selected?.task?.id]);
+  useLayoutEffect(() => runtime && bindRuntime(runtime), [runtime]);
   const drafts = useRef(new Map<string, Draft>()).current;
   const startup = useRef<Promise<Status> | null | undefined>(undefined);
   const [status, setStatus] = useState<Status>();
@@ -173,7 +180,7 @@ export function LanProvider({ children, enabled, open, selected }: {
   const refreshHistory = () => setHistoryRevision(n => n + 1);
   const refresh = () => { refreshHistory(); setCatalogRevision(n => n + 1); setRevision(n => n + 1); };
   const error = pollError || failure || (status?.enabled && status.pairError) || "";
-  return <LanContext.Provider value={{ drafts, status, error, busy, run, catalogs, histories, refreshHistory, refresh, open, selected }}>
+  return <LanContext.Provider value={{ runtime, drafts, status, error, busy, run, catalogs, histories, refreshHistory, refresh, open, selected }}>
     {status?.enabled && status.links.map(l =>
       <HostCatalog key={l.key + l.revision + catalogRevision} peer={l.key} update={update} />)}
     {status?.enabled && status.links.map(l =>
@@ -210,7 +217,7 @@ export function LanProjectRows({ list, finish }: {
 
 // Synthetic IDs are confined to the presentation layer. A task ID can occur
 // on multiple computers, including the computer rendering the sidebar.
-export const lanTaskId = (peer: string, id: string): TaskId => `tsk_lan:${peer}:${id}`;
+
 export function lanSummary(project: LanProject): ProjectSummary {
   return { projectId: `prj_lan:${project.key}:${project.id}`, displayName: project.name,
     path: project.machine, targetId: project.key, additionalDirectories: [], taskCount: 0 };

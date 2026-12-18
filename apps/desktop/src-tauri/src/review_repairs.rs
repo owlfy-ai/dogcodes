@@ -298,6 +298,15 @@ impl ReviewRepairs {
         call: RepairCall,
         actor: ActorRef,
     ) -> Result<Value, String> {
+        self.call_scoped(core, call, actor, false).await
+    }
+    pub(crate) async fn call_scoped(
+        &self,
+        core: &Arc<Core>,
+        call: RepairCall,
+        actor: ActorRef,
+        lan: bool,
+    ) -> Result<Value, String> {
         let entry = match call {
             RepairCall::Get { task_id, run_id } => {
                 return serde_json::to_value(self.read(&task_id, &run_id).await?)
@@ -311,11 +320,21 @@ impl ReviewRepairs {
             } => {
                 let _gate = self.gate.lock().await;
                 let entry = self
-                    .freeze_as(core, operation_id, task_id, reference, target, actor)
+                    .freeze_as(
+                        core,
+                        operation_id,
+                        task_id,
+                        reference,
+                        target,
+                        actor.clone(),
+                    )
                     .await?;
                 // A retried start of a finished request is read-only.
                 if entry.pending() {
-                    self.drive(core, entry).await?
+                    if lan && entry.intent.actor != actor {
+                        return Err("Denied".into());
+                    }
+                    self.drive(core, entry, lan).await?
                 } else {
                     entry
                 }
@@ -328,7 +347,10 @@ impl ReviewRepairs {
                 let _gate = self.gate.lock().await;
                 let entry = self.original(&task_id, &run_id, &operation_id).await?;
                 if entry.pending() {
-                    self.drive(core, entry).await?
+                    if lan && entry.intent.actor != actor {
+                        return Err("Denied".into());
+                    }
+                    self.drive(core, entry, lan).await?
                 } else {
                     entry
                 }
@@ -340,6 +362,9 @@ impl ReviewRepairs {
             } => {
                 let _gate = self.gate.lock().await;
                 let entry = self.original(&task_id, &run_id, &operation_id).await?;
+                if lan && entry.intent.actor != actor {
+                    return Err("Denied".into());
+                }
                 self.abandon(core, entry).await?
             }
         };
@@ -484,8 +509,13 @@ impl ReviewRepairs {
         }
     }
 
-    async fn drive(&self, core: &Arc<Core>, mut entry: RepairEntry) -> Result<RepairEntry, String> {
-        match self.advance(core, &mut entry).await {
+    async fn drive(
+        &self,
+        core: &Arc<Core>,
+        mut entry: RepairEntry,
+        lan: bool,
+    ) -> Result<RepairEntry, String> {
+        match self.advance(core, &mut entry, lan).await {
             Ok(()) => {
                 entry.updated_at = Utc::now();
                 self.write(&entry).await?;
@@ -502,7 +532,12 @@ impl ReviewRepairs {
         }
     }
 
-    async fn advance(&self, core: &Arc<Core>, entry: &mut RepairEntry) -> Result<(), String> {
+    async fn advance(
+        &self,
+        core: &Arc<Core>,
+        entry: &mut RepairEntry,
+        lan: bool,
+    ) -> Result<(), String> {
         let intent = entry.intent.clone();
         if let Some(ack) =
             Self::submission_receipt(core, &intent, Self::known_version(entry)).await?
@@ -560,7 +595,13 @@ impl ReviewRepairs {
             }
         };
         let envelope = submit_envelope(&intent, version);
-        let ack = match core.execute(envelope).await {
+        let result = if lan {
+            core.execute_lan_turn(envelope, agent_core::LanDevices::default())
+                .await
+        } else {
+            core.execute(envelope).await
+        };
+        let ack = match result {
             Ok(ack) => accepted(Some(ack)),
             Err(error) => {
                 let receipt = Self::submission_receipt(core, &intent, Some(version)).await?;

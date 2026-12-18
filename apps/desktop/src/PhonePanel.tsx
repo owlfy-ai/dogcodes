@@ -1,3 +1,4 @@
+import { isLanTask } from "./projectRuntime";
 import { useWorkspaceStatus } from "./WorkspaceShell";
 import { useEffect, useRef, useState, type ComponentProps, type PointerEvent } from "react";
 import { Channel, invoke } from "@tauri-apps/api/core";
@@ -169,11 +170,11 @@ export function PhonePanel({ taskId, visible = true, onClose, onAttach, onBrowse
   }, [selected, target]);
   const activeKey = (ref: DeviceRef) => hostKey({ ...ref, target });
   const selectedKey = session.selected ? activeKey(session.selected) : "";
-  const setup = useSimulatorTools(taskId, target, Boolean(visible && selected?.ready &&
+  const setup = useSimulatorTools(taskId, target, Boolean(!isLanTask(taskId) && visible && selected?.ready &&
     selected.platform === "ios" && !selected.physical && (inventory?.iosAvailable || inventory?.target !== undefined)));
   const ready = !setup.blocked && (selected?.ready === true || (!inventory && session.previewReady === true));
   const currentFrame = frame && frame.target === target && activeKey(frame.device) === selectedKey ? frame : undefined;
-  const videoMode = ready && visible && Boolean(selectedKey) && videoOff !== selectedKey && phoneVideoSupported();
+  const videoMode = !isLanTask(taskId) && ready && visible && Boolean(selectedKey) && videoOff !== selectedKey && phoneVideoSupported();
   const currentVideo = videoMode && video?.key === selectedKey ? video : undefined;
   const showPoster = videoMode && !currentVideo && poster?.image && poster.target === target && activeKey(poster.device) === selectedKey;
   const hasScreen = Boolean(currentVideo || (!videoMode && currentFrame?.image));
@@ -353,7 +354,7 @@ export function PhonePanel({ taskId, visible = true, onClose, onAttach, onBrowse
     let stop = () => {};
     function start() {
       if (document.hidden || disposed) return;
-      if (!("__TAURI_INTERNALS__" in window)) { void renderFrame(); return; }
+      if (isLanTask(taskId) || !("__TAURI_INTERNALS__" in window)) { void renderFrame(); return; }
       const subscriptionId = ulid();
       const channel = new Channel<DeviceFrame | { error: string }>();
       let retired = false;
@@ -928,10 +929,10 @@ export function PhonePanel({ taskId, visible = true, onClose, onAttach, onBrowse
       {!session.selected && <button className="panel-toggle" type="button" disabled={busy}
         aria-label={t("reviewPanel.refresh")} data-tooltip={t("reviewPanel.refresh")}
         onClick={() => { refreshDevices.current(); catalog.refresh(); }}><Glyph icon="refresh" /></button>}
-      <button ref={sourcesButton} className="panel-toggle" type="button" aria-haspopup="dialog" aria-expanded={sourcesOpen}
+      {!isLanTask(taskId) && <button ref={sourcesButton} className="panel-toggle" type="button" aria-haspopup="dialog" aria-expanded={sourcesOpen}
         aria-label={t("phoneUse.sources")} data-tooltip={t("phoneUse.sources")} onClick={() => setSourcesOpen(true)}>
         <Glyph icon="sources" />
-      </button>
+      </button>}
     </div>
     {sourcesOpen && visible && <PhoneSourceSettings returnFocus={sourcesButton} detachedTask={shell?.standalone ? taskId : undefined}
       onClose={() => setSourcesOpen(false)} onManage={onManageTargets && (() => {

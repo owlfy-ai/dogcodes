@@ -1,9 +1,13 @@
 //! Desktop-to-desktop LAN sharing. Starts with the main window unless explicitly disabled.
 //! Trust and project grants are directional. Pending confirmations live in memory only.
+mod access;
+mod bridge;
 mod catalog;
 mod chat;
 mod discovery;
 mod identity;
+mod preview;
+mod runtime;
 mod wire;
 
 use super::Core;
@@ -22,7 +26,6 @@ use tokio::{
     net::TcpListener,
     sync::Mutex,
     task::{JoinHandle, JoinSet},
-    time::timeout,
 };
 use wire::{Reply, Request};
 
@@ -76,6 +79,8 @@ struct Link {
 }
 #[derive(Clone, Deserialize, Serialize, PartialEq)]
 struct Grant {
+    #[serde(default)]
+    terminal: access::Policy,
     name: String,
     #[serde(rename = "chat")]
     all_projects: bool,
@@ -108,13 +113,16 @@ struct Pending {
     expires: Instant,
 }
 struct State {
+    access: access::Access,
     config: Config,
     pair_error: Option<Error>,
     chat_requests: BTreeMap<String, ProjectRequest>,
     pending: BTreeMap<String, Pending>,
 }
 struct Shared {
-    project_gate: Arc<Mutex<()>>,
+    pool: wire::Pool,
+    control: std::sync::Weak<super::ServiceControl>,
+    project_gate: Arc<tokio::sync::RwLock<()>>,
     core: Arc<Core>,
     directory: PathBuf,
     name: String,
@@ -169,7 +177,7 @@ impl Shared {
     }
 
     async fn ask(&self, peer: &str, link: &str, project: &str, version: u64) -> Result<Reply> {
-        let _gate = self.project_gate.lock().await;
+        let _gate = self.project_gate.read().await;
         let mut state = self.state.lock().await;
         let grant = state
             .config
@@ -209,7 +217,7 @@ impl Shared {
     }
 
     async fn decide(&self, id: String, allow: bool) -> Result<()> {
-        let _gate = self.project_gate.lock().await;
+        let _gate = self.project_gate.read().await;
         let mut state = self.state.lock().await;
         if !allow {
             state.chat_requests.remove(&id);
@@ -340,13 +348,53 @@ impl Shared {
         }
     }
 
+    fn close_owned(&self, ids: Vec<(String, String)>) {
+        if let Some(c) = self.control.upgrade() {
+            for (id, epoch) in ids {
+                let c = c.clone();
+                tokio::spawn(async move {
+                    let _ = c.terminals.close(&id, &epoch).await;
+                });
+            }
+        }
+    }
+
     async fn change(&self, call: Call) -> Result<()> {
         let mut state = self.state.lock().await;
         let mut config = state.config.clone();
+        let mut revoke_terminals = None;
+        let reset = match &call {
+            Call::SetMode { key, .. } | Call::Revoke { key } => Some((key.clone(), None)),
+            Call::RevokeProject { key, project, .. } => Some((key.clone(), Some(project.clone()))),
+            Call::Approve { id, .. } => state.pending.get(id).map(|p| (p.peer.clone(), None)),
+            _ => None,
+        };
         let mut confirmed = None;
         let mut clear_requests = None;
         match call {
-            Call::Approve { id, mode } => {
+            Call::ReleaseDevices { key, revision } => {
+                if config.grants.get(&key).is_none_or(|g| g.id != revision) {
+                    return Err(Error::Denied);
+                }
+                state.access.release(&key);
+                return Ok(());
+            }
+            Call::TerminalPolicy {
+                key,
+                revision,
+                policy,
+            } => {
+                let g = config
+                    .grants
+                    .get_mut(&key)
+                    .filter(|g| g.id == revision)
+                    .ok_or(Error::Denied)?;
+                if g.terminal != policy && policy != access::Policy::Allow {
+                    revoke_terminals = Some(key);
+                }
+                g.terminal = policy;
+            }
+            Call::Approve { id, mode, terminal } => {
                 let p = state
                     .pending
                     .get(&id)
@@ -358,6 +406,11 @@ impl Shared {
                 config.grants.insert(
                     p.peer.clone(),
                     Grant {
+                        terminal: if terminal {
+                            access::Policy::Allow
+                        } else {
+                            access::Policy::Ask
+                        },
                         name: p.name.clone(),
                         all_projects: mode == Mode::All,
                         approved: BTreeMap::new(),
@@ -407,7 +460,17 @@ impl Shared {
             _ => return Err(Error::Invalid),
         }
         identity::save(&self.directory, &config)?;
+        state
+            .access
+            .local
+            .retain(|l| config.links.contains_key(&l.key));
         state.config = config;
+        if let Some(peer) = revoke_terminals {
+            self.close_owned(state.access.revoke_terminals(&peer, None));
+        }
+        if let Some((peer, project)) = reset {
+            self.close_owned(state.access.revoke(&peer, project.as_deref()));
+        }
         if let Some(peer) = clear_requests {
             state.chat_requests.retain(|_, r| r.peer != peer);
         }
@@ -461,13 +524,13 @@ impl Runtime {
             loop {
                 tokio::select! {
                     _=jobs.join_next(), if !jobs.is_empty()=>{},
-                    accepted=socket.accept(), if jobs.len()<12=>{
+                    accepted=socket.accept(), if jobs.len()<32=>{
                         let Ok((stream,SocketAddr::V4(addr)))=accepted else{
                             tokio::time::sleep(Duration::from_millis(100)).await;
                             continue
                         };
                         if discovery::local(addr) && matches!(stream.local_addr(),Ok(SocketAddr::V4(dest)) if discovery::local(dest)) {
-                            jobs.spawn(timeout(Duration::from_secs(7),wire::serve(host.clone(),stream)));
+                            jobs.spawn(wire::serve(host.clone(),stream));
                         }
                     }
                 }
@@ -538,14 +601,20 @@ impl Runtime {
                     Mode::PerProject
                 };
                 json!({
-                    "key": key, "name": g.name, "mode": mode, "revision": g.id,
+                    "key": key, "name": g.name, "mode": mode, "revision": g.id,"terminal":g.terminal,"sharing":state.access.sharing(key),
                     "approved": g.approved.values().collect::<Vec<_>>()
                 })
             })
             .collect::<Vec<_>>();
+        let State {
+            ref mut access,
+            ref config,
+            ..
+        } = *state;
+        let device_requests = access.pending(&config.grants);
         let pair_error = state.pair_error.map(|e| format!("{e:?}"));
         Ok(json!({
-            "enabled": true, "name": self.shared.name, "addresses": addresses,
+            "deviceRequests":device_requests,"enabled": true, "name": self.shared.name, "addresses": addresses,
             "discovery": self.discovery.is_some(), "nearby": nearby, "pending": pending,
             "links": links, "grants": grants, "requests": requests, "pairError": pair_error
         }))
@@ -555,6 +624,14 @@ impl Runtime {
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
 enum Call {
+    Provide {
+        key: String,
+        project: String,
+        task: String,
+        device: access::Device,
+        session: String,
+        action: Value,
+    },
     Startup,
     Status,
     Enable {
@@ -564,7 +641,23 @@ enum Call {
     Pair {
         address: SocketAddrV4,
     },
+    ReleaseDevices {
+        key: String,
+        revision: String,
+    },
+    DeviceDecision {
+        id: String,
+        allow: bool,
+        always: bool,
+    },
+    TerminalPolicy {
+        key: String,
+        revision: String,
+        policy: access::Policy,
+    },
     Approve {
+        #[serde(default)]
+        terminal: bool,
         id: String,
         mode: Mode,
     },
@@ -595,6 +688,12 @@ enum Call {
     History {
         key: String,
         offset: usize,
+    },
+    Runtime {
+        key: String,
+        project: String,
+        task: String,
+        operation: runtime::Operation,
     },
     Rename {
         key: String,
@@ -639,15 +738,20 @@ enum Call {
 }
 
 pub(super) struct Lan {
-    pub(super) project_gate: Arc<Mutex<()>>,
+    pub(super) project_gate: Arc<tokio::sync::RwLock<()>>,
     directory: PathBuf,
+    control: std::sync::OnceLock<std::sync::Weak<super::ServiceControl>>,
     running: Mutex<Option<Runtime>>,
 }
 impl Lan {
+    pub(super) fn attach(&self, control: &Arc<super::ServiceControl>) {
+        let _ = self.control.set(Arc::downgrade(control));
+    }
     pub fn new(directory: PathBuf) -> Self {
         Self {
             directory,
             project_gate: Arc::default(),
+            control: std::sync::OnceLock::new(),
             running: Mutex::new(None),
         }
     }
@@ -661,12 +765,15 @@ impl Lan {
             .await
             .map_err(|_| Error::Identity)??;
         let shared = Arc::new(Shared {
+            pool: wire::Pool::default(),
+            control: self.control.get().cloned().unwrap_or_default(),
             project_gate: self.project_gate.clone(),
             core: core.clone(),
             directory: self.directory.clone(),
             name,
             identity,
             state: Mutex::new(State {
+                access: access::Access::default(),
                 config,
                 pair_error: None,
                 chat_requests: BTreeMap::new(),
@@ -710,6 +817,10 @@ impl Lan {
             Call::Disable => {
                 if let Some(runtime) = running.take() {
                     let mut state = runtime.shared.state.lock().await;
+                    for peer in state.config.grants.keys().cloned().collect::<Vec<_>>() {
+                        runtime.shared.close_owned(state.access.revoke(&peer, None));
+                    }
+                    state.access.local.clear();
                     state.config.disabled = true;
                     identity::save(&self.directory, &state.config)?;
                 }
@@ -735,6 +846,19 @@ impl Lan {
                 let runtime = running.as_ref().ok_or(Error::Disabled)?;
                 let shared = runtime.shared.clone();
                 match call {
+                    Call::Provide {
+                        key,
+                        project,
+                        task,
+                        device,
+                        session,
+                        action,
+                    } => {
+                        drop(running);
+                        return shared
+                            .provide(key, project, task, device, session, action)
+                            .await;
+                    }
                     Call::Pair { address } => {
                         drop(running);
                         let request = Request::Pair {
@@ -762,6 +886,7 @@ impl Lan {
                     | Call::Catalog { ref key, .. }
                     | Call::Models { ref key, .. }
                     | Call::History { ref key, .. }
+                    | Call::Runtime { ref key, .. }
                     | Call::Rename { ref key, .. }
                     | Call::Cancel { ref key, .. }
                     | Call::Send { ref key, .. }
@@ -811,6 +936,17 @@ impl Lan {
                                 link: link.id.clone(),
                                 offset,
                             },
+                            Call::Runtime {
+                                project,
+                                task,
+                                operation,
+                                ..
+                            } => Request::Runtime {
+                                link: link.id.clone(),
+                                project,
+                                task,
+                                operation,
+                            },
                             Call::Rename {
                                 project,
                                 task,
@@ -848,7 +984,10 @@ impl Lan {
                         };
                         let mutating = matches!(
                             request,
-                            Request::Send { .. } | Request::Cancel { .. } | Request::Rename { .. }
+                            Request::Send { .. }
+                                | Request::Cancel { .. }
+                                | Request::Rename { .. }
+                                | Request::Runtime { .. }
                         );
                         if mutating {
                             // Prefer the last route authenticated by browsing this project.
@@ -856,13 +995,14 @@ impl Lan {
                         }
                         let mut error = Error::Network;
                         for address in routes {
-                            match wire::exchange(&shared.identity, address, Some(&key), &request)
+                            match shared
+                                .pool
+                                .call(&shared.identity, address, &key, &request)
                                 .await
                             {
-                                Ok((
-                                    _,
-                                    _,
-                                    reply @ (Reply::Requested
+                                Ok(
+                                    reply @ (Reply::Runtime(_)
+                                    | Reply::Requested
                                     | Reply::Conversation { .. }
                                     | Reply::Models(_)
                                     | Reply::History { .. }
@@ -871,7 +1011,7 @@ impl Lan {
                                     | Reply::Sent { .. }
                                     | Reply::Catalog { .. }
                                     | Reply::Project { .. }),
-                                )) => {
+                                ) => {
                                     let guard = self.running.lock().await;
                                     if !guard
                                         .as_ref()
@@ -889,8 +1029,8 @@ impl Lan {
                                     current.address = address;
                                     return Ok(json!(reply));
                                 }
-                                Ok((_, _, Reply::Conflict)) => return Err(Error::Conflict),
-                                Ok((_, _, Reply::AgentUnavailable)) => {
+                                Ok(Reply::Conflict) => return Err(Error::Conflict),
+                                Ok(Reply::AgentUnavailable) => {
                                     return Err(Error::AgentUnavailable);
                                 }
                                 Ok(_) => return Err(Error::Denied),
@@ -900,6 +1040,9 @@ impl Lan {
                             }
                         }
                         return Err(error);
+                    }
+                    Call::DeviceDecision { id, allow, always } => {
+                        shared.answer(id, allow, always).await?;
                     }
                     Call::Decide { id, allow } => shared.decide(id, allow).await?,
                     _ => shared.change(call).await?,

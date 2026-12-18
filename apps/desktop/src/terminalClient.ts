@@ -1,3 +1,4 @@
+import type { ProjectRuntime } from "./projectRuntime";
 import { invoke } from "@tauri-apps/api/core";
 import { translate as t } from "./i18n";
 
@@ -18,7 +19,7 @@ export const terminalEnded = (info: TerminalInfo) => info.status === "exited" ||
 
 // One bounded long poll per attached view. Detach drops only this reader; the
 // service drains the PTY regardless of whether any view is attached.
-export function followTerminal(info: TerminalInfo, receive: (event: TerminalOutput) => void): TerminalConnection {
+export function followTerminal(info: TerminalInfo, receive: (event: TerminalOutput) => void, read?: (id: string, after: number) => Promise<OutputBatch>): TerminalConnection {
   let detached = false;
   const expectedId = info.id, expectedEpoch = info.epoch;
   receive({ kind: "state", info });
@@ -26,7 +27,7 @@ export function followTerminal(info: TerminalInfo, receive: (event: TerminalOutp
     let cursor = 0, state = "";
     try {
       while (!detached) {
-        const batch = await invoke<OutputBatch>("core_terminal_read", { id: expectedId, after: cursor });
+        const batch = read ? await read(expectedId, cursor) : await invoke<OutputBatch>("core_terminal_read", { id: expectedId, after: cursor });
         if (detached) return;
         if (batch.info.id !== expectedId || batch.info.epoch !== expectedEpoch) throw new Error(t("terminalClient.identityChanged"));
         if (batch.gap) receive({ kind: "gap" });
@@ -80,4 +81,24 @@ export function hostTerminalClient(targetId: string): TerminalApi {
     },
   });
   return client;
+}
+
+export function lanTerminal(runtime: ProjectRuntime): TerminalApi {
+  const call = async <T>(action: string, args: Record<string, unknown> = {}) =>
+    runtime.ids(await runtime.call<T>("terminal", { action, ...args }), true);
+  const follow = (info: TerminalInfo, receive: (e: TerminalOutput) => void) =>
+    followTerminal(info, receive, (id, after) => call("read", { id, after }));
+  const get = (id: string) => call<TerminalInfo>("get", { id });
+  return {
+    get,
+    list: () => call("list"),
+    open: async (_, directoryIndex, cols, rows, receive, id) => {
+      const info = await get(id).catch(() => call<TerminalInfo>("open", { id, directoryIndex, cols, rows }));
+      return follow(info, receive);
+    },
+    attach: async (id, receive) => follow(await get(id), receive),
+    input: (id, request) => call("input", { id, request: { ...request, terminalId: id } }),
+    resize: (id, cols, rows) => call("resize", { id, cols, rows }),
+    close: (id, epoch) => call("close", { id, epoch }),
+  };
 }

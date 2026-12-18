@@ -1,5 +1,6 @@
 import { LoadingStatus } from "./LoadingStatus";
-import { invoke, isTauri } from "@tauri-apps/api/core";
+import { isTauri } from "@tauri-apps/api/core";
+import { invoke } from "./projectRuntime";
 import { mathSyntax } from "./mathSyntax";
 import { StreamingMarkdown } from "./streamingMarkdown";
 import { useSmoothText } from "./useSmoothText";

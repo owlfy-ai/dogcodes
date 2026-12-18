@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "./projectRuntime";
 import { translate as t } from "./i18n";
 
 type MutationCommand = "core_review_index" | "core_review_discard" | "core_review_ignore" | "core_review_batch_files" | "core_turn_undo";

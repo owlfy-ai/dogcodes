@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "./projectRuntime";
 import { useEffect, useRef, useState, type MouseEvent, type WheelEvent } from "react";
 import { BrowserButton } from "./BrowserButton";
 import { annotationFiles, annotationText, type BrowserAnnotation, type BrowserPoint as Point } from "./browserAnnotation";

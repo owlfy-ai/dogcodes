@@ -1,7 +1,7 @@
 import { useWorkspaceStatus } from "./WorkspaceShell";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke, isLanTask, runtimeFor } from "./projectRuntime";
 import { useEffect, useRef, useState, type FormEvent, type MouseEvent, type WheelEvent, type PointerEvent } from "react";
-import { terminalActive, terminalClient, type OutputBatch } from "./terminalClient";
+import { terminalActive, terminalClient, lanTerminal, type OutputBatch } from "./terminalClient";
 import { TabBar } from "./TabBar";
 import { usePreviewDock, localServers } from "./PreviewDock";
 import { LoadingStatus } from "./LoadingStatus";
@@ -14,7 +14,8 @@ import { startPreviewRecording } from "./previewRecording";
 import { WorkspaceTabs, type WorkspaceTab } from "./WorkspaceTabs";
 import { copyPendingText } from "./clipboard";
 import { exportAttachment } from "./attachmentExport";
-import { AppDialog, DialogButton } from "./AppDialog";
+import { lanCopy } from "./i18n/lan";
+import { AppDialog, ConfirmDialog, DialogButton } from "./AppDialog";
 import { BrowserButton, BrowserIcon } from "./BrowserButton";
 import { claimContextMenu, showContextMenu, type ContextMenuEntry, type ContextMenuItem } from "./ContextMenu";
 import { InlineError } from "./InlineError";
@@ -92,7 +93,18 @@ export function BrowserPanel({ projectId, timeline = [], taskId, open, running, 
   remote?: boolean;
   compactTabs?: boolean;
 }) {
-  const { t } = useI18n();
+  const { t, resolvedLanguage } = useI18n();
+  const copy = lanCopy(resolvedLanguage);
+  const ssh = remote && !isLanTask(taskId);
+  const [localSource, setLocalSource] = useState(false);
+  const [switchSource, setSwitchSource] = useState(false);
+  useEffect(() => {
+    if (!ssh || !open) return;
+    let current = true;
+    void invoke<boolean>("core_browser_use", { taskId, call: { type: "device_source" } })
+      .then(value => { if (current) setLocalSource(value === true); }).catch(() => {});
+    return () => { current = false; };
+  }, [taskId, ssh, open]);
   const showError = (reason: unknown) => userFacingError(reason, t("browserUse.failed"));
   const dock = usePreviewDock(onHide);
   const [terminalServers, setTerminalServers] = useState<string[]>([]);
@@ -107,7 +119,7 @@ export function BrowserPanel({ projectId, timeline = [], taskId, open, running, 
   const [engineMissing, setEngineMissing] = useState(false);
   useEffect(() => {
     setEngineMissing(false);
-    if (!open || page.open || local) return;
+    if (!open || page.open || local || isLanTask(taskId)) return;
     let sequence = 0;
     const check = () => {
       const id = ++sequence;
@@ -148,12 +160,14 @@ export function BrowserPanel({ projectId, timeline = [], taskId, open, running, 
     async function discover() {
       try {
         if (document.hidden) return;
-        const terminals = (await terminalClient.list(project))
+        const runtime = runtimeFor(taskId);
+        if (isLanTask(taskId) && !runtime) return;
+        const terminals = (await (runtime ? lanTerminal(runtime) : terminalClient).list(project))
           .filter(info => info.taskId === taskId && terminalActive(info) && info.outputEnd > 0).slice(-6);
         const urls = await Promise.all(terminals.map(async info => {
           const old = cache.get(info.epoch);
           if (old?.end === info.outputEnd) return old.urls;
-          const batch = await invoke<OutputBatch>("core_terminal_read", { id: info.id, after: Math.max(0, info.outputEnd - 8192) });
+          const batch = await invoke<OutputBatch>("core_terminal_read", { id: info.id, ...(runtime && { taskId }), after: Math.max(0, info.outputEnd - 8192) });
           if (batch.info.epoch !== info.epoch || batch.info.taskId !== taskId) return [];
           const text = new TextDecoder().decode(Uint8Array.from(batch.bytes)).replace(/\u001b\[[0-9;]*m/g, "");
           const found = [...new Set([...localServers([{taskId,text}], taskId), ...old?.urls ?? []])].slice(0,6);
@@ -277,7 +291,7 @@ export function BrowserPanel({ projectId, timeline = [], taskId, open, running, 
           cursor.current = next.pointer;
           quiet = next.image ? 0 : quiet + 1;
           if (next.loading) delay = 80;
-          else if (stream && next.open) delay = quiet < 5 ? 12 : quiet < 15 ? 30 : 65;
+          else if (stream && next.open) delay = isLanTask(taskId) ? 80 : quiet < 5 ? 12 : quiet < 15 ? 30 : 65;
           if (!stream || next.image || !next.open) {
             if (frameUrl.current) URL.revokeObjectURL(frameUrl.current);
             frameUrl.current = next.image?.startsWith("blob:") ? next.image : undefined;
@@ -650,6 +664,19 @@ export function BrowserPanel({ projectId, timeline = [], taskId, open, running, 
       {onWorkspaceTab ? <WorkspaceTabs value="browser" onChange={onWorkspaceTab} onBrowser={() => {}} onPhone={onPhone} /> : <strong>{t("browserUse.title")}</strong>}
       {dock.controls}
     </header>}
+    {ssh && <div className="workspace-toolbar">
+      <label>{copy.source} <select value={localSource ? "local" : "host"} disabled={running || recording || pending}
+        onChange={() => setSwitchSource(true)}>
+        <option value="host">{copy.projectHost}</option><option value="local">{copy.local}</option>
+      </select></label>
+      {switchSource && <ConfirmDialog title={copy.source} onCancel={() => setSwitchSource(false)}
+        confirmLabel={t("common.confirm")} disabled={running || pending} onConfirm={() => {
+          setSwitchSource(false);
+          void invoke<boolean>("core_browser_use", { taskId, call: { type: "device_source", local: !localSource } })
+            .then(value => { setLocalSource(value); setPage(emptyPage); setEngineMissing(false); setAddress(null); })
+            .catch(reason => setError(showError(reason)));
+        }}><p>{localSource ? copy.returnBrowser : copy.localBrowser}</p></ConfirmDialog>}
+    </div>}
     {(page.tab || page.open) && <div className="preview-tabs workspace-toolbar">
       <TabBar label={t("browserUse.title")} selected={page.tab} onSelect={id=>{if(!pending&&id!==page.tab)void command("switch_tab",{id});}}
         items={[...(page.tabs??[]),{id:page.tab??"",title:page.title||page.url,icon:page.icon}].sort((a,b)=>a.id.localeCompare(b.id)).map(tab=>({

@@ -29,6 +29,7 @@ pub use execution_admission::{AcceptedExecution, ExecutionAdmission};
 mod browser_use;
 pub use browser_use::runtime as browser_runtime;
 pub mod computer_use;
+pub mod device_provider;
 pub mod history;
 pub mod history_bridge;
 pub mod history_delivery;
@@ -759,7 +760,17 @@ pub struct EventSubscription {
     pub live: broadcast::Receiver<EventEnvelope>,
 }
 
+/// Devices explicitly shared with this LAN turn. Closing the originating
+/// grant drops the sender, invalidating the active MCP lease on this host.
+#[derive(Default)]
+pub struct LanDevices {
+    pub providers: Vec<(driver_api::AppMcp, tokio::sync::watch::Receiver<()>)>,
+    pub browser: Option<tokio::sync::watch::Receiver<()>>,
+    pub phone: Option<tokio::sync::watch::Receiver<()>>,
+}
+
 struct TurnInput {
+    lan: Option<LanDevices>,
     task_id: TaskId,
     workflow_id: Option<agent_domain::WorkflowId>,
     control: Arc<run_control::Control>,
@@ -1222,6 +1233,33 @@ impl Core {
         envelope: CommandEnvelope<CoreCommand>,
         followup_id: Option<&str>,
         workflow_id: Option<agent_domain::WorkflowId>,
+    ) -> Result<CommandAck, CoreError> {
+        self.execute_scoped(envelope, followup_id, workflow_id, None)
+            .await
+    }
+
+    pub async fn execute_lan_turn(
+        self: &Arc<Self>,
+        envelope: CommandEnvelope<CoreCommand>,
+        devices: LanDevices,
+    ) -> Result<CommandAck, CoreError> {
+        if !matches!(envelope.actor, ActorRef::PairedDevice(_))
+            || !matches!(envelope.payload, CoreCommand::SubmitTurn(_))
+            || !(envelope.idempotency_key.starts_with("lan:turn:")
+                || matches!(&envelope.payload, CoreCommand::SubmitTurn(t) if t.review_fix.is_some()))
+        {
+            return Err(CoreError::InvalidArgument("Invalid LAN turn".into()));
+        }
+        self.execute_scoped(envelope, None, None, Some(devices))
+            .await
+    }
+
+    async fn execute_scoped(
+        self: &Arc<Self>,
+        envelope: CommandEnvelope<CoreCommand>,
+        followup_id: Option<&str>,
+        workflow_id: Option<agent_domain::WorkflowId>,
+        lan: Option<LanDevices>,
     ) -> Result<CommandAck, CoreError> {
         let mut startup_timing = match &envelope.payload {
             CoreCommand::SubmitTurn(command) => Some(TurnStartupTiming::new(
@@ -1946,6 +1984,7 @@ impl Core {
                         drop(dispatch_timing);
                         core.run_turn(
                             TurnInput {
+                                lan,
                                 task_id: command.task_id,
                                 workflow_id,
                                 control,
@@ -3778,6 +3817,7 @@ impl Core {
     ) -> Result<(), CoreError> {
         use agent_protocol::workflow::Device;
         let TurnInput {
+            lan,
             ref task_id,
             workflow_id,
             control,
@@ -3951,7 +3991,8 @@ impl Core {
         drop(history_timing);
         let context_timing = timing.stage("session_context");
         // On another machine there is no desktop of ours to operate.
-        let mut computer_lease = if (interactive || grants.contains(&Device::Computer))
+        let mut computer_lease = if lan.is_none()
+            && (interactive || grants.contains(&Device::Computer))
             && driver.supports_computer_mcp()
             && driver.runs_on_this_machine()
         {
@@ -3961,7 +4002,10 @@ impl Core {
         } else {
             None
         };
-        let mut browser_lease = if (interactive || grants.contains(&Device::Browser))
+        let mut browser_lease = if lan
+            .as_ref()
+            .is_none_or(|g| g.browser.as_ref().is_some_and(|s| s.has_changed().is_ok()))
+            && (interactive || grants.contains(&Device::Browser))
             && driver.supports_browser_mcp()
         {
             self.browser_lease(task_id, &active.executor, &project, &task.project_id)
@@ -3971,12 +4015,35 @@ impl Core {
         } else {
             None
         };
-        let mut phone_lease =
-            if (interactive || grants.contains(&Device::Phone)) && driver.supports_phone_mcp() {
-                self.phone_lease(task_id, &active.executor, &project).await
-            } else {
-                None
-            };
+        let mut phone_lease = if lan
+            .as_ref()
+            .is_none_or(|g| g.phone.as_ref().is_some_and(|s| s.has_changed().is_ok()))
+            && (interactive || grants.contains(&Device::Phone))
+            && driver.supports_phone_mcp()
+        {
+            self.phone_lease(task_id, &active.executor, &project).await
+        } else {
+            None
+        };
+        let mut revocations = tokio::task::JoinSet::new();
+        let mut providers = Vec::new();
+        if let Some(grant) = lan {
+            providers = grant.providers;
+            for (subscription, browser) in [(grant.browser, true), (grant.phone, false)] {
+                if let Some(mut subscription) = subscription {
+                    let core = self.clone();
+                    let task = task_id.clone();
+                    revocations.spawn(async move {
+                        let _ = subscription.changed().await;
+                        if browser {
+                            core.browser_use.revoke(&task).await;
+                        } else {
+                            core.revoke_phone_use(&task).await;
+                        }
+                    });
+                }
+            }
+        }
         let mut app_mcps: Vec<_> = history_lease
             .as_ref()
             .map(|lease| lease.descriptor())
@@ -3986,6 +4053,17 @@ impl Core {
         app_mcps.extend(browser_lease.as_ref().map(|lease| lease.descriptor.clone()));
         app_mcps.extend(computer_lease.as_ref().map(|lease| lease.descriptor()));
         app_mcps.extend(phone_lease.as_ref().map(|lease| lease.descriptor.clone()));
+        if interactive {
+            app_mcps.extend(
+                providers
+                    .iter()
+                    .filter(|(mcp, _)| {
+                        (mcp.name == browser_use::MCP_NAME && driver.supports_browser_mcp())
+                            || (mcp.name == phone_use::MCP_NAME && driver.supports_phone_mcp())
+                    })
+                    .map(|(mcp, _)| mcp.clone()),
+            );
+        }
         // A tool the agent cannot reach is left out: the prompt still carries the context.
         let app_mcps: Vec<_> = app_mcps
             .into_iter()
@@ -6711,6 +6789,7 @@ mod tests {
         let core = Arc::new(core);
         let mut turn = Box::pin(core.run_turn(
             TurnInput {
+                lan: None,
                 task_id: TaskId::new(),
                 workflow_id: None,
                 control: Arc::new(run_control::Control::new(RunId::new())),

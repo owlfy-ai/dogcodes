@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "./projectRuntime";
 import type { ModelCatalog, ModelOption } from "@dogcodes/protocol";
 import { availableAgentExecutors } from "./availableAgentExecutors";
 import { enabledAgents, readAgentPreferences, useAgentPreferences, type AgentPreferences } from "./agentPreferences";

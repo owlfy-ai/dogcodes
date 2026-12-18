@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "./projectRuntime";
 import { useEffect, useRef, useState } from "react";
 import type { ArtifactMetadata, TaskId } from "@dogcodes/protocol";
 import { subscribeReviewChanges } from "./reviewWatch";

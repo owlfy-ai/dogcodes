@@ -1,6 +1,8 @@
+import { ConfirmDialog } from "./AppDialog";
+import { lanTerminal } from "./terminalClient";
 import { InlineError } from "./InlineError";
 import { useLanConversation } from "./useLanConversation";
-import { LanProvider, lanSummary, useLan, type LanProject } from "./LanProjects";
+import { LanProvider, lanSummary, lanTaskId, useLan, type LanProject } from "./LanProjects";
 import { LanComputers, LanRequests } from "./LanComputers";
 import { lanCopy } from "./i18n/lan";
 import { RemoteDevices } from "./RemoteDevices";
@@ -110,8 +112,8 @@ import { ProjectDialog } from "./ProjectDialog";
 import { DemoCoreClient } from "./demoClient";
 import "./terminal.css";
 const TerminalDock = lazy(() => import("./TerminalDock").then(module => ({ default: module.TerminalDock })));
-import { ConversationReviewDocks } from "./ReviewPanel";
-import { PhoneDocks } from "./PhonePanel";
+import { ConversationReviewDocks, ReviewPanel } from "./ReviewPanel";
+import { PhoneDocks, PhonePanel } from "./PhonePanel";
 import { phoneCall, type DeviceState } from "./phoneUse";
 import { ApprovalCard } from "./ApprovalCard";
 import { TauriCoreClient } from "./tauriClient";
@@ -575,8 +577,10 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
   const [cancelling, setCancelling] = useState(false);
   const [terminalOpen, setTerminalOpen] = useState(false);
   const [terminalLoaded, setTerminalLoaded] = useState(false);
-  const [reviewOpen, setReviewOpen] = useConversationReview(selectedTaskId);
-  const { page: storedPage, select: selectWorkspace } = useWorkspacePage(selectedTaskId);
+  const lanTask = activeView === "lanProject" && lanProject?.task ? lanTaskId(lanProject.key, lanProject.task.id) : null;
+  const workspaceTask = lanTask ?? selectedTaskId;
+  const [reviewOpen, setReviewOpen] = useConversationReview(workspaceTask);
+  const { page: storedPage, select: selectWorkspace } = useWorkspacePage(workspaceTask);
   const workspacePage = !isTauri() && (storedPage === "phone" || storedPage === "browser") ? "changes" : storedPage;
   const closeWorkspace = useRef<(() => void) | null>(null);
   const sidebarWidth = useSidebarWidth();
@@ -1074,8 +1078,8 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
   );
   const selectedProjectTarget = projectTarget(snapshot, selectedTask?.projectId);
   const phoneAvailable = isTauri() && Boolean(selectedTaskId);
-  const workspaceOpen = activeView === "conversation" && reviewOpen && !reviewWindow.detached;
-  const phoneOpen = workspaceOpen && phoneAvailable && workspacePage === "phone";
+  const workspaceOpen = reviewOpen && (!!lanTask || (activeView === "conversation" && !reviewWindow.detached));
+  const phoneOpen = !lanTask && workspaceOpen && phoneAvailable && workspacePage === "phone";
   const phoneNotice = useRef<{ task: string; revision: number } | null>(null);
   const watchingPhone = phoneAvailable && activeView === "conversation";
   const activePhoneTurn = watchingPhone && Boolean(selectedTask?.activePrimaryRun);
@@ -1101,7 +1105,7 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
   }, [watchingPhone, selectedTaskId, activePhoneTurn, openPhonePanel]);
 
   const browserTask = activeView === "conversation" && isTauri() ? selectedTaskId : null;
-  const browserOpen = workspaceOpen && !!browserTask && workspacePage === "browser";
+  const browserOpen = !lanTask && workspaceOpen && !!browserTask && workspacePage === "browser";
   const pendingExecutors = useMemo(() => snapshot
     ? Object.fromEntries(Object.entries(nextExecutors).map(([taskId, executor]) => [taskId, currentAgentExecutor(executor, installationsOnTarget(snapshot.installations, projectTarget(snapshot, snapshot.tasks.find(task => task.taskId === taskId)?.projectId)))]))
     : {}, [nextExecutors, snapshot]);
@@ -1650,12 +1654,12 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
             : <div className="task-heading"><h1>{taskDisplayTitle(selectedTask.title)}</h1><span>{selectedProject ? projectDisplayName(selectedProject.displayName) : t("header.temporaryWorkspace", undefined, resolvedLang)}</span></div>}
           <div className="task-tools">
             {activeView === "workflow" && <div className="bot-tools-slot" ref={setBotTools} />}
-            {activeView === "conversation" && <>
+            {(activeView === "conversation" || lanTask) && <>
             <button className="panel-toggle" type="button" aria-label={t("header.toggleTerminal", undefined, resolvedLang)} aria-expanded={terminalOpen} data-tooltip={terminalOpen ? t("header.collapseTerminal", undefined, resolvedLang) : t("header.toggleTerminal", undefined, resolvedLang)} onClick={() => { setTerminalLoaded(true); setTerminalOpen(open => !open); }}>
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3" /><path d="m7 8 3 3-3 3m6 1h4" /></svg>
             </button>
-            <button className="panel-toggle" type="button" aria-label={t("header.toggleReview", undefined, resolvedLang)} disabled={!selectedTaskId} aria-expanded={workspaceOpen} data-tooltip={reviewWindow.detached ? t("header.detachedReview", undefined, resolvedLang) : t("header.toggleReview", undefined, resolvedLang)} onClick={() => {
-              if (reviewWindow.detached) void reviewWindow.dock();
+            <button className="panel-toggle" type="button" aria-label={t("header.toggleReview", undefined, resolvedLang)} disabled={!workspaceTask} aria-expanded={workspaceOpen} data-tooltip={!lanTask && reviewWindow.detached ? t("header.detachedReview", undefined, resolvedLang) : t("header.toggleReview", undefined, resolvedLang)} onClick={() => {
+              if (!lanTask && reviewWindow.detached) void reviewWindow.dock();
               else if (workspaceOpen) closeWorkspace.current?.();
               else { setSubagentItemId(null); setReviewOpen(true); }
             }}>
@@ -1674,7 +1678,11 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
       ) : activeView === "quota" ? (
         <QuotaCenter views={quotaViews} installations={installationsOnTarget(snapshot.installations, null)} agentUpdates={agentUpdates} refreshProgress={agentRefreshProgress} onRefresh={() => refreshAgentStatus.current()} onRecheck={(id, provider) => recheckAgent.current(id, provider)} onDetect={detectAgents} lang={resolvedLang} client={client} />
       ) : activeView === "lanProject" && lanProject ? (
-        <LanConversation newConversation={lanNewConversation} selected={lanProject} projects={snapshot.projects}
+        <LanConversation onReviewFile={path => {
+          if (!lanTask) return;
+          setReviewFileRequest(previous => ({ taskId: lanTask, path, id: (previous?.id ?? 0) + 1 }));
+          selectWorkspace("changes"); setReviewOpen(true);
+        }} newConversation={lanNewConversation} selected={lanProject} projects={snapshot.projects}
           onSelect={createConversation} onOpenFolder={openProjectFolder} mode={transcriptMode} />
       ) : activeView === "lan" ? <LanComputers lang={resolvedLang} /> : activeView === "remote" ? <RemoteDevices lang={resolvedLang} /> : activeView === "targets" ? null : <section className={`workspace ${showConversation ? "has-history" : "empty-workspace"}`}
         onDragEnter={event => { if (event.dataTransfer.types.includes("Files")) { event.preventDefault(); dragDepth.current++; setDraggingFiles(true); } }}
@@ -1697,7 +1705,7 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
           }} onReviewFile={path => {
             setReviewFileRequest(previous => ({ taskId: selectedTask.taskId, path, id: (previous?.id ?? 0) + 1 }));
             selectWorkspace("changes"); setSubagentItemId(null); setReviewOpen(true);
-            if (reviewWindow.detached) void reviewWindow.dock();
+            if (!lanTask && reviewWindow.detached) void reviewWindow.dock();
           }} pendingAgent={pendingAgent} items={visibleTimeline} client={client} activeTurnId={selectedTask.activePrimaryRun?.state === "disconnected" ? undefined : selectedTask.activePrimaryRun?.turnId} onSubagent={openSubagent} /></TranscriptModeContext.Provider></PendingExecutorContext.Provider></RemoteConversationContext.Provider>
         {!showConversation && selectedTaskId && conversationLoader.pending ? <ConversationLoading visible={conversationLoader.visible} />
         : !showConversation && timelineError ? <div className="conversation-loading"><InlineError onRetry={() => { setTimelineLoading(true); void loadConversation(selectedTask.taskId); }} retryLabel={t("welcome.retry", undefined, resolvedLang)}>{timelineError}</InlineError></div>
@@ -1743,6 +1751,7 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
       {hostFlow && <HostProjectDialog entry={hostFlow.entry} onClose={() => setHostFlow(null)} onProjectReady={async projectId => { await refresh(); createConversation(projectId as ProjectId); }} />}
       {/* Stays mounted once opened, so the shells in its tabs keep their screens. */}
       {targetsOpened.current && <ExecutionTargets visible={activeView === "targets"} onProjectReady={async projectId => { await refresh(); createConversation(projectId as ProjectId); }} />}
+      {terminalLoaded && lanTask && terminalOpen && <LanTerminal key={lanTask} onClose={() => setTerminalOpen(false)} />}
       {terminalLoaded && selectedProject && <Suspense fallback={activeView === "conversation" && terminalOpen ? <LoadingStatus>{t("app.loadingTerminal")}</LoadingStatus> : null}><TerminalDock
         key={selectedProject.projectId} projectId={selectedProject.projectId}
         directories={[selectedProject.path, ...selectedProject.additionalDirectories]}
@@ -1774,7 +1783,13 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
       {activeView === "conversation" && !phoneOpen && !browserOpen && !reviewOpen && timeline.some(i => i.itemId === subagentItemId && i.taskId === selectedTask.taskId && activityOf(i)) && <SubagentPanel client={client} key={subagentItemId} item={timeline.find(i => i.itemId === subagentItemId)!} items={timeline} activeTurnId={selectedTask.activePrimaryRun?.state === "disconnected" ? undefined : selectedTask.activePrimaryRun?.turnId} onClose={() => setSubagentItemId(null)} />}
       {reviewWindow.error && <p className="review-window-error" role="alert">{reviewWindow.error}</p>}
       {workspaceOpen && <ReviewResizeHandle width={reviewWidth.width} max={reviewWidth.max} onResize={reviewWidth.setWidth} />}
-      <WorkspaceShell task={selectedTaskId} desktop={isTauri()} open={workspaceOpen} page={workspacePage} select={selectWorkspace}
+      {lanTask && lanProject ? <WorkspaceShell task={lanTask} desktop open={workspaceOpen} page={workspacePage}
+        select={selectWorkspace} closeRef={closeWorkspace} onClose={() => setReviewOpen(false)}>
+        {workspaceOpen && (workspacePage === "browser" || workspacePage === "phone" ?
+          <LanDevice key={lanTask + workspacePage} device={workspacePage} onClose={() => setReviewOpen(false)} /> :
+          <LanWorkspace key={lanTask} project={lanProject} onClose={() => setReviewOpen(false)}
+          file={reviewFileRequest?.taskId === lanTask ? reviewFileRequest : undefined} />)}
+      </WorkspaceShell> : <WorkspaceShell task={selectedTaskId} desktop={isTauri()} open={workspaceOpen} page={workspacePage} select={selectWorkspace}
         closeRef={closeWorkspace} onClose={() => setReviewOpen(false)}
         onDetach={reviewWindow.available && !reviewWindow.opening ? view => void reviewWindow.detach(view) : undefined}>
       {isTauri() && <PhoneDocks tasks={snapshot.tasks.map(task => task.taskId)} selectedTaskId={selectedTaskId} open={phoneOpen}
@@ -1790,7 +1805,7 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
         running={Boolean(selectedTask.activePrimaryRun)} onAgentOpen={openBrowserPanel} onHide={() => setReviewOpen(false)}
         onAttach={sending ? undefined : files => void attachments.add(files)} />}
 
-      </WorkspaceShell>
+      </WorkspaceShell>}
     </main>
       </LanProvider>
     {/* Window-wide status bar, VS Code style: every agent's remaining quota, at the left. */}
@@ -2057,7 +2072,80 @@ function ConversationComposer({ submit, draft, edit, disabled, footer, children 
   </form>;
 }
 
+function LanDevice({ device, onClose }: { device: "phone" | "browser"; onClose: () => void }) {
+  const lan = useLan()!;
+  const runtime = lan.runtime!;
+  const { t, resolvedLanguage } = useI18n();
+  const copy = lanCopy(resolvedLanguage);
+  const [revision, retry] = useState(0);
+  const [local, setLocal] = useState(false);
+  const [confirm, setConfirm] = useState(false);
+  const [status, setStatus] = useState<"pending" | "ready" | "error">("pending");
+  const machine = lan.selected!.machine;
+  const current = lan.histories.get(runtime.scope.key)?.find(t => t.id === runtime.scope.task);
+  useEffect(() => {
+    let stopped = false;
+    let release: (() => void) | undefined;
+    setStatus("pending");
+    async function connect() {
+      if (local) {
+        release = await runtime.useLocal(device);
+        if (stopped) release();
+      } else {
+        const caps = await runtime.call<{ features: string[] }>("capabilities");
+        if (!caps.features.includes(device)) throw new Error(device);
+        if (!stopped) await runtime.call("devices", device);
+      }
+      if (!stopped) setStatus("ready");
+    }
+    void connect().catch(() => { if (!stopped) setStatus("error"); });
+    return () => { stopped = true; release?.(); };
+  }, [runtime, device, local, revision]);
+  const select = (value: boolean) => { setConfirm(false); setStatus("pending"); setLocal(value); };
+  return <>
+    <div className="workspace-toolbar">
+      <label>{copy.source} <select value={local ? "local" : "host"}
+        onChange={e => e.target.value === "local" ? setConfirm(true) : select(false)}>
+        <option value="host">{machine}</option><option value="local">{copy.local}</option>
+      </select></label>
+    </div>
+    {confirm && <ConfirmDialog title={<><bdi>{machine}</bdi> · {copy.deviceRequest[device]}</>}
+      confirmLabel={copy.once} onConfirm={() => select(true)} onCancel={() => setConfirm(false)}>
+      <p>{copy.lendDevice}</p>
+    </ConfirmDialog>}
+    {status === "pending" ? <LoadingStatus layout="panel">{local ? copy.connectDevice : copy.deviceWaiting}</LoadingStatus>
+      : status === "error" ? <InlineError onRetry={() => retry(n => n + 1)} retryLabel={t("welcome.retry")}>{local ? copy.localUnavailable : copy.deviceDenied}</InlineError>
+      : device === "phone" ? <PhonePanel taskId={runtime.id} onClose={onClose} />
+      : <BrowserPanel projectId={runtime.scope.project} taskId={runtime.id} open remote running={!!current?.running} onAgentOpen={() => {}} onHide={onClose} />}
+  </>;
+}
+
+function LanTerminal({ onClose }: { onClose: () => void }) {
+  const runtime = useLan()!.runtime!;
+  const api = useMemo(() => lanTerminal(runtime), [runtime]);
+  const [roots, setRoots] = useState<string[]>([]);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    let active = true;
+    void runtime.call<string[]>("roots").then(list => { if (active) setRoots(list); })
+      .catch(e => { if (active) setError(String(e)); });
+    return () => { active = false; };
+  }, [runtime]);
+  if (error) return <p role="alert">{error}</p>;
+  return roots.length ? <Suspense fallback={null}><TerminalDock singleInitialShell projectId={runtime.scope.project} api={api}
+    directories={roots} open onClose={onClose} /></Suspense> : null;
+}
+
+function LanWorkspace({ project, onClose, file }: { project: LanProject; onClose: () => void; file?: { path: string; id: number } }) {
+  const lan = useLan()!;
+  const runtime = lan.runtime!;
+  const current = lan.histories.get(project.key)?.find(t => t.id === runtime.scope.task);
+  return <ReviewPanel runtime={runtime} remote taskId={runtime.id} analysisClient={runtime.client} running={!!current?.running}
+    onClose={onClose} visible requestedPath={file?.path} fileRequestId={file?.id} />;
+}
+
 type LanProps = {
+  onReviewFile?: (path: string) => void;
   selected: LanProject; projects: ProjectSummary[]; onSelect: (id: ProjectId) => void; onOpenFolder?: () => void;
   mode: TranscriptMode; newConversation: RefObject<(() => void) | null>;
 };
@@ -2085,7 +2173,7 @@ export function LanConversation(props: LanProps) {
 
 // Only this adapter knows about LAN calls. The transcript, welcome screen,
 // project picker, model menu, composer and history rows are shared with local tasks.
-function ConnectedConversation({ selected, projects, onSelect, onOpenFolder, mode, newConversation }: LanProps) {
+function ConnectedConversation({ selected, projects, onSelect, onOpenFolder, mode, newConversation, onReviewFile }: LanProps) {
   const lan = useLan()!;
   const { t, resolvedLanguage: lang } = useI18n();
   const copy = lanCopy(lang);
@@ -2104,7 +2192,7 @@ function ConnectedConversation({ selected, projects, onSelect, onOpenFolder, mod
   });
   const active = task.activePrimaryRun;
   const messages = useMemo(() => (conversation?.messages ?? [])
-    .filter(item => item.kind === "user_message" || item.kind === "assistant_message")
+    .filter(item => item.kind === "user_message" || item.kind === "assistant_message" || item.kind === "turn_files")
     .map(item => ({ ...item, taskId: task.taskId, attachments: [] })), [task.taskId, conversation]);
   const pendingAgent = active && !conversation?.waiting
     ? { providerId: active.executor.providerId, turnId: active.turnId, connecting: false }
@@ -2129,7 +2217,14 @@ function ConnectedConversation({ selected, projects, onSelect, onOpenFolder, mod
   </section>;
   return <section className={`workspace ${history ? "has-history" : "empty-workspace"}`}>
     <RemoteConversationContext.Provider value={true}><TranscriptModeContext.Provider value={mode}>
-      <ConversationTranscript taskId={history ? task.taskId : null} revision={messages} status={active?.turnId ?? (pendingAgent ? "connecting" : "")}
+      <ConversationTranscript client={lan.runtime?.client} onReviewFile={onReviewFile}
+        onForked={async id => {
+          if (!lan.runtime) return;
+          const target = await lan.runtime.call<{ id: string; name: string; version: number }>("forkTarget", id);
+          lan.refresh();
+          lan.open({ ...selected, ...target, task: { id, title: task.title, provider, version: 1, running: false, project: target.id } });
+        }}
+        taskId={history ? task.taskId : null} revision={messages} status={active?.turnId ?? (pendingAgent ? "connecting" : "")}
         items={messages} activeTurnId={active?.turnId} pendingAgent={pendingAgent}
         latestUserMessageId={[...messages].reverse().find(item => item.kind === "user_message")?.itemId} onSubagent={() => {}} />
     </TranscriptModeContext.Provider></RemoteConversationContext.Provider>

@@ -3,7 +3,7 @@ import { LoadingStatus } from "./LoadingStatus";
 import { SidebarNavIcon } from "./SidebarNavIcon";
 import { lanCopy } from "./i18n/lan";
 import { AppDialog, ConfirmDialog, DialogButton } from "./AppDialog";
-import { lanError, type Mode } from "./lanApi";
+import { lanError, type Mode, type TerminalPolicy } from "./lanApi";
 import { LanProjectRows, useLan, useLanItems, type Pending } from "./LanProjects";
 import "./remoteDevices.css";
 import "./lanComputers.css";
@@ -11,11 +11,12 @@ import "./lanComputers.css";
 function PairDialog({ lang, pending }: { lang: string; pending: Pending }) {
   const { run, busy, error } = useLan()!;
   const copy = lanCopy(lang);
+  const [terminal, setTerminal] = useState(false);
   const [mode, setMode] = useState<Mode>("perProject");
   const reject = () => { if (!busy) run({ type: "reject", id: pending.id }); };
   return <AppDialog title={<><bdi>{pending.name}</bdi> · {copy.incoming}</>} onCancel={reject} actions={<>
     <DialogButton icon="cancel" disabled={busy} onClick={reject}>{copy.reject}</DialogButton>
-    <DialogButton tone="primary" icon="check" disabled={busy} onClick={() => run({ type: "approve", id: pending.id, mode })}>{copy.allow}</DialogButton>
+    <DialogButton tone="primary" icon="check" disabled={busy} onClick={() => run({ type: "approve", id: pending.id, mode, ...(terminal && { terminal }) })}>{copy.allow}</DialogButton>
   </>}>
     <p>{copy.verify} <code className="lan-code">{pending.code.match(/.{4}/g)?.join(" ")}</code></p>
     <fieldset className="lan-scope" disabled={busy}>
@@ -25,6 +26,9 @@ function PairDialog({ lang, pending }: { lang: string; pending: Pending }) {
         <span>{copy[choice]}<small>{choice === "all" ? copy.allHint : copy.individualHint}</small></span>
       </label>)}
     </fieldset>
+    <label className="lan-terminal-grant"><input type="checkbox" disabled={busy} checked={terminal}
+      onChange={e => setTerminal(e.target.checked)} /> {copy.terminalGrant}</label>
+    <p>{copy.terminalRisk}</p>
     <p>{copy.chatScope} {copy.agentNotice}</p>
     {error && <p role="alert">{lanError(copy, error)}</p>}
   </AppDialog>;
@@ -35,12 +39,25 @@ export function LanRequests({ lang }: { lang: string }) {
   const status = lan?.status;
   // Keep the current prompt stable when another computer requests access.
   const [active, setActive] = useState("");
-  const queue = status?.enabled ? [...status.pending.filter(p => p.inbound), ...status.requests] : [];
+  const queue = status?.enabled ? [...status.pending.filter(p => p.inbound), ...status.requests, ...status.deviceRequests ?? []] : [];
   const next = queue.find(r => r.id === active) ?? queue[0];
   useEffect(() => setActive(next?.id ?? ""), [next?.id]);
   if (!lan || !next) return null;
   if ("inbound" in next) return <PairDialog key={next.id} lang={lang} pending={next} />;
   const copy = lanCopy(lang);
+  if ("device" in next) {
+    const decideDevice = (allow: boolean, always = false) => lan.run({ type: "deviceDecision", id: next.id, allow, always });
+    return <AppDialog key={next.id} title={<><bdi>{next.name}</bdi> · {copy.deviceRequest[next.device]}</>}
+      onCancel={() => { if (!lan.busy) decideDevice(false); }} actions={<>
+        <DialogButton disabled={lan.busy} onClick={() => decideDevice(false)}>{copy.reject}</DialogButton>
+        {next.device === "terminal" && <DialogButton disabled={lan.busy} onClick={() => decideDevice(true, true)}>{copy.always}</DialogButton>}
+        <DialogButton tone="primary" disabled={lan.busy} onClick={() => decideDevice(true)}>{copy.once}</DialogButton>
+      </>}>
+      <p><bdi>{next.project.name}</bdi></p>
+      {next.detail && <pre style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}><bdi>{next.detail}</bdi></pre>}
+      <p>{next.device === "terminal" || next.device === "run" ? copy.terminalRisk : next.device === "preview" ? copy.previewRisk : copy.deviceRisk}</p>
+    </AppDialog>;
+  }
   const decide = (allow: boolean) => lan.run({ type: "decide", id: next.id, allow });
   return <ConfirmDialog key={next.id} title={<><bdi>{next.name}</bdi> · {copy.wantsChat}</>}
     confirmLabel={copy.allowChat} cancelLabel={copy.reject} busy={lan.busy}
@@ -115,7 +132,7 @@ export function LanComputers({ lang }: { lang: string }) {
           </section>
           {status.grants.length > 0 && <section className="lan-card">
             <h2>{copy.grants}</h2>
-            <p>{copy.chatScope} {copy.agentNotice}</p>
+            <p>{copy.chatScope} {copy.agentNotice} {copy.terminalRisk}</p>
             {status.grants.map(g => <div key={g.key} className="lan-grant">
               <div className="lan-row">
                 <span className="lan-grow"><bdi>{g.name}</bdi><small>{g.key.slice(0, 12)}</small></span>
@@ -123,6 +140,11 @@ export function LanComputers({ lang }: { lang: string }) {
                   onChange={e => run({ type: "setMode", key: g.key, revision: g.revision, mode: e.target.value as Mode })}>
                   <option value="all">{copy.all}</option><option value="perProject">{copy.perProject}</option>
                 </select>
+                <label>{copy.terminal} <select aria-label={g.name + " · " + copy.terminal} value={g.terminal ?? "ask"}
+                  onChange={e => run({ type: "terminalPolicy", key: g.key, revision: g.revision, policy: e.target.value as TerminalPolicy })}>
+                  <option value="ask">{copy.ask}</option><option value="allow">{copy.allowChat}</option><option value="deny">{copy.deny}</option>
+                </select></label>
+                {g.sharing && <button onClick={() => run({ type: "releaseDevices", key: g.key, revision: g.revision })}>{copy.stopSharing}</button>}
                 <button onClick={() => run({ type: "revoke", key: g.key })}>{copy.revoke}</button>
               </div>
               {g.approved.map(p => <div className="lan-row" key={p.id}>

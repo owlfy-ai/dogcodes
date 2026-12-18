@@ -1,7 +1,7 @@
 import { InlineError } from "./InlineError";
 import { userFacingError } from "./userFacingError";
 import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "./projectRuntime";
 import { FloatingPopover } from "./FloatingPopover";
 import type { WorkspaceTab } from "./WorkspaceTabs";
 import "./reviewWorkspaces.css";
