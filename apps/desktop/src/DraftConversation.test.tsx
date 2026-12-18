@@ -47,7 +47,8 @@ it.each(["MacIntel", "Win32"])("opens quota and a new draft with the %s shortcut
   await act(async () => root.render(<App client={client} />));
   const mac = platform === "MacIntel";
   const modifiers = mac ? { metaKey: true } : { ctrlKey: true };
-  expect(button("新建对话").getAttribute("data-tooltip")).toBe(`新建对话 ${mac ? "⌘N" : "Ctrl+N"}`);
+  expect(button("新建对话").querySelector("kbd")?.textContent).toBe(mac ? "⌘N" : "Ctrl+N");
+  expect(button("新建对话").getAttribute("aria-keyshortcuts")).toBe(mac ? "Meta+N" : "Control+N");
   expect(button("Agent 管理").getAttribute("data-tooltip")).toBe(`Agent 管理 ${mac ? "⌘U" : "Ctrl+U"}`);
   expect((await pressShortcut("u", modifiers)).defaultPrevented).toBe(true);
   expect(element.textContent).toContain("拖拽调整顺序");

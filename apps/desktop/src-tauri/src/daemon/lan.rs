@@ -1,6 +1,7 @@
 //! Desktop-to-desktop LAN sharing. No listener until explicitly enabled.
 //! Trust and project grants are directional. Pending confirmations live in memory only.
 mod catalog;
+mod chat;
 mod discovery;
 mod identity;
 mod wire;
@@ -35,6 +36,8 @@ enum Error {
     Expired,
     Disabled,
     Busy,
+    Conflict,
+    AgentUnavailable,
     Rejected,
 }
 type Result<T> = std::result::Result<T, Error>;
@@ -74,6 +77,10 @@ struct Grant {
     name: String,
     #[serde(rename = "project")]
     scope: Scope,
+    #[serde(default)]
+    chat: bool,
+    #[serde(default)]
+    owned: BTreeMap<String, chat::Owned>,
     messages: bool,
     id: String,
 }
@@ -96,9 +103,11 @@ struct Pending {
 struct State {
     config: Config,
     pair_error: Option<Error>,
+    chat_requests: BTreeMap<String, Instant>,
     pending: BTreeMap<String, Pending>,
 }
 struct Shared {
+    project_gate: Arc<Mutex<()>>,
     core: Arc<Core>,
     directory: PathBuf,
     name: String,
@@ -152,32 +161,69 @@ impl Shared {
         }
     }
 
+    async fn ask(&self, peer: &str, link: &str) -> Reply {
+        let mut state = self.state.lock().await;
+        if !state
+            .config
+            .grants
+            .get(peer)
+            .is_some_and(|g| g.id == link && !g.chat)
+        {
+            return Reply::Denied;
+        }
+        state
+            .chat_requests
+            .insert(peer.into(), Instant::now() + Duration::from_mins(2));
+        Reply::Requested
+    }
+
     async fn read(&self, peer: &str, request: Request) -> Result<Reply> {
-        let (link, project, task, offset) = match request {
-            Request::Catalog { link, offset } => (link, None, None, offset),
-            Request::Read {
-                link,
-                project,
-                task,
-            } => (link, Some(project), task, 0),
+        let (Request::Catalog { link, .. }
+        | Request::Read { link, .. }
+        | Request::Conversation { link, .. }) = &request
+        else {
+            return Err(Error::Denied);
+        };
+        let state = self.state.lock().await;
+        let grant = state
+            .config
+            .grants
+            .get(peer)
+            .filter(|g| g.id == *link)
+            .cloned()
+            .ok_or(Error::Denied)?;
+        let asking = state
+            .chat_requests
+            .get(peer)
+            .is_some_and(|until| *until > Instant::now());
+        drop(state);
+        let response = match request {
+            Request::Catalog { offset, .. } => {
+                catalog::list(&self.core, &grant, &self.name, offset).await?
+            }
+            Request::Read { project, task, .. } => {
+                catalog::read(&self.core, &grant, &project, task, asking).await?
+            }
+            Request::Conversation { project, task, .. } => {
+                chat::conversation(&self.core, &grant, &project, &task).await?
+            }
             _ => return Err(Error::Denied),
         };
-        let grant = self
+        // A simultaneous new task appends to owned without changing permissions.
+        if self
             .state
             .lock()
             .await
             .config
             .grants
             .get(peer)
-            .filter(|g| g.id == link)
-            .cloned()
-            .ok_or(Error::Denied)?;
-        let response = if let Some(project) = project {
-            catalog::read(&self.core, &grant, &project, task).await?
-        } else {
-            catalog::list(&self.core, &grant, &self.name, offset).await?
-        };
-        if self.state.lock().await.config.grants.get(peer) != Some(&grant) {
+            .is_none_or(|current| {
+                current.id != grant.id
+                    || current.scope != grant.scope
+                    || current.chat != grant.chat
+                    || current.messages != grant.messages
+            })
+        {
             return Err(Error::Denied);
         }
         Ok(response)
@@ -253,10 +299,14 @@ impl Shared {
                     Grant {
                         name: p.name.clone(),
                         scope: Scope::All,
+                        chat: false,
+                        owned: BTreeMap::new(),
                         messages: false,
                         id: id.clone(),
                     },
                 );
+                let peer = p.peer.clone();
+                state.chat_requests.remove(&peer);
                 confirmed = Some(id);
             }
             Call::ShareAll { key } => {
@@ -264,6 +314,20 @@ impl Shared {
                 grant.scope = Scope::All;
                 // Never extend a previous message permission to more projects.
                 grant.messages = false;
+                grant.chat = false;
+            }
+            Call::ChatAccess {
+                key,
+                revision,
+                enabled,
+            } => {
+                let g = config
+                    .grants
+                    .get_mut(&key)
+                    .filter(|g| g.id == revision)
+                    .ok_or(Error::Denied)?;
+                g.chat = enabled;
+                state.chat_requests.remove(&key);
             }
             Call::Messages { key, enabled } => {
                 config.grants.get_mut(&key).ok_or(Error::Denied)?.messages = enabled;
@@ -274,6 +338,7 @@ impl Shared {
             }
             Call::Revoke { key } => {
                 config.grants.remove(&key);
+                state.chat_requests.remove(&key);
             }
             Call::Forget { key } => {
                 config.links.remove(&key);
@@ -384,6 +449,7 @@ impl Runtime {
                 json!({"key": key, "name": link.name, "nearby": visible, "revision":link.id})
             })
             .collect::<Vec<_>>();
+        state.chat_requests.retain(|_, until| *until > now);
         let grants = state
             .config
             .grants
@@ -393,7 +459,7 @@ impl Runtime {
                     Scope::All => None,
                     Scope::Single(p) => Some(&p.name),
                 };
-                json!({"key": key, "name": g.name, "project": project, "messages": g.messages})
+                json!({"key": key, "name": g.name, "project": project, "messages": g.messages, "chat":g.chat, "revision":g.id, "asking":state.chat_requests.contains_key(key)})
             })
             .collect::<Vec<_>>();
         let pair_error = state.pair_error.map(|e| format!("{e:?}"));
@@ -418,6 +484,23 @@ enum Call {
     },
     Approve {
         id: String,
+    },
+    ChatAccess {
+        key: String,
+        revision: String,
+        enabled: bool,
+    },
+    Ask {
+        key: String,
+    },
+    Send {
+        key: String,
+        turn: chat::Turn,
+    },
+    Conversation {
+        key: String,
+        project: String,
+        task: String,
     },
     ShareAll {
         key: String,
@@ -448,6 +531,7 @@ enum Call {
 }
 
 pub(super) struct Lan {
+    pub(super) project_gate: Arc<Mutex<()>>,
     directory: PathBuf,
     running: Mutex<Option<Runtime>>,
 }
@@ -455,6 +539,7 @@ impl Lan {
     pub fn new(directory: PathBuf) -> Self {
         Self {
             directory,
+            project_gate: Arc::default(),
             running: Mutex::new(None),
         }
     }
@@ -476,6 +561,7 @@ impl Lan {
                         .await
                         .map_err(|_| Error::Identity)??;
                 let shared = Arc::new(Shared {
+                    project_gate: self.project_gate.clone(),
                     core: core.clone(),
                     directory: self.directory.clone(),
                     name,
@@ -483,6 +569,7 @@ impl Lan {
                     state: Mutex::new(State {
                         config,
                         pair_error: None,
+                        chat_requests: BTreeMap::new(),
                         pending: BTreeMap::new(),
                     }),
                 });
@@ -534,7 +621,11 @@ impl Lan {
                             .approvals
                             .spawn(shared.await_approval(id, peer, address));
                     }
-                    Call::Read { ref key, .. } | Call::Catalog { ref key, .. } => {
+                    Call::Read { ref key, .. }
+                    | Call::Catalog { ref key, .. }
+                    | Call::Send { ref key, .. }
+                    | Call::Conversation { ref key, .. }
+                    | Call::Ask { ref key } => {
                         let key = key.clone();
                         let link = shared
                             .state
@@ -556,6 +647,18 @@ impl Lan {
                         routes.push(link.address);
                         drop(running);
                         let request = match call {
+                            Call::Ask { .. } => Request::Ask {
+                                link: link.id.clone(),
+                            },
+                            Call::Conversation { project, task, .. } => Request::Conversation {
+                                link: link.id.clone(),
+                                project,
+                                task,
+                            },
+                            Call::Send { turn, .. } => Request::Send {
+                                link: link.id.clone(),
+                                turn,
+                            },
                             Call::Catalog { offset, .. } => Request::Catalog {
                                 link: link.id.clone(),
                                 offset,
@@ -567,6 +670,10 @@ impl Lan {
                             },
                             _ => return Err(Error::Invalid),
                         };
+                        if matches!(request, Request::Send { .. }) {
+                            // Prefer the last route authenticated by browsing this project.
+                            routes.rotate_right(1);
+                        }
                         let mut error = Error::Network;
                         for address in routes {
                             match wire::exchange(&shared.identity, address, Some(&key), &request)
@@ -575,7 +682,10 @@ impl Lan {
                                 Ok((
                                     _,
                                     _,
-                                    reply @ (Reply::Catalog { .. }
+                                    reply @ (Reply::Requested
+                                    | Reply::Conversation { .. }
+                                    | Reply::Sent { .. }
+                                    | Reply::Catalog { .. }
                                     | Reply::Project { .. }
                                     | Reply::Messages(_)),
                                 )) => {
@@ -583,20 +693,26 @@ impl Lan {
                                     if !guard
                                         .as_ref()
                                         .is_some_and(|r| Arc::ptr_eq(&shared, &r.shared))
-                                        || shared
-                                            .state
-                                            .lock()
-                                            .await
-                                            .config
-                                            .links
-                                            .get(&key)
-                                            .is_none_or(|l| l.id != link.id)
                                     {
                                         return Err(Error::Denied);
                                     }
+                                    let mut state = shared.state.lock().await;
+                                    let current = state
+                                        .config
+                                        .links
+                                        .get_mut(&key)
+                                        .filter(|l| l.id == link.id)
+                                        .ok_or(Error::Denied)?;
+                                    current.address = address;
                                     return Ok(json!(reply));
                                 }
+                                Ok((_, _, Reply::Conflict)) => return Err(Error::Conflict),
+                                Ok((_, _, Reply::AgentUnavailable)) => {
+                                    return Err(Error::AgentUnavailable);
+                                }
                                 Ok(_) => return Err(Error::Denied),
+                                // Only an explicit retry carrying the same operation id can resubmit.
+                                Err(e) if matches!(request, Request::Send { .. }) => return Err(e),
                                 Err(e) => error = e,
                             }
                         }

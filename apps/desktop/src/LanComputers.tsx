@@ -2,7 +2,8 @@ import { useState } from "react";
 import { LoadingStatus } from "./LoadingStatus";
 import { SidebarNavIcon } from "./SidebarNavIcon";
 import { lanCopy } from "./i18n/lan";
-import { lanError, LanProjectRows, useLan, useLanItems } from "./LanProjects";
+import { lanError } from "./lanApi";
+import { LanProjectRows, useLan, useLanItems } from "./LanProjects";
 import "./remoteDevices.css";
 import "./lanComputers.css";
 
@@ -11,8 +12,17 @@ export function LanRequests({ lang, inline = false }: { lang: string; inline?: b
   if (!lan?.status?.enabled) return null;
   const copy = lanCopy(lang);
   const pending = lan.status.pending.filter(p => !inline || p.inbound);
-  if (!pending.length) return null;
+  const requests = lan.status.grants.filter(g => g.asking && !g.chat);
+  if (!pending.length && !requests.length) return null;
   return <div className={inline ? "remote-page lan-page lan-incoming" : "lan-pending"}>
+    {requests.map(g => <section key={g.key} className="lan-card lan-request">
+      <strong><bdi>{g.name}</bdi> · {copy.wantsChat}</strong>
+      <p>{copy.chatScope}</p>
+      <div className="lan-row">
+        <button className="lan-primary" disabled={lan.busy} onClick={() => lan.run({ type: "chatAccess", key: g.key, revision: g.revision, enabled: true })}>{copy.allowChat}</button>
+        <button disabled={lan.busy} onClick={() => lan.run({ type: "chatAccess", key: g.key, revision: g.revision, enabled: false })}>{copy.reject}</button>
+      </div>
+    </section>)}
     {pending.map(p => <section key={p.id} className="lan-card lan-request">
       <div className="lan-row">
         <strong className="lan-grow">{p.inbound ? <><bdi>{p.name}</bdi> · {copy.incoming}</> : <>{copy.outgoing} <bdi>{p.name}</bdi></>}</strong>
@@ -92,6 +102,7 @@ export function LanComputers({ lang }: { lang: string }) {
                 {g.project != null && <button onClick={() => run({ type: "shareAll", key: g.key })}>{copy.shareAll}</button>}
                 <button onClick={() => run({ type: "revoke", key: g.key })}>{copy.revoke}</button>
               </div>
+              <label><input type="checkbox" checked={!!g.chat} onChange={e => run({ type: "chatAccess", key: g.key, revision: g.revision, enabled: e.target.checked })} />{copy.chatScope}</label>
               <label><input type="checkbox" checked={g.messages} onChange={e => run({ type: "messages", key: g.key, enabled: e.target.checked })} />{copy.messages}</label>
             </div>)}
           </section>}

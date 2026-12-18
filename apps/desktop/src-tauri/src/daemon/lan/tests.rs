@@ -18,6 +18,7 @@ impl Computer {
         let identity = Identity::generate().unwrap();
         let key = hex::encode(identity.public);
         let shared = Arc::new(Shared {
+            project_gate: lan.project_gate.clone(),
             core: core.clone(),
             directory: lan.directory.clone(),
             name: name.into(),
@@ -29,6 +30,7 @@ impl Computer {
                 },
                 pending: BTreeMap::new(),
                 pair_error: None,
+                chat_requests: BTreeMap::new(),
             }),
         });
         let runtime = Runtime::start(shared, Ipv4Addr::LOCALHOST).await.unwrap();
@@ -357,4 +359,129 @@ async fn legacy_grants_stay_narrow_until_explicitly_upgraded() {
     b.call(json!({"type":"shareAll","key":a.key})).await;
     assert!(a.read(&b, &second, None).await.is_ok());
     assert_eq!(a.read(&b, &first, Some(&task)).await, Err(Error::Denied));
+}
+async fn ready(core: &Arc<Core>, provider: &str) -> agent_domain::ExecutorRef {
+    let mut probe = CommandEnvelope::local(CoreCommand::RecordInstallationProbe(
+        agent_protocol::RecordInstallationProbe {
+            target_id: None,
+            provider_id: provider.into(),
+            executable: format!("fixture:{provider}"),
+            fingerprint: "fixture".into(),
+            status: agent_protocol::InstallationStatus::Ready,
+            version: None,
+            version_text: None,
+            diagnostic: None,
+            elapsed_millis: 0,
+        },
+    ));
+    probe.actor = agent_protocol::ActorRef::SystemRecovery;
+    core.execute(probe).await.unwrap();
+    let installation = core
+        .bootstrap()
+        .await
+        .unwrap()
+        .installations
+        .into_iter()
+        .find(|i| i.provider_id == provider)
+        .unwrap();
+    agent_domain::ExecutorRef {
+        provider_id: agent_domain::ProviderId::parse(provider).unwrap(),
+        installation_id: Some(installation.installation_id.to_string()),
+        account_id: None,
+    }
+}
+
+#[tokio::test]
+async fn remote_chat_is_opt_in_idempotent_and_limited_to_the_clients_own_tasks() {
+    let a = Computer::boot("Mac").await;
+    let b = Computer::boot("Windows").await;
+    let driver = Arc::new(driver_api::FakeDriver::with_executor(
+        ready(&b.core, "test-agent").await,
+    ));
+    b.core.register_driver(driver.clone()).await;
+    let (project, local) = b.project("demo").await;
+    a.connect(&b).await;
+    let session =
+        |task: &str| json!({"type":"conversation","key":b.key,"project":project,"task":task});
+    let mut send = json!({"type":"send","key":b.key,"turn":{
+        "operation":uuid::Uuid::new_v4().to_string(),"project":project,"version":1,"provider":"test-agent","prompt":"hello Windows"
+    }});
+    assert_eq!(
+        a.lan.call(&a.core, send.clone()).await.unwrap_err(),
+        "Denied"
+    );
+    a.call(json!({"type":"ask","key":b.key})).await;
+    let grant = &b.status().await["grants"][0];
+    assert_eq!(grant["asking"], true);
+    let access = |enabled: bool| json!({"type":"chatAccess","key":a.key,"enabled":enabled,"revision":grant["revision"]});
+    assert_eq!(
+        a.read(&b, &project, None).await.unwrap()["Project"]["asking"],
+        true
+    );
+    b.call(access(false)).await;
+    assert_eq!(
+        a.read(&b, &project, None).await.unwrap()["Project"]["asking"],
+        false
+    );
+    b.call(access(true)).await;
+    let page = a.read(&b, &project, None).await.unwrap();
+    assert_eq!(page["Project"]["agents"], json!(["test-agent"]));
+    assert_eq!(
+        a.lan
+            .call(&a.core, session(local.as_str()))
+            .await
+            .unwrap_err(),
+        "Denied"
+    );
+    let mut stale = send.clone();
+    stale["turn"]["version"] = json!(2);
+    assert_eq!(a.lan.call(&a.core, stale).await.unwrap_err(), "Denied");
+    let reply = a.call(send.clone()).await;
+    let id = reply["Sent"]["task"].as_str().unwrap();
+    assert_eq!(a.call(send.clone()).await, reply);
+    assert!(a.core.bootstrap().await.unwrap().tasks.is_empty());
+    let wait = || async {
+        timeout(Duration::from_secs(6), async {
+            loop {
+                let state = a.call(session(id)).await;
+                if state["Conversation"]["running"] == false {
+                    break state;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        })
+        .await
+        .unwrap()
+    };
+    let first = wait().await;
+    assert_eq!(driver.received_requests().await.len(), 1);
+    assert_eq!(
+        first["Conversation"]["messages"][0]["text"],
+        "hello Windows"
+    );
+    assert_eq!(first["Conversation"]["messages"][1]["user"], false);
+    send["turn"]["operation"] = json!(uuid::Uuid::new_v4().to_string());
+    send["turn"]["task"] = json!(local);
+    send["turn"]["expected"] = first["Conversation"]["version"].clone();
+    send["turn"]["prompt"] = json!("follow up");
+    assert_eq!(
+        a.lan.call(&a.core, send.clone()).await.unwrap_err(),
+        "Denied"
+    );
+    send["turn"]["task"] = json!(id);
+    assert_eq!(a.call(send.clone()).await, reply);
+    let second = wait().await;
+    assert_eq!(driver.received_requests().await.len(), 2);
+    let page = a.read(&b, &project, None).await.unwrap();
+    assert_eq!(page["Project"]["tasks"][0]["owned"], true);
+    assert_eq!(page["Project"]["tasks"][0]["id"], id);
+    assert_eq!(page["Project"]["tasks"][1]["owned"], false);
+    assert_eq!(second["Conversation"]["messages"][2]["text"], "follow up");
+    b.call(access(false)).await;
+    assert_eq!(
+        a.lan.call(&a.core, session(id)).await.unwrap_err(),
+        "Denied"
+    );
+    assert_eq!(a.lan.call(&a.core, send).await.unwrap_err(), "Denied");
+    assert_eq!(b.core.bootstrap().await.unwrap().tasks.len(), 2);
 }

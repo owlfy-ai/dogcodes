@@ -1,6 +1,6 @@
 //! Local projections only. Never forward daemon RPCs or return raw Core records.
 use super::{
-    Core, Error, Grant, Result, Scope,
+    Core, Error, Grant, Result, Scope, chat,
     wire::{Message, Reply, Task},
 };
 use agent_protocol::{BootstrapSnapshot, ProjectSummary};
@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 pub(super) struct Project {
     pub id: String,
     pub name: String,
-    version: u64,
+    pub version: u64,
 }
 fn allowed(project: &ProjectSummary) -> bool {
     project.target_id.is_none() && project.display_name != agent_domain::SCRATCH_PROJECT_NAME
@@ -30,7 +30,7 @@ pub(super) fn projects(snapshot: &BootstrapSnapshot) -> impl Iterator<Item = Pro
         })
 }
 
-fn permits(grant: &Grant, project: &Project) -> bool {
+pub(super) fn permits(grant: &Grant, project: &Project) -> bool {
     match &grant.scope {
         Scope::All => true,
         Scope::Single(original) => original == project,
@@ -54,6 +54,7 @@ pub(super) async fn list(core: &Core, grant: &Grant, name: &str, offset: usize) 
         .collect();
     let next = visible.next().map(|_| offset + PAGE);
     Ok(Reply::Catalog {
+        chat: grant.chat,
         messages: grant.messages,
         name: name.to_owned(),
         projects: page,
@@ -66,6 +67,7 @@ pub(super) async fn read(
     grant: &Grant,
     project: &str,
     task: Option<String>,
+    asking: bool,
 ) -> Result<Reply> {
     let snapshot = snapshot(core).await?;
     let selected = projects(&snapshot)
@@ -102,12 +104,23 @@ pub(super) async fn read(
         messages.reverse();
         return Ok(Reply::Messages(messages));
     }
+    let mut recent: Vec<_> = tasks.rev().collect();
+    recent.sort_by_key(|t| std::cmp::Reverse(t.updated_at));
     Ok(Reply::Project {
+        asking,
+        chat: grant.chat,
+        agents: if grant.chat {
+            chat::agents(core, &snapshot).await?
+        } else {
+            vec![]
+        },
         name: excerpt(&selected.name, 120),
         messages: grant.messages,
-        tasks: tasks
+        tasks: recent
+            .into_iter()
             .take(50)
             .map(|t| Task {
+                owned: chat::owns(grant, &selected, t.task_id.as_str()),
                 id: t.task_id.as_str().into(),
                 title: excerpt(&t.title, 120),
                 running: t.active_primary_run.is_some(),

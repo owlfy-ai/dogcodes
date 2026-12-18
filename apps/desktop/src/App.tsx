@@ -522,6 +522,7 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
   const [botPage, setBotPage] = useState(0);
   const [deliveryFocus, setDeliveryFocus] = useState<{id:string}>();
   const [activeView, setActiveView] = useState<"conversation" | "quota" | "remote" | "lan" | "lanProject" | "targets" | "workflow">("conversation");
+  const lanNewConversation = useRef<(() => void) | null>(null);
   const [lanProject, setLanProject] = useState<LanProject>();
   const targetsOpened = useRef(false);
   if (activeView === "targets") targetsOpened.current = true;
@@ -1274,10 +1275,14 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
   // A new conversation starts in the project being looked at: the filtered one, else that of the
   // open conversation, else in no project. The welcome page's project picker can still change it.
   const startConversation = useCallback(() => {
+    if (activeView === "lanProject") {
+      lanNewConversation.current?.();
+      return;
+    }
     const projectId = filteredProject?.projectId ?? selectedTask?.projectId;
     const project = snapshot?.projects.find(item => item.projectId === projectId && item.displayName !== SCRATCH_PROJECT_NAME);
     if (project) createProjectConversation(project); else createConversation();
-  }, [filteredProject, selectedTask?.projectId, snapshot, createProjectConversation, createConversation]);
+  }, [activeView, filteredProject, selectedTask?.projectId, snapshot, createProjectConversation, createConversation]);
   const openProjectFolder = useCallback(() => {
     if (creatingTask || switchBusy.current) return;
     setProjectDialogOpen(true);
@@ -1604,7 +1609,7 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
         {/* The one global "create" stands alone and says what it does; adding a project
             or a bot belongs to its own list below. */}
         <button ref={newConversationButton} aria-keyshortcuts={`${shortcutKey}+N`} className="sidebar-new-conversation" type="button" aria-label={t("nav.newConversation", undefined, resolvedLang)}
-          disabled={sending || creatingTask || snapshot.projects.length === 0} onClick={startConversation}>
+          disabled={sending || creatingTask || (activeView !== "lanProject" && snapshot.projects.length === 0)} onClick={startConversation}>
           <SidebarNavIcon kind="compose" />
           <span>{t("nav.newConversation", undefined, resolvedLang)}</span>
           <kbd aria-hidden="true">{shortcutLabel("N")}</kbd>
@@ -1636,7 +1641,7 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
             : activeView === "remote"
             ? <div className="task-heading"><h1>{t("remoteDevices.title", undefined, resolvedLang)}</h1></div>
             : activeView === "lanProject" && lanProject
-            ? <div className="task-heading"><h1><bdi>{lanProject.name}</bdi></h1><span><bdi>{lanProject.machine}</bdi> · {lanCopy(resolvedLang).readOnly}</span></div>
+            ? <div className="task-heading"><h1><bdi>{lanProject.name}</bdi></h1><span><bdi>{lanProject.machine}</bdi> · {lanCopy(resolvedLang).remoteProject}</span></div>
             : activeView === "lan"
             ? <div className="task-heading"><h1>{lanCopy(resolvedLang).title}</h1></div>
             : activeView === "targets"
@@ -1669,7 +1674,7 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
       ) : activeView === "quota" ? (
         <QuotaCenter views={quotaViews} installations={installationsOnTarget(snapshot.installations, null)} agentUpdates={agentUpdates} refreshProgress={agentRefreshProgress} onRefresh={() => refreshAgentStatus.current()} onRecheck={(id, provider) => recheckAgent.current(id, provider)} onDetect={detectAgents} lang={resolvedLang} client={client} />
       ) : activeView === "lanProject" && lanProject ? (
-        <LanProjectPage selected={lanProject} lang={resolvedLang} />
+        <LanProjectPage newConversation={lanNewConversation} selected={lanProject} lang={resolvedLang} />
       ) : activeView === "lan" ? <LanComputers lang={resolvedLang} /> : activeView === "remote" ? <RemoteDevices lang={resolvedLang} /> : activeView === "targets" ? null : <section className={`workspace ${showConversation ? "has-history" : "empty-workspace"}`}
         onDragEnter={event => { if (event.dataTransfer.types.includes("Files")) { event.preventDefault(); dragDepth.current++; setDraggingFiles(true); } }}
         onDragOver={event => { if (event.dataTransfer.types.includes("Files")) { event.preventDefault(); event.dataTransfer.dropEffect = sending ? "none" : "copy"; } }}

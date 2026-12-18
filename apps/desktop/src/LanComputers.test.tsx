@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, StrictMode, useState, type ReactNode } from "react";
+import { act, StrictMode, useRef, useState, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { beforeEach, afterEach, describe, it, expect, vi } from "vitest";
 import { LanComputers, LanRequests } from "./LanComputers";
@@ -34,9 +34,10 @@ afterEach(async () => {
 });
 function Harness({ children }: { children?: ReactNode }) {
   const [selected, open] = useState<LanProject>();
+  const start = useRef<(() => void) | null>(null);
   return <LanProvider enabled open={open} selected={selected}>
     {children ?? <LanComputers lang="zh-CN" />}
-    {selected && <LanProjectPage selected={selected} lang="zh-CN" />}
+    {selected && <><button className="sidebar-start-test" onClick={() => start.current?.()}>New</button><LanProjectPage newConversation={start} selected={selected} lang="zh-CN" /></>}
   </LanProvider>;
 }
 async function mount(children?: ReactNode) {
@@ -138,5 +139,118 @@ describe("LAN computers", () => {
     expect(node.querySelector('[role="alert"]')?.textContent).toContain("无法读取项目");
     expect(node.textContent).not.toContain("excerpt");
     expect(node.textContent).not.toContain("Review");
+  });
+});
+
+describe("LAN remote chats", () => {
+  async function typeMessage(text: string) {
+    const input = node.querySelector("textarea")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(input, text);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  }
+
+  it("grants remote chat separately from message sharing and binds approval to this link", async () => {
+    invoke.mockResolvedValue({ ...base, grants: [{ name: "Mac", key: "mac-key", revision: "link-id", chat: false, asking: true, messages: false }] });
+    await mount(<LanRequests lang="zh-CN" inline />);
+    expect(node.textContent).toContain("可能修改文件");
+    await act(async () => button("允许发起会话").click());
+    expect(invoke).toHaveBeenCalledWith("core_lan_control", { call: { type: "chatAccess", key: "mac-key", revision: "link-id", enabled: true } });
+    expect(invoke.mock.calls.every(([, args]) => args.call.type !== "messages")).toBe(true);
+  });
+
+  it("asks once, sends to the selected host, reads the reply and follows up on that same task", async () => {
+    vi.useFakeTimers();
+    let chat = false, sent = 0;
+    invoke.mockImplementation(async (_, { call }) => {
+      if (call.type === "status") return linked;
+      if (call.type === "catalog") return catalog;
+      if (call.type === "read") return { Project: { chat, agents: ["codex"], messages: false, tasks: [] } };
+      if (call.type === "ask") return "Requested";
+      if (call.type === "send") { sent++; return { Sent: { task: "remote-task" } }; }
+      if (call.type === "conversation") return { Conversation: {
+        task: "remote-task", version: 7, provider: "codex", running: false,
+        messages: [{ user: true, text: "first" }, { user: false, text: "reply from Windows" }],
+      } };
+      throw Error(call.type);
+    });
+    await mount(<LanHistory />);
+    await click(".lan-history-row");
+    await act(async () => button("申请发起会话").click());
+    expect(node.textContent).toContain("等待对方授权");
+    expect(sent).toBe(0);
+    chat = true;
+    await act(async () => vi.advanceTimersByTimeAsync(2600));
+    await act(async () => button("新建会话").click());
+    expect(node.textContent).toContain("Windows");
+    await typeMessage("first");
+    await act(async () => button("发送").click());
+    expect(node.textContent).toContain("reply from Windows");
+    await typeMessage("second");
+    await act(async () => button("发送").click());
+    const calls = invoke.mock.calls.map(([, args]) => args.call).filter(c => c.type === "send");
+    expect(calls).toHaveLength(2);
+    expect(calls[0]).toMatchObject({ key: "pin", turn: { project: "test-id", provider: "codex", version: 1, prompt: "first" } });
+    expect(calls[0].turn.task).toBeUndefined();
+    expect(calls[1].turn).toMatchObject({ task: "remote-task", prompt: "second", expected: 7 });
+    expect(calls[1].turn.operation).not.toBe(calls[0].turn.operation);
+  });
+
+  it("keeps the remote draft through a temporary outage and disables sending until reconnected", async () => {
+    vi.useFakeTimers();
+    let offline = false;
+    invoke.mockImplementation(async (_, { call }) => {
+      if (call.type === "status") return linked;
+      if (offline) throw "Network";
+      if (call.type === "catalog") return catalog;
+      return { Project: { chat: true, agents: ["codex"], messages: false, tasks: [] } };
+    });
+    await mount(<LanHistory />);
+    await click(".lan-history-row");
+    await click(".sidebar-start-test");
+    await typeMessage("unsubmitted remote draft");
+    offline = true;
+    await act(async () => vi.advanceTimersByTimeAsync(15500));
+    expect(button("发送").disabled).toBe(true);
+    offline = false;
+    await act(async () => vi.advanceTimersByTimeAsync(15500));
+    expect(node.querySelector("textarea")?.value).toBe("unsubmitted remote draft");
+    expect(button("发送").disabled).toBe(false);
+  });
+
+  it("stops waiting after the owner declines access", async () => {
+    vi.useFakeTimers();
+    invoke.mockImplementation(async (_, { call }) => {
+      if (call.type === "status") return linked;
+      if (call.type === "catalog") return catalog;
+      if (call.type === "ask") return "Requested";
+      return { Project: { asking: false, chat: false, agents: [], messages: false, tasks: [] } };
+    });
+    await mount(<LanHistory />);
+    await click(".lan-history-row");
+    await act(async () => button("申请发起会话").click());
+    await act(async () => vi.advanceTimersByTimeAsync(2600));
+    expect(node.querySelector('[role="alert"]')?.textContent).toContain("拒绝");
+    expect(button("申请发起会话").disabled).toBe(false);
+  });
+
+  it("reuses the operation id when the acknowledgment is lost", async () => {
+    invoke.mockImplementation(async (_, { call }) => {
+      if (call.type === "status") return linked;
+      if (call.type === "catalog") return catalog;
+      if (call.type === "read") return { Project: { chat: true, agents: ["codex"], messages: false, tasks: [] } };
+      throw "Network";
+    });
+    await mount(<LanHistory />);
+    await click(".lan-history-row");
+    await act(async () => button("新建会话").click());
+    await typeMessage("only once");
+    await act(async () => button("发送").click());
+    expect(node.querySelector("textarea")?.value).toBe("only once");
+    await act(async () => button("重试发送").click());
+    const sends = invoke.mock.calls.map(([, args]) => args.call).filter(c => c.type === "send");
+    expect(sends).toHaveLength(2);
+    expect(sends[1]).toEqual(sends[0]);
   });
 });

@@ -909,7 +909,7 @@ async fn subscribe(
         }
     }
 }
-fn device_actor(peer: &[u8; 32]) -> Result<ActorRef, String> {
+pub(super) fn device_actor(peer: &[u8; 32]) -> Result<ActorRef, String> {
     let hash = Sha256::digest(peer);
     let bytes: [u8; 16] = hash[..16].try_into().map_err(|_| "invalid identity")?;
     Ok(ActorRef::PairedDevice(

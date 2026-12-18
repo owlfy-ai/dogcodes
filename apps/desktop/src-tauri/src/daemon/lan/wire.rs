@@ -17,6 +17,18 @@ pub(super) enum Request {
     Pair {
         name: String,
     },
+    Ask {
+        link: String,
+    },
+    Send {
+        link: String,
+        turn: super::chat::Turn,
+    },
+    Conversation {
+        link: String,
+        project: String,
+        task: String,
+    },
     Check {
         link: String,
     },
@@ -32,9 +44,26 @@ pub(super) enum Request {
 }
 #[derive(Serialize, Deserialize, Debug)]
 pub(super) enum Reply {
+    Requested,
+    Sent {
+        task: String,
+    },
+    Conversation {
+        task: String,
+        version: u64,
+        provider: String,
+        running: bool,
+        waiting: bool,
+        failed: bool,
+        truncated: bool,
+        messages: Vec<Message>,
+    },
+    Conflict,
+    AgentUnavailable,
     Waiting,
     Accepted,
     Catalog {
+        chat: bool,
         name: String,
         messages: bool,
         projects: Vec<super::Project>,
@@ -44,6 +73,9 @@ pub(super) enum Reply {
         name: String,
     },
     Project {
+        asking: bool,
+        chat: bool,
+        agents: Vec<String>,
         name: String,
         messages: bool,
         tasks: Vec<Task>,
@@ -53,6 +85,7 @@ pub(super) enum Reply {
 }
 #[derive(Serialize, Deserialize, Debug)]
 pub(super) struct Task {
+    pub owned: bool,
     pub id: String,
     pub title: String,
     pub running: bool,
@@ -129,7 +162,7 @@ async fn handshake(
 pub(super) async fn serve(shared: Arc<Shared>, mut stream: TcpStream) -> Result<()> {
     let mut noise = handshake(&mut stream, &shared.identity, false, None).await?;
     let peer = hex::encode(noise.authenticated_peer()?);
-    let raw = noise.open(&receive(&mut stream, 1024).await?)?;
+    let raw = noise.open(&receive(&mut stream, 60_000).await?)?;
     let request = serde_json::from_slice(&raw).map_err(|_| Error::Invalid)?;
     let response = match request {
         Request::Pair { name } => {
@@ -141,7 +174,16 @@ pub(super) async fn serve(shared: Arc<Shared>, mut stream: TcpStream) -> Result<
             }
         }
         Request::Check { link } => shared.check(&peer, &link).await,
-        request @ (Request::Read { .. } | Request::Catalog { .. }) => {
+        Request::Ask { link } => shared.ask(&peer, &link).await,
+        Request::Send { link, turn } => match shared.send_turn(&peer, &link, turn).await {
+            Ok(reply) => reply,
+            Err(Error::AgentUnavailable) => Reply::AgentUnavailable,
+            Err(Error::Conflict) => Reply::Conflict,
+            Err(_) => Reply::Denied,
+        },
+        request @ (Request::Read { .. }
+        | Request::Catalog { .. }
+        | Request::Conversation { .. }) => {
             shared.read(&peer, request).await.unwrap_or(Reply::Denied)
         }
     };
@@ -162,6 +204,9 @@ pub(super) async fn exchange(
         let mut stream = TcpStream::connect(address).await?;
         let mut noise = handshake(&mut stream, me, true, pin.map(decode_key).transpose()?).await?;
         let bytes = serde_json::to_vec(request).map_err(|_| Error::Invalid)?;
+        if bytes.len() > 59_980 {
+            return Err(Error::Invalid);
+        }
         send(&mut stream, &noise.seal(&bytes)?).await?;
         let raw = noise.open(&receive(&mut stream, u16::MAX as usize).await?)?;
         let reply = serde_json::from_slice(&raw).map_err(|_| Error::Invalid)?;

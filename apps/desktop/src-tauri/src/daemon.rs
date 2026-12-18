@@ -1706,6 +1706,7 @@ async fn dispatch_service(
     // Project scope changes and deletion use the same gate as frozen snapshot
     // reads/writes, so a checked scope cannot change midway through an operation.
     let mut scope_guard = None;
+    let mut lan_scope = None;
     if method == "execute" {
         let (envelope,): (CommandEnvelope<CoreCommand>,) =
             serde_json::from_value(args.clone()).map_err(|e| e.to_string())?;
@@ -1718,6 +1719,7 @@ async fn dispatch_service(
         }
         if matches!(envelope.payload, CoreCommand::UpdateProject(_)) {
             scope_guard = Some(control.review.gate.lock().await);
+            lan_scope = Some(control.lan.project_gate.lock().await);
         }
     }
     if matches!(
@@ -1759,6 +1761,7 @@ async fn dispatch_service(
         None
     };
     let result = dispatch(core, method, args).await?;
+    drop(lan_scope);
     drop(scope_guard);
     if let Some(project) = changed_project {
         // Registration already committed. Analysis failures are reported by the

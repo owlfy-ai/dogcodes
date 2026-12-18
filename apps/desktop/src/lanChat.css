@@ -1,0 +1,16 @@
+.conversation-column > .workspace.remote-page.lan-chat { overflow: hidden; padding-block: 14px; }
+.lan-chat > .remote-page-content { display: grid; height: 100%; grid-template-rows: auto minmax(0, 1fr) auto; gap: 12px; }
+.lan-chat header { color: var(--muted); overflow-wrap: anywhere; }
+.lan-chat header button, .lan-chat .lan-row > button, .lan-agent > button { background: var(--panel-raised); border: 1px solid var(--line); border-radius: 8px; color: inherit; padding: 7px 12px; }
+.lan-chat button.lan-primary { background: var(--green); color: #10150b; }
+.lan-agent { position: relative; }
+.lan-agent > button:disabled { opacity: 1; }
+.lan-log { overflow-y: auto; padding-inline: 6px; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+.lan-log small, .lan-chat-empty { color: var(--muted); }
+.lan-chat-empty { margin: 12vh auto 0; text-align: center; }
+.lan-log article { width: fit-content; margin: 12px 0; line-height: 1.65; font-size: .94rem; }
+.lan-log article > div { white-space: pre-wrap; }
+.lan-log .from-user { margin-left: auto; max-width: 85%; padding: 10px 14px; border-radius: 15px; background: var(--panel-raised); border: 1px solid var(--line); }
+.lan-compose { padding: 14px; border: 1px solid var(--line); background: var(--panel); border-radius: 16px; }
+.lan-compose:focus-within { border-color: var(--muted); }
+.lan-compose textarea { box-sizing: border-box; display: block; padding: 0; width: 100%; resize: vertical; max-height: 28vh; border: 0; background: transparent; color: inherit; font: inherit; font-size: .94rem; line-height: 1.55; outline: none; margin-bottom: 8px; }
