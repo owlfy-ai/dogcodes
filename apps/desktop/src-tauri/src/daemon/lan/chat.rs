@@ -2,7 +2,7 @@
 //! installation, account, project roots and permission defaults. No raw Core
 //! commands, credentials or filesystem paths cross the LAN.
 use super::{
-    Core, Error, Grant, Result, Shared, catalog, decode_key, identity,
+    Core, Error, Grant, Result, Shared, catalog, decode_key,
     wire::{Active, MAX_REPLY, Reply},
 };
 use agent_domain::{ExecutorRef, RunState, TaskId};
@@ -11,12 +11,6 @@ use agent_protocol::{
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-
-#[derive(Deserialize, Serialize, Clone, PartialEq)]
-pub(super) struct Owned {
-    project: String,
-    version: u64,
-}
 
 #[derive(Deserialize, Serialize, Clone)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
@@ -30,18 +24,6 @@ pub(super) struct Turn {
     pub prompt: String,
     pub model: Option<String>,
     pub thinking: Option<String>,
-}
-
-pub(super) fn owns(grant: &Grant, project: &catalog::Project, task: &str) -> bool {
-    grant.can_operate(project)
-        && grant
-            .owned
-            .get(task)
-            .is_some_and(|row| row.project == project.id && row.version == project.version)
-}
-
-pub(super) fn accessible(grant: &Grant, project: &catalog::Project, task: &str) -> bool {
-    (grant.shared_chats && grant.can_operate(project)) || owns(grant, project, task)
 }
 
 async fn executors(core: &Core, snapshot: &BootstrapSnapshot) -> Result<Vec<ExecutorRef>> {
@@ -144,7 +126,7 @@ impl Shared {
         // Serialize project edits and permission changes through durable admission,
         // never through the actual agent run.
         let _project = self.project_gate.lock().await;
-        let mut state = self.state.lock().await;
+        let state = self.state.lock().await;
         let grant = state
             .config
             .grants
@@ -195,18 +177,9 @@ impl Shared {
             request
         };
         let task_id = if let Some(task) = turn.task {
-            let task = snapshot
-                .tasks
-                .iter()
-                .find(|t| {
-                    t.task_id.as_str() == task
-                        && t.project_id.as_str() == project.id
-                        && t.working_directory.is_none()
-                        && accessible(grant, &project, &task)
-                })
-                .ok_or(Error::Denied)?;
-
-            task.task_id.clone()
+            checked_task(&snapshot, grant, &project.id, &task)?
+                .task_id
+                .clone()
         } else {
             // The peer cannot choose a local task id. The same operation always
             // resolves to the same create and submit receipts after a lost reply.
@@ -234,21 +207,6 @@ impl Shared {
                 .execute(create)
                 .await
                 .map_err(|_| Error::Conflict)?;
-            let mut config = state.config.clone();
-            config
-                .grants
-                .get_mut(peer)
-                .ok_or(Error::Denied)?
-                .owned
-                .insert(
-                    task_id.to_string(),
-                    Owned {
-                        project: project.id,
-                        version: project.version,
-                    },
-                );
-            identity::save(&self.directory, &config)?;
-            state.config = config;
             task_id
         };
         let mut submit = envelope(
@@ -282,7 +240,7 @@ fn checked_task<'a>(
     task: &str,
 ) -> Result<&'a agent_protocol::TaskSummary> {
     let project = catalog::projects(snapshot)
-        .find(|p| p.id == project && accessible(grant, p, task))
+        .find(|p| p.id == project && grant.can_operate(p))
         .ok_or(Error::Denied)?;
     snapshot
         .tasks

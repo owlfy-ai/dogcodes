@@ -2098,7 +2098,7 @@ function ConnectedConversation({ selected, projects, onSelect, onOpenFolder, mod
   const pendingAgent = active && !conversation?.waiting
     ? { providerId: active.executor.providerId, turnId: active.turnId, connecting: false }
     : sending || session.syncing ? { providerId: provider, connecting: true } : undefined;
-  const needPermission = session.preview && !allowed && !session.missing && !session.excerptOnly;
+  const needPermission = session.preview && !allowed && !session.missing;
   const unavailable = session.missing || !session.preview || (history && !conversation);
   const picker = <ProjectPicker showLan projects={projects} selectedProject={lanSummary(selected)}
     disabled={sending} onSelect={onSelect} onOpenFolder={onOpenFolder} />;
@@ -2113,7 +2113,7 @@ function ConnectedConversation({ selected, projects, onSelect, onOpenFolder, mod
   </section>;
   if (unavailable || loading.lingering) return <section className="workspace">
     {error ? <div className="conversation-loading"><InlineError onRetry={session.missing ? lan.refresh : session.refresh}
-      retryLabel={t("welcome.retry")}>{session.readError === "Denied" && selected.task?.accessible === false ? copy.sharedHint : error}</InlineError></div>
+      retryLabel={t("welcome.retry")}>{error}</InlineError></div>
       : <ConversationLoading visible={loading.visible} />}
   </section>;
   return <section className={`workspace ${history ? "has-history" : "empty-workspace"}`}>
@@ -2122,8 +2122,7 @@ function ConnectedConversation({ selected, projects, onSelect, onOpenFolder, mod
         items={messages} activeTurnId={active?.turnId} pendingAgent={pendingAgent}
         latestUserMessageId={[...messages].reverse().find(item => item.kind === "user_message")?.itemId} onSubagent={() => {}} />
     </TranscriptModeContext.Provider></RemoteConversationContext.Provider>
-    <ConversationStage history={history} ready={!!provider} provider={provider} picker={picker}
-      approval={session.excerptOnly ? <p role="status">{copy.truncated} {copy.sharedHint}</p> : undefined}>
+    <ConversationStage history={history} ready={!!provider} provider={provider} picker={picker}>
       <ConversationComposer draft={draft} edit={session.edit} disabled={sending}
         submit={event => { event.preventDefault(); void session.send(); }} footer={{
           lang, selectedTask: task, selectedQuota: null, turnQuotaExhausted: false,

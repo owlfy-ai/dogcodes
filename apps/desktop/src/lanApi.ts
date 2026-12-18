@@ -12,9 +12,7 @@ export type Action =
   | { type: "decide"; id: string; allow: boolean }
   | { type: "revoke" | "forget"; key: string }
   | { type: "setMode"; key: string; revision: string; mode: Mode }
-  | { type: "revokeProject"; key: string; revision: string; project: string }
-  | { type: "sharedChats"; key: string; revision: string; enabled: boolean }
-  | { type: "messages"; key: string; enabled: boolean };
+  | { type: "revokeProject"; key: string; revision: string; project: string };
 
 export function lanCall<T>(call: Action | { type: "startup" | "status" } | { type: "catalog"; key: string; offset: number }
   | { type: "models"; key: string; project: string; provider: string }
@@ -23,7 +21,7 @@ export function lanCall<T>(call: Action | { type: "startup" | "status" } | { typ
   | { type: "ask"; key: string; project: string; version: number }
   | { type: "send"; key: string; turn: LanTurn }
   | { type: "conversation"; key: string; project: string; task: string }
-  | { type: "read"; key: string; project: string; task?: string }) {
+  | { type: "read"; key: string; project: string }) {
   return invoke<T>("core_lan_control", { call });
 }
 export function lanError(copy: LanCopy, error: string) {

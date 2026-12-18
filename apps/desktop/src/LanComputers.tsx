@@ -46,7 +46,7 @@ export function LanRequests({ lang }: { lang: string }) {
     confirmLabel={copy.allowChat} cancelLabel={copy.reject} busy={lan.busy}
     onConfirm={() => decide(true)} onCancel={() => decide(false)}>
     <p><strong><bdi>{next.project.name}</bdi></strong> · {copy.onlyProject}</p>
-    <p>{status?.enabled && status.grants.find(g => g.key === next.key)?.sharedChats === false ? copy.ownScope : copy.chatScope} {copy.agentNotice}</p>
+    <p>{copy.chatScope} {copy.agentNotice}</p>
     {lan.error && <p role="alert">{lanError(copy, lan.error)}</p>}
   </ConfirmDialog>;
 }
@@ -115,13 +115,12 @@ export function LanComputers({ lang }: { lang: string }) {
           </section>
           {status.grants.length > 0 && <section className="lan-card">
             <h2>{copy.grants}</h2>
-            <p>{copy.agentNotice}</p>
+            <p>{copy.chatScope} {copy.agentNotice}</p>
             {status.grants.map(g => <div key={g.key} className="lan-grant">
               <div className="lan-row">
                 <span className="lan-grow"><bdi>{g.name}</bdi><small>{g.key.slice(0, 12)}</small></span>
-                <select aria-label={g.name + " · " + copy.scope} value={g.project != null ? "legacy" : g.mode}
+                <select aria-label={g.name + " · " + copy.scope} value={g.mode}
                   onChange={e => run({ type: "setMode", key: g.key, revision: g.revision, mode: e.target.value as Mode })}>
-                  {g.project != null && <option disabled value="legacy">{g.project}</option>}
                   <option value="all">{copy.all}</option><option value="perProject">{copy.perProject}</option>
                 </select>
                 <button onClick={() => run({ type: "revoke", key: g.key })}>{copy.revoke}</button>
@@ -130,8 +129,6 @@ export function LanComputers({ lang }: { lang: string }) {
                 <span className="lan-grow"><bdi>{p.name}</bdi></span>
                 <button onClick={() => run({ type: "revokeProject", key: g.key, revision: g.revision, project: p.id })}>{copy.revokeProject}</button>
               </div>)}
-              <label><input type="checkbox" checked={g.sharedChats} onChange={e => run({ type: "sharedChats", key: g.key, revision: g.revision, enabled: e.target.checked })} />{copy.sharedChats}</label>
-              {!g.sharedChats && g.messages && <label><input type="checkbox" checked={g.messages} onChange={e => run({ type: "messages", key: g.key, enabled: e.target.checked })} />{copy.messages}</label>}
             </div>)}
           </section>}
         </>}

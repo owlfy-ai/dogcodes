@@ -56,7 +56,6 @@ pub(super) enum Request {
     Read {
         link: String,
         project: String,
-        task: Option<String>,
     },
 }
 #[derive(Serialize, Deserialize, Debug)]
@@ -89,10 +88,8 @@ pub(super) enum Reply {
     Accepted,
     Catalog {
         chat: bool,
-        #[serde(default)]
         approved: Vec<String>,
         name: String,
-        messages: bool,
         projects: Vec<super::Project>,
         next: Option<usize>,
     },
@@ -103,11 +100,7 @@ pub(super) enum Reply {
         asking: bool,
         chat: bool,
         agents: Vec<String>,
-        name: String,
-        messages: bool,
-        tasks: Vec<Task>,
     },
-    Messages(Vec<Message>),
     Denied,
 }
 #[derive(Serialize, Deserialize, Debug)]
@@ -127,22 +120,8 @@ pub(super) struct HistoryTask {
     pub version: u64,
     pub updated: Option<String>,
     pub running: bool,
-    pub accessible: bool,
     pub forked_from: Option<String>,
 }
-#[derive(Serialize, Deserialize, Debug)]
-pub(super) struct Task {
-    pub owned: bool,
-    pub id: String,
-    pub title: String,
-    pub running: bool,
-}
-#[derive(Serialize, Deserialize, Debug)]
-pub(super) struct Message {
-    pub user: bool,
-    pub text: String,
-}
-
 impl From<std::io::Error> for Error {
     fn from(_: std::io::Error) -> Self {
         Self::Network

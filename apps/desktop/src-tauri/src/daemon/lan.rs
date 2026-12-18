@@ -77,20 +77,9 @@ struct Link {
 #[derive(Clone, Deserialize, Serialize, PartialEq)]
 struct Grant {
     name: String,
-    #[serde(rename = "project")]
-    scope: Scope,
-    // Existing device-wide chat grants already cover every visible project.
-    #[serde(default, rename = "chat")]
+    #[serde(rename = "chat")]
     all_projects: bool,
-    // Older grants promised that only the peer's own chats could be continued.
-    #[serde(default)]
-    shared_chats: bool,
-    // Absent in older title-only grants. Never infer permission to run an agent.
-    #[serde(default)]
-    approved: Option<BTreeMap<String, Project>>,
-    #[serde(default)]
-    owned: BTreeMap<String, chat::Owned>,
-    messages: bool,
+    approved: BTreeMap<String, Project>,
     id: String,
 }
 #[derive(Deserialize, Serialize, Clone, Copy, PartialEq)]
@@ -102,9 +91,7 @@ enum Mode {
 
 impl Grant {
     fn can_operate(&self, project: &Project) -> bool {
-        catalog::permits(self, project)
-            && (self.all_projects
-                || self.approved.as_ref().and_then(|m| m.get(&project.id)) == Some(project))
+        self.all_projects || self.approved.get(&project.id) == Some(project)
     }
 }
 struct ProjectRequest {
@@ -112,15 +99,6 @@ struct ProjectRequest {
     link: String,
     project: Project,
     expires: Instant,
-}
-// Keep old single-project grants narrow until the owner explicitly upgrades.
-// The previous on-disk representation was a bare Project object.
-#[derive(Clone, Deserialize, Serialize, PartialEq)]
-enum Scope {
-    #[serde(rename = "all")]
-    All,
-    #[serde(untagged)]
-    Single(Project),
 }
 struct Pending {
     name: String,
@@ -201,7 +179,7 @@ impl Shared {
             .ok_or(Error::Denied)?;
         let snapshot = catalog::snapshot(&self.core).await?;
         let selected = catalog::projects(&snapshot)
-            .find(|p| p.id == project && p.version == version && catalog::permits(grant, p))
+            .find(|p| p.id == project && p.version == version)
             .ok_or(Error::Denied)?;
         if grant.can_operate(&selected) {
             return Ok(Reply::Requested);
@@ -242,9 +220,7 @@ impl Shared {
         let grant = config
             .grants
             .get_mut(&request.peer)
-            .filter(|g| {
-                g.id == request.link && !g.all_projects && catalog::permits(g, &request.project)
-            })
+            .filter(|g| g.id == request.link && !g.all_projects)
             .ok_or(Error::Denied)?;
         let snapshot = catalog::snapshot(&self.core).await?;
         if request.expires <= Instant::now()
@@ -255,7 +231,6 @@ impl Shared {
         }
         grant
             .approved
-            .get_or_insert_default()
             .insert(request.project.id.clone(), request.project.clone());
         identity::save(&self.directory, &config)?;
         state.config = config;
@@ -299,31 +274,16 @@ impl Shared {
             Request::Catalog { offset, .. } => {
                 catalog::list(&self.core, &grant, &self.name, offset).await?
             }
-            Request::Read { project, task, .. } => {
-                catalog::read(&self.core, &grant, &project, task, asking).await?
+            Request::Read { project, .. } => {
+                catalog::read(&self.core, &grant, &project, asking).await?
             }
             Request::Conversation { project, task, .. } => {
                 chat::conversation(&self.core, &grant, &project, &task).await?
             }
             _ => return Err(Error::Denied),
         };
-        // A simultaneous new task appends to owned without changing permissions.
-        if self
-            .state
-            .lock()
-            .await
-            .config
-            .grants
-            .get(peer)
-            .is_none_or(|current| {
-                current.id != grant.id
-                    || current.scope != grant.scope
-                    || current.all_projects != grant.all_projects
-                    || current.approved != grant.approved
-                    || current.shared_chats != grant.shared_chats
-                    || current.messages != grant.messages
-            })
-        {
+        // Recheck the grant after asynchronous reads in case access was revoked.
+        if self.state.lock().await.config.grants.get(peer) != Some(&grant) {
             return Err(Error::Denied);
         }
         Ok(response)
@@ -399,12 +359,8 @@ impl Shared {
                     p.peer.clone(),
                     Grant {
                         name: p.name.clone(),
-                        scope: Scope::All,
                         all_projects: mode == Mode::All,
-                        shared_chats: true,
-                        approved: Some(BTreeMap::new()),
-                        owned: BTreeMap::new(),
-                        messages: false,
+                        approved: BTreeMap::new(),
                         id: id.clone(),
                     },
                 );
@@ -421,11 +377,8 @@ impl Shared {
                     .get_mut(&key)
                     .filter(|g| g.id == revision)
                     .ok_or(Error::Denied)?;
-                grant.scope = Scope::All;
                 grant.all_projects = mode == Mode::All;
-                // A scope change must respect an earlier opt-out of existing chats.
-                grant.messages = false;
-                grant.approved = Some(BTreeMap::new());
+                grant.approved.clear();
                 clear_requests = Some(key);
             }
             Call::RevokeProject {
@@ -438,27 +391,7 @@ impl Shared {
                     .get_mut(&key)
                     .filter(|g| g.id == revision && !g.all_projects)
                     .ok_or(Error::Denied)?;
-                grant
-                    .approved
-                    .as_mut()
-                    .and_then(|m| m.remove(&project))
-                    .ok_or(Error::Denied)?;
-            }
-            Call::SharedChats {
-                key,
-                revision,
-                enabled,
-            } => {
-                let grant = config
-                    .grants
-                    .get_mut(&key)
-                    .filter(|g| g.id == revision)
-                    .ok_or(Error::Denied)?;
-                grant.shared_chats = enabled;
-                grant.messages = false;
-            }
-            Call::Messages { key, enabled } => {
-                config.grants.get_mut(&key).ok_or(Error::Denied)?.messages = enabled;
+                grant.approved.remove(&project).ok_or(Error::Denied)?;
             }
             Call::Reject { id } => {
                 state.pending.remove(&id);
@@ -599,23 +532,14 @@ impl Runtime {
             .grants
             .iter()
             .map(|(key, g)| {
-                let project = match &g.scope {
-                    Scope::All => None,
-                    Scope::Single(p) => Some(&p.name),
-                };
                 let mode = if g.all_projects {
                     Mode::All
                 } else {
                     Mode::PerProject
                 };
-                let approved = g
-                    .approved
-                    .iter()
-                    .flat_map(|m| m.values())
-                    .collect::<Vec<_>>();
                 json!({
-                    "key": key, "name": g.name, "project": project, "messages": g.messages,
-                    "mode": mode, "revision": g.id, "approved": approved, "sharedChats": g.shared_chats
+                    "key": key, "name": g.name, "mode": mode, "revision": g.id,
+                    "approved": g.approved.values().collect::<Vec<_>>()
                 })
             })
             .collect::<Vec<_>>();
@@ -663,11 +587,6 @@ enum Call {
         project: String,
         version: u64,
     },
-    SharedChats {
-        key: String,
-        revision: String,
-        enabled: bool,
-    },
     Models {
         key: String,
         project: String,
@@ -692,10 +611,6 @@ enum Call {
         project: String,
         task: String,
     },
-    Messages {
-        key: String,
-        enabled: bool,
-    },
     Catalog {
         key: String,
         #[serde(default)]
@@ -713,7 +628,6 @@ enum Call {
     Read {
         key: String,
         project: String,
-        task: Option<String>,
     },
 }
 
@@ -905,10 +819,9 @@ impl Lan {
                                 link: link.id.clone(),
                                 offset,
                             },
-                            Call::Read { project, task, .. } => Request::Read {
+                            Call::Read { project, .. } => Request::Read {
                                 link: link.id.clone(),
                                 project,
-                                task,
                             },
                             _ => return Err(Error::Invalid),
                         };
@@ -931,8 +844,7 @@ impl Lan {
                                     | Reply::Cancelled
                                     | Reply::Sent { .. }
                                     | Reply::Catalog { .. }
-                                    | Reply::Project { .. }
-                                    | Reply::Messages(_)),
+                                    | Reply::Project { .. }),
                                 )) => {
                                     let guard = self.running.lock().await;
                                     if !guard

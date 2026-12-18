@@ -12,16 +12,16 @@ type Status = { enabled: false; name: string; startupError?: string } | {
   pending: Pending[]; pairError?: string;
   links: (Computer & { nearby: boolean; revision: string })[];
   requests: (Computer & { id: string; project: Project })[];
-  grants: (Computer & { project: string | null; messages: boolean; sharedChats: boolean; mode: Mode; approved: Project[]; revision: string })[];
+  grants: (Computer & { mode: Mode; approved: Project[]; revision: string })[];
 };
 type Project = { id: string; name: string; version: number };
 export type LanTask = {
   id: string; project: string; title: string; provider: string; version: number;
-  updated?: string; running: boolean; accessible: boolean; forkedFrom?: string;
+  updated?: string; running: boolean; forkedFrom?: string;
 };
 export type LanProject = Project & { key: string; machine: string; allowed?: boolean; task?: LanTask };
-type Page = { approved?: string[]; name: string; chat: boolean; messages: boolean; projects: Project[]; next: number | null };
-type Catalog = { projects: LanProject[]; messages?: boolean; error?: string; name?: string };
+type Page = { approved: string[]; name: string; chat: boolean; projects: Project[]; next: number | null };
+type Catalog = { projects: LanProject[]; error?: string; name?: string };
 
 type Draft = { text: string; retry?: LanTurn; choice?: { provider: string; model?: string; thinking?: string } };
 type Connection = {
@@ -51,9 +51,9 @@ function HostCatalog({ peer, update }: { peer: string; update: (key: string, dat
         for (;;) {
           const { Catalog: page }: { Catalog: Page } = await lanCall({ type: "catalog", key: peer, offset });
           if (stopped) return;
-          projects.push(...page.projects.map(p => ({ ...p, key: peer, machine: page.name, allowed: page.chat || page.approved?.includes(p.id) })));
+          projects.push(...page.projects.map(p => ({ ...p, key: peer, machine: page.name, allowed: page.chat || page.approved.includes(p.id) })));
           if (page.next == null) {
-            update(peer, { projects, messages: page.messages, name: page.name });
+            update(peer, { projects, name: page.name });
             break;
           }
           if (page.next !== offset + 64 || projects.length >= 10000) throw "Invalid";

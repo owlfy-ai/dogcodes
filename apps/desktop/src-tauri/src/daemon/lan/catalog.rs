@@ -1,7 +1,7 @@
 //! Local projections only. Never forward daemon RPCs or return raw Core records.
 use super::{
-    Core, Error, Grant, Result, Scope, chat,
-    wire::{HistoryTask, Message, Reply, Task},
+    Core, Error, Grant, Result, chat,
+    wire::{HistoryTask, Reply},
 };
 use agent_protocol::{BootstrapSnapshot, ProjectSummary};
 use serde::{Deserialize, Serialize};
@@ -30,20 +30,11 @@ pub(super) fn projects(snapshot: &BootstrapSnapshot) -> impl Iterator<Item = Pro
         })
 }
 
-pub(super) fn permits(grant: &Grant, project: &Project) -> bool {
-    match &grant.scope {
-        Scope::All => true,
-        Scope::Single(original) => original == project,
-    }
-}
-
 // Bound each page to fit one Noise frame, even for long Unicode project names.
 pub(super) async fn list(core: &Core, grant: &Grant, name: &str, offset: usize) -> Result<Reply> {
     const PAGE: usize = 64;
     let snapshot = snapshot(core).await?;
-    let mut visible = projects(&snapshot)
-        .filter(|p| permits(grant, p))
-        .skip(offset);
+    let mut visible = projects(&snapshot).skip(offset);
     let mut approved = vec![];
     let page = visible
         .by_ref()
@@ -60,7 +51,6 @@ pub(super) async fn list(core: &Core, grant: &Grant, name: &str, offset: usize) 
     Ok(Reply::Catalog {
         approved,
         chat: grant.all_projects,
-        messages: grant.messages,
         name: name.to_owned(),
         projects: page,
         next,
@@ -71,49 +61,13 @@ pub(super) async fn read(
     core: &Core,
     grant: &Grant,
     project: &str,
-    task: Option<String>,
     asking: Option<u64>,
 ) -> Result<Reply> {
     let snapshot = snapshot(core).await?;
     let selected = projects(&snapshot)
-        .find(|p| p.id == project && permits(grant, p))
+        .find(|p| p.id == project)
         .ok_or(Error::Denied)?;
     let chat = grant.can_operate(&selected);
-    // New per-project grants expose the catalog only until approval.
-    let visible = chat || grant.approved.is_none();
-    let mut tasks = snapshot
-        .tasks
-        .iter()
-        .filter(|t| visible && t.project_id.as_str() == project && t.working_directory.is_none());
-    if let Some(id) = task {
-        if !visible || !grant.messages {
-            return Err(Error::Denied);
-        }
-        let task = tasks
-            .find(|t| t.task_id.as_str() == id)
-            .ok_or(Error::Denied)?;
-        let items = core
-            .timeline(&task.task_id)
-            .await
-            .map_err(|_| Error::Denied)?;
-        let mut messages = items
-            .iter()
-            .rev()
-            .filter(|m| {
-                m.task_id == task.task_id
-                    && matches!(m.kind.as_str(), "user_message" | "assistant_message")
-            })
-            .take(8)
-            .map(|m| Message {
-                user: m.kind == "user_message",
-                text: excerpt(&m.text, 900),
-            })
-            .collect::<Vec<_>>();
-        messages.reverse();
-        return Ok(Reply::Messages(messages));
-    }
-    let mut recent: Vec<_> = tasks.rev().collect();
-    recent.sort_by_key(|t| std::cmp::Reverse(t.updated_at));
     Ok(Reply::Project {
         asking: asking == Some(selected.version),
         chat,
@@ -122,18 +76,6 @@ pub(super) async fn read(
         } else {
             vec![]
         },
-        name: excerpt(&selected.name, 120),
-        messages: visible && grant.messages,
-        tasks: recent
-            .into_iter()
-            .take(50)
-            .map(|t| Task {
-                owned: chat::owns(grant, &selected, t.task_id.as_str()),
-                id: t.task_id.as_str().into(),
-                title: excerpt(&t.title, 120),
-                running: t.active_primary_run.is_some(),
-            })
-            .collect(),
     })
 }
 
@@ -152,7 +94,7 @@ pub(super) async fn history(core: &Core, grant: &Grant, offset: usize) -> Result
     const PAGE: usize = 128;
     let snapshot = snapshot(core).await?;
     let visible = projects(&snapshot)
-        .filter(|p| permits(grant, p) && (grant.can_operate(p) || grant.approved.is_none()))
+        .filter(|p| grant.can_operate(p))
         .map(|p| (p.id.clone(), p))
         .collect::<std::collections::BTreeMap<_, _>>();
     let mut tasks = snapshot
@@ -184,7 +126,6 @@ pub(super) async fn history(core: &Core, grant: &Grant, offset: usize) -> Result
             version: t.stream_version,
             updated: t.updated_at.map(|v| v.to_rfc3339()),
             running: t.active_primary_run.is_some(),
-            accessible: chat::accessible(grant, p, t.task_id.as_str()),
             forked_from: t
                 .forked_from
                 .as_ref()

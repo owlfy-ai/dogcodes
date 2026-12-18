@@ -5,7 +5,7 @@ import { lanCall, lanError, type LanTurn } from "./lanApi";
 import { lanSummary, lanTaskId, useLan, type LanProject } from "./LanProjects";
 import type { LanCopy } from "./i18n/lan";
 
-type Preview = { chat: boolean; asking: boolean; agents: string[]; messages: boolean };
+type Preview = { chat: boolean; asking: boolean; agents: string[] };
 type Conversation = {
   task: string; version: number; title: string; provider: string; running: boolean;
   active?: { run: RunId; turn: TurnId; started: string; provider: string };
@@ -95,31 +95,15 @@ export function useLanConversation(project: LanProject, copy: LanCopy) {
     }
     void poll();
     return () => { stopped = true; clearTimeout(timer); };
-  }, [project.key, project.id, !!current, current?.allowed, host?.messages, linked, asked, revision]);
+  }, [project.key, project.id, !!current, current?.allowed, linked, asked, revision]);
 
   const allowed = !!preview?.chat && !missing;
-  // Preserve an old host's explicit excerpt-only permission without granting
-  // the right to post a message or to load the rest of the conversation.
-  const excerptOnly = !!id && !!preview?.messages && !row?.accessible && !missing;
   useEffect(() => {
-    if ((!allowed && !excerptOnly) || !id || sending || offline || cancelling) return;
+    if (!allowed || !id || sending || offline || cancelling) return;
     let stopped = false;
     let timer: ReturnType<typeof setTimeout>;
     async function poll(task: string) {
       try {
-        if (excerptOnly) {
-          const { Messages } = await lanCall<{ Messages: { text: string; user: boolean }[] }>({
-            type: "read", key: project.key, project: project.id, task,
-          });
-          if (stopped) return;
-          setConversation({ task, title: row?.title ?? "", provider: row?.provider ?? "", version: 0,
-            running: false, waiting: false, failed: false, truncated: true,
-            messages: Messages.map((m, i) => ({ text: m.text, taskId: lanTaskId(project.key, task),
-              itemId: String(i), kind: m.user ? "user_message" : "assistant_message", providerId: row?.provider ?? null,
-              sequence: i, turnId: null, attachments: [], occurredAt: "" })) });
-          setReadError("");
-          return;
-        }
         const { Conversation: state } = await lanCall<{ Conversation: Conversation }>({ type: "conversation", project: project.id, key: project.key, task });
         if (stopped) return;
         if (state.task !== task) throw "Denied";
@@ -137,7 +121,7 @@ export function useLanConversation(project: LanProject, copy: LanCopy) {
     }
     void poll(id);
     return () => { stopped = true; clearTimeout(timer); };
-  }, [allowed, excerptOnly, id, project.id, project.key, row?.version, row?.accessible, row?.running, revision, sending, cancelling, offline]);
+  }, [allowed, id, project.id, project.key, row?.version, row?.running, revision, sending, cancelling, offline]);
 
   async function request() {
     setAsking(true);
@@ -161,7 +145,7 @@ export function useLanConversation(project: LanProject, copy: LanCopy) {
   };
   const models = useRemoteModels(project, provider, allowed && !offline);
   const tooLong = new TextEncoder().encode(draft).length > 12000;
-  const blocked = excerptOnly || !allowed || !!offline || sending || syncing || cancelling || tooLong || !provider
+  const blocked = !allowed || !!offline || sending || syncing || cancelling || tooLong || !provider
     || (!!id && (!conversation || !!readError || conversation.running));
   async function send() {
     if (blocked || !draft.trim() || flight.current) return;
@@ -185,7 +169,7 @@ export function useLanConversation(project: LanProject, copy: LanCopy) {
       setRetry(undefined);
       setDraft("");
       if (!id) lan.open({ ...project, task: { id: Sent.task, title: turn.prompt.slice(0, 72),
-        project: project.id, provider, version: 1, running: true, accessible: true } });
+        project: project.id, provider, version: 1, running: true } });
       else { setSyncing(true); refresh(); }
     } catch (e) {
       setFailure(String(e));
@@ -207,8 +191,8 @@ export function useLanConversation(project: LanProject, copy: LanCopy) {
   const error = missing ? copy.errors.Denied : offline ? copy.errors.Network : retry ? copy.retryNote
     : tooLong ? copy.tooLong : failure || readError ? lanError(copy, failure || readError)
     : allowed && !provider ? copy.noAgents : conversation?.failed ? copy.failedTurn : "";
-  return { missing, offline, excerptOnly, preview, allowed, conversation, task, agents, provider, models, draft, error,
-    blocked, sending, syncing, cancelling, asked, asking, request, send, cancel, choice, retry, readError,
+  return { missing, offline, preview, allowed, conversation, task, agents, provider, models, draft, error,
+    blocked, sending, syncing, cancelling, asked, asking, request, send, cancel, choice, retry,
     refresh: () => { setFailure(""); setReadError(""); refresh(); },
     select: (next: ExecutorRef, model?: string, thinking?: string | null) => {
       setChoice({ provider: next.providerId, model, thinking: thinking ?? undefined }); setRetry(undefined);

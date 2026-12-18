@@ -21,7 +21,7 @@ const base = {
 };
 const request = { id: "binding", name: "B", inbound: true, code: "AABBCCDDEEFF", seconds: 100 };
 const linked = { ...base, links: [{ name: "B", key: "pin", nearby: true }] };
-const catalog = { Catalog: { name: "Windows", projects: [project], next: null } };
+const catalog = { Catalog: { name: "Windows", chat: true, approved: [], projects: [project], next: null } };
 let node: HTMLDivElement;
 let root: Root;
 beforeEach(() => {
@@ -43,7 +43,7 @@ afterEach(async () => {
 function LanHistory() {
   return <ConversationHistory projects={[]} tasks={[]} selectedTaskId={null} onSelect={() => { throw Error("Local task opened"); }} />;
 }
-const firstRow = { id: "one", project: project.id, title: "Windows chat", provider: "codex", version: 7, running: false, accessible: true };
+const firstRow = { id: "one", project: project.id, title: "Windows chat", provider: "codex", version: 7, running: false };
 const messages = ["first", "reply from Windows"].map((text, index) => ({
   itemId: String(index), kind: index ? "assistant_message" : "user_message", turnId: "trn_1",
   occurredAt: "2026-01-01T12:00:00Z", providerId: "codex", sequence: index, attachments: [], text,
@@ -133,7 +133,7 @@ describe("LAN computers", () => {
     invoke.mockImplementation(async (_, { call }) => {
       if (call.type === "startup" || call.type === "status") return { ...linked, links: [...linked.links, { key: "pin2", name: "Mac" }] };
       if (call.type === "catalog") return call.key === "pin" ? catalog : { Catalog: { ...catalog.Catalog, name: "Mac" } };
-      return { Project: { name: "DogCodes", messages: false, tasks: [] } };
+      return { Project: { chat: true, asking: false, agents: ["codex"] } };
     });
     await mount(<><SidebarProjectMenu projects={[]} filter={null} onFilter={local} onOpenFolder={local} />
       <ProjectPicker showLan projects={[]} selectedProject={null} disabled={false} onSelect={local} /></>);
@@ -146,7 +146,7 @@ describe("LAN computers", () => {
     });
     expect(node.querySelectorAll(".sidebar-project-list .lan-picker-row")).toHaveLength(1);
     await click(".lan-picker-row");
-    expect(invoke).toHaveBeenCalledWith("core_lan_control", { call: { type: "read", project: project.id, key: "pin", task: undefined } });
+    expect(invoke).toHaveBeenCalledWith("core_lan_control", { call: { type: "read", project: project.id, key: "pin" } });
     await click(".project-picker-trigger");
     expect(node.querySelectorAll(".composer-project .lan-picker-row")).toHaveLength(2);
     expect(local).not.toHaveBeenCalled();
@@ -187,19 +187,12 @@ describe("LAN computers", () => {
     expect(node.querySelector("textarea")?.value).toBe("Windows only");
   });
 
-  it("keeps existing excerpt permissions read-only", async () => {
-    invoke.mockImplementation(async (_, { call }) => {
-      if (call.type === "startup" || call.type === "status") return linked;
-      if (call.type === "catalog") return catalog;
-      if (call.type === "history") return { History: { tasks: [{ ...firstRow, accessible: false }], next: null } };
-      if (call.type === "read" && call.task) return { Messages: [{ user: true, text: "legacy excerpt" }] };
-      return { Project: { chat: false, agents: [], messages: true } };
-    });
-    await mount(<LanHistory />);
-    await click(".history-row .task");
-    expect(node.querySelector(".user-message")?.textContent).toContain("legacy excerpt");
-    expect(node.querySelector("textarea")).toBeNull();
-    expect(invoke.mock.calls.some(([, { call }]) => call.type === "conversation")).toBe(false);
+  it("has one access setting for all conversations in an authorized project", async () => {
+    invoke.mockResolvedValue({ ...base, grants: [{ name: "Windows", key: "pin", revision: "link", mode: "all", approved: [] }] });
+    await mount();
+    expect(node.querySelectorAll(".lan-grant option")).toHaveLength(2);
+    expect(node.querySelector(".lan-grant input[type=checkbox]")).toBeNull();
+    expect(node.textContent).toContain("已有会话");
   });
 
   it("uses the local project group, task rows and transcript for host and peer chats and clears them on revocation", async () => {
@@ -270,7 +263,7 @@ describe("LAN remote chats", () => {
   });
 
   it("can revoke a single project and change a saved computer to all projects", async () => {
-    invoke.mockResolvedValue({ ...base, grants: [{ name: "Mac", key: "mac", revision: "link", mode: "perProject", approved: [project], messages: false }] });
+    invoke.mockResolvedValue({ ...base, grants: [{ name: "Mac", key: "mac", revision: "link", mode: "perProject", approved: [project] }] });
     await mount();
     await act(async () => button("撤销项目授权").click());
     expect(invoke).toHaveBeenCalledWith("core_lan_control", { call: { type: "revokeProject", key: "mac", revision: "link", project: project.id } });
@@ -285,7 +278,7 @@ describe("LAN remote chats", () => {
     invoke.mockImplementation(async (_, { call }) => {
       if (call.type === "startup" || call.type === "status") return linked;
       if (call.type === "catalog") return { Catalog: { ...catalog.Catalog, chat: false, approved: approved ? [project.id] : [] } };
-      if (call.type === "read") return { Project: { chat: approved, agents: ["codex"], messages: false, tasks: [] } };
+      if (call.type === "read") return { Project: { chat: approved, agents: ["codex"] } };
       throw Error(call.type);
     });
     await mount(<LanHistory />);
@@ -304,7 +297,7 @@ describe("LAN remote chats", () => {
     invoke.mockImplementation(async (_, { call }) => {
       if (call.type === "startup" || call.type === "status") return linked;
       if (call.type === "catalog") return catalog;
-      if (call.type === "read") return { Project: { chat, asking, agents: ["codex"], messages: false, tasks: [] } };
+      if (call.type === "read") return { Project: { chat, asking, agents: ["codex"] } };
       if (call.type === "ask") { asking = true; return "Requested"; }
       if (call.type === "send") { sent++; return { Sent: { task: "remote-task" } }; }
       if (call.type === "conversation") return { Conversation: {
@@ -342,7 +335,7 @@ describe("LAN remote chats", () => {
       if (call.type === "startup" || call.type === "status") return linked;
       if (offline) throw "Network";
       if (call.type === "catalog") return catalog;
-      return { Project: { chat: true, agents: ["codex"], messages: false, tasks: [] } };
+      return { Project: { chat: true, agents: ["codex"] } };
     });
     await mount(<LanHistory />);
     await click(".project-group .history-show-more");
@@ -363,7 +356,7 @@ describe("LAN remote chats", () => {
       if (call.type === "startup" || call.type === "status") return linked;
       if (call.type === "catalog") return catalog;
       if (call.type === "ask") return "Requested";
-      return { Project: { asking: false, chat: false, agents: [], messages: false, tasks: [] } };
+      return { Project: { asking: false, chat: false, agents: [] } };
     });
     await mount(<LanHistory />);
     await click(".project-group .history-show-more");
@@ -377,7 +370,7 @@ describe("LAN remote chats", () => {
     invoke.mockImplementation(async (_, { call }) => {
       if (call.type === "startup" || call.type === "status") return linked;
       if (call.type === "catalog") return catalog;
-      if (call.type === "read") return { Project: { chat: true, agents: ["codex"], messages: false, tasks: [] } };
+      if (call.type === "read") return { Project: { chat: true, agents: ["codex"] } };
       throw "Network";
     });
     await mount(<LanHistory />);
