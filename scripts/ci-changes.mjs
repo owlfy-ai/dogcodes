@@ -11,7 +11,7 @@ export function classifyChanges(paths, { full = false } = {}) {
   const checks = Object.fromEntries(scopes.map(scope => [scope, false]));
   for (const path of paths) {
     // Keep embedded Markdown prompts and text fixtures in their code's scope.
-    if (path.startsWith('docs/') || /^[^/]+\.(md|mdx|rst)$/i.test(path)
+    if (path.startsWith('docs/') || path.startsWith('.github/images/readme/') || /^[^/]+\.(md|mdx|rst)$/i.test(path)
       || /(^|\/)(README(?:\.[^/]+)?|AGENTS\.md)$/i.test(path)
       || /^(LICENSE|NOTICE)(\.|$)/.test(path)) continue;
 

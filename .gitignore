@@ -56,7 +56,8 @@ __pycache__/
 # Generated Tauri permissions/schema descriptions; capabilities/ remain source inputs.
 /apps/desktop/src-tauri/gen/schemas/
 
-# Local acceptance screenshots; reviewed documentation images remain public.
+# Internal documentation and local acceptance screenshots.
+/docs/
 /artifacts/
 /.local/
 /apps/desktop/src-tauri/resources/computer-use/

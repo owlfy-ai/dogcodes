@@ -24,6 +24,4 @@ failures. The CA is passed only to test subprocesses, never installed globally.
 The fixture tests remain opt-in; ignored cases do not establish acceptance.
 
 Local tests do not establish public NAT traversal, production TURN/TLS operation,
-mobile hardware decoding or real network handoff. See the
-[current work list](../../docs/CURRENT_WORK.md) for the remaining cross-platform
-and device acceptance.
+mobile hardware decoding or real network handoff.

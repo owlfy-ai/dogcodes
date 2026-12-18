@@ -341,7 +341,7 @@ test('release policy keeps experiment code and reviewed protocol fixtures, exclu
     'experiments/codex-app-server/fixtures/initialize-handshakes.json',
     'experiments/codex-app-server/fixtures/persistent-resume.json',
     'experiments/codex-app-server/fixtures/schema-fingerprints.json',
-    'apps/desktop/src-tauri/icons/icon-master.png', 'docs/assets/overview.png'];
+    'apps/desktop/src-tauri/icons/icon-master.png', '.github/images/readme/en/overview.png'];
   for (const path of local) assert.equal(privateOrGeneratedPath(path), true, path);
   for (const path of publicPaths) assert.equal(privateOrGeneratedPath(path), false, path);
   const ignored = execFileSync('git', ['check-ignore', '--stdin'], { cwd: root, input: local.join('\n')+'\n', encoding: 'utf8' });
@@ -352,6 +352,7 @@ test('release policy keeps experiment code and reviewed protocol fixtures, exclu
 
 test('source ignore rules keep required release inputs while excluding local state and outputs', () => releaseFixture(root => {
   const ignored = [
+    'docs/CURRENT_WORK.md', 'docs/implementation/notes.md',
     'release/installers/dogcodes.dmg', 'release/debug-dump.json', 'release/private/signing.pfx',
     '.claude/worktrees/branch/src/lib.rs', '.claude/launch.json', '.worktrees/branch/README.md',
     'apps/desktop/src-tauri/gen/schemas/desktop-schema.json', 'artifacts/home-project-menu.png',
@@ -365,7 +366,7 @@ test('source ignore rules keep required release inputs while excluding local sta
     'release/README.md', 'release/.env.example', 'release/tauri.signing.example.json',
     '.github/workflows/desktop.yml', '.claude/commands/review.md', '.claude/skills/review/SKILL.md',
     'apps/desktop/src-tauri/capabilities/default.json', 'apps/desktop/src-tauri/icons/icon-master.png',
-    'docs/images/overview.png', 'Cargo.lock', 'pnpm-lock.yaml', 'crates/core/src/lib.rs',
+    '.github/i18n/README.zh-CN.md', 'Cargo.lock', 'pnpm-lock.yaml', 'crates/core/src/lib.rs',
   ];
   for (const path of ignored) assert.equal(privateOrGeneratedPath(path), true, path);
   for (const path of publicPaths) assert.equal(privateOrGeneratedPath(path), false, path);
@@ -375,7 +376,7 @@ test('source ignore rules keep required release inputs while excluding local sta
 }));
 
 test('release guard rejects force-added local exports, schemas and captures without deleting them', () => releaseFixture(root => {
-  const paths = ['release/session-export.json', 'apps/desktop/src-tauri/gen/schemas/capabilities.json', 'artifacts/acceptance.png', '.claude/launch.json'];
+  const paths = ['docs/private.md', 'release/session-export.json', 'apps/desktop/src-tauri/gen/schemas/capabilities.json', 'artifacts/acceptance.png', '.claude/launch.json'];
   for (const path of paths) {
     const file = resolve(root, path);
     mkdirSync(resolve(file, '..'), { recursive: true });
