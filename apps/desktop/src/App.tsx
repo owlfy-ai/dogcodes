@@ -1,5 +1,6 @@
 import { InlineError } from "./InlineError";
-import { LanComputers } from "./LanComputers";
+import { LanProvider, LanProjectPage, type LanProject } from "./LanProjects";
+import { LanComputers, LanRequests } from "./LanComputers";
 import { lanCopy } from "./i18n/lan";
 import { RemoteDevices } from "./RemoteDevices";
 import { ComputerUsePreviewOverlay } from "./ComputerUsePreviewOverlay";
@@ -520,7 +521,8 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
   const [botTools,setBotTools] = useState<HTMLDivElement | null>(null);
   const [botPage, setBotPage] = useState(0);
   const [deliveryFocus, setDeliveryFocus] = useState<{id:string}>();
-  const [activeView, setActiveView] = useState<"conversation" | "quota" | "remote" | "lan" | "targets" | "workflow">("conversation");
+  const [activeView, setActiveView] = useState<"conversation" | "quota" | "remote" | "lan" | "lanProject" | "targets" | "workflow">("conversation");
+  const [lanProject, setLanProject] = useState<LanProject>();
   const targetsOpened = useRef(false);
   if (activeView === "targets") targetsOpened.current = true;
   /** A host chosen in the project picker on the way to a project; `entry` is null for a new one. */
@@ -1539,6 +1541,8 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
     <I18nProvider language={uiLanguage}>
       <AgentAccountsContext.Provider value={agentAccounts}>
       <AgentQuotaContext.Provider value={quotaViews}>
+      <LanProvider enabled={isTauri()} selected={activeView === "lanProject" ? lanProject : undefined}
+        open={project => { setProjectFilter(null); setLanProject(project); setActiveView("lanProject"); }}>
       <main className={`app-shell${sidebarCollapsed ? " sidebar-collapsed" : ""}${workspaceOpen ? " review-expanded" : ""}`} style={{ "--sidebar-width": `${sidebarWidth.width}px`, "--review-width": `${reviewWidth.width}px` } as React.CSSProperties}>
         <aside id="app-sidebar" className="sidebar" hidden={sidebarCollapsed}>
         <header className="sidebar-titlebar" data-tauri-drag-region="deep">
@@ -1627,6 +1631,8 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
             ? <div className="task-heading"><h1>{t("agentManagement.title", undefined, resolvedLang)}</h1></div>
             : activeView === "remote"
             ? <div className="task-heading"><h1>{t("remoteDevices.title", undefined, resolvedLang)}</h1></div>
+            : activeView === "lanProject" && lanProject
+            ? <div className="task-heading"><h1><bdi>{lanProject.name}</bdi></h1><span><bdi>{lanProject.machine}</bdi> · {lanCopy(resolvedLang).readOnly}</span></div>
             : activeView === "lan"
             ? <div className="task-heading"><h1>{lanCopy(resolvedLang).title}</h1></div>
             : activeView === "targets"
@@ -1648,6 +1654,7 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
             </>}
           </div>
         </header>
+      {activeView !== "lan" && <LanRequests lang={resolvedLang} inline />}
       {activeView === "conversation" && selectedProjectTarget && <TargetOfflineBanner targetId={selectedProjectTarget} autoConnect />}
       {selectedTaskId && <GitCredentialPrompt taskId={selectedTaskId} />}
       {isTauri() && <AppUpdateNotice running={Boolean(snapshot?.tasks.some(task => task.activePrimaryRun))} />}
@@ -1657,6 +1664,8 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
           onOpenTask={taskId => { void refresh().then(() => selectHistoryTask(taskId as TaskId)); }} />
       ) : activeView === "quota" ? (
         <QuotaCenter views={quotaViews} installations={installationsOnTarget(snapshot.installations, null)} agentUpdates={agentUpdates} refreshProgress={agentRefreshProgress} onRefresh={() => refreshAgentStatus.current()} onRecheck={(id, provider) => recheckAgent.current(id, provider)} onDetect={detectAgents} lang={resolvedLang} client={client} />
+      ) : activeView === "lanProject" && lanProject ? (
+        <LanProjectPage selected={lanProject} lang={resolvedLang} />
       ) : activeView === "lan" ? <LanComputers lang={resolvedLang} /> : activeView === "remote" ? <RemoteDevices lang={resolvedLang} /> : activeView === "targets" ? null : <section className={`workspace ${showConversation ? "has-history" : "empty-workspace"}`}
         onDragEnter={event => { if (event.dataTransfer.types.includes("Files")) { event.preventDefault(); dragDepth.current++; setDraggingFiles(true); } }}
         onDragOver={event => { if (event.dataTransfer.types.includes("Files")) { event.preventDefault(); event.dataTransfer.dropEffect = sending ? "none" : "copy"; } }}
@@ -1689,7 +1698,7 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
           <h2>{t("welcome.greeting", undefined, resolvedLang)}</h2>
           <p>{readyAgentCount > 0 ? t("welcome.readyAgentSelected", { agent: providerLabel(selectedTask.preferredExecutor.providerId) }, resolvedLang) : t("welcome.noAgentAvailable", undefined, resolvedLang)}</p>
           {approvalPanel ?? <div className="welcome-composer">
-            {!selectedTaskId && <div className="welcome-project-bar"><ProjectPicker projects={snapshot.projects} selectedProject={selectedProject}
+            {!selectedTaskId && <div className="welcome-project-bar"><ProjectPicker showLan projects={snapshot.projects} selectedProject={selectedProject}
               disabled={creatingTask || sending || Boolean(selectedTask.activePrimaryRun)}
               onSelect={projectId => { if (projectId !== selectedTask.projectId) void createConversation(projectId); }}
               onOpenFolder={() => void openProjectFolder()}
@@ -1826,6 +1835,7 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
 
       </WorkspaceShell>
     </main>
+      </LanProvider>
     {/* Window-wide status bar, VS Code style: every agent's remaining quota, at the left. */}
     <footer className="app-status-bar">
       <ComposerQuotaBar options={executorOptions} current={selectedTask.preferredExecutor}

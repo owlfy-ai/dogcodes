@@ -721,8 +721,8 @@ mod video;
 mod wire;
 mod workspace;
 
-/// Name shown on the paired phone; never used for identity or authorization.
-fn host_name() -> String {
+/// Display name for nearby devices. Never used for identity or authorization.
+pub(super) fn host_name() -> String {
     let name = sysinfo::System::host_name().unwrap_or_default();
     let name = name.trim();
     let name = name

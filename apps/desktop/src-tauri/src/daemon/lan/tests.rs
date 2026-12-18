@@ -28,6 +28,7 @@ impl Computer {
                     ..Config::default()
                 },
                 pending: BTreeMap::new(),
+                pair_error: None,
             }),
         });
         let runtime = Runtime::start(shared, Ipv4Addr::LOCALHOST).await.unwrap();
@@ -88,15 +89,58 @@ impl Computer {
         assert_eq!(local["code"].as_str().unwrap().len(), 12);
         assert_eq!(remote["inbound"], true);
         assert_eq!(local["inbound"], false);
-        self.call(json!({"type":"approve","id":local["id"]})).await;
+        assert_eq!(self.status().await["links"], json!([]));
+        assert_eq!(
+            self.lan
+                .call(&self.core, json!({"type":"approve","id":local["id"]}))
+                .await
+                .unwrap_err(),
+            "Invalid"
+        );
         remote["id"].clone()
     }
-    async fn read(&self, other: &Self, task: Option<&TaskId>) -> Result<Value> {
+    async fn connect(&self, other: &Self) {
+        let id = self.pair(other).await;
+        other.call(json!({"type":"approve","id":id})).await;
+        assert_eq!(
+            other
+                .lan
+                .call(&other.core, json!({"type":"approve","id":id}))
+                .await
+                .unwrap_err(),
+            "Expired"
+        );
+        timeout(Duration::from_secs(6), async {
+            while self.status().await["links"][0]["key"] != other.key {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        })
+        .await
+        .unwrap();
+    }
+    async fn list(&self, other: &Self) -> Result<Value> {
+        self.lan
+            .execute(
+                &self.core,
+                Call::Catalog {
+                    key: other.key.clone(),
+                    offset: 0,
+                },
+            )
+            .await
+    }
+    async fn read(
+        &self,
+        other: &Self,
+        project: &ProjectId,
+        task: Option<&TaskId>,
+    ) -> Result<Value> {
         self.lan
             .execute(
                 &self.core,
                 Call::Read {
                     key: other.key.clone(),
+                    project: project.as_str().into(),
                     task: task.map(|t| t.as_str().into()),
                 },
             )
@@ -105,28 +149,29 @@ impl Computer {
 }
 
 #[tokio::test]
-async fn pairing_is_directional_project_scoped_and_revocable() {
+async fn host_consent_alone_connects_and_lists_local_projects() {
     let a = Computer::boot("A").await;
-    let b = Computer::boot("B").await;
-    let (project, task) = b.project("shared").await;
-    let (_, hidden) = b.project("hidden").await;
-    let id = a.pair(&b).await;
-    let selection = b.status().await["projects"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|p| p["id"] == project.as_str())
-        .unwrap()
-        .clone();
-    assert_eq!(a.read(&b, None).await, Err(Error::Denied));
-    b.call(json!({"type":"approve","id":id,"project":selection}))
-        .await;
-    let view = a.read(&b, None).await.unwrap();
-    assert_eq!(view["Project"]["tasks"][0]["title"], "task shared");
-    assert!(!view.to_string().contains("hidden"));
-    assert!(!view.to_string().contains("no-disclosure"));
-    assert_eq!(a.read(&b, Some(&task)).await, Err(Error::Denied));
-    assert_eq!(b.read(&a, None).await, Err(Error::Denied));
+    let b = Computer::boot("Windows").await;
+    let (first, task) = b.project("first").await;
+    let (second, other) = b.project("second").await;
+    b.project(agent_domain::SCRATCH_PROJECT_NAME).await;
+    assert_eq!(a.list(&b).await, Err(Error::Denied));
+    a.connect(&b).await;
+    let list = a.list(&b).await.unwrap();
+    assert_eq!(list["Catalog"]["name"], "Windows");
+    assert_eq!(list["Catalog"]["projects"].as_array().unwrap().len(), 2);
+    assert!(!list.to_string().contains("no-disclosure"));
+    assert!(!list.to_string().contains("task first"));
+    assert_eq!(
+        a.read(&b, &first, None).await.unwrap()["Project"]["tasks"][0]["title"],
+        "task first"
+    );
+    assert_eq!(
+        a.read(&b, &second, None).await.unwrap()["Project"]["tasks"][0]["title"],
+        "task second"
+    );
+    assert_eq!(a.read(&b, &first, Some(&task)).await, Err(Error::Denied));
+    assert_eq!(b.list(&a).await, Err(Error::Denied));
     let saved = std::fs::read_to_string(b.lan.directory.join("peers.json")).unwrap();
     assert!(
         serde_json::from_str::<Config>(&saved)
@@ -135,19 +180,43 @@ async fn pairing_is_directional_project_scoped_and_revocable() {
             .contains_key(&a.key)
     );
     assert!(!saved.contains("private"));
-    let id = a.pair(&b).await;
-    assert_eq!(a.read(&b, None).await, Err(Error::Denied));
-    b.call(json!({"type":"approve","id":id,"project":selection,"messages":true}))
+    b.project("added later").await;
+    assert_eq!(
+        a.list(&b).await.unwrap()["Catalog"]["projects"]
+            .as_array()
+            .unwrap()
+            .len(),
+        3
+    );
+    b.call(json!({"type":"messages","key":a.key,"enabled":true}))
         .await;
     assert_eq!(
-        a.read(&b, Some(&task)).await.unwrap(),
+        a.read(&b, &first, Some(&task)).await.unwrap(),
         json!({"Messages":[]})
     );
-    assert_eq!(a.read(&b, Some(&hidden)).await, Err(Error::Denied));
+    assert_eq!(a.read(&b, &first, Some(&other)).await, Err(Error::Denied));
     b.call(json!({"type":"revoke","key":a.key})).await;
-    assert_eq!(a.read(&b, None).await, Err(Error::Denied));
+    assert_eq!(a.list(&b).await, Err(Error::Denied));
+    assert_eq!(a.read(&b, &first, None).await, Err(Error::Denied));
     a.call(json!({"type":"forget","key":b.key})).await;
     assert_eq!(a.status().await["links"], json!([]));
+}
+
+#[tokio::test]
+async fn rejected_request_does_not_establish_a_connection() {
+    let a = Computer::boot("A").await;
+    let b = Computer::boot("B").await;
+    let id = a.pair(&b).await;
+    b.call(json!({"type":"reject","id":id})).await;
+    timeout(Duration::from_secs(6), async {
+        while a.status().await["pairError"] != "Rejected" {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(a.status().await["links"], json!([]));
+    assert_eq!(b.status().await["grants"], json!([]));
 }
 
 #[tokio::test]
@@ -156,7 +225,6 @@ async fn expiry_wrong_key_and_disable_fail_closed() {
     let b = Computer::boot("B").await;
     b.project("local").await;
     let id = a.pair(&b).await;
-    let selection = b.status().await["projects"][0].clone();
     let host = b.lan.running.lock().await.as_ref().unwrap().shared.clone();
     host.state
         .lock()
@@ -167,16 +235,14 @@ async fn expiry_wrong_key_and_disable_fail_closed() {
         .expires = Instant::now();
     assert_eq!(
         b.lan
-            .call(
-                &b.core,
-                json!({"type":"approve","id":id,"project":selection})
-            )
+            .call(&b.core, json!({"type":"approve","id":id}))
             .await
             .unwrap_err(),
         "Expired"
     );
     assert_eq!(b.status().await["grants"], json!([]));
     let bad = Request::Read {
+        project: "absent".into(),
         link: id.as_str().unwrap().into(),
         task: None,
     };
@@ -188,8 +254,8 @@ async fn expiry_wrong_key_and_disable_fail_closed() {
         Error::Denied
     );
     b.call(json!({"type":"disable"})).await;
-    assert_eq!(b.status().await, json!({"enabled":false}));
-    assert!(a.read(&b, None).await.is_err());
+    assert_eq!(b.status().await, json!({"enabled":false,"name":"B"}));
+    assert!(a.list(&b).await.is_err());
 }
 
 #[test]
@@ -240,9 +306,7 @@ async fn mdns_same_alias_and_changed_route() {
     .expect("discover both peers over multicast");
     assert_eq!(a.status().await["nearby"].as_array().unwrap().len(), 1);
     b.project("local").await;
-    let id = a.pair(&b).await;
-    b.call(json!({"type":"approve","id":id,"project":b.status().await["projects"][0]}))
-        .await;
+    a.connect(&b).await;
     // The persisted route is now stale. Only the freshly discovered route can work.
     let client = a.lan.running.lock().await.as_ref().unwrap().shared.clone();
     client
@@ -255,36 +319,42 @@ async fn mdns_same_alias_and_changed_route() {
         .unwrap()
         .address = a.address;
     assert_eq!(a.status().await["links"][0]["nearby"], true);
-    assert_eq!(a.read(&b, None).await.unwrap()["Project"]["name"], "local");
+    assert_eq!(
+        a.list(&b).await.unwrap()["Catalog"]["projects"][0]["name"],
+        "local"
+    );
 }
 
 #[tokio::test]
-async fn moving_a_project_invalidates_the_saved_grant() {
+async fn legacy_grants_stay_narrow_until_explicitly_upgraded() {
     let a = Computer::boot("A").await;
     let b = Computer::boot("B").await;
-    let (project_id, _) = b.project("local").await;
-    let id = a.pair(&b).await;
-    let project = b.status().await["projects"][0].clone();
-    b.call(json!({"type":"approve","id":id,"project":project}))
-        .await;
-    assert!(a.read(&b, None).await.is_ok());
-    let destination = tempfile::tempdir().unwrap();
-    let mut update = CommandEnvelope::local(CoreCommand::UpdateProject(RegisterProject {
-        target_id: None,
-        project_id,
-        display_name: "local".into(),
-        path: destination.path().to_string_lossy().into_owned(),
-        additional_directories: vec![],
-    }));
-    update.expected_stream_version = project["version"].as_u64();
-    b.core.execute(update).await.unwrap();
-    assert_eq!(a.read(&b, None).await, Err(Error::Denied));
-    let id = a.pair(&b).await;
+    let (first, task) = b.project("first").await;
+    let (second, _) = b.project("second").await;
+    a.connect(&b).await;
+    let host = b.lan.running.lock().await.as_ref().unwrap().shared.clone();
+    let snapshot = catalog::snapshot(&b.core).await.unwrap();
+    let original = catalog::projects(&snapshot)
+        .find(|p| p.id == first.as_str())
+        .unwrap();
+    {
+        let mut state = host.state.lock().await;
+        let id = state.config.grants[&a.key].id.clone();
+        let old: Grant =
+            serde_json::from_value(json!({"name":"A","id":id,"project":original,"messages":true}))
+                .unwrap();
+        state.config.grants.insert(a.key.clone(), old);
+    }
     assert_eq!(
-        b.lan
-            .call(&b.core, json!({"type":"approve","id":id,"project":project}))
-            .await
-            .unwrap_err(),
-        "Denied"
+        a.list(&b).await.unwrap()["Catalog"]["projects"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
     );
+    assert_eq!(a.read(&b, &second, None).await, Err(Error::Denied));
+    assert!(a.read(&b, &first, Some(&task)).await.is_ok());
+    b.call(json!({"type":"shareAll","key":a.key})).await;
+    assert!(a.read(&b, &second, None).await.is_ok());
+    assert_eq!(a.read(&b, &first, Some(&task)).await, Err(Error::Denied));
 }

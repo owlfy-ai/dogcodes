@@ -1,3 +1,4 @@
+import { LanProjectRows, useLanItems } from "./LanProjects";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ProjectId, ProjectSummary } from "@dogcodes/protocol";
 import { FloatingPopover } from "./FloatingPopover";
@@ -18,7 +19,8 @@ export function projectOptions(projects: ProjectSummary[], query: string, home: 
     && `${project.displayName} ${project.targetId ? hosts.get(project.targetId) ?? "" : ""} ${[project.path, ...(project.additionalDirectories??[])].flatMap(path => [path, homeRelativePath(path, home)]).join(" ")}`.toLocaleLowerCase().includes(search));
 }
 
-export function ProjectPicker({ emptyLabel, onClear, projects, selectedProject, disabled, onSelect, onOpenFolder, onChooseHost, onNewHost, targetApi = tauriTargetApi }: {
+export function ProjectPicker({ showLan = false, emptyLabel, onClear, projects, selectedProject, disabled, onSelect, onOpenFolder, onChooseHost, onNewHost, targetApi = tauriTargetApi }: {
+  showLan?: boolean;
   projects: ProjectSummary[];
   selectedProject: ProjectSummary | null;
   disabled: boolean;
@@ -35,6 +37,7 @@ export function ProjectPicker({ emptyLabel, onClear, projects, selectedProject, 
   const home = useHomeDirectory();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
+  const lan = useLanItems(query, showLan);
   const [entries, setEntries] = useState<TargetEntry[]>([]);
   const [hostsLoaded, setHostsLoaded] = useState(false);
   const [hostsOpen, setHostsOpen] = useState(false);
@@ -50,7 +53,7 @@ export function ProjectPicker({ emptyLabel, onClear, projects, selectedProject, 
     }
     return [...byHost.entries()].sort(([a], [b]) => (a ? 1 : 0) - (b ? 1 : 0));
   }, [options]);
-  const grouped = groups.some(([targetId]) => targetId);
+  const grouped = lan.items.length > 0 || groups.some(([targetId]) => targetId);
   const root = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const scratch = projects.find(project => project.displayName === SCRATCH_PROJECT_NAME);
@@ -122,7 +125,8 @@ export function ProjectPicker({ emptyLabel, onClear, projects, selectedProject, 
             </button>)}
           </div>;
         })}
-        {options.length === 0 && <p className="project-picker-empty">{t(query ? "projectPicker.noMatches" : "projectPicker.noProjects")}</p>}
+        <LanProjectRows list={lan} finish={() => { setOpen(false); trigger.current?.focus(); }} />
+        {options.length === 0 && !lan.items.length && !lan.loading && <p className="project-picker-empty">{t(query ? "projectPicker.noMatches" : "projectPicker.noProjects")}</p>}
       </div>
       <div className="project-picker-actions">
         {onOpenFolder && <button type="button" onClick={() => { setOpen(false); onOpenFolder(); }}><svg className="workspace-folder" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M10 4v12M4 10h12" /></svg>{t("projectPicker.createProject")}</button>}

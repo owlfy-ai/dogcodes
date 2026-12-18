@@ -35,6 +35,7 @@ enum Error {
     Expired,
     Disabled,
     Busy,
+    Rejected,
 }
 type Result<T> = std::result::Result<T, Error>;
 fn decode_key(s: &str) -> Result<[u8; 32]> {
@@ -56,6 +57,8 @@ fn label(s: &str) -> Option<String> {
 struct Config {
     identity: String,
     #[serde(default)]
+    name: String,
+    #[serde(default)]
     port: u16,
     links: BTreeMap<String, Link>,
     grants: BTreeMap<String, Grant>,
@@ -69,9 +72,19 @@ struct Link {
 #[derive(Clone, Deserialize, Serialize, PartialEq)]
 struct Grant {
     name: String,
-    project: Project,
+    #[serde(rename = "project")]
+    scope: Scope,
     messages: bool,
     id: String,
+}
+// Keep old single-project grants narrow until the owner explicitly upgrades.
+// The previous on-disk representation was a bare Project object.
+#[derive(Clone, Deserialize, Serialize, PartialEq)]
+enum Scope {
+    #[serde(rename = "all")]
+    All,
+    #[serde(untagged)]
+    Single(Project),
 }
 struct Pending {
     name: String,
@@ -82,6 +95,7 @@ struct Pending {
 }
 struct State {
     config: Config,
+    pair_error: Option<Error>,
     pending: BTreeMap<String, Pending>,
 }
 struct Shared {
@@ -102,6 +116,9 @@ impl Shared {
         let name = label(&name).ok_or(Error::Invalid)?;
         let mut state = self.state.lock().await;
         let now = Instant::now();
+        if address.is_some() {
+            state.pair_error = None;
+        }
         state.pending.retain(|_, p| {
             p.expires > now && (p.peer != peer || p.address.is_some() != address.is_some())
         });
@@ -120,7 +137,31 @@ impl Shared {
         Ok(())
     }
 
-    async fn read(&self, peer: &str, link: &str, task: Option<String>) -> Result<Reply> {
+    async fn check(&self, peer: &str, id: &str) -> Reply {
+        let state = self.state.lock().await;
+        if state.config.grants.get(peer).is_some_and(|g| g.id == id) {
+            Reply::Accepted
+        } else if state
+            .pending
+            .get(id)
+            .is_some_and(|p| p.peer == peer && p.address.is_none() && p.expires > Instant::now())
+        {
+            Reply::Waiting
+        } else {
+            Reply::Denied
+        }
+    }
+
+    async fn read(&self, peer: &str, request: Request) -> Result<Reply> {
+        let (link, project, task, offset) = match request {
+            Request::Catalog { link, offset } => (link, None, None, offset),
+            Request::Read {
+                link,
+                project,
+                task,
+            } => (link, Some(project), task, 0),
+            _ => return Err(Error::Denied),
+        };
         let grant = self
             .state
             .lock()
@@ -131,63 +172,101 @@ impl Shared {
             .filter(|g| g.id == link)
             .cloned()
             .ok_or(Error::Denied)?;
-        let response = catalog::read(&self.core, &grant, task).await?;
+        let response = if let Some(project) = project {
+            catalog::read(&self.core, &grant, &project, task).await?
+        } else {
+            catalog::list(&self.core, &grant, &self.name, offset).await?
+        };
         if self.state.lock().await.config.grants.get(peer) != Some(&grant) {
             return Err(Error::Denied);
         }
         Ok(response)
     }
 
+    // A request already represents the initiating user's consent. Only save a
+    // link after the pinned host confirms this exact pairing transcript.
+    async fn await_approval(self: Arc<Self>, id: String, peer: String, address: SocketAddrV4) {
+        let request = Request::Check { link: id.clone() };
+        loop {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            if self
+                .state
+                .lock()
+                .await
+                .pending
+                .get(&id)
+                .is_none_or(|p| p.expires <= Instant::now())
+            {
+                return;
+            }
+            let reply = match wire::exchange(&self.identity, address, Some(&peer), &request).await {
+                Ok((_, _, Reply::Waiting)) | Err(Error::Network) => continue,
+                Ok((_, _, reply)) => reply,
+                Err(_) => Reply::Denied,
+            };
+            let mut state = self.state.lock().await;
+            let Some(pending) = state.pending.get(&id) else {
+                return;
+            };
+            if pending.expires <= Instant::now() {
+                return;
+            }
+            if matches!(reply, Reply::Accepted) {
+                let mut config = state.config.clone();
+                config.links.insert(
+                    peer.clone(),
+                    Link {
+                        name: pending.name.clone(),
+                        address,
+                        id: id.clone(),
+                    },
+                );
+                if identity::save(&self.directory, &config).is_err() {
+                    state.pair_error = Some(Error::Storage);
+                } else {
+                    state.config = config;
+                }
+            } else {
+                state.pair_error = Some(Error::Rejected);
+            }
+            state.pending.remove(&id);
+            return;
+        }
+    }
+
     async fn change(&self, call: Call) -> Result<()> {
-        let selection = if let Call::Approve {
-            project: Some(ref project),
-            ..
-        } = call
-        {
-            let snapshot = catalog::snapshot(&self.core).await?;
-            Some(
-                catalog::projects(&snapshot)
-                    .find(|p| p == project)
-                    .ok_or(Error::Denied)?,
-            )
-        } else {
-            None
-        };
         let mut state = self.state.lock().await;
         let mut config = state.config.clone();
         let mut confirmed = None;
         match call {
-            Call::Approve { id, messages, .. } => {
+            Call::Approve { id } => {
                 let p = state
                     .pending
                     .get(&id)
                     .filter(|p| p.expires > Instant::now())
                     .ok_or(Error::Expired)?;
-                match (p.address, selection) {
-                    (Some(address), None) if !messages => {
-                        config.links.insert(
-                            p.peer.clone(),
-                            Link {
-                                name: p.name.clone(),
-                                address,
-                                id: id.clone(),
-                            },
-                        );
-                    }
-                    (None, Some(project)) => {
-                        config.grants.insert(
-                            p.peer.clone(),
-                            Grant {
-                                name: p.name.clone(),
-                                project,
-                                messages,
-                                id: id.clone(),
-                            },
-                        );
-                    }
-                    _ => return Err(Error::Invalid),
+                if p.address.is_some() {
+                    return Err(Error::Invalid);
                 }
+                config.grants.insert(
+                    p.peer.clone(),
+                    Grant {
+                        name: p.name.clone(),
+                        scope: Scope::All,
+                        messages: false,
+                        id: id.clone(),
+                    },
+                );
                 confirmed = Some(id);
+            }
+            Call::ShareAll { key } => {
+                let grant = config.grants.get_mut(&key).ok_or(Error::Denied)?;
+                grant.scope = Scope::All;
+                // Never extend a previous message permission to more projects.
+                grant.messages = false;
+            }
+            Call::Messages { key, enabled } => {
+                config.grants.get_mut(&key).ok_or(Error::Denied)?.messages = enabled;
             }
             Call::Reject { id } => {
                 state.pending.remove(&id);
@@ -213,6 +292,7 @@ impl Shared {
 struct Runtime {
     shared: Arc<Shared>,
     listener: JoinHandle<()>,
+    approvals: JoinSet<()>,
     discovery: Option<discovery::Discovery>,
     port: u16,
 }
@@ -232,10 +312,13 @@ impl Runtime {
             Err(e) => return Err(e.into()),
         };
         let port = socket.local_addr()?.port();
-        if preferred != port {
+        {
             let mut state = shared.state.lock().await;
-            state.config.port = port;
-            identity::save(&shared.directory, &state.config)?;
+            if preferred != port || state.config.name != shared.name {
+                state.config.port = port;
+                state.config.name.clone_from(&shared.name);
+                identity::save(&shared.directory, &state.config)?;
+            }
         }
         let discovery = if bind.is_loopback() {
             None
@@ -263,6 +346,7 @@ impl Runtime {
         Ok(Self {
             shared,
             listener,
+            approvals: JoinSet::new(),
             discovery,
             port,
         })
@@ -286,7 +370,7 @@ impl Runtime {
             .iter()
             .map(|(id, p)| {
                 json!({
-                    "id": id, "name": p.name, "inbound": p.address.is_none(),
+                    "id": id, "name": p.name, "inbound": p.address.is_none(), "address": p.address,
                     "seconds": (p.expires-now).as_secs(), "code": id[..12].to_ascii_uppercase()
                 })
             })
@@ -297,23 +381,26 @@ impl Runtime {
             .iter()
             .map(|(key, link)| {
                 let visible = decode_key(key).is_ok_and(|k| nearby.iter().any(|n| n.matches(&k)));
-                json!({"key": key, "name": link.name, "nearby": visible})
+                json!({"key": key, "name": link.name, "nearby": visible, "revision":link.id})
             })
             .collect::<Vec<_>>();
-        let grants = state.config.grants.iter().map(|(key, g)| {
-            json!({"key": key, "name": g.name, "project": g.project.name, "messages": g.messages})
-        }).collect::<Vec<_>>();
-        let needs_projects = state.pending.values().any(|p| p.address.is_none());
-        drop(state);
-        let projects = if needs_projects {
-            catalog::projects(&catalog::snapshot(&self.shared.core).await?).collect::<Vec<_>>()
-        } else {
-            vec![]
-        };
+        let grants = state
+            .config
+            .grants
+            .iter()
+            .map(|(key, g)| {
+                let project = match &g.scope {
+                    Scope::All => None,
+                    Scope::Single(p) => Some(&p.name),
+                };
+                json!({"key": key, "name": g.name, "project": project, "messages": g.messages})
+            })
+            .collect::<Vec<_>>();
+        let pair_error = state.pair_error.map(|e| format!("{e:?}"));
         Ok(json!({
             "enabled": true, "name": self.shared.name, "addresses": addresses,
             "discovery": self.discovery.is_some(), "nearby": nearby, "pending": pending,
-            "links": links, "grants": grants, "projects": projects
+            "links": links, "grants": grants, "pairError": pair_error
         }))
     }
 }
@@ -331,9 +418,18 @@ enum Call {
     },
     Approve {
         id: String,
-        project: Option<Project>,
+    },
+    ShareAll {
+        key: String,
+    },
+    Messages {
+        key: String,
+        enabled: bool,
+    },
+    Catalog {
+        key: String,
         #[serde(default)]
-        messages: bool,
+        offset: usize,
     },
     Reject {
         id: String,
@@ -346,6 +442,7 @@ enum Call {
     },
     Read {
         key: String,
+        project: String,
         task: Option<String>,
     },
 }
@@ -385,6 +482,7 @@ impl Lan {
                     identity,
                     state: Mutex::new(State {
                         config,
+                        pair_error: None,
                         pending: BTreeMap::new(),
                     }),
                 });
@@ -395,7 +493,17 @@ impl Lan {
             }
             Call::Status => {
                 return match running.as_ref() {
-                    None => Ok(json!({"enabled":false})),
+                    None => {
+                        // Suggest a name before enabling. Never open the keychain here.
+                        let saved = std::fs::read(self.directory.join("peers.json"))
+                            .ok()
+                            .and_then(|raw| serde_json::from_slice::<Config>(&raw).ok())
+                            .and_then(|config| label(&config.name));
+                        let name = saved.unwrap_or_else(|| {
+                            super::remote::host_name().chars().take(48).collect()
+                        });
+                        Ok(json!({"enabled":false,"name":name}))
+                    }
                     Some(runtime) => runtime.status().await,
                 };
             }
@@ -413,9 +521,21 @@ impl Lan {
                         let Reply::Pair { name } = reply else {
                             return Err(Error::Denied);
                         };
-                        shared.pending(id, peer, name, Some(address)).await?;
+                        let mut guard = self.running.lock().await;
+                        let runtime = guard
+                            .as_mut()
+                            .filter(|r| Arc::ptr_eq(&shared, &r.shared))
+                            .ok_or(Error::Disabled)?;
+                        shared
+                            .pending(id.clone(), peer.clone(), name, Some(address))
+                            .await?;
+                        while runtime.approvals.try_join_next().is_some() {}
+                        runtime
+                            .approvals
+                            .spawn(shared.await_approval(id, peer, address));
                     }
-                    Call::Read { key, task } => {
+                    Call::Read { ref key, .. } | Call::Catalog { ref key, .. } => {
+                        let key = key.clone();
                         let link = shared
                             .state
                             .lock()
@@ -435,9 +555,17 @@ impl Lan {
                         routes.truncate(2);
                         routes.push(link.address);
                         drop(running);
-                        let request = Request::Read {
-                            link: link.id.clone(),
-                            task,
+                        let request = match call {
+                            Call::Catalog { offset, .. } => Request::Catalog {
+                                link: link.id.clone(),
+                                offset,
+                            },
+                            Call::Read { project, task, .. } => Request::Read {
+                                link: link.id.clone(),
+                                project,
+                                task,
+                            },
+                            _ => return Err(Error::Invalid),
                         };
                         let mut error = Error::Network;
                         for address in routes {
@@ -447,7 +575,9 @@ impl Lan {
                                 Ok((
                                     _,
                                     _,
-                                    reply @ (Reply::Project { .. } | Reply::Messages(_)),
+                                    reply @ (Reply::Catalog { .. }
+                                    | Reply::Project { .. }
+                                    | Reply::Messages(_)),
                                 )) => {
                                     let guard = self.running.lock().await;
                                     if !guard

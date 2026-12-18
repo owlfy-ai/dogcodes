@@ -14,11 +14,32 @@ use tokio::{
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) enum Request {
-    Pair { name: String },
-    Read { link: String, task: Option<String> },
+    Pair {
+        name: String,
+    },
+    Check {
+        link: String,
+    },
+    Catalog {
+        link: String,
+        offset: usize,
+    },
+    Read {
+        link: String,
+        project: String,
+        task: Option<String>,
+    },
 }
 #[derive(Serialize, Deserialize, Debug)]
 pub(super) enum Reply {
+    Waiting,
+    Accepted,
+    Catalog {
+        name: String,
+        messages: bool,
+        projects: Vec<super::Project>,
+        next: Option<usize>,
+    },
     Pair {
         name: String,
     },
@@ -119,10 +140,10 @@ pub(super) async fn serve(shared: Arc<Shared>, mut stream: TcpStream) -> Result<
                 name: shared.name.clone(),
             }
         }
-        Request::Read { link, task } => shared
-            .read(&peer, &link, task)
-            .await
-            .unwrap_or(Reply::Denied),
+        Request::Check { link } => shared.check(&peer, &link).await,
+        request @ (Request::Read { .. } | Request::Catalog { .. }) => {
+            shared.read(&peer, request).await.unwrap_or(Reply::Denied)
+        }
     };
     let bytes = serde_json::to_vec(&response).map_err(|_| Error::Invalid)?;
     send(&mut stream, &noise.seal(&bytes)?).await

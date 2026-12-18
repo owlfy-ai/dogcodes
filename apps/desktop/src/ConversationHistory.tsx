@@ -1,3 +1,4 @@
+import { LanHistory } from "./LanProjects";
 import { InlineError } from "./InlineError";
 import { useSharedHistoryPreferences, retrySharedHistoryPreferences } from "./sharedHistoryPreferences";
 import { useEffect, useId, useMemo, useRef, useState, type DragEvent, type HTMLAttributes, type ReactElement } from "react";
@@ -328,6 +329,7 @@ export function ConversationHistory({ attention = NO_ATTENTION, projects, tasks:
         </div>
       </section>;
     })}
+    {!projectFilter && <LanHistory />}
     </HistorySection>
     {removedProjects.length > 0 && <details className="removed-projects"><summary>{t("history.removedProjects", { count: removedProjects.length })}</summary>
       {removedProjects.map(project => <button key={project.projectId} type="button" disabled={preferencesBusy} onClick={() => updateProjectPreference(project.projectId, null)}>{t("history.restoreProject", { name: project.displayName })}</button>)}

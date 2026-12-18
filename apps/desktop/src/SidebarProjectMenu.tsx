@@ -1,3 +1,4 @@
+import { LanProjectRows, useLanItems } from "./LanProjects";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ProjectId, ProjectSummary } from "@dogcodes/protocol";
 import { FloatingPopover } from "./FloatingPopover";
@@ -41,6 +42,7 @@ export function SidebarProjectMenu({ projects, filter, onFilter, onOpenFolder, o
   const home = useHomeDirectory();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
+  const lan = useLanItems(query);
   const [entries, setEntries] = useState<TargetEntry[]>([]);
   const [hostsOpen, setHostsOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
@@ -88,7 +90,7 @@ export function SidebarProjectMenu({ projects, filter, onFilter, onOpenFolder, o
         <svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><circle cx="9" cy="9" r="5.5" /><path d="m13 13 3.5 3.5" /></svg>
         <input autoFocus aria-label={t("projectPicker.searchProjects")} placeholder={t("projectPicker.searchProjects")} value={query}
           onChange={event => setQuery(event.target.value)} onKeyDown={event => {
-            if (event.key === "Enter") { event.preventDefault(); if (search && listed[0]) choose(listed[0].projectId); }
+            if (event.key === "Enter") { event.preventDefault(); if (search && listed[0]) choose(listed[0].projectId); else if (search && lan.items[0]) { finish(); lan.open?.(lan.items[0]); } }
             if (event.key === "ArrowDown") { event.preventDefault(); root.current?.querySelector<HTMLButtonElement>(".sidebar-project-popover .project-picker-actions button")?.focus(); }
           }} />
       </label>
@@ -112,8 +114,8 @@ export function SidebarProjectMenu({ projects, filter, onFilter, onOpenFolder, o
         </div>}
       </div>}
       <div className="project-picker-list sidebar-project-list" role="group" aria-label={t("projectPicker.filterTitle")}>
-        {!search && <button type="button" aria-pressed={!filtered} onClick={() => choose(null)}>
-          <FolderIcon /><span className="project-picker-copy">{t("projectPicker.allProjects")}</span>{!filtered && <Check />}
+        {!search && <button type="button" aria-pressed={!filtered && !lan.selected} onClick={() => choose(null)}>
+          <FolderIcon /><span className="project-picker-copy">{t("projectPicker.allProjects")}</span>{!filtered && !lan.selected && <Check />}
         </button>}
         {listed.map(project => <button type="button" key={project.projectId} aria-pressed={project.projectId === filter}
           data-tooltip={project.displayName === SCRATCH_PROJECT_NAME ? undefined : [project.path, ...project.additionalDirectories].join("\n")}
@@ -123,7 +125,8 @@ export function SidebarProjectMenu({ projects, filter, onFilter, onOpenFolder, o
           {project.targetId && <small className="sidebar-project-host"><SidebarNavIcon kind="server" />{hosts.get(project.targetId) ?? t("executionTargets.title")}</small>}
           {project.projectId === filter && <Check />}
         </button>)}
-        {search && listed.length === 0 && <p className="project-picker-empty">{t("projectPicker.noMatches")}</p>}
+        <LanProjectRows list={lan} finish={finish} />
+        {search && listed.length === 0 && !lan.items.length && !lan.loading && <p className="project-picker-empty">{t("projectPicker.noMatches")}</p>}
       </div>
     </FloatingPopover>}
   </div>;

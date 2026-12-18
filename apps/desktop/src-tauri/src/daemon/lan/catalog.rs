@@ -1,12 +1,12 @@
 //! Local projections only. Never forward daemon RPCs or return raw Core records.
 use super::{
-    Core, Error, Grant, Result,
+    Core, Error, Grant, Result, Scope,
     wire::{Message, Reply, Task},
 };
 use agent_protocol::{BootstrapSnapshot, ProjectSummary};
 use serde::{Deserialize, Serialize};
 
-#[derive(Serialize, Deserialize, Clone, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 pub(super) struct Project {
     pub id: String,
     pub name: String,
@@ -30,15 +30,51 @@ pub(super) fn projects(snapshot: &BootstrapSnapshot) -> impl Iterator<Item = Pro
         })
 }
 
-pub(super) async fn read(core: &Core, grant: &Grant, task: Option<String>) -> Result<Reply> {
-    let snapshot = snapshot(core).await?;
-    if !projects(&snapshot).any(|p| p == grant.project) {
-        return Err(Error::Denied);
+fn permits(grant: &Grant, project: &Project) -> bool {
+    match &grant.scope {
+        Scope::All => true,
+        Scope::Single(original) => original == project,
     }
+}
+
+// Bound each page to fit one Noise frame, even for long Unicode project names.
+pub(super) async fn list(core: &Core, grant: &Grant, name: &str, offset: usize) -> Result<Reply> {
+    const PAGE: usize = 64;
+    let snapshot = snapshot(core).await?;
+    let mut visible = projects(&snapshot)
+        .filter(|p| permits(grant, p))
+        .skip(offset);
+    let page = visible
+        .by_ref()
+        .take(PAGE)
+        .map(|mut p| {
+            p.name = excerpt(&p.name, 120);
+            p
+        })
+        .collect();
+    let next = visible.next().map(|_| offset + PAGE);
+    Ok(Reply::Catalog {
+        messages: grant.messages,
+        name: name.to_owned(),
+        projects: page,
+        next,
+    })
+}
+
+pub(super) async fn read(
+    core: &Core,
+    grant: &Grant,
+    project: &str,
+    task: Option<String>,
+) -> Result<Reply> {
+    let snapshot = snapshot(core).await?;
+    let selected = projects(&snapshot)
+        .find(|p| p.id == project && permits(grant, p))
+        .ok_or(Error::Denied)?;
     let mut tasks = snapshot
         .tasks
         .iter()
-        .filter(|t| t.project_id.as_str() == grant.project.id && t.working_directory.is_none());
+        .filter(|t| t.project_id.as_str() == project && t.working_directory.is_none());
     if let Some(id) = task {
         if !grant.messages {
             return Err(Error::Denied);
@@ -67,7 +103,7 @@ pub(super) async fn read(core: &Core, grant: &Grant, task: Option<String>) -> Re
         return Ok(Reply::Messages(messages));
     }
     Ok(Reply::Project {
-        name: excerpt(&grant.project.name, 120),
+        name: excerpt(&selected.name, 120),
         messages: grant.messages,
         tasks: tasks
             .take(50)
