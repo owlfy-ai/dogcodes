@@ -13,7 +13,7 @@ import { ComputerUseActivity } from "./ComputerUseActivity";
 import { ForkOrigin } from "./ForkOrigin";
 import { useI18n } from "./i18n";
 import { Fragment, memo, useMemo, useContext, useEffect, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "./projectRuntime";
 import type {
   ArtifactMetadata,
   CoreClient,

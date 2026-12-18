@@ -186,10 +186,14 @@ fn opencode_says_itself_which_account_is_signed_in() {
         bin.path(),
         &[],
     );
-    assert_eq!(reply["Ok"]["readings"][0]["kind"], "go");
+    let readings = reply["Ok"]["readings"].as_array().unwrap();
+    assert_eq!(readings.len(), 2);
+    assert_eq!(readings[0]["kind"], "open_code_balance");
+    assert_eq!(readings[1]["kind"], "go");
     assert!(!reply.to_string().contains("secret"));
     let config = std::fs::read_to_string(bin.path().join("curl.stdin")).unwrap();
     assert!(config.contains("Authorization: Bearer access-secret"));
+    assert!(config.contains("x-org-id: org-1"));
     assert!(config.contains("x-opencode-org-id: org-1"));
     assert!(!config.contains("refresh-secret"));
 }

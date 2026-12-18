@@ -28,6 +28,7 @@ pub mod workflow;
 pub use execution_admission::{AcceptedExecution, ExecutionAdmission};
 mod browser_use;
 pub use browser_use::runtime as browser_runtime;
+pub use browser_use::ssh_preview::forward as forward_ssh_preview;
 pub mod computer_use;
 pub mod device_provider;
 pub mod history;

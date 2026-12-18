@@ -1,4 +1,4 @@
-import { invoke, isLanTask } from "./projectRuntime";
+import { projectHost } from "./projectRuntime";
 import { useEffect, useState } from "react";
 import { localServers } from "./PreviewDock";
 import type { OutputBatch } from "./terminalClient";
@@ -13,7 +13,7 @@ export function RunServer({ taskId, id, open }: { taskId: string; id: string; op
     let tail = "";
     const read = async () => {
       try {
-        const batch = await invoke<OutputBatch>("core_terminal_read", { id, after: cursor, ...(isLanTask(taskId) && { taskId }) });
+        const batch = await projectHost(taskId).output<OutputBatch>(id, cursor);
         if (disposed || batch.info.taskId !== taskId || batch.info.id !== id) return;
         cursor = Math.max(batch.next, batch.info.outputEnd - 8192);
         tail = (tail + new TextDecoder().decode(Uint8Array.from(batch.bytes))).slice(-8192);

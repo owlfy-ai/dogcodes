@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { bindRuntime, invoke, ProjectRuntime, watchRuntime } from "./projectRuntime";
+import { bindProjectHosts, projectHost, bindRuntime, invoke, ProjectRuntime, watchRuntime } from "./projectRuntime";
 import { lanTerminal } from "./terminalClient";
 const api = vi.hoisted(() => vi.fn());
 vi.mock("@tauri-apps/api/core", () => ({ invoke: api, isTauri: () => true }));
@@ -11,6 +11,31 @@ describe("project runtime", () => {
   let release: () => void;
   beforeEach(() => { api.mockReset(); release = bindRuntime(runtime); });
   afterEach(() => release());
+
+  it("routes local, SSH, LAN and LAN-managed SSH through the owning Core", async () => {
+    const unbind = bindProjectHosts({
+      projects: [{ projectId: "prj_1", targetId: "server", path: "/repo", taskCount: 1, additionalDirectories: [], displayName: "P" }],
+      tasks: [{ taskId: "tsk_ssh", projectId: "prj_1", title: "session", preferredExecutor: { providerId: "codex", installationId: null }, streamVersion: 1, activePrimaryRun: null }],
+    });
+    const relay = new ProjectRuntime({ ...scope, key: "second" }, "server");
+    const stop = bindRuntime(relay);
+    try {
+      for (const [id, route] of [["tsk_local", "local"], ["tsk_ssh", "ssh"], [taskId, "lan"], [relay.id, "lan-ssh"]]) {
+        const host = projectHost(id);
+        expect(host.route).toBe(route);
+        expect(host.capabilities.localPaths).toBe(route === "local");
+        expect(host.capabilities.computerUse).toBe(route === "local");
+        const paired = route.startsWith("lan");
+        api.mockResolvedValueOnce(paired ? { Runtime: { data: ["/repo"] } } : ["/repo"]);
+        expect(await invoke("core_workspace_roots", { taskId: id })).toEqual(["/repo"]);
+        const last = api.mock.calls.at(-1)!;
+        expect(last[0]).toBe(paired ? "core_lan_control" : "core_workspace_roots");
+        if (paired) expect(last[1].call).toMatchObject({ key: host.owner, task: scope.task, project: scope.project });
+      }
+    } finally { unbind(); stop(); }
+    expect(projectHost(relay.id).connected).toBe(false);
+    expect(() => projectHost(relay.id).terminal()).toThrow();
+  });
 
   it("reads once on subscribe, skips idle polls and resyncs after a LAN interruption", async () => {
     vi.useFakeTimers();
@@ -41,6 +66,12 @@ describe("project runtime", () => {
     release();
     await expect(invoke("core_workspace_roots", { taskId })).rejects.toThrow();
     expect(api).toHaveBeenCalledTimes(1);
+  });
+  it("requests child history only from the owning task", async () => {
+    api.mockResolvedValueOnce({ Runtime: { data: [] } });
+    await invoke("core_subagent_history", { taskId, itemId: `tool:${taskId}:a` });
+    expect(api.mock.calls[0][1].call).toEqual({ type: "runtime", ...scope,
+      operation: { kind: "subagent", args: `tool:${scope.task}:a` } });
   });
   it("scopes reads and mutation receipts without rewriting patches", async () => {
     const file = { taskId, path: taskId, root: 0 };

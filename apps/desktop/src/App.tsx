@@ -1,5 +1,6 @@
+import { lanAttachmentPath } from "./lanAttachments";
 import { ConfirmDialog } from "./AppDialog";
-import { lanTerminal } from "./terminalClient";
+import { bindProjectHosts, projectHost } from "./projectRuntime";
 import { InlineError } from "./InlineError";
 import { useLanConversation } from "./useLanConversation";
 import { LanProvider, lanSummary, lanTaskId, useLan, type LanProject } from "./LanProjects";
@@ -525,6 +526,7 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
   const [botPage, setBotPage] = useState(0);
   const [deliveryFocus, setDeliveryFocus] = useState<{id:string}>();
   const [activeView, setActiveView] = useState<"conversation" | "quota" | "remote" | "lan" | "lanProject" | "targets" | "workflow">("conversation");
+  const shellElement = useRef<HTMLElement>(null);
   const lanNewConversation = useRef<(() => void) | null>(null);
   const [lanProject, setLanProject] = useState<LanProject>();
   const targetsOpened = useRef(false);
@@ -533,6 +535,7 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
   const [hostFlow, setHostFlow] = useState<{ entry: TargetEntry | null } | null>(null);
   const [startupError, setStartupError] = useState(false);
   const [snapshot, setSnapshot] = useState<BootstrapSnapshot | null>(null);
+  useLayoutEffect(() => snapshot ? bindProjectHosts(snapshot) : undefined, [snapshot]);
   const [selectedTaskId, setSelectedTaskId] = useState<TaskId | null>(null);
   const pendingApprovalResponses = usePendingApprovalResponses(selectedTaskId);
   const cancelGuard = useRef(false);
@@ -1553,7 +1556,7 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
       <LanProvider enabled={isTauri()} selected={activeView === "lanProject" ? lanProject : undefined}
         open={project => { setProjectFilter(null); setLanProject(project); setActiveView("lanProject"); }}>
       <LanRequests lang={resolvedLang} />
-      <main className={`app-shell${sidebarCollapsed ? " sidebar-collapsed" : ""}${workspaceOpen ? " review-expanded" : ""}`} style={{ "--sidebar-width": `${sidebarWidth.width}px`, "--review-width": `${reviewWidth.width}px` } as React.CSSProperties}>
+      <main ref={shellElement} className={`app-shell${sidebarCollapsed ? " sidebar-collapsed" : ""}${workspaceOpen ? " review-expanded" : ""}`} style={{ "--sidebar-width": `${sidebarWidth.width}px`, "--review-width": `${reviewWidth.width}px` } as React.CSSProperties}>
         <aside id="app-sidebar" className="sidebar" hidden={sidebarCollapsed}>
         <header className="sidebar-titlebar" data-tauri-drag-region="deep">
           {!sidebarCollapsed && windowControls}
@@ -1678,13 +1681,13 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
       ) : activeView === "quota" ? (
         <QuotaCenter views={quotaViews} installations={installationsOnTarget(snapshot.installations, null)} agentUpdates={agentUpdates} refreshProgress={agentRefreshProgress} onRefresh={() => refreshAgentStatus.current()} onRecheck={(id, provider) => recheckAgent.current(id, provider)} onDetect={detectAgents} lang={resolvedLang} client={client} />
       ) : activeView === "lanProject" && lanProject ? (
-        <LanConversation onReviewFile={path => {
+        <LanConversation shell={shellElement} workspaceOpen={workspaceOpen} onOpenSubagent={() => setReviewOpen(false)} onReviewFile={path => {
           if (!lanTask) return;
           setReviewFileRequest(previous => ({ taskId: lanTask, path, id: (previous?.id ?? 0) + 1 }));
           selectWorkspace("changes"); setReviewOpen(true);
         }} newConversation={lanNewConversation} selected={lanProject} projects={snapshot.projects}
           onSelect={createConversation} onOpenFolder={openProjectFolder} mode={transcriptMode} />
-      ) : activeView === "lan" ? <LanComputers lang={resolvedLang} /> : activeView === "remote" ? <RemoteDevices lang={resolvedLang} /> : activeView === "targets" ? null : <section className={`workspace ${showConversation ? "has-history" : "empty-workspace"}`}
+      ) : activeView === "lan" ? <LanComputers lang={resolvedLang} projects={snapshot.projects} /> : activeView === "remote" ? <RemoteDevices lang={resolvedLang} /> : activeView === "targets" ? null : <section className={`workspace ${showConversation ? "has-history" : "empty-workspace"}`}
         onDragEnter={event => { if (event.dataTransfer.types.includes("Files")) { event.preventDefault(); dragDepth.current++; setDraggingFiles(true); } }}
         onDragOver={event => { if (event.dataTransfer.types.includes("Files")) { event.preventDefault(); event.dataTransfer.dropEffect = sending ? "none" : "copy"; } }}
         onDragLeave={event => { event.preventDefault(); if (--dragDepth.current <= 0) { dragDepth.current = 0; setDraggingFiles(false); } }}
@@ -2036,10 +2039,12 @@ function AgentRefreshControl({ progress, onRefresh, lang }: { progress: AgentRef
   </div>;
 }
 
-function ConversationTranscript({ taskId, revision, status, latestUserMessageId, transient, ...content }:
+function ConversationTranscript({ taskId, revision, status, latestUserMessageId, transient, earlier, ...content }:
+  { earlier?: ReactNode } &
   Omit<ComponentProps<typeof ConversationPages>, "children"> & Omit<ComponentProps<typeof ConversationContent>, "renderEntry" | "renderAgent">) {
   const renderResponseAgent = (providerId: string) => <span role="img" aria-label={t("app.agentResponse", { agent: providerLabel(providerId) })} data-tooltip={providerLabel(providerId)}><AgentIcon providerId={providerId} size="small" /></span>;
   return <ConversationPages taskId={taskId} revision={revision} status={status} latestUserMessageId={latestUserMessageId} transient={transient}>
+    {earlier}
     <ConversationContent {...content} renderAgent={renderResponseAgent}
       renderEntry={item => <TimelineEntry item={item} active={!!content.activeTurnId && item.turnId === content.activeTurnId} key={item.itemId} />} />
   </ConversationPages>;
@@ -2122,7 +2127,7 @@ function LanDevice({ device, onClose }: { device: "phone" | "browser"; onClose: 
 
 function LanTerminal({ onClose }: { onClose: () => void }) {
   const runtime = useLan()!.runtime!;
-  const api = useMemo(() => lanTerminal(runtime), [runtime]);
+  const api = useMemo(() => projectHost(runtime.id, runtime).terminal(), [runtime]);
   const [roots, setRoots] = useState<string[]>([]);
   const [error, setError] = useState("");
   useEffect(() => {
@@ -2145,6 +2150,7 @@ function LanWorkspace({ project, onClose, file }: { project: LanProject; onClose
 }
 
 type LanProps = {
+  shell?: RefObject<HTMLElement | null>; workspaceOpen?: boolean; onOpenSubagent?: () => void;
   onReviewFile?: (path: string) => void;
   selected: LanProject; projects: ProjectSummary[]; onSelect: (id: ProjectId) => void; onOpenFolder?: () => void;
   mode: TranscriptMode; newConversation: RefObject<(() => void) | null>;
@@ -2173,11 +2179,14 @@ export function LanConversation(props: LanProps) {
 
 // Only this adapter knows about LAN calls. The transcript, welcome screen,
 // project picker, model menu, composer and history rows are shared with local tasks.
-function ConnectedConversation({ selected, projects, onSelect, onOpenFolder, mode, newConversation, onReviewFile }: LanProps) {
+function ConnectedConversation({ shell, workspaceOpen, onOpenSubagent, selected, projects, onSelect, onOpenFolder, mode, newConversation, onReviewFile }: LanProps) {
   const lan = useLan()!;
   const { t, resolvedLanguage: lang } = useI18n();
   const copy = lanCopy(lang);
   const session = useLanConversation(selected, copy);
+  const attachmentInput = useRef<HTMLInputElement>(null);
+  const [subagent, setSubagent] = useState<string>();
+  useEffect(() => { if (workspaceOpen) setSubagent(undefined); }, [workspaceOpen]);
   const { conversation, task, provider, models, choice, draft, sending, error, allowed } = session;
   const history = !!selected.task;
   const dictation = useRef<string | null>(null);
@@ -2188,12 +2197,14 @@ function ConnectedConversation({ selected, projects, onSelect, onOpenFolder, mod
   const loading = useLoadingVisibility(!error && (!session.preview || (allowed && history && !conversation)));
   const options = session.agents.map(providerId => {
     const executor = { providerId, installationId: null };
-    return { executor, key: executorKey(executor), quota: null };
+    return { executor, key: executorKey(executor), quota: session.quotas.get(providerId) ?? null };
   });
   const active = task.activePrimaryRun;
   const messages = useMemo(() => (conversation?.messages ?? [])
-    .filter(item => item.kind === "user_message" || item.kind === "assistant_message" || item.kind === "turn_files")
-    .map(item => ({ ...item, taskId: task.taskId, attachments: [] })), [task.taskId, conversation]);
+    .filter(item => item.kind === "user_message" || item.kind === "assistant_message" || item.kind === "turn_files" || item.kind === "activity")
+    .map(item => ({ ...item, taskId: task.taskId, itemId: item.itemId.replace("tool:" + selected.task?.id + ":", "tool:" + task.taskId + ":"),
+      attachments: (item.attachments ?? []).map((file, index) => ({ name: file.name, mimeType: file.mimeType, integrity: file.integrity,
+        path: lanAttachmentPath(task.taskId, item.itemId, index) })) })), [task.taskId, conversation, selected.task?.id]);
   const pendingAgent = active && !conversation?.waiting
     ? { providerId: active.executor.providerId, turnId: active.turnId, connecting: false }
     : sending || session.syncing ? { providerId: provider, connecting: true } : undefined;
@@ -2215,27 +2226,49 @@ function ConnectedConversation({ selected, projects, onSelect, onOpenFolder, mod
       retryLabel={t("welcome.retry")}>{error}</InlineError></div>
       : <ConversationLoading visible={loading.visible} />}
   </section>;
-  return <section className={`workspace ${history ? "has-history" : "empty-workspace"}`}>
+  const child = messages.find(item => item.itemId === subagent && activityOf(item));
+  const approvals = conversation?.approvals ?? [];
+  return <section className={`workspace ${history ? "has-history" : "empty-workspace"}`}
+    data-accepts-pasted-files="" onDragOver={event => event.preventDefault()}
+    onDrop={event => { event.preventDefault(); session.addFiles(Array.from(event.dataTransfer.files)); }}
+    onPaste={event => {
+      const files = Array.from(event.clipboardData.files);
+      if (files.length) {
+        event.preventDefault(); session.addFiles(files);
+        const text = event.clipboardData.getData("text/plain");
+        if (text && !sending) session.edit(draft + text);
+      }
+    }}>
+    <input ref={attachmentInput} type="file" multiple hidden onChange={event => { session.addFiles(Array.from(event.target.files ?? [])); event.target.value = ""; }} />
     <RemoteConversationContext.Provider value={true}><TranscriptModeContext.Provider value={mode}>
       <ConversationTranscript client={lan.runtime?.client} onReviewFile={onReviewFile}
+        earlier={conversation?.before && <button type="button" className="page-button lan-older" disabled={session.paging} onClick={session.loadOlder}>{copy.older}</button>}
         onForked={async id => {
           if (!lan.runtime) return;
           const target = await lan.runtime.call<{ id: string; name: string; version: number }>("forkTarget", id);
           lan.refresh();
           lan.open({ ...selected, ...target, task: { id, title: task.title, provider, version: 1, running: false, project: target.id } });
         }}
-        taskId={history ? task.taskId : null} revision={messages} status={active?.turnId ?? (pendingAgent ? "connecting" : "")}
+        taskId={history ? task.taskId : null} revision={messages} status={String(active?.turnId ?? (pendingAgent ? "connecting" : "")) + ":" + session.paging}
         items={messages} activeTurnId={active?.turnId} pendingAgent={pendingAgent}
-        latestUserMessageId={[...messages].reverse().find(item => item.kind === "user_message")?.itemId} onSubagent={() => {}} />
+        latestUserMessageId={[...messages].reverse().find(item => item.kind === "user_message")?.itemId} onSubagent={id => { onOpenSubagent?.(); setSubagent(id); }} />
     </TranscriptModeContext.Provider></RemoteConversationContext.Provider>
-    <ConversationStage history={history} ready={!!provider} provider={provider} picker={picker}>
+    {child && lan.runtime && shell?.current && !workspaceOpen && createPortal(<SubagentPanel client={lan.runtime.client} key={child.itemId} item={child} items={messages}
+      activeTurnId={active?.turnId} onClose={() => setSubagent(undefined)} />, shell.current)}
+    <ConversationStage history={history} ready={!!provider} provider={provider} picker={picker}
+      approval={approvals.length > 0 ? <div className="approval-dock" aria-label={t("app.pendingApprovals")}>
+        {approvals.map(a => <ApprovalCard key={a.turnId + ":" + a.requestedAtSequence} approval={a}
+          busy={session.responding === a.approvalId} disabled={!!session.responding || session.offline}
+          onRespond={(option, value) => void session.answer(a, option, value)} />)}
+        {error && <p role="alert">{error}</p>}
+      </div> : null}>
       <ConversationComposer draft={draft} edit={session.edit} disabled={sending}
         submit={event => { event.preventDefault(); void session.send(); }} footer={{
-          lang, selectedTask: task, selectedQuota: null, turnQuotaExhausted: false,
-          executorOptions: options, sending, cancelling: session.cancelling, submissionPending: session.blocked,
-          draft, onSelect: session.select, onCancel: session.cancel,
+          lang, selectedTask: task, selectedQuota: session.quotas.get(provider) ?? null, turnQuotaExhausted: false,
+          executorOptions: options, sending: sending || session.files.pending > 0, cancelling: session.cancelling, submissionPending: session.blocked,
+          draft: draft || (session.files.items.length ? t("app.attachment") : ""), onAddAttachment: () => attachmentInput.current?.click(), onSelect: session.select, onCancel: session.cancel,
           permissionPicker: <span className="mode-chip" data-tooltip={copy.runOn + " " + selected.machine}><bdi>{selected.machine}</bdi></span>,
-          modelPicker: <ComposerModelPicker options={options} current={provider ? task.preferredExecutor : undefined}
+          modelPicker: <ComposerModelPicker options={options} showQuotaFallback onOpen={session.refreshQuota} current={provider ? task.preferredExecutor : undefined}
             catalog={models.catalog} model={choice?.provider === provider ? choice.model ?? null : null} thinking={choice?.provider === provider ? choice.thinking ?? null : null}
             loading={models.loading} error={models.failed ? copy.failed : null} disabled={sending || !!active}
             onRetry={models.retry} onSelectAgent={session.select} onChoose={session.select} />,
@@ -2245,9 +2278,11 @@ function ConnectedConversation({ selected, projects, onSelect, onOpenFolder, mod
             if (done) dictation.current = null;
           }} /> : undefined,
         }}>
+        <AttachmentPreviews items={session.files.items} remove={session.removeFile} disabled={sending} />
+        {session.files.error && <p className="error" role="alert">{session.files.error}</p>}
         {error && <InlineError onRetry={session.retry ? session.send : session.refresh}
           retryLabel={session.retry ? copy.retry : t("welcome.retry")}>{error}</InlineError>}
-        {conversation?.waiting && <p role="status">{copy.waiting}</p>}
+        {conversation?.waiting && !approvals.length && <p role="status">{copy.waiting}</p>}
         {conversation?.truncated && <p role="status">{copy.truncated}</p>}
       </ConversationComposer>
     </ConversationStage>

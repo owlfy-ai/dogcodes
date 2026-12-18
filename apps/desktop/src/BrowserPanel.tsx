@@ -1,7 +1,7 @@
 import { useWorkspaceStatus } from "./WorkspaceShell";
-import { invoke, isLanTask, runtimeFor } from "./projectRuntime";
+import { invoke, projectHost } from "./projectRuntime";
 import { useEffect, useRef, useState, type FormEvent, type MouseEvent, type WheelEvent, type PointerEvent } from "react";
-import { terminalActive, terminalClient, lanTerminal, type OutputBatch } from "./terminalClient";
+import { terminalActive, type OutputBatch } from "./terminalClient";
 import { TabBar } from "./TabBar";
 import { usePreviewDock, localServers } from "./PreviewDock";
 import { LoadingStatus } from "./LoadingStatus";
@@ -95,7 +95,8 @@ export function BrowserPanel({ projectId, timeline = [], taskId, open, running, 
 }) {
   const { t, resolvedLanguage } = useI18n();
   const copy = lanCopy(resolvedLanguage);
-  const ssh = remote && !isLanTask(taskId);
+  const { browserSource, pairedDevices } = projectHost(taskId, undefined, remote).capabilities;
+  const ssh = browserSource === "ssh";
   const [localSource, setLocalSource] = useState(false);
   const [switchSource, setSwitchSource] = useState(false);
   useEffect(() => {
@@ -119,7 +120,7 @@ export function BrowserPanel({ projectId, timeline = [], taskId, open, running, 
   const [engineMissing, setEngineMissing] = useState(false);
   useEffect(() => {
     setEngineMissing(false);
-    if (!open || page.open || local || isLanTask(taskId)) return;
+    if (!open || page.open || local || pairedDevices) return;
     let sequence = 0;
     const check = () => {
       const id = ++sequence;
@@ -160,14 +161,14 @@ export function BrowserPanel({ projectId, timeline = [], taskId, open, running, 
     async function discover() {
       try {
         if (document.hidden) return;
-        const runtime = runtimeFor(taskId);
-        if (isLanTask(taskId) && !runtime) return;
-        const terminals = (await (runtime ? lanTerminal(runtime) : terminalClient).list(project))
+        const host = projectHost(taskId);
+        if (!host.connected) return;
+        const terminals = (await host.terminal().list(project))
           .filter(info => info.taskId === taskId && terminalActive(info) && info.outputEnd > 0).slice(-6);
         const urls = await Promise.all(terminals.map(async info => {
           const old = cache.get(info.epoch);
           if (old?.end === info.outputEnd) return old.urls;
-          const batch = await invoke<OutputBatch>("core_terminal_read", { id: info.id, ...(runtime && { taskId }), after: Math.max(0, info.outputEnd - 8192) });
+          const batch = await host.output<OutputBatch>(info.id, Math.max(0, info.outputEnd - 8192));
           if (batch.info.epoch !== info.epoch || batch.info.taskId !== taskId) return [];
           const text = new TextDecoder().decode(Uint8Array.from(batch.bytes)).replace(/\u001b\[[0-9;]*m/g, "");
           const found = [...new Set([...localServers([{taskId,text}], taskId), ...old?.urls ?? []])].slice(0,6);
@@ -291,7 +292,7 @@ export function BrowserPanel({ projectId, timeline = [], taskId, open, running, 
           cursor.current = next.pointer;
           quiet = next.image ? 0 : quiet + 1;
           if (next.loading) delay = 80;
-          else if (stream && next.open) delay = isLanTask(taskId) ? 80 : quiet < 5 ? 12 : quiet < 15 ? 30 : 65;
+          else if (stream && next.open) delay = pairedDevices ? 80 : quiet < 5 ? 12 : quiet < 15 ? 30 : 65;
           if (!stream || next.image || !next.open) {
             if (frameUrl.current) URL.revokeObjectURL(frameUrl.current);
             frameUrl.current = next.image?.startsWith("blob:") ? next.image : undefined;

@@ -18,6 +18,16 @@ use tokio::time::timeout;
 )]
 pub(super) enum Operation {
     Capabilities,
+    Subagent(String),
+    Attachment {
+        item: String,
+        index: usize,
+        offset: usize,
+    },
+    Answer {
+        expected: u64,
+        response: agent_protocol::RespondToApproval,
+    },
     TaskState,
     Devices(super::access::Device),
     Browser(Value),
@@ -108,11 +118,50 @@ impl Shared {
             _ => None,
         };
         if let Some(e) = executor
-            && !chat::executors(&self.core, &snapshot).await?.contains(&e)
+            && !chat::executors(&self.core, &snapshot, project)
+                .await?
+                .contains(&e)
         {
             return Err(Error::AgentUnavailable);
         }
         let response = match op {
+            Operation::Answer { expected, response } => {
+                if !grant.delegate || response.task_id.as_str() != task {
+                    return Err(Error::Denied);
+                }
+                let state = self.state.lock().await;
+                if state.config.grants.get(peer) != Some(&grant) {
+                    return Err(Error::Denied);
+                }
+                let mut command = agent_protocol::CommandEnvelope::local(
+                    agent_protocol::CoreCommand::RespondToApproval(response.clone()),
+                );
+                command.actor = device_actor(&decode_key(peer)?).map_err(|_| Error::Denied)?;
+                command.expected_stream_version = Some(expected);
+                command.idempotency_key = format!(
+                    "lan:approval:{link}:{task}:{}:{}",
+                    response.turn_id, response.requested_at_sequence
+                );
+                self.core
+                    .execute(command)
+                    .await
+                    .map(|_| Value::Null)
+                    .map_err(|_| "Conflict".to_owned())
+            }
+            Operation::ForkTarget(id) => {
+                let target = snapshot
+                    .tasks
+                    .iter()
+                    .find(|t| {
+                        t.task_id.as_str() == id
+                            && t.forked_from.as_ref().is_some_and(|f| f.as_str() == task)
+                    })
+                    .ok_or(Error::Denied)?;
+                let p = catalog::projects(&snapshot)
+                    .find(|p| p.id == target.project_id.as_str() && grant.can_operate(p))
+                    .ok_or(Error::Denied)?;
+                Ok(json!(p))
+            }
             Operation::TaskState => Ok(
                 json!({"version":row.stream_version,"running":row.active_primary_run.is_some(),"sequence":snapshot.last_sequence}),
             ),
@@ -311,7 +360,7 @@ impl Shared {
         &self,
         c: &Arc<ServiceControl>,
         peer: &str,
-        _project: &str,
+        project: &str,
         task: &str,
         op: Operation,
     ) -> std::result::Result<Value, String> {
@@ -328,13 +377,40 @@ impl Shared {
         let analyze = matches!(op, Operation::RunAnalyze(_));
         let preview = matches!(op, Operation::Preview(_));
         match op {
-            Operation::Capabilities => Ok(
-                json!({"protocol":2,"platform":std::env::consts::OS,"features":["changes","files","fork","reviews","artifacts","runs","terminal","browser","phone"]}),
-            ),
+            Operation::Capabilities => {
+                let snapshot = catalog::snapshot(core).await.map_err(|_| denied())?;
+                let route = catalog::projects(&snapshot)
+                    .find(|p| p.id == project)
+                    .ok_or_else(denied)?;
+                Ok(
+                    json!({"protocol":2,"execution":if route.target.is_some() {"ssh"} else {"local"},"platform":if route.target.is_some() { "ssh" } else { std::env::consts::OS },"features":["changes","files","fork","reviews","artifacts","runs","terminal","browser","phone","quota","attachments","activity","paging","subagent"]}),
+                )
+            }
+            Operation::Subagent(item) => {
+                let records = core
+                    .subagent_history(&task.parse().map_err(|_| denied())?, &item)
+                    .await
+                    .map_err(|_| denied())?;
+                Ok(Value::Array(
+                    records
+                        .into_iter()
+                        .filter_map(chat::activity_summary)
+                        .collect(),
+                ))
+            }
+            Operation::Attachment {
+                item,
+                index,
+                offset,
+            } => {
+                super::attachments::read(core, c.attachments.clone(), task, &item, index, offset)
+                    .await
+            }
             Operation::Find(v) => {
                 scoped(&v)?;
-                crate::workspace_service::dispatch(
+                crate::remote_workspace::workspace(
                     core,
+                    &c.targets,
                     "workspace_find_files",
                     json!([task, v["query"], v["hideNoise"]]),
                 )
@@ -348,20 +424,21 @@ impl Shared {
                     "workspace_directory"
                 };
                 let args = json!({"taskId":task,"root":v["root"],"path":v["path"]});
-                crate::workspace_service::dispatch(core, method, args).await
+                crate::remote_workspace::workspace(core, &c.targets, method, args).await
             }
             Operation::Roots => {
-                crate::workspace_service::dispatch(core, "workspace_roots", json!(task)).await
+                crate::remote_workspace::workspace(core, &c.targets, "workspace_roots", json!(task))
+                    .await
             }
             Operation::WatchDirectory(v) => {
                 scoped(&v)?;
-                let mut stream = c
-                    .workspace_watchers
-                    .open(
-                        Arc::new(core.clone()),
-                        serde_json::from_value(v).map_err(|_| denied())?,
-                    )
-                    .await?;
+                let mut stream = super::super::workspace::Watching::open(
+                    core,
+                    &c.targets,
+                    &c.workspace_watchers,
+                    serde_json::from_value(v).map_err(|_| denied())?,
+                )
+                .await?;
                 Ok(json!(
                     timeout(Duration::from_secs(12), stream.next())
                         .await
@@ -439,14 +516,20 @@ impl Shared {
             Operation::Reviews => dispatch(core, "turn_reviews", json!([task])).await,
             Operation::ReviewExecutors => {
                 let snapshot = catalog::snapshot(core).await.map_err(|_| denied())?;
+                let route = catalog::projects(&snapshot)
+                    .find(|p| p.id == project)
+                    .ok_or_else(denied)?;
                 let executors = core.review_executors().await.map_err(|_| denied())?;
                 Ok(json!(
                     executors
                         .into_iter()
                         .filter(|e| e.account_id.is_none()
-                            && snapshot.installations.iter().any(|i| i.target_id.is_none()
-                                && Some(i.installation_id.as_str())
-                                    == e.installation_id.as_deref()))
+                            && snapshot
+                                .installations
+                                .iter()
+                                .any(|i| i.target_id == route.target
+                                    && Some(i.installation_id.as_str())
+                                        == e.installation_id.as_deref()))
                         .collect::<Vec<_>>()
                 ))
             }
@@ -463,21 +546,6 @@ impl Shared {
             }
             Operation::Repair(call) if call.task_id().as_str() == task => {
                 c.repairs.call_scoped(core, call, actor, true).await
-            }
-            Operation::ForkTarget(id) => {
-                let snapshot = catalog::snapshot(core).await.map_err(|_| denied())?;
-                let target = snapshot
-                    .tasks
-                    .iter()
-                    .find(|t| {
-                        t.task_id.as_str() == id
-                            && t.forked_from.as_ref().is_some_and(|f| f.as_str() == task)
-                    })
-                    .ok_or_else(denied)?;
-                let p = catalog::projects(&snapshot)
-                    .find(|p| p.id == target.project_id.as_str())
-                    .ok_or_else(denied)?;
-                Ok(json!(p))
             }
             Operation::RunAnalyze(v) | Operation::RunEdit(v) => {
                 scoped(&v)?;

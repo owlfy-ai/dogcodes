@@ -22,6 +22,8 @@ pub(super) struct Turn {
     pub expected: Option<u64>,
     pub provider: String,
     pub prompt: String,
+    #[serde(default)]
+    pub attachments: Vec<agent_protocol::AttachmentUploadRequest>,
     pub model: Option<String>,
     pub thinking: Option<String>,
 }
@@ -29,7 +31,14 @@ pub(super) struct Turn {
 pub(super) async fn executors(
     core: &Core,
     snapshot: &BootstrapSnapshot,
+    project: &str,
 ) -> Result<Vec<ExecutorRef>> {
+    let target = &snapshot
+        .projects
+        .iter()
+        .find(|p| p.project_id.as_str() == project)
+        .ok_or(Error::Denied)?
+        .target_id;
     Ok(core
         .available_execution_candidates()
         .await
@@ -39,22 +48,66 @@ pub(super) async fn executors(
             e.account_id.is_none()
                 && e.provider_id.as_str() != "fake"
                 && snapshot.installations.iter().any(|i| {
-                    i.target_id.is_none()
+                    &i.target_id == target
                         && Some(i.installation_id.as_str()) == e.installation_id.as_deref()
                 })
         })
         .collect())
 }
 
-pub(super) async fn agents(core: &Core, snapshot: &BootstrapSnapshot) -> Result<Vec<String>> {
+pub(super) async fn agents(
+    core: &Core,
+    snapshot: &BootstrapSnapshot,
+    project: &str,
+) -> Result<Vec<String>> {
     let mut result = Vec::new();
-    for executor in executors(core, snapshot).await? {
+    for executor in executors(core, snapshot, project).await? {
         let provider = executor.provider_id.to_string();
         if !result.contains(&provider) {
             result.push(provider);
         }
     }
     Ok(result)
+}
+
+// Query only the same installation the host would choose for a new turn.
+// Never export login identity, installation paths or driver diagnostics.
+pub(super) async fn quota(
+    core: &Core,
+    grant: &Grant,
+    project: &str,
+    task: Option<&str>,
+    provider: &str,
+) -> Result<Reply> {
+    let snapshot = catalog::snapshot(core).await?;
+    if !catalog::projects(&snapshot).any(|p| p.id == project && grant.can_operate(&p)) {
+        return Err(Error::Denied);
+    }
+    let task = task
+        .map(|id| checked_task(&snapshot, grant, project, id).map(|t| &t.task_id))
+        .transpose()?;
+    let executor = executors(core, &snapshot, project)
+        .await?
+        .into_iter()
+        .find(|e| e.provider_id.as_str() == provider)
+        .ok_or(Error::AgentUnavailable)?;
+    let installation = executor
+        .installation_id
+        .as_deref()
+        .ok_or(Error::AgentUnavailable)?;
+    let quota = core
+        .quota_snapshots_for(task, Some(installation))
+        .await
+        .into_iter()
+        .find(|q| {
+            q.provider_id == provider && q.installation_id == installation && q.account_id.is_none()
+        })
+        .and_then(|q| q.quota)
+        .map(|mut q| {
+            q.account = None;
+            Box::new(q)
+        });
+    Ok(Reply::Quota(quota))
 }
 
 pub(super) async fn models(
@@ -67,7 +120,7 @@ pub(super) async fn models(
     if !catalog::projects(&snapshot).any(|p| p.id == project && grant.can_operate(&p)) {
         return Err(Error::Denied);
     }
-    let executor = executors(core, &snapshot)
+    let executor = executors(core, &snapshot, project)
         .await?
         .into_iter()
         .find(|e| e.provider_id.as_str() == provider)
@@ -143,7 +196,13 @@ impl Shared {
         Ok(reply)
     }
 
-    pub(super) async fn send_turn(&self, peer: &str, link: &str, turn: Turn) -> Result<Reply> {
+    pub(super) async fn send_turn(
+        &self,
+        peer: &str,
+        link: &str,
+        turn: Turn,
+        check: bool,
+    ) -> Result<Reply> {
         let operation = uuid::Uuid::parse_str(&turn.operation).map_err(|_| Error::Invalid)?;
         if turn.prompt.trim().is_empty()
             || turn.prompt.len() > 12000
@@ -165,7 +224,8 @@ impl Shared {
         let project = catalog::projects(&snapshot)
             .find(|p| p.id == turn.project && p.version == turn.version && grant.can_operate(p))
             .ok_or(Error::Denied)?;
-        let executor = executors(&self.core, &snapshot)
+        let attachments = self.uploaded(turn.attachments, link, &project).await?;
+        let executor = executors(&self.core, &snapshot, &project.id)
             .await?
             .into_iter()
             .find(|e| e.provider_id.as_str() == turn.provider)
@@ -231,10 +291,12 @@ impl Shared {
                     preferred_executor: executor.clone(),
                 }),
             );
-            self.core
-                .execute(create)
-                .await
-                .map_err(|_| Error::Conflict)?;
+            if !check {
+                self.core
+                    .execute(create)
+                    .await
+                    .map_err(|_| Error::Conflict)?;
+            }
             task_id
         };
         let mut submit = envelope(
@@ -243,7 +305,7 @@ impl Shared {
                 task_id: task_id.clone(),
                 prompt: turn.prompt,
                 executor_override: Some(executor),
-                attachments: vec![],
+                attachments,
                 review_fix: None,
                 model: turn.model,
                 thinking: turn.thinking,
@@ -251,10 +313,22 @@ impl Shared {
             }),
         );
         submit.expected_stream_version = Some(turn.expected.unwrap_or(1));
-        self.core
-            .execute_lan_turn(submit, state.access.tools(link, &project, task_id.as_str()))
-            .await
-            .map_err(|_| Error::Conflict)?;
+        if check {
+            if self
+                .core
+                .command_receipt(&submit)
+                .await
+                .map_err(|_| Error::Conflict)?
+                .is_none()
+            {
+                return Ok(Reply::Unconfirmed);
+            }
+        } else {
+            self.core
+                .execute_lan_turn(submit, state.access.tools(link, &project, task_id.as_str()))
+                .await
+                .map_err(|_| Error::Conflict)?;
+        }
         Ok(Reply::Sent {
             task: task_id.to_string(),
         })
@@ -286,6 +360,7 @@ pub(super) async fn conversation(
     grant: &Grant,
     project: &str,
     task: &str,
+    before: Option<&str>,
 ) -> Result<Reply> {
     let snapshot = catalog::snapshot(core).await?;
     let task = checked_task(&snapshot, grant, project, task)?;
@@ -309,19 +384,37 @@ pub(super) async fn conversation(
             )
         })
         .is_some_and(|m| m.kind != "user_message");
-    // Share the text timeline with stable turn and message IDs, never local
-    // attachment handles, tool logs, credentials or arbitrary event payloads.
+    let approvals = if grant.delegate && task.active_primary_run.is_some() && before.is_none() {
+        core.pending_approvals(&task.task_id, 50)
+            .await
+            .map_err(|_| Error::Storage)?
+    } else {
+        vec![]
+    };
+    let end = match before {
+        None => items.len(),
+        Some(cursor) => items
+            .iter()
+            .position(|item| item.item_id == cursor)
+            .ok_or(Error::Conflict)?,
+    };
+    let mut earlier = false;
     let mut messages = Vec::new();
     let mut completed = std::collections::BTreeMap::new();
+    let budget = MAX_REPLY.saturating_sub(
+        4096 + serde_json::to_vec(&approvals)
+            .map_err(|_| Error::Storage)?
+            .len(),
+    );
     let mut bytes = 0;
     let mut truncated = false;
     for mut item in items
         .into_iter()
+        .take(end)
         .rev()
         .filter(|m| m.task_id == task.task_id)
     {
-        if let (Some(turn), Some(mut timing)) = (&item.turn_id, item.turn_completion.take()) {
-            timing.usage = None;
+        if let (Some(turn), Some(timing)) = (&item.turn_id, item.turn_completion.take()) {
             completed.insert(turn.to_string(), timing);
         }
         match item.kind.as_str() {
@@ -339,24 +432,30 @@ pub(super) async fn conversation(
                 let Ok(activity) = serde_json::from_str::<serde_json::Value>(&item.text) else {
                     continue;
                 };
-                if activity["type"] != "message" {
+                if activity["type"] == "message" {
+                    let Some(text) = activity["text"].as_str() else {
+                        continue;
+                    };
+                    text.clone_into(&mut item.text);
+                    "assistant_message".clone_into(&mut item.kind);
+                } else if let Some(text) = activity_summary(activity) {
+                    item.text = text.to_string();
+                } else {
                     continue;
                 }
-                let Some(text) = activity["text"].as_str() else {
-                    continue;
-                };
-                text.clone_into(&mut item.text);
-                "assistant_message".clone_into(&mut item.kind);
             }
             _ => continue,
         }
-        item.attachments.clear();
+        for attachment in &mut item.attachments {
+            attachment.path.clear();
+            attachment.delivered_path = None;
+        }
         item.turn_completion = item
             .turn_id
             .as_ref()
             .and_then(|id| completed.remove(id.as_str()));
         let mut size = serde_json::to_vec(&item).map_err(|_| Error::Storage)?.len() + 1;
-        while messages.is_empty() && size > MAX_REPLY - 4096 {
+        while messages.is_empty() && size > budget {
             let mut end = item.text.len() * 3 / 4;
             if end < 4 {
                 return Err(Error::Invalid);
@@ -370,8 +469,8 @@ pub(super) async fn conversation(
             size = serde_json::to_vec(&item).map_err(|_| Error::Storage)?.len() + 1;
         }
         bytes += size;
-        if bytes > MAX_REPLY - 4096 {
-            truncated = true;
+        if bytes > budget || messages.len() >= 256 {
+            earlier = true;
             break;
         }
         messages.push(item);
@@ -397,6 +496,84 @@ pub(super) async fn conversation(
         waiting,
         failed,
         truncated,
+        before: if earlier {
+            messages.first().map(|i| i.item_id.clone())
+        } else {
+            None
+        },
+        approvals,
         messages,
     })
+}
+
+// Tool arguments, raw output, credentials and private reasoning stay on the
+// owner. Keep nesting, status, timing and the files a tool changed.
+pub(super) fn activity_summary(data: serde_json::Value) -> Option<serde_json::Value> {
+    use redaction::{DeterministicRedactor, SecretRedactor};
+    let clean = |s: &str| catalog::excerpt(&DeterministicRedactor.redact(s).text, 512);
+    if data["type"] == "message" {
+        return Some(serde_json::json!({"type":"message","text": clean(data["text"].as_str()?)}));
+    }
+    if !matches!(
+        data["type"].as_str()?,
+        "tool" | "subagent" | "thought" | "tool_call" | "tool_result"
+    ) {
+        return None;
+    }
+    let mut summary = serde_json::json!({});
+    for key in [
+        "type",
+        "name",
+        "title",
+        "status",
+        "category",
+        "parentId",
+        "startedAt",
+    ] {
+        if let Some(s) = data[key].as_str() {
+            summary[key] = clean(s).into();
+        }
+    }
+    // Preserve child relationships without exporting driver session handles.
+    for key in ["childId", "childSessionId", "sessionId"] {
+        if let Some(id) = data[key].as_str().filter(|s| !s.is_empty()) {
+            summary[key] = format!("{:x}", Sha256::digest(id)).into();
+        }
+    }
+    if data["type"] == "subagent"
+        && matches!(
+            data["details"].as_str(),
+            Some("history" | "history_partial" | "result_only")
+        )
+    {
+        summary["details"] = data["details"].clone();
+    }
+    if data["type"] != "thought" {
+        for key in [
+            "file_path",
+            "path",
+            "target_file",
+            "AbsolutePath",
+            "description",
+        ] {
+            if let Some(value) = data["input"][key].as_str() {
+                summary["input"][key] = clean(value).into();
+            }
+        }
+    }
+    if let Some(ms) = data["durationMs"].as_u64() {
+        summary["durationMs"] = ms.into();
+    }
+    if let Some(changes) = data["changes"].as_array() {
+        summary["changes"] = changes
+            .iter()
+            .take(64)
+            .filter_map(|v| {
+                v["path"]
+                    .as_str()
+                    .map(|path| serde_json::json!({"path":clean(path)}))
+            })
+            .collect();
+    }
+    Some(summary)
 }

@@ -384,6 +384,55 @@ describe("LAN remote chats", () => {
     });
   }
 
+  it("uses the host quota in the shared Agent picker, loads older items and routes answers back", async () => {
+    vi.useFakeTimers();
+    let delegate = false, hasQuota = true;
+    const approval = { approvalId: "native", turnId: "trn_1", requestedAtSequence: 4, commandSummary: "npm test",
+      toolName: "shell", options: [{ optionId: "once", label: "Allow", semanticRole: "approve_once" }] };
+    invoke.mockImplementation(async (_, { call }) => {
+      if (call.type === "startup" || call.type === "status") return linked;
+      if (call.type === "catalog") return catalog;
+      if (call.type === "history") return { History: { tasks: [firstRow], next: null } };
+      if (call.type === "read") return { Project: { chat: true, agents: ["codex"] } };
+      if (call.type === "models") return { Models: { models: [], defaultModel: null } };
+      if (call.type === "quota") return { Quota: !hasQuota ? null : { windows: [{ id: "primary", usedPercent: 17, windowMinutes: 300 }], staleAfterUnixMs: Date.now() + 60000 } };
+      if (call.type === "runtime") return { Runtime: { data: false } };
+      if (call.type === "conversation") return { Conversation: { task: call.task, version: 7, provider: "codex", running: delegate,
+        approvals: delegate ? [approval] : [], before: call.before ? null : "1", messages: [call.before ? messages[0] : messages[1]] } };
+    });
+    await mount(<LanHistory />);
+    await act(async () => button("Windows chat").click());
+    await click(".composer-model-trigger");
+    expect(invoke).toHaveBeenCalledWith("core_lan_control", { call: { type: "quota", task: "one", project: project.id, key: "pin", provider: "codex" } });
+    expect(document.body.textContent).toContain("83%");
+    await click(".composer-model-trigger");
+    hasQuota = false;
+    await act(async () => vi.advanceTimersByTimeAsync(16000));
+    await click(".composer-model-trigger");
+    expect(document.body.textContent).not.toContain("83%");
+    await click(".composer-model-trigger");
+    await act(async () => button("加载更早的消息").click());
+    expect(node.querySelector(".user-message")?.textContent).toContain("first");
+    delegate = true;
+    await act(async () => vi.advanceTimersByTimeAsync(6100));
+    await click(".approval-primary");
+    expect(invoke).toHaveBeenCalledWith("core_lan_control", {call: { type:"runtime", key:"pin", project:project.id, task:"one",
+      operation:{kind:"answer",args:{expected:7,response:{taskId:"one",turnId:"trn_1",approvalId:"native",requestedAtSequence:4,optionId:"once"}}} }});
+  });
+
+  it("shares only the SSH project confirmed by the owner", async () => {
+    invoke.mockImplementation(async (method) => method === "core_execution_target"
+      ? [{ target: { targetId: "ssh", displayName: "Linux server" } }]
+      : { ...base, grants: [{ name:"Windows", key:"pin", revision:"link", mode:"all", approved:[] }] });
+    await mount(<LanComputers lang="zh-CN" projects={[{ projectId:"prj_ssh", targetId:"ssh", displayName:"Demo", path:"/srv/app", streamVersion:3, additionalDirectories:[], taskCount:0 }]} />);
+    await act(async () => button("共享 SSH 项目").click());
+    expect(invoke.mock.calls.some(([, {call}]) => call.type === "shareSsh")).toBe(false);
+    expect(document.querySelector("dialog")?.textContent).toContain("/srv/app");
+    expect(document.querySelector("dialog")?.textContent).toContain("Linux server");
+    await act(async () => document.querySelector<HTMLButtonElement>("dialog button:last-child")!.click());
+    expect(invoke).toHaveBeenCalledWith("core_lan_control", {call:{ type:"shareSsh", key:"pin", revision:"link", project:"prj_ssh", version:3, target:"ssh" }});
+  });
+
   it("shows incoming project requests on the current screen and handles them one at a time", async () => {
     vi.useFakeTimers();
     let requests: { id: string; name: string; project: typeof project }[] = [];
@@ -510,6 +559,26 @@ describe("LAN remote chats", () => {
     await act(async () => vi.advanceTimersByTimeAsync(2600));
     expect(node.querySelector('[role="alert"]')?.textContent).toContain("拒绝");
     expect(button("申请项目授权").disabled).toBe(false);
+  });
+
+  it("reconciles a lost reply with a read-only receipt before the user retries", async () => {
+    vi.useFakeTimers();
+    invoke.mockImplementation(async (_, { call }) => {
+      if (call.type === "startup" || call.type === "status") return linked;
+      if (call.type === "catalog") return catalog;
+      if (call.type === "read") return { Project: { chat: true, agents: ["codex"] } };
+      if (call.type === "send" && call.check) return { Sent: { task: "one" } };
+      if (call.type === "send") throw "Network";
+      if (call.type === "conversation") return { Conversation: { task: "one", version: 7, provider: "codex", running: false, messages } };
+    });
+    await mount(<LanHistory />);
+    await click(".project-group .history-show-more");
+    await typeMessage("only once");
+    await act(async () => button("发送").click());
+    await act(async () => vi.advanceTimersByTimeAsync(1600));
+    const calls = invoke.mock.calls.map(([, { call }]) => call).filter(c => c.type === "send");
+    expect(calls).toEqual([calls[0], { ...calls[0], check: true }]);
+    expect(node.textContent).toContain("reply from Windows");
   });
 
   it("reuses the operation id when the acknowledgment is lost", async () => {

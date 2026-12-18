@@ -1,5 +1,5 @@
-import { lanRunClient } from "./projectRunClient";
-import { runtimeFor, isLanTask } from "./projectRuntime";
+import { lanRunClient, projectRunClient } from "./projectRunClient";
+import { runtimeFor, projectHost } from "./projectRuntime";
 import { WorkspaceContext, useWorkspaceStatus } from "./WorkspaceShell";
 import { useContext, useMemo } from "react";
 import { WorkspaceControls } from "./WorkspaceControls";
@@ -110,11 +110,12 @@ export function ReviewPanel(props: ReviewPanelProps) {
       requestedPath={target.current ? props.requestedPath : undefined} fileRequestId={target.current ? props.fileRequestId : undefined}/>}
   </ReviewWorkspaceBrowser>;
 }
-function ReviewReader({ taskId, runtime: suppliedRuntime, remote = false, running, onClose, onEditProject, api = reviewClient, analysisClient, visible = true, animateEntrance = false, onDetach, standalone = false, initialView, requestedPath, fileRequestId, onOpenBrowser, onOpenPhone, requestedTab, workspaceHeader, onTabChange, onOperationBusyChange, onWorkspaceChanged }: ReviewPanelProps & {
+function ReviewReader({ taskId, runtime: suppliedRuntime, remote: sshHint = false, running, onClose, onEditProject, api = reviewClient, analysisClient, visible = true, animateEntrance = false, onDetach, standalone = false, initialView, requestedPath, fileRequestId, onOpenBrowser, onOpenPhone, requestedTab, workspaceHeader, onTabChange, onOperationBusyChange, onWorkspaceChanged }: ReviewPanelProps & {
   workspaceHeader?: ReactNode; onTabChange?: (page: WorkspaceTab) => void; onOperationBusyChange?: (busy: boolean) => void; onWorkspaceChanged?: () => void;
 }) {
-  const runtime = suppliedRuntime?.id === taskId ? suppliedRuntime : runtimeFor(taskId);
-  const runApi = useMemo(() => runtime && lanRunClient(runtime), [runtime]);
+  const host = projectHost(taskId, suppliedRuntime, sshHint);
+  const runApi = useMemo(() => host.connected ? host.via(() => projectRunClient, lanRunClient) : undefined, [host.runtime, host.connected]);
+  const remote = !host.capabilities.localPaths;
   const diffBody = useRef<HTMLDivElement>(null);
   const [expandedReviewTask, setExpandedReviewTask] = useState<string | null>(null);
   const onReviewExpanded = useCallback((expanded: boolean) => setExpandedReviewTask(expanded ? taskId : null), [taskId]);
@@ -424,7 +425,7 @@ function ReviewReader({ taskId, runtime: suppliedRuntime, remote = false, runnin
     </header>}
     {tab !== "changes" && workspaceHeader}
     <ReviewMutationRecovery taskId={taskId} visible={visible} onChanged={() => { setRevision(value => value + 1); onWorkspaceChanged?.(); }} />
-    {runOpened && (!isLanTask(taskId) || runApi) && <div className="review-content" role="tabpanel" aria-label={t("reviewPanel.tab.run")} hidden={tab !== "run"}><Suspense fallback={<ReviewPanelLoading />}><ProjectRunPanel api={runApi} key={taskId} taskId={taskId} visible={visible && tab === "run"} onEditProject={onEditProject} /></Suspense></div>}
+    {runOpened && host.connected && <div className="review-content" role="tabpanel" aria-label={t("reviewPanel.tab.run")} hidden={tab !== "run"}><Suspense fallback={<ReviewPanelLoading />}><ProjectRunPanel api={runApi} key={taskId} taskId={taskId} visible={visible && tab === "run"} onEditProject={onEditProject} /></Suspense></div>}
     {filesOpened && <div className="review-content" role="tabpanel" aria-label={t("reviewPanel.tab.files")} hidden={tab !== "files"}><WorkspaceFiles key={taskId} taskId={taskId} remote={remote} visible={visible && tab === "files"} reveal={treeRequest} onEditProject={onEditProject} /></div>}
     <div className="review-content" role="tabpanel" aria-label={t("reviewPanel.tab.changes")} hidden={tab !== "changes"}>
     <div className="review-controls workspace-toolbar">

@@ -476,7 +476,12 @@ impl Shared {
                 g,
                 project,
                 Device::Terminal,
-                std::env::consts::OS.into(),
+                if project.target.is_some() {
+                    "SSH"
+                } else {
+                    std::env::consts::OS
+                }
+                .into(),
             )
             .await?;
         }
@@ -509,7 +514,7 @@ impl Shared {
                     .chain(&p.additional_directories)
                     .nth(directory_index)
                     .ok_or_else(denied)?;
-                host.start(LaunchIntent {
+                let intent = LaunchIntent {
                     project_launch: None,
                     operation_id: id.clone(),
                     project_id: project.id.clone(),
@@ -521,8 +526,11 @@ impl Shared {
                     command: None,
                     cols,
                     rows,
-                })
-                .await?
+                };
+                match &p.target_id {
+                    Some(target) => host.start_on(intent, c.targets.target(target)?).await?,
+                    None => host.start(intent).await?,
+                }
             }
             Terminal::Run(req) => serde_json::from_value(
                 crate::project_runs::dispatch(

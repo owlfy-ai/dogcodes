@@ -1,4 +1,4 @@
-//! Local projections only. Never forward daemon RPCs or return raw Core records.
+//! Only host-owned projects and explicitly shared SSH targets. Never forward daemon RPCs or return raw Core records.
 use super::{
     Core, Error, Grant, Result, chat,
     wire::{HistoryTask, Reply},
@@ -8,12 +8,14 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 pub(super) struct Project {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<agent_domain::TargetId>,
     pub id: String,
     pub name: String,
     pub version: u64,
 }
 fn allowed(project: &ProjectSummary) -> bool {
-    project.target_id.is_none() && project.display_name != agent_domain::SCRATCH_PROJECT_NAME
+    project.display_name != agent_domain::SCRATCH_PROJECT_NAME
 }
 pub(super) async fn snapshot(core: &Core) -> Result<BootstrapSnapshot> {
     core.bootstrap().await.map_err(|_| Error::Storage)
@@ -24,6 +26,7 @@ pub(super) fn projects(snapshot: &BootstrapSnapshot) -> impl Iterator<Item = Pro
         .iter()
         .filter(|p| allowed(p))
         .map(|p| Project {
+            target: p.target_id.clone(),
             id: p.project_id.as_str().into(),
             name: p.display_name.clone(),
             version: p.stream_version,
@@ -34,13 +37,15 @@ pub(super) fn projects(snapshot: &BootstrapSnapshot) -> impl Iterator<Item = Pro
 pub(super) async fn list(core: &Core, grant: &Grant, name: &str, offset: usize) -> Result<Reply> {
     const PAGE: usize = 64;
     let snapshot = snapshot(core).await?;
-    let mut visible = projects(&snapshot).skip(offset);
+    let mut visible = projects(&snapshot)
+        .filter(|p| p.target.is_none() || grant.can_operate(p))
+        .skip(offset);
     let mut approved = vec![];
-    let page = visible
+    let page: Vec<Project> = visible
         .by_ref()
         .take(PAGE)
         .map(|mut p| {
-            if !grant.all_projects && grant.can_operate(&p) {
+            if (!grant.all_projects || p.target.is_some()) && grant.can_operate(&p) {
                 approved.push(p.id.clone());
             }
             p.name = excerpt(&p.name, 120);
@@ -48,7 +53,22 @@ pub(super) async fn list(core: &Core, grant: &Grant, name: &str, offset: usize) 
         })
         .collect();
     let next = visible.next().map(|_| offset + PAGE);
+    // Expose only aliases for explicitly shared targets on this page.
+    let mut targets = std::collections::BTreeMap::new();
+    if page.iter().any(|p| p.target.is_some())
+        && let Ok(saved) = core.execution_targets().await
+    {
+        for host in saved.targets.targets {
+            if page
+                .iter()
+                .any(|p| p.target.as_ref() == Some(&host.target_id))
+            {
+                targets.insert(host.target_id.to_string(), excerpt(&host.display_name, 80));
+            }
+        }
+    }
     Ok(Reply::Catalog {
+        targets,
         approved,
         chat: grant.all_projects,
         name: name.to_owned(),
@@ -65,14 +85,14 @@ pub(super) async fn read(
 ) -> Result<Reply> {
     let snapshot = snapshot(core).await?;
     let selected = projects(&snapshot)
-        .find(|p| p.id == project)
+        .find(|p| p.id == project && (p.target.is_none() || grant.can_operate(p)))
         .ok_or(Error::Denied)?;
     let chat = grant.can_operate(&selected);
     Ok(Reply::Project {
         asking: asking == Some(selected.version),
         chat,
         agents: if chat {
-            chat::agents(core, &snapshot).await?
+            chat::agents(core, &snapshot, project).await?
         } else {
             vec![]
         },

@@ -1,3 +1,4 @@
+import { lanTerminal, terminalClient } from "./terminalClient";
 import { invoke as localInvoke } from "@tauri-apps/api/core";
 import type { BootstrapSnapshot, CoreClient, ExecutorRef, ModelCatalog, ForkReceipt, TaskId, TurnReviewRun } from "@dogcodes/protocol";
 import { lanCall } from "./lanApi";
@@ -5,8 +6,8 @@ import { translate } from "./i18n";
 
 export type Scope = { key: string; project: string; task: string };
 type Params = Record<string, unknown>;
-export type CapabilitySet = { protocol: number; platform: string; features: string[] };
-export type Operation = "wait" | "taskState" | "capabilities" | "directory" | "find" | "roots" | "preview" | "watchDirectory" | "watchChanges"
+export type CapabilitySet = { protocol: number; execution: "ssh" | "local"; platform: string; features: string[] };
+export type Operation = "subagent" | "answer" | "attachment" | "wait" | "taskState" | "capabilities" | "directory" | "find" | "roots" | "preview" | "watchDirectory" | "watchChanges"
   | "artifact" | "fork" | "forkReceipt" | "forkTarget" | "review" | "reviews" | "reviewExecutors" | "reviewSource" | "reviewStart"
   | "reviewCancel" | "repair" | "runs" | "runEdit" | "runAnalyze" | "runOperation" | "terminal" | "browser" | "phone" | "devices";
 
@@ -23,10 +24,55 @@ export function runtimeFor(id: string) {
 export function isLanTask(id: string) { return id.startsWith("tsk_lan:"); }
 export const lanTaskId = (peer: string, id: string): TaskId => `tsk_lan:${peer}:${id}`;
 
+// Ownership and execution are independent. The owning Core, never the view,
+// resolves SSH credentials and project paths. Target IDs are routing hints for
+// presentation only and are never accepted as RPC destinations from peers.
+const targets = new Map<string, { target: string }>();
+export function bindProjectHosts(snapshot: Pick<BootstrapSnapshot, "projects" | "tasks">) {
+  const projects = new Map(snapshot.projects.map(p => [p.projectId, p.targetId]));
+  const bound = new Map<string, { target: string }>();
+  for (const task of snapshot.tasks) {
+    const target = projects.get(task.projectId);
+    if (target && !isLanTask(task.taskId)) {
+      const entry = { target };
+      bound.set(task.taskId, entry);
+      targets.set(task.taskId, entry);
+    }
+  }
+  return () => { for (const [id, entry] of bound) if (targets.get(id) === entry) targets.delete(id); };
+}
+
+export function projectHost(id: string, supplied?: ProjectRuntime, sshHint = false) {
+  const peer = isLanTask(id);
+  const runtime = peer ? (supplied?.id === id ? supplied : runtimeFor(id)) : undefined;
+  const target = peer ? runtime?.target : targets.get(id)?.target;
+  const ssh = !!target || (!peer && sshHint);
+  const route = peer ? (ssh ? "lan-ssh" : "lan") : (ssh ? "ssh" : "local");
+  const capabilities = {
+    localPaths: route === "local", computerUse: route === "local",
+    browserSource: route === "ssh" ? "ssh" : peer ? "paired" : "local",
+    streamVideo: !peer, deviceSetup: !peer, nativeProfiles: !peer && !ssh,
+    pairedDevices: peer, directTerminal: !peer,
+  } as const;
+  function via<T>(native: () => T, paired: (connection: ProjectRuntime) => T): T {
+    if (!peer) return native();
+    if (!runtime) throw new Error(translate("app.taskMissing"));
+    return paired(runtime);
+  }
+  return {
+    id, route, target, owner: runtime?.scope.key, runtime, capabilities, via,
+    connected: !peer || !!runtime,
+    terminal: () => via(() => terminalClient, lanTerminal),
+    output: <T>(terminalId: string, after: number) => invoke<T>("core_terminal_read", { id: terminalId, after, ...(peer && { taskId: id }) }),
+    subscribe: (native: () => () => void, listener: Listener, directory?: Params) =>
+      peer ? watchRuntime(id, listener.refresh, listener.error, directory) : native(),
+  };
+}
+
 export class ProjectRuntime {
   readonly id: TaskId;
   readonly client: CoreClient;
-  constructor(readonly scope: Scope) {
+  constructor(readonly scope: Scope, readonly target?: string) {
     this.id = lanTaskId(scope.key, scope.task);
     this.client = this.createClient();
   }
@@ -104,9 +150,13 @@ const operations: Record<string, Operation> = {
 export async function invoke<T>(method: string, args: Params = {}): Promise<T> {
   const input = (args.request ?? (typeof args.query === "object" ? args.query : args)) as Params;
   const id = String(input.taskId ?? "");
-  if (!isLanTask(id)) return localInvoke<T>(method, args);
-  const runtime = runtimeFor(id);
-  if (!runtime) throw new Error(translate("app.taskMissing"));
+  return projectHost(id).via(() => localInvoke<T>(method, args), runtime => invokePeer<T>(runtime, method, args, input));
+}
+
+async function invokePeer<T>(runtime: ProjectRuntime, method: string, args: Params, input: Params): Promise<T> {
+  if (method === "core_subagent_history") {
+    return runtime.call<T>("subagent", String(args.itemId).replace(`tool:${runtime.id}:`, `tool:${runtime.scope.task}:`));
+  }
   if (method === "core_available_models") return runtime.client.availableModels!(args.executor as ExecutorRef) as Promise<T>;
   if (method === "core_terminal_read") return runtime.ids(await runtime.call<T>("terminal", { action: "read", id: args.id, after: args.after }), true);
   if (method === "core_browser_frame") {

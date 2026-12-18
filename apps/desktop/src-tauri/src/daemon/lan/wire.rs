@@ -33,6 +33,18 @@ pub(super) enum Request {
         project: String,
         version: u64,
     },
+    Transfer {
+        link: String,
+        project: String,
+        version: u64,
+        transfer: super::attachments::Transfer,
+    },
+    Quota {
+        link: String,
+        project: String,
+        task: Option<String>,
+        provider: String,
+    },
     Models {
         link: String,
         project: String,
@@ -56,10 +68,13 @@ pub(super) enum Request {
         run: String,
     },
     Send {
+        #[serde(default)]
+        check: bool,
         link: String,
         turn: super::chat::Turn,
     },
     Conversation {
+        before: Option<String>,
         link: String,
         project: String,
         task: String,
@@ -82,11 +97,17 @@ pub(super) enum Reply {
     Requested,
     Renamed,
     Cancelled,
+    Transfer {
+        offset: u64,
+        completed: bool,
+    },
+    Quota(Option<Box<driver_api::QuotaSnapshot>>),
     Models(driver_api::ModelCatalog),
     History {
         tasks: Vec<HistoryTask>,
         next: Option<usize>,
     },
+    Unconfirmed,
     Sent {
         task: String,
     },
@@ -97,6 +118,8 @@ pub(super) enum Reply {
         running: bool,
         waiting: bool,
         failed: bool,
+        before: Option<String>,
+        approvals: Vec<agent_protocol::PendingApproval>,
         truncated: bool,
         messages: Vec<agent_protocol::TimelineItem>,
         active: Option<Active>,
@@ -107,6 +130,8 @@ pub(super) enum Reply {
     Waiting,
     Accepted,
     Catalog {
+        #[serde(default)]
+        targets: BTreeMap<String, String>,
         chat: bool,
         approved: Vec<String>,
         name: String,
@@ -267,19 +292,26 @@ async fn handle(
             .edit_task(&peer, &link, &project, &task, TaskEdit::Cancel { run })
             .await
             .unwrap_or(Reply::Denied),
-        Request::Send { link, turn } => match shared.send_turn(&peer, &link, turn).await {
+        Request::Send { link, turn, check } => {
+            match shared.send_turn(&peer, &link, turn, check).await {
+                Ok(reply) => reply,
+                Err(Error::AgentUnavailable) => Reply::AgentUnavailable,
+                Err(Error::Conflict) => Reply::Conflict,
+                Err(_) => Reply::Denied,
+            }
+        }
+        request @ (Request::Read { .. }
+        | Request::Transfer { .. }
+        | Request::Quota { .. }
+        | Request::Models { .. }
+        | Request::History { .. }
+        | Request::Catalog { .. }
+        | Request::Conversation { .. }) => match shared.read(&peer, request).await {
             Ok(reply) => reply,
             Err(Error::AgentUnavailable) => Reply::AgentUnavailable,
             Err(Error::Conflict) => Reply::Conflict,
             Err(_) => Reply::Denied,
         },
-        request @ (Request::Read { .. }
-        | Request::Models { .. }
-        | Request::History { .. }
-        | Request::Catalog { .. }
-        | Request::Conversation { .. }) => {
-            shared.read(&peer, request).await.unwrap_or(Reply::Denied)
-        }
     };
     Ok(response)
 }

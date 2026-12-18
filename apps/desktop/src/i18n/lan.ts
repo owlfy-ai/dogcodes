@@ -1,4 +1,6 @@
 const ZH = {
+  delegate: "审批与追问", onlyHost: "仅本机", both: "双方可答复", older: "加载更早的消息",
+  shareSsh: "共享 SSH 项目", sshRisk: "对方将通过这台电脑操作服务器上的项目。沿用此电脑的终端授权，SSH 凭据保留在本机。所有 SSH 项目都需要单独共享。",
   projectHost: "项目主机", localBrowser: "关闭当前页面，允许这个 SSH 会话的 Agent 使用本机独立浏览器。开发端口通过 SSH 访问。切回项目主机可停止共享。", returnBrowser: "关闭本机页面，改用 SSH 主机上的浏览器。",
   source: "设备来源", connectDevice: "正在连接本机设备", localUnavailable: "本机设备不可用，或连接已断开。",
   lendDevice: "允许这台电脑上的 Agent 查看和操作本机设备。请先关闭敏感内容。Agent 从下一轮对话开始使用设备，离开这个面板或断线时结束。",
@@ -26,7 +28,7 @@ const ZH = {
   askChat: "申请项目授权", awaitChat: "等待对方授权", allowChat: "允许", wantsChat: "申请操作项目",
   chatScope: "对方可在授权项目中新建和操作已有会话、查看文件和变更、执行 Git 操作（包括提交和推送）、发起审查。",
   renameConflict: "对方已将会话改名为「{title}」。再次保存将覆盖这个名称。",
-  agentNotice: "Agent 使用本机账号和权限，可能修改文件、运行命令并消耗额度。",
+  agentNotice: "Agent 使用项目执行主机的账号和权限，可能修改文件、运行命令并消耗额度。对方可查看额度、会话附件与工具摘要。",
   retry: "重试发送",
   noAgents: "这台电脑没有就绪的 Agent。请在对方电脑检查登录和启用状态后刷新项目。",
   runOn: "运行于", waiting: "请在对方电脑上处理审批或输入请求。", failedTurn: "本轮未完成，请在对方电脑查看原因。",
@@ -53,6 +55,8 @@ const ZH = {
   },
 };
 const ZH_TW: typeof ZH = {
+  delegate: "核准與追問", onlyHost: "僅本機", both: "雙方可回覆", older: "載入更早的訊息",
+  shareSsh: "共享 SSH 專案", sshRisk: "對方可透過這台電腦操作伺服器上的專案。沿用此電腦的終端機授權，SSH 憑證保留在本機。所有 SSH 專案都需單獨共享。",
   projectHost: "專案主機", localBrowser: "關閉目前頁面，允許這個 SSH 對話的 Agent 使用本機獨立瀏覽器。透過 SSH 存取開發連接埠。切回專案主機可停止共享。", returnBrowser: "關閉本機頁面，改用 SSH 主機上的瀏覽器。",
   source: "裝置來源", connectDevice: "正在連接本機裝置", localUnavailable: "本機裝置無法使用，或已中斷連線。",
   lendDevice: "允許這台電腦上的 Agent 檢視和操作本機裝置。請先關閉敏感內容。Agent 從下一輪對話開始使用裝置，離開此面板或中斷連線時結束。",
@@ -80,7 +84,7 @@ const ZH_TW: typeof ZH = {
   askChat: "申請專案授權", awaitChat: "等待對方授權", allowChat: "允許", wantsChat: "申請操作專案",
   chatScope: "對方可在已授權專案中新增和操作現有對話、檢視檔案和變更、執行 Git 操作（包括提交和推送）、發起審查。",
   renameConflict: "對方已將對話重新命名為「{title}」。再次儲存將覆蓋這個名稱。",
-  agentNotice: "Agent 使用本機帳號和權限，可能修改檔案、執行指令並消耗額度。",
+  agentNotice: "Agent 使用專案執行主機的帳號和權限，可能修改檔案、執行指令並消耗額度。對方可檢視額度、對話附件及工具摘要。",
   retry: "重試傳送",
   noAgents: "這台電腦沒有就緒的 Agent。請在對方電腦檢查登入和啟用狀態後重新整理專案。",
   runOn: "執行於", waiting: "請在對方電腦上處理審核或輸入請求。", failedTurn: "本輪未完成，請在對方電腦查看原因。",
@@ -107,6 +111,8 @@ const ZH_TW: typeof ZH = {
   },
 };
 const EN: typeof ZH = {
+  delegate: "Agent requests", onlyHost: "Host only", both: "Both can respond", older: "Load earlier messages",
+  shareSsh: "Share SSH project", sshRisk: "The other computer can access this server project through this computer. Its terminal policy applies. SSH credentials stay here. Share SSH projects individually.",
   projectHost: "Project host", localBrowser: "Close the current pages and let this SSH session use an isolated browser on your computer. Development ports use SSH. Switch back to stop sharing.", returnBrowser: "Close the local pages and return to the SSH host browser.",
   source: "Device source", connectDevice: "Connecting to local device", localUnavailable: "Device unavailable or disconnected.",
   lendDevice: "The agent on the project computer can view and control your device starting next turn. Close sensitive content first. Access ends when you leave the panel or disconnect.",
@@ -134,7 +140,7 @@ const EN: typeof ZH = {
   askChat: "Request project access", awaitChat: "Awaiting approval", allowChat: "Allow", wantsChat: "requests project access",
   chatScope: "Approval grants access to chats, files, changes, reviews and Git operations including commit and push in these projects.",
   renameConflict: "The title changed to “{title}” on the other computer. Save again to replace it.",
-  agentNotice: "Agents use your local accounts and permissions, may edit files, run commands and consume quota.",
+  agentNotice: "Agents use the execution host’s account and permissions. They may edit files, run commands and consume quota. The peer can see quota, attachments and tool summaries.",
   retry: "Retry send",
   noAgents: "No agents are ready. Check sign-in and agent settings on the remote computer, then refresh the project.",
   runOn: "Running on", waiting: "Respond to the approval or input request on the other computer.", failedTurn: "This turn did not complete. Check the remote computer for details.",

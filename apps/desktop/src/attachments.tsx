@@ -9,6 +9,9 @@ import { translate as t } from "./i18n";
 
 export interface Attachment { id: string; name: string; preview?: string; file?: File; path?: string; stored?: PromptAttachment; upload?: AttachmentUploadRequest }
 const MAX_SIZE = 25 * 1024 * 1024;
+export function exceedsAttachmentLimit(items: Attachment[]) {
+  return items.length > 16 || items.reduce((sum, item) => sum + (item.file?.size ?? item.stored?.integrity?.byteLength ?? 0), 0) > MAX_SIZE;
+}
 export function attachmentMime(file: Pick<File, "type" | "name">): string {
   if (file.type) return file.type;
   const extension = file.name.split(".").pop()?.toLowerCase() ?? "";
@@ -46,8 +49,8 @@ function preview(file: File): Promise<string> {
     reader.readAsDataURL(file);
   });
 }
-export function useAttachments(client?: CoreClient) {
-  const [items, setItems] = useState<Attachment[]>([]);
+export function useAttachments(client?: CoreClient, initial: Attachment[] = []) {
+  const [items, setItems] = useState<Attachment[]>(initial);
   const [pending, setPending] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const generation = useRef(0);
@@ -72,7 +75,7 @@ export function useAttachments(client?: CoreClient) {
     finally { setPending(n => n - 1); }
   };
   const prepare = async () => {
-    if (items.length > 16 || items.reduce((sum, item) => sum + (item.file?.size ?? item.stored?.integrity?.byteLength ?? 0), 0) > MAX_SIZE) throw new Error(t("attachments.limit"));
+    if (exceedsAttachmentLimit(items)) throw new Error(t("attachments.limit"));
     if (items.length && !("__TAURI_INTERNALS__" in window)) throw new Error(t("attachments.desktopOnly"));
     const prepared: PromptAttachment[] = [];
     for (const item of items) {
@@ -89,6 +92,10 @@ export function useAttachments(client?: CoreClient) {
   return { items, pending, error, add, clear, consume, prepare, remove: (id: string) => setItems(previous => previous.filter(item => item.id !== id)) };
 
 }
+async function readAttachment(path: string) {
+  if (path.startsWith("lan-attachment:")) return (await import("./lanAttachments")).readLanAttachment(path);
+  return invoke<number[]>("core_read_attachment", { path });
+}
 interface GalleryImage { id: string; name: string; src?: string; file?: File; path?: string; mimeType?: string }
 
 function useImageSource(image: GalleryImage): { src?: string; unavailable?: boolean } | undefined {
@@ -98,7 +105,7 @@ function useImageSource(image: GalleryImage): { src?: string; unavailable?: bool
     const path = image.path;
     let disposed = false;
     let url: string | undefined;
-    invoke<number[]>("core_read_attachment", { path }).then(bytes => {
+    readAttachment(path).then(bytes => {
       if (disposed) return;
       url = URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type: image.mimeType }));
       setLoaded({ path, src: url });
@@ -142,7 +149,7 @@ function ImagePreviewDialog({ images, selectedId, onSelect, onClose }: {
     try {
       if ("__TAURI_INTERNALS__" in window) {
         const bytes = image.file ? new Uint8Array(await image.file.arrayBuffer())
-          : Uint8Array.from(await invoke<number[]>("core_read_attachment", { path: image.path }));
+          : Uint8Array.from(await readAttachment(image.path!));
         await exportAttachment(image.name, bytes);
       } else {
         const link = document.createElement("a");
@@ -210,6 +217,12 @@ export function AttachmentPreviews({ items, remove, disabled }: { items: Attachm
 
 export function SentAttachments({ items }: { items: PromptAttachment[] }) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [error, setError] = useState(false);
+  const download = async (item: PromptAttachment) => {
+    setError(false);
+    try { await exportAttachment(item.name, Uint8Array.from(await readAttachment(item.path))); }
+    catch { setError(true); }
+  };
   const entries = items.map((item, index) => {
     const preview = draftImages.get(item);
     return { ...item, id: String(index), src: preview?.src ?? sentImages.get(item.path), file: preview?.file };
@@ -218,8 +231,9 @@ export function SentAttachments({ items }: { items: PromptAttachment[] }) {
   if (!items.length) return null;
   return <>
     <div className="sent-attachments" aria-label={t("attachments.sent")}>{entries.map(item => <div className="sent-attachment" key={item.id} data-tooltip={item.name}>
-      {item.mimeType.startsWith("image/") ? <AttachmentImage image={item} onOpen={() => setSelectedId(item.id)} /> : <><span aria-hidden="true">▤</span><span>{item.name}</span></>}
+      {item.mimeType.startsWith("image/") ? <AttachmentImage image={item} onOpen={() => setSelectedId(item.id)} /> : item.path?.startsWith("lan-attachment:") ? <button type="button" onClick={() => void download(item)} data-tooltip={t("attachments.download")}>▤ {item.name}</button> : <><span aria-hidden="true">▤</span><span>{item.name}</span></>}
     </div>)}</div>
+    {error && <p role="alert">{t("attachments.downloadFailed")}</p>}
     {selectedId && images.some(image => image.id === selectedId) && <ImagePreviewDialog images={images} selectedId={selectedId} onSelect={setSelectedId} onClose={() => setSelectedId(null)} />}
   </>;
 }

@@ -1,3 +1,5 @@
+import { tauriTargetApi } from "./executionTargetClient";
+import type { ProjectSummary } from "@dogcodes/protocol";
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { LoadingStatus } from "./LoadingStatus";
 import { SidebarNavIcon } from "./SidebarNavIcon";
@@ -113,7 +115,20 @@ function SectionHeader({ title, count, hint, children }: { title: string; count?
   </header>;
 }
 
-export function LanComputers({ lang }: { lang: string }) {
+export function LanComputers({ lang, projects = [] }: { lang: string; projects?: ProjectSummary[] }) {
+  const [share, setShare] = useState<{ key: string; revision: string; name: string; project: ProjectSummary }>();
+  const servers = projects.filter(p => p.targetId && p.streamVersion != null);
+  const targetIds = JSON.stringify(servers.map(p => p.targetId));
+  const [aliases, setAliases] = useState(new Map<string, string>());
+  useEffect(() => {
+    if (targetIds === "[]") return;
+    let active = true;
+    void tauriTargetApi.list().then(entries => {
+      if (active) setAliases(new Map(entries.map(({ target }) => [target.targetId, target.displayName])));
+    }).catch(() => { /* Keep the stable target ID visible when offline. */ });
+    return () => { active = false; };
+  }, [targetIds]);
+  const sshLabel = (id: string) => `SSH · ${aliases.get(id) || id} · `;
   const copy = lanCopy(lang);
   const [alias, setAlias] = useState<string>();
   const [address, setAddress] = useState("");
@@ -276,16 +291,29 @@ export function LanComputers({ lang }: { lang: string }) {
                         <option value="ask">{copy.ask}</option><option value="allow">{copy.always}</option><option value="deny">{copy.deny}</option>
                       </select>
                     </label>
+                    <label className="lan-terminal-policy">{copy.delegate}
+                      <select className="page-select" aria-label={g.name + " · " + copy.delegate} value={g.delegate ? "allow" : "deny"}
+                        onChange={e => run({ type: "delegate", key: g.key, revision: g.revision, allow: e.target.value === "allow" })}>
+                        <option value="deny">{copy.onlyHost}</option><option value="allow">{copy.both}</option>
+                      </select>
+                    </label>
                     {g.sharing && <button type="button" className="page-button" onClick={() => run({ type: "releaseDevices", key: g.key, revision: g.revision })}>{copy.stopSharing}</button>}
                     <button type="button" className="page-button" data-tone="danger" onClick={event => setConfirm({ type: "revoke", key: g.key, name: g.name }, event.currentTarget)}>{copy.revoke}</button>
                   </div>
                 </div>
-                {g.mode === "perProject" && <ul className="page-subrows" aria-label={copy.approvedProjects}>
+                {(g.mode === "perProject" || g.approved.length > 0) && <ul className="page-subrows" aria-label={copy.approvedProjects}>
                   {!g.approved.length && <li className="page-subrows-note">{copy.noApprovedProjects}</li>}
                   {g.approved.map(p => <li key={p.id}>
-                    <span className="lan-project-icon"><LanIcon kind="folder" /></span><bdi>{p.name}</bdi>
+                    <span className="lan-project-icon"><LanIcon kind="folder" /></span><bdi>{p.target && sshLabel(p.target)}{p.name}</bdi>
                     <button type="button" className="page-button" data-tone="ghost" onClick={() => run({ type: "revokeProject", key: g.key, revision: g.revision, project: p.id })}>{copy.revokeProject}</button>
                   </li>)}
+                </ul>}
+                {servers.length > 0 && <ul className="page-subrows" aria-label={copy.shareSsh}>
+                  {servers.filter(p => !g.approved.some(a => a.id === p.projectId && a.version === p.streamVersion && a.target === p.targetId)).map(p =>
+                    <li key={p.projectId}>
+                      <span className="lan-project-icon"><LanIcon kind="folder" /></span><bdi data-tooltip={p.path}>{sshLabel(p.targetId!)}{p.displayName}</bdi>
+                      <button type="button" className="page-button" onClick={() => setShare({ key: g.key, revision: g.revision, name: g.name, project: p })}>{copy.shareSsh}</button>
+                    </li>)}
                 </ul>}
               </li>)}
             </ul>
@@ -294,6 +322,15 @@ export function LanComputers({ lang }: { lang: string }) {
         </>}
       </fieldset>
     </div>
+    {share && <ConfirmDialog title={copy.shareSsh} busy={busy} confirmLabel={copy.shareSsh} cancelLabel={copy.cancel}
+      onCancel={() => setShare(undefined)} onConfirm={() => {
+        run({ type: "shareSsh", key: share.key, revision: share.revision, project: share.project.projectId, version: share.project.streamVersion!, target: share.project.targetId! });
+        setShare(undefined);
+      }}>
+      <p><bdi>{share.name}</bdi> → <bdi>{sshLabel(share.project.targetId!)}{share.project.displayName}</bdi></p>
+      <p><bdi>{share.project.path}</bdi></p>
+      <p className="lan-dialog-note">{copy.sshRisk} {copy.chatScope} {copy.terminalRisk}</p>
+    </ConfirmDialog>}
     {confirm && <ConfirmDialog tone="danger" icon="trash"
       title={lanFormat(confirm.type === "revoke" ? copy.revokeTitle : copy.forgetTitle, { name: confirm.name })}
       confirmLabel={confirm.type === "revoke" ? copy.revoke : copy.forget} cancelLabel={copy.cancel} busy={busy} returnFocus={confirmTrigger}

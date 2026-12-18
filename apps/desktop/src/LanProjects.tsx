@@ -15,18 +15,18 @@ type Status = { enabled: false; name: string; startupError?: string } | {
   links: (Computer & { nearby: boolean; revision: string })[];
   requests: (Computer & { id: string; project: Project })[];
   deviceRequests?: { id: string; name: string; device: "terminal" | "preview" | "run" | "browser" | "phone"; project: Project; detail: string }[];
-  grants: (Computer & { sharing?: boolean; terminal: TerminalPolicy; mode: Mode; approved: Project[]; revision: string })[];
+  grants: (Computer & { delegate?: boolean; sharing?: boolean; terminal: TerminalPolicy; mode: Mode; approved: Project[]; revision: string })[];
 };
-type Project = { id: string; name: string; version: number };
+type Project = { target?: string; id: string; name: string; version: number };
 export type LanTask = {
   id: string; project: string; title: string; provider: string; version: number;
   updated?: string; running: boolean; forkedFrom?: string;
 };
 export type LanProject = Project & { key: string; machine: string; allowed?: boolean; task?: LanTask };
-type Page = { approved: string[]; name: string; chat: boolean; projects: Project[]; next: number | null };
+type Page = { targets?: Record<string, string>; approved: string[]; name: string; chat: boolean; projects: Project[]; next: number | null };
 type Catalog = { projects: LanProject[]; error?: string; name?: string };
 
-type Draft = { text: string; retry?: LanTurn; choice?: { provider: string; model?: string; thinking?: string } };
+type Draft = { files?: import("./attachments").Attachment[]; text: string; retry?: LanTurn; choice?: { provider: string; model?: string; thinking?: string } };
 type Connection = {
   runtime?: ProjectRuntime;
   drafts: Map<string, Draft>;
@@ -55,7 +55,7 @@ function HostCatalog({ peer, update }: { peer: string; update: (key: string, dat
         for (;;) {
           const { Catalog: page }: { Catalog: Page } = await lanCall({ type: "catalog", key: peer, offset });
           if (stopped) return;
-          projects.push(...page.projects.map(p => ({ ...p, key: peer, machine: page.name, allowed: page.chat || page.approved.includes(p.id) })));
+          projects.push(...page.projects.map(p => ({ ...p, key: peer, machine: p.target ? page.name + " → " + (page.targets?.[p.target] || "SSH") : page.name, allowed: (!p.target && page.chat) || page.approved.includes(p.id) })));
           if (page.next == null) {
             update(peer, { projects, name: page.name });
             break;
@@ -112,8 +112,8 @@ function HostHistory({ peer, revision, update }: {
 export function LanProvider({ children, enabled, open, selected }: {
   children: ReactNode; enabled: boolean; open: Connection["open"]; selected?: LanProject;
 }) {
-  const runtime = useMemo(() => selected?.task && new ProjectRuntime({ key: selected.key, project: selected.id, task: selected.task.id }),
-    [selected?.key, selected?.id, selected?.task?.id]);
+  const runtime = useMemo(() => selected?.task && new ProjectRuntime({ key: selected.key, project: selected.id, task: selected.task.id }, selected.target),
+    [selected?.key, selected?.id, selected?.task?.id, selected?.target]);
   useLayoutEffect(() => runtime && bindRuntime(runtime), [runtime]);
   const drafts = useRef(new Map<string, Draft>()).current;
   const startup = useRef<Promise<Status> | null | undefined>(undefined);

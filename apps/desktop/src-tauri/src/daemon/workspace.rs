@@ -72,12 +72,26 @@ impl WorkspaceWatchStream {
         }
     }
 }
-enum Watching {
+pub(super) enum Watching {
     Here(crate::workspace_service::watch::Subscription),
     There(Box<crate::remote_workspace::RemoteWatch>),
 }
 impl Watching {
-    async fn next(&mut self) -> Result<WatchMessage, String> {
+    pub(super) async fn open(
+        core: &Arc<Core>,
+        targets: &crate::execution_targets::TargetHost,
+        watches: &WatchService,
+        request: DirectoryRequest,
+    ) -> Result<Self, String> {
+        match crate::remote_workspace::watch(core, targets, &request).await? {
+            Some(watch) => Ok(Self::There(Box::new(watch))),
+            None => watches
+                .open(Arc::new(core.clone()), request)
+                .await
+                .map(Self::Here),
+        }
+    }
+    pub(super) async fn next(&mut self) -> Result<WatchMessage, String> {
         match self {
             Self::Here(subscription) => subscription.next().await,
             Self::There(watch) => watch.next().await,
@@ -95,10 +109,7 @@ pub(super) async fn serve_watch(
         _ = stream.read_u8() => return Ok(()),
         result = async {
             let request: DirectoryRequest = serde_json::from_value(args).map_err(|e| e.to_string())?;
-            match crate::remote_workspace::watch(core, targets, &request).await? {
-                Some(watch) => Ok(Watching::There(Box::new(watch))),
-                None => watches.open(Arc::new(core.clone()), request).await.map(Watching::Here),
-            }
+            Watching::open(core, targets, watches, request).await
         } => result,
     };
     write_frame(

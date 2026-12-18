@@ -8,7 +8,7 @@ mod live_picker;
 mod profiles;
 pub mod runtime;
 mod snapshot;
-mod ssh_preview;
+pub(crate) mod ssh_preview;
 mod tools;
 
 use crate::Core;

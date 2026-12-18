@@ -6,7 +6,7 @@ use agent_runtime::{Pipe, SharedTarget, TargetCommand};
 use std::{collections::BTreeMap, io};
 use tokio::{
     io::{AsyncWriteExt, copy},
-    net::{TcpListener, TcpStream},
+    net::TcpListener,
     sync::Mutex,
     task::JoinSet,
 };
@@ -77,7 +77,14 @@ impl Preview {
     }
 }
 
-async fn forward(target: SharedTarget, mut socket: TcpStream, port: u16) -> io::Result<()> {
+pub async fn forward(
+    target: SharedTarget,
+    socket: impl tokio::io::AsyncRead + tokio::io::AsyncWrite,
+    port: u16,
+) -> io::Result<()> {
+    if port < 1024 {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
     let program = target.shim_program().ok_or(io::ErrorKind::Unsupported)?;
     let mut command = TargetCommand::new(target, program);
     command
@@ -88,7 +95,7 @@ async fn forward(target: SharedTarget, mut socket: TcpStream, port: u16) -> io::
     let mut child = command.spawn()?;
     let mut input = child.stdin.take().ok_or(io::ErrorKind::BrokenPipe)?;
     let mut output = child.stdout.take().ok_or(io::ErrorKind::BrokenPipe)?;
-    let (mut read, mut write) = socket.split();
+    let (mut read, mut write) = tokio::io::split(socket);
     tokio::try_join!(
         async {
             copy(&mut read, &mut input).await?;

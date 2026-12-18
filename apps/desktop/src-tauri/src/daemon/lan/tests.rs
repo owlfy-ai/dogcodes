@@ -65,12 +65,20 @@ impl Computer {
             .await
     }
     async fn project_at(&self, title: &str, path: String) -> (ProjectId, TaskId) {
+        self.project_on(title, path, None).await
+    }
+    async fn project_on(
+        &self,
+        title: &str,
+        path: String,
+        target_id: Option<agent_domain::TargetId>,
+    ) -> (ProjectId, TaskId) {
         let project_id = ProjectId::new();
         let task_id = TaskId::new();
         self.core
             .execute(CommandEnvelope::local(CoreCommand::RegisterProject(
                 RegisterProject {
-                    target_id: None,
+                    target_id,
                     project_id: project_id.clone(),
                     display_name: title.into(),
                     path,
@@ -359,10 +367,18 @@ async fn mdns_same_alias_and_changed_route() {
     );
 }
 
-async fn ready(core: &Arc<Core>, provider: &str) -> agent_domain::ExecutorRef {
+async fn ready(core: &Arc<Core>, provider: &str) -> ExecutorRef {
+    ready_on(core, provider, None).await
+}
+
+async fn ready_on(
+    core: &Arc<Core>,
+    provider: &str,
+    target: Option<agent_domain::TargetId>,
+) -> ExecutorRef {
     let mut probe = CommandEnvelope::local(CoreCommand::RecordInstallationProbe(
         agent_protocol::RecordInstallationProbe {
-            target_id: None,
+            target_id: target.clone(),
             provider_id: provider.into(),
             executable: format!("fixture:{provider}"),
             fingerprint: "fixture".into(),
@@ -381,7 +397,7 @@ async fn ready(core: &Arc<Core>, provider: &str) -> agent_domain::ExecutorRef {
         .unwrap()
         .installations
         .into_iter()
-        .find(|i| i.provider_id == provider)
+        .find(|i| i.provider_id == provider && i.target_id == target)
         .unwrap();
     agent_domain::ExecutorRef {
         provider_id: agent_domain::ProviderId::parse(provider).unwrap(),
@@ -448,7 +464,12 @@ async fn remote_chat_is_idempotent_and_bound_to_project_approval() {
     let mut stale = send.clone();
     stale["turn"]["version"] = json!(2);
     assert_eq!(a.lan.call(&a.core, stale).await.unwrap_err(), "Denied");
+    let mut check = send.clone();
+    check["check"] = json!(true);
+    assert_eq!(a.call(check.clone()).await, "Unconfirmed");
+    assert_eq!(b.core.bootstrap().await.unwrap().tasks.len(), 1);
     let reply = a.call(send.clone()).await;
+    assert_eq!(a.call(check).await, reply);
     let id = reply["Sent"]["task"].as_str().unwrap();
     assert_eq!(a.call(send.clone()).await, reply);
     assert!(a.core.bootstrap().await.unwrap().tasks.is_empty());
@@ -799,6 +820,14 @@ async fn long_conversations_cross_noise_frames_without_shortening_messages() {
         .await
         .unwrap();
     }
+    let messages = state["Conversation"]["messages"].as_array().unwrap();
+    let mut older = read;
+    older["before"] = messages[2]["itemId"].clone();
+    let previous = a.call(older).await;
+    assert_eq!(
+        previous["Conversation"]["messages"].as_array().unwrap(),
+        &messages[..2]
+    );
     assert_eq!(state["Conversation"]["truncated"], false);
     assert_eq!(
         state["Conversation"]["messages"]
@@ -1151,4 +1180,459 @@ async fn git_snapshot_stage_and_run_catalog_belong_to_the_host() {
     let runs = a.call(operation(json!({"kind":"runs"}))).await;
     assert!(runs["Runtime"]["data"]["directories"].is_array(), "{runs}");
     assert!(a.core.bootstrap().await.unwrap().tasks.is_empty());
+}
+
+#[tokio::test]
+async fn ssh_requires_explicit_host_share_and_never_falls_back_to_hub() {
+    let a = Computer::boot("viewer").await;
+    let b = Computer::boot("owner").await;
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("hub-secret"), "private").unwrap();
+    let target = agent_domain::TargetId::new();
+    let (project, task) = b
+        .project_on(
+            "SSH repo",
+            dir.path().to_string_lossy().into_owned(),
+            Some(target.clone()),
+        )
+        .await;
+    a.connect(&b).await;
+    let revision = b.status().await["grants"][0]["revision"].clone();
+    let history = json!({"type":"history","key":b.key,"offset":0});
+    let request = |op: &str| json!({"type":"runtime","key":b.key,"project":project,"task":task,"operation":{"kind":op,"args":{"taskId":task,"root":0,"path":""}}});
+    assert_eq!(a.list(&b).await.unwrap()["Catalog"]["projects"], json!([]));
+    assert_eq!(a.call(history.clone()).await["History"]["tasks"], json!([]));
+    assert_eq!(a.read(&b, &project).await, Err(Error::Denied));
+    assert_eq!(
+        a.lan
+            .call(
+                &a.core,
+                json!({"type":"ask","key":b.key,"project":project,"version":1})
+            )
+            .await
+            .unwrap_err(),
+        "Denied"
+    );
+    let share = json!({"type":"shareSsh","key":a.key,"revision":revision,"project":project,"version":1,"target":target});
+    let mut stale = share.clone();
+    stale["version"] = json!(2);
+    assert_eq!(b.lan.call(&b.core, stale).await.unwrap_err(), "Denied");
+    b.call(share).await;
+    assert_eq!(
+        a.list(&b).await.unwrap()["Catalog"]["projects"][0]["target"],
+        json!(target)
+    );
+    assert_eq!(
+        a.call(history.clone()).await["History"]["tasks"][0]["id"],
+        json!(task)
+    );
+    let offline = a.call(request("directory")).await;
+    assert!(offline["Runtime"]["error"].is_string(), "{offline}");
+    assert!(!offline.to_string().contains("hub-secret"));
+    b.call(json!({"type":"revokeProject","key":a.key,"revision":revision,"project":project}))
+        .await;
+    assert_eq!(
+        a.lan.call(&a.core, request("directory")).await.unwrap_err(),
+        "Denied"
+    );
+    assert_eq!(a.call(history).await["History"]["tasks"], json!([]));
+}
+
+struct QuotaProbe(ExecutorRef);
+#[async_trait::async_trait]
+impl driver_api::QuotaProvider for QuotaProbe {
+    fn executor(&self) -> &ExecutorRef {
+        &self.0
+    }
+    async fn read_quota(
+        &self,
+        _: Option<&str>,
+    ) -> std::result::Result<driver_api::QuotaSnapshot, driver_api::DriverError> {
+        Ok(driver_api::QuotaSnapshot {
+            windows: vec![driver_api::QuotaWindow {
+                scope: None,
+                id: "primary".into(),
+                window_minutes: 300,
+                used_percent: Some(17.0),
+                resets_at_unix: None,
+            }],
+            account: Some(driver_api::QuotaAccount {
+                email: Some("private@example.com".into()),
+                organization: None,
+            }),
+            ..Default::default()
+        })
+    }
+}
+#[tokio::test]
+async fn quota_is_project_bound_and_excludes_account_and_installation() {
+    let a = Computer::boot("viewer").await;
+    let b = Computer::boot("owner").await;
+    let executor = ready(&b.core, "test-agent").await;
+    b.core
+        .register_driver(Arc::new(driver_api::FakeDriver::with_executor(
+            executor.clone(),
+        )))
+        .await;
+    b.core
+        .register_quota_provider(Arc::new(QuotaProbe(executor.clone())))
+        .await;
+    let (project, task) = b.project("repo").await;
+    let (_, other) = b.project("private").await;
+    a.connect(&b).await;
+    let mut query = json!({"type":"quota","key":b.key,"project":project,"provider":"test-agent"});
+    let result = a.call(query.clone()).await;
+    assert_eq!(result["Quota"]["windows"][0]["usedPercent"], 17.0);
+    assert!(!result.to_string().contains("private@example.com"));
+    assert!(
+        !result
+            .to_string()
+            .contains(executor.installation_id.as_deref().unwrap())
+    );
+    query["task"] = json!(task);
+    assert_eq!(a.call(query.clone()).await, result);
+    query["task"] = json!(other);
+    assert_eq!(a.lan.call(&a.core, query).await.unwrap_err(), "Denied");
+}
+
+#[tokio::test]
+async fn attachment_resume_receipt_and_chat_are_scoped_to_the_shared_project() {
+    use sha2::{Digest, Sha256};
+    let a = Computer::boot("client").await;
+    let b = Computer::boot("host").await;
+    b.core
+        .register_driver(Arc::new(driver_api::FakeDriver::with_executor(
+            ready(&b.core, "test-agent").await,
+        )))
+        .await;
+    let (project, task) = b.project("repo").await;
+    let (other, other_task) = b.project("separate").await;
+    a.connect(&b).await;
+    let file = json!({"uploadId":uuid::Uuid::new_v4().to_string(),"name":"hello.txt","mimeType":"text/plain","byteLength":5,"sha256":hex::encode(Sha256::digest(b"hello"))});
+    let transfer = |step: Value| json!({"type":"transfer","key":b.key,"project":project,"version":1,"transfer":{"file":file,"step":step}});
+    let begin = transfer(json!({"kind":"begin"}));
+    assert_eq!(a.call(begin.clone()).await["Transfer"]["offset"], 0);
+    a.call(transfer(json!({"kind":"chunk","offset":0,"bytes":"aGU="})))
+        .await;
+    assert_eq!(a.call(begin.clone()).await["Transfer"]["offset"], 2);
+    a.call(transfer(json!({"kind":"chunk","offset":2,"bytes":"bGxv"})))
+        .await;
+    a.call(transfer(json!({"kind":"commit"}))).await;
+    let receipt = a.call(begin).await;
+    assert_eq!(receipt["Transfer"]["completed"], true);
+    assert!(!receipt.to_string().contains("path"));
+    let send = |p: &ProjectId, t: &TaskId| json!({"type":"send","key":b.key,"turn":{"operation":uuid::Uuid::new_v4().to_string(),"project":p,"version":1,"task":t,"expected":1,"provider":"test-agent","prompt":"read attachment","attachments":[file]}});
+    assert_eq!(
+        a.lan
+            .call(&a.core, send(&other, &other_task))
+            .await
+            .unwrap_err(),
+        "Denied"
+    );
+    a.call(send(&project, &task)).await;
+    let result = a
+        .call(json!({"type":"conversation","key":b.key,"project":project,"task":task}))
+        .await;
+    let item = &result["Conversation"]["messages"][0];
+    assert_eq!(item["attachments"][0]["path"], "");
+    let get = |p: &ProjectId, t: &TaskId| json!({"type":"runtime","key":b.key,"project":p,"task":t,"operation":{"kind":"attachment","args":{"item":item["itemId"],"index":0,"offset":0}}});
+    assert_eq!(
+        a.call(get(&project, &task)).await["Runtime"]["data"]["data"],
+        "aGVsbG8="
+    );
+    assert!(a.call(get(&other, &other_task)).await["Runtime"]["error"].is_string());
+}
+
+#[cfg(unix)]
+#[path = "../../../../../../crates/target-link/tests/support/mod.rs"]
+mod ssh_support;
+
+// Run after building the target-link examples and target-shim binary.
+#[cfg(unix)]
+#[tokio::test]
+#[ignore = "needs OpenSSH, dogcodes-shim and askpass_helper"]
+async fn paired_viewer_reads_and_runs_a_terminal_through_the_owners_ssh_connection() {
+    use target_link::{AskpassPrompt, ConnectObserver, ConnectRequest, ConnectStep};
+    struct Observer;
+    #[async_trait::async_trait]
+    impl ConnectObserver for Observer {
+        fn step(&self, _: ConnectStep) {}
+        fn log(&self, _: &str) {}
+        async fn prompt(&self, _: AskpassPrompt) -> Option<String> {
+            None
+        }
+    }
+    let server = ssh_support::Sshd::start("", "");
+    let (_dir, shims) = ssh_support::catalog();
+    let link = target_link::connect(
+        ConnectRequest {
+            connection: server.connection(),
+            program: target_link::find_ssh(&[]).await.unwrap(),
+            askpass_program: ssh_support::built("examples/askpass_helper"),
+            shims,
+            config_file: Some(server.config.clone()),
+        },
+        Arc::new(Observer),
+    )
+    .await
+    .unwrap();
+    let a = Computer::boot("viewer").await;
+    let b = Computer::boot("owner").await;
+    let target = agent_domain::TargetId::new();
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("remote.txt"), "SSH via LAN").unwrap();
+    let (project, task) = b
+        .project_on(
+            "SSH repo",
+            root.path().to_string_lossy().into_owned(),
+            Some(target.clone()),
+        )
+        .await;
+    b._services.targets.attach_test_link(target.clone(), link);
+    a.connect(&b).await;
+    let revision = b.status().await["grants"][0]["revision"].clone();
+    b.call(json!({"type":"shareSsh","key":a.key,"revision":revision,"project":project,"version":1,"target":target})).await;
+    let request = |kind: &str, args: Value| json!({"type":"runtime","key":b.key,"project":project,"task":task,"operation":{"kind":kind,"args":args}});
+    let read = request(
+        "preview",
+        json!({"taskId":task,"root":0,"path":"remote.txt"}),
+    );
+    let result = a.call(read.clone()).await;
+    assert_eq!(result["Runtime"]["data"]["text"], "SSH via LAN", "{result}");
+    let files = a
+        .call(request(
+            "directory",
+            json!({"taskId":task,"root":0,"path":""}),
+        ))
+        .await;
+    assert_eq!(files["Runtime"]["data"][0]["name"], "remote.txt", "{files}");
+    b.call(json!({"type":"terminalPolicy","key":a.key,"revision":revision,"policy":"allow"}))
+        .await;
+    let id = uuid::Uuid::new_v4();
+    let shell = a
+        .call(request(
+            "terminal",
+            json!({"action":"open","id":id,"directoryIndex":0,"cols":80,"rows":24}),
+        ))
+        .await;
+    assert_eq!(shell["Runtime"]["data"]["id"], json!(id), "{shell}");
+    b.call(json!({"type":"revokeProject","key":a.key,"revision":revision,"project":project}))
+        .await;
+    assert_eq!(a.lan.call(&a.core, read).await.unwrap_err(), "Denied");
+}
+
+mod interactions {
+    use super::Computer;
+    use agent_domain::ExecutorRef;
+    use driver_api::*;
+    use serde_json::json;
+    use std::sync::Arc;
+    use tokio::sync::Notify;
+    use tokio::time::{Duration, timeout};
+
+    struct Interactive {
+        executor: ExecutorRef,
+        decided: Arc<Notify>,
+        answered: Arc<Notify>,
+    }
+    #[async_trait::async_trait]
+    impl AgentDriver for Interactive {
+        fn executor(&self) -> &ExecutorRef {
+            &self.executor
+        }
+        fn driver_version(&self) -> &'static str {
+            "fixture"
+        }
+        fn resume_capability(&self) -> SessionResumeCapability {
+            SessionResumeCapability::Unsupported
+        }
+        async fn create_session(&self, _: SessionRequest) -> Result<SessionHandle, DriverError> {
+            Ok(SessionHandle::new("session".into()))
+        }
+        async fn prompt(
+            &self,
+            _: &SessionHandle,
+            _: PromptRequest,
+        ) -> Result<DriverEventStream, DriverError> {
+            let decided = self.decided.clone();
+            let answered = self.answered.clone();
+            let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+            tokio::spawn(async move {
+                let _ = tx.send(Ok(DriverEvent::ApprovalRequested {
+                    native_request_id: "choice".into(),
+                    tool_name: "shell".into(),
+                    command_summary: "echo hello".into(),
+                    options: vec![ApprovalOption {
+                        option_id: "once".into(),
+                        label: "Allow".into(),
+                        semantic_role: ApprovalSemanticRole::ApproveOnce,
+                    }],
+                }));
+                decided.notified().await;
+                let _ = tx.send(Ok(DriverEvent::QuestionRequested {
+                    native_request_id: "question".into(),
+                    form: agent_domain::QuestionForm {
+                        title: "Choose".into(),
+                        schema: json!({"type":"object","properties":{"city":{"type":"string"}}}),
+                    },
+                }));
+                answered.notified().await;
+                let _ = tx.send(Ok(DriverEvent::TurnCompleted {
+                    summary: "done".into(),
+                }));
+            });
+            Ok(Box::pin(futures_util::stream::unfold(
+                rx,
+                |mut rx| async move { rx.recv().await.map(|item| (item, rx)) },
+            )))
+        }
+        async fn respond_to_interaction(
+            &self,
+            _: &SessionHandle,
+            id: &str,
+            option: &str,
+        ) -> Result<(), DriverError> {
+            assert_eq!((id, option), ("choice", "once"));
+            self.decided.notify_one();
+            Ok(())
+        }
+        async fn respond_to_question(
+            &self,
+            _: &SessionHandle,
+            id: &str,
+            answer: agent_domain::QuestionAnswer,
+        ) -> Result<(), DriverError> {
+            assert_eq!(id, "question");
+            assert_eq!(answer.values["city"], "Taipei");
+            self.answered.notify_one();
+            Ok(())
+        }
+        async fn interrupt(&self, _: &SessionHandle) -> Result<(), DriverError> {
+            Ok(())
+        }
+        async fn shutdown(&self, _: SessionHandle) -> Result<(), DriverError> {
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn owner_must_delegate_before_viewer_can_approve_or_answer() {
+        let a = Computer::boot("viewer").await;
+        let b = Computer::boot("owner").await;
+        b.core
+            .register_driver(Arc::new(Interactive {
+                executor: super::ready(&b.core, "test-agent").await,
+                decided: Arc::default(),
+                answered: Arc::default(),
+            }))
+            .await;
+        let (project, task) = b.project("repo").await;
+        a.connect(&b).await;
+        let revision = b.status().await["grants"][0]["revision"].clone();
+        let delegate =
+            |allow: bool| json!({"type":"delegate","key":a.key,"revision":revision,"allow":allow});
+        a.call(json!({"type":"send","key":b.key,"turn":{"operation":uuid::Uuid::new_v4().to_string(),"project":project,"version":1,"task":task,"expected":1,"provider":"test-agent","prompt":"interactive"}})).await;
+        let read = json!({"type":"conversation","key":b.key,"project":project,"task":task});
+        for id in ["choice", "question"] {
+            timeout(Duration::from_secs(5), async {
+                while !b
+                    .core
+                    .pending_approvals(&task, 5)
+                    .await
+                    .unwrap()
+                    .iter()
+                    .any(|p| p.approval_id == id)
+                {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .unwrap();
+            assert_eq!(
+                a.call(read.clone()).await["Conversation"]["approvals"],
+                json!([])
+            );
+            b.call(delegate(true)).await;
+            let state = a.call(read.clone()).await;
+            let approval = &state["Conversation"]["approvals"][0];
+            assert_eq!(approval["approvalId"], id, "{state}");
+            let mut response = json!({"taskId":task,"approvalId":id,"optionId":"once","turnId":approval["turnId"],"requestedAtSequence":approval["requestedAtSequence"]});
+            if id == "question" {
+                response["optionId"] = json!("");
+                response["answer"] = json!({"cancelled":false,"values":{"city":"Taipei"}});
+            }
+            let request = json!({"type":"runtime","key":b.key,"project":project,"task":task,"operation":{"kind":"answer","args":{"expected":state["Conversation"]["version"],"response":response}}});
+            b.call(delegate(false)).await;
+            assert_eq!(
+                a.lan.call(&a.core, request.clone()).await.unwrap_err(),
+                "Denied"
+            );
+            b.call(delegate(true)).await;
+            let result = a.call(request.clone()).await;
+            assert_eq!(result["Runtime"], json!({"data":null}), "{result}");
+            assert_eq!(a.call(request).await, result);
+            b.call(delegate(false)).await;
+        }
+        timeout(Duration::from_secs(5), async {
+            while a.call(read.clone()).await["Conversation"]["running"] == true {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+    }
+}
+
+#[test]
+fn activity_exposes_only_filtered_details_and_opaque_child_links() {
+    let activity = super::chat::activity_summary(json!({
+        "type":"subagent","childId":"private-handle","details":"history","status":"completed",
+        "input":{"description":"read files","command":"secret"},"output":"secret","text":"secret",
+    }))
+    .unwrap();
+    assert_eq!(activity["details"], "history");
+    assert_eq!(activity["input"]["description"], "read files");
+    assert!(!activity.to_string().contains("private-handle"));
+    assert!(!activity.to_string().contains("secret"));
+    let child =
+        super::chat::activity_summary(json!({"type":"tool","sessionId":"private-handle"})).unwrap();
+    assert_eq!(child["sessionId"], activity["childId"]);
+    assert!(child["sessionId"].is_string());
+}
+
+#[tokio::test]
+async fn ssh_menu_uses_the_target_installation_even_if_the_owner_has_the_same_agent() {
+    let a = Computer::boot("viewer").await;
+    let b = Computer::boot("owner").await;
+    let target = agent_domain::TargetId::new();
+    let (project, task) = b
+        .project_on("demo", "/srv/project".into(), Some(target.clone()))
+        .await;
+    let local = ready(&b.core, "test-agent").await;
+    b.core
+        .register_driver(Arc::new(driver_api::FakeDriver::with_executor(
+            local.clone(),
+        )))
+        .await;
+    a.connect(&b).await;
+    let revision = b.status().await["grants"][0]["revision"].clone();
+    b.call(json!({"type":"shareSsh","key":a.key,"revision":revision,"project":project,"version":1,"target":target})).await;
+    let query =
+        json!({"type":"quota","key":b.key,"project":project,"task":task,"provider":"test-agent"});
+    assert_eq!(
+        a.lan.call(&a.core, query.clone()).await.unwrap_err(),
+        "AgentUnavailable"
+    );
+    let remote = ready_on(&b.core, "test-agent", Some(target)).await;
+    assert_ne!(local, remote);
+    b.core
+        .register_driver(Arc::new(driver_api::FakeDriver::with_executor(
+            remote.clone(),
+        )))
+        .await;
+    b.core
+        .register_quota_provider(Arc::new(QuotaProbe(remote)))
+        .await;
+    let result = a.call(query).await;
+    assert_eq!(result["Quota"]["windows"][0]["usedPercent"], 17.0);
 }

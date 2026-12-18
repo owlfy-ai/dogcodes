@@ -1,6 +1,7 @@
 //! Desktop-to-desktop LAN sharing. Starts with the main window unless explicitly disabled.
 //! Trust and project grants are directional. Pending confirmations live in memory only.
 mod access;
+mod attachments;
 mod bridge;
 mod catalog;
 mod chat;
@@ -81,6 +82,8 @@ struct Link {
 struct Grant {
     #[serde(default)]
     terminal: access::Policy,
+    #[serde(default)]
+    delegate: bool,
     name: String,
     #[serde(rename = "chat")]
     all_projects: bool,
@@ -96,7 +99,8 @@ enum Mode {
 
 impl Grant {
     fn can_operate(&self, project: &Project) -> bool {
-        self.all_projects || self.approved.get(&project.id) == Some(project)
+        (self.all_projects && project.target.is_none())
+            || self.approved.get(&project.id) == Some(project)
     }
 }
 struct ProjectRequest {
@@ -187,7 +191,7 @@ impl Shared {
             .ok_or(Error::Denied)?;
         let snapshot = catalog::snapshot(&self.core).await?;
         let selected = catalog::projects(&snapshot)
-            .find(|p| p.id == project && p.version == version)
+            .find(|p| p.target.is_none() && p.id == project && p.version == version)
             .ok_or(Error::Denied)?;
         if grant.can_operate(&selected) {
             return Ok(Reply::Requested);
@@ -248,6 +252,8 @@ impl Shared {
 
     async fn read(&self, peer: &str, request: Request) -> Result<Reply> {
         let (Request::Catalog { link, .. }
+        | Request::Transfer { link, .. }
+        | Request::Quota { link, .. }
         | Request::Models { link, .. }
         | Request::History { link, .. }
         | Request::Read { link, .. }
@@ -275,6 +281,18 @@ impl Shared {
             .map(|r| r.project.version);
         drop(state);
         let response = match request {
+            Request::Transfer {
+                project,
+                version,
+                transfer,
+                ..
+            } => self.transfer(&grant, &project, version, transfer).await?,
+            Request::Quota {
+                project,
+                task,
+                provider,
+                ..
+            } => chat::quota(&self.core, &grant, &project, task.as_deref(), &provider).await?,
             Request::Models {
                 project, provider, ..
             } => chat::models(&self.core, &grant, &project, &provider).await?,
@@ -285,9 +303,12 @@ impl Shared {
             Request::Read { project, .. } => {
                 catalog::read(&self.core, &grant, &project, asking).await?
             }
-            Request::Conversation { project, task, .. } => {
-                chat::conversation(&self.core, &grant, &project, &task).await?
-            }
+            Request::Conversation {
+                project,
+                task,
+                before,
+                ..
+            } => chat::conversation(&self.core, &grant, &project, &task, before.as_deref()).await?,
             _ => return Err(Error::Denied),
         };
         // Recheck the grant after asynchronous reads in case access was revoked.
@@ -406,6 +427,7 @@ impl Shared {
                 config.grants.insert(
                     p.peer.clone(),
                     Grant {
+                        delegate: false,
                         terminal: if terminal {
                             access::Policy::Allow
                         } else {
@@ -431,8 +453,42 @@ impl Shared {
                     .filter(|g| g.id == revision)
                     .ok_or(Error::Denied)?;
                 grant.all_projects = mode == Mode::All;
-                grant.approved.clear();
+                grant.approved.retain(|_, p| p.target.is_some());
                 clear_requests = Some(key);
+            }
+            Call::Delegate {
+                key,
+                revision,
+                allow,
+            } => {
+                let g = config
+                    .grants
+                    .get_mut(&key)
+                    .filter(|g| g.id == revision)
+                    .ok_or(Error::Denied)?;
+                g.delegate = allow;
+            }
+            Call::ShareSsh {
+                key,
+                revision,
+                project,
+                version,
+                target,
+            } => {
+                let grant = config
+                    .grants
+                    .get_mut(&key)
+                    .filter(|g| g.id == revision)
+                    .ok_or(Error::Denied)?;
+                let snapshot = catalog::snapshot(&self.core).await?;
+                let p = catalog::projects(&snapshot)
+                    .find(|p| {
+                        p.id == project
+                            && p.version == version
+                            && p.target.as_ref() == Some(&target)
+                    })
+                    .ok_or(Error::Denied)?;
+                grant.approved.insert(project, p);
             }
             Call::RevokeProject {
                 key,
@@ -442,7 +498,7 @@ impl Shared {
                 let grant = config
                     .grants
                     .get_mut(&key)
-                    .filter(|g| g.id == revision && !g.all_projects)
+                    .filter(|g| g.id == revision)
                     .ok_or(Error::Denied)?;
                 grant.approved.remove(&project).ok_or(Error::Denied)?;
             }
@@ -601,7 +657,7 @@ impl Runtime {
                     Mode::PerProject
                 };
                 json!({
-                    "key": key, "name": g.name, "mode": mode, "revision": g.id,"terminal":g.terminal,"sharing":state.access.sharing(key),
+                    "key": key, "name": g.name, "mode": mode, "revision": g.id,"delegate":g.delegate,"terminal":g.terminal,"sharing":state.access.sharing(key),
                     "approved": g.approved.values().collect::<Vec<_>>()
                 })
             })
@@ -670,6 +726,18 @@ enum Call {
         id: String,
         allow: bool,
     },
+    Delegate {
+        key: String,
+        revision: String,
+        allow: bool,
+    },
+    ShareSsh {
+        key: String,
+        revision: String,
+        project: String,
+        version: u64,
+        target: agent_domain::TargetId,
+    },
     RevokeProject {
         key: String,
         revision: String,
@@ -679,6 +747,18 @@ enum Call {
         key: String,
         project: String,
         version: u64,
+    },
+    Transfer {
+        key: String,
+        project: String,
+        version: u64,
+        transfer: attachments::Transfer,
+    },
+    Quota {
+        key: String,
+        project: String,
+        task: Option<String>,
+        provider: String,
     },
     Models {
         key: String,
@@ -709,10 +789,13 @@ enum Call {
         run: String,
     },
     Send {
+        #[serde(default)]
+        check: bool,
         key: String,
         turn: chat::Turn,
     },
     Conversation {
+        before: Option<String>,
         key: String,
         project: String,
         task: String,
@@ -884,6 +967,8 @@ impl Lan {
                     }
                     Call::Read { ref key, .. }
                     | Call::Catalog { ref key, .. }
+                    | Call::Transfer { ref key, .. }
+                    | Call::Quota { ref key, .. }
                     | Call::Models { ref key, .. }
                     | Call::History { ref key, .. }
                     | Call::Runtime { ref key, .. }
@@ -920,10 +1005,38 @@ impl Lan {
                                 version,
                                 link: link.id.clone(),
                             },
-                            Call::Conversation { project, task, .. } => Request::Conversation {
+                            Call::Conversation {
+                                project,
+                                task,
+                                before,
+                                ..
+                            } => Request::Conversation {
+                                before,
                                 link: link.id.clone(),
                                 project,
                                 task,
+                            },
+                            Call::Transfer {
+                                project,
+                                version,
+                                transfer,
+                                ..
+                            } => Request::Transfer {
+                                link: link.id.clone(),
+                                project,
+                                version,
+                                transfer,
+                            },
+                            Call::Quota {
+                                project,
+                                task,
+                                provider,
+                                ..
+                            } => Request::Quota {
+                                link: link.id.clone(),
+                                project,
+                                task,
+                                provider,
                             },
                             Call::Models {
                                 project, provider, ..
@@ -968,7 +1081,8 @@ impl Lan {
                                 task,
                                 run,
                             },
-                            Call::Send { turn, .. } => Request::Send {
+                            Call::Send { turn, check, .. } => Request::Send {
+                                check,
                                 link: link.id.clone(),
                                 turn,
                             },
@@ -985,6 +1099,7 @@ impl Lan {
                         let mutating = matches!(
                             request,
                             Request::Send { .. }
+                                | Request::Transfer { .. }
                                 | Request::Cancel { .. }
                                 | Request::Rename { .. }
                                 | Request::Runtime { .. }
@@ -1004,10 +1119,13 @@ impl Lan {
                                     reply @ (Reply::Runtime(_)
                                     | Reply::Requested
                                     | Reply::Conversation { .. }
+                                    | Reply::Transfer { .. }
+                                    | Reply::Quota(_)
                                     | Reply::Models(_)
                                     | Reply::History { .. }
                                     | Reply::Renamed
                                     | Reply::Cancelled
+                                    | Reply::Unconfirmed
                                     | Reply::Sent { .. }
                                     | Reply::Catalog { .. }
                                     | Reply::Project { .. }),

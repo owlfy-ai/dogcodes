@@ -69,3 +69,5 @@
 .project-heading-trigger .sidebar-project-host { max-width: 50%; }
 .project-heading-trigger .sidebar-project-host bdi, .mode-chip bdi { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mode-chip:has(bdi) { max-width: 35%; min-width: 0; }
+
+.lan-older { display: block; margin: 10px auto; }

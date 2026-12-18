@@ -138,6 +138,15 @@ impl Shared {
         tokio::select! {
             _=stop.changed()=>Err(Error::Denied),
             result=async{
+                if let Some(id) = &project.target {
+                    let target = self.control.upgrade().ok_or(Error::Disabled)?.targets.target(id).map_err(|_| Error::Network)?;
+                    let (socket, bridge) = tokio::io::duplex(64 * 1024);
+                    wire::write_packet(&mut stream,&cipher,0,b"ok").await?;
+                    tokio::try_join!(pump(socket,stream,cipher), async {
+                        agent_core::forward_ssh_preview(target, bridge, port).await.map_err(Error::from)
+                    })?;
+                    return Ok(());
+                }
                 let socket=TcpStream::connect(("127.0.0.1",port)).await?;
                 wire::write_packet(&mut stream,&cipher,0,b"ok").await?;
                 pump(socket,stream,cipher).await
@@ -146,8 +155,12 @@ impl Shared {
     }
 }
 
-async fn pump(mut socket: TcpStream, mut stream: TcpStream, cipher: wire::Cipher) -> Result<()> {
-    let (mut local_in, mut local_out) = socket.split();
+async fn pump(
+    socket: impl tokio::io::AsyncRead + tokio::io::AsyncWrite,
+    mut stream: TcpStream,
+    cipher: wire::Cipher,
+) -> Result<()> {
+    let (mut local_in, mut local_out) = tokio::io::split(socket);
     let (mut remote_in, mut remote_out) = stream.split();
     let send = async {
         let mut buf = vec![0u8; 32 * 1024];

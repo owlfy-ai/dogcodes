@@ -1,5 +1,8 @@
+import { attachmentMime, exceedsAttachmentLimit, useAttachments } from "./attachments";
+import { uploadFiles } from "./lanAttachments";
+import { translate as t } from "./i18n";
 import { useEffect, useRef, useState } from "react";
-import type { ExecutorRef, ModelCatalog, RunId, TaskSummary, TimelineItem, TurnId } from "@dogcodes/protocol";
+import type { ExecutorRef, ModelCatalog, PendingApproval, QuestionAnswer, QuotaSnapshot, RunId, TaskSummary, TimelineItem, TurnId } from "@dogcodes/protocol";
 import { enabledAgents, useAgentPreferences } from "./agentPreferences";
 import { lanCall, lanError, type LanTurn } from "./lanApi";
 import { lanSummary, lanTaskId, useLan, type LanProject } from "./LanProjects";
@@ -9,11 +12,52 @@ type Preview = { chat: boolean; asking: boolean; agents: string[] };
 type Conversation = {
   task: string; version: number; title: string; provider: string; running: boolean;
   active?: { run: RunId; turn: TurnId; started: string; provider: string };
+  before?: string; approvals?: PendingApproval[];
   waiting: boolean; failed: boolean; truncated: boolean; messages: TimelineItem[];
 };
 type Choice = { provider: string; model?: string; thinking?: string };
 const executor = (providerId: string): ExecutorRef => ({ providerId, installationId: null });
 const emptyCatalog = { models: [], defaultModel: null };
+
+// Each installation can have a slow or unavailable quota source. Publish
+// each reading independently and keep the menu usable while others load.
+function useHostQuotas(project: LanProject, agents: string[], enabled: boolean, running: boolean) {
+  const [quotas, setQuotas] = useState(new Map<string, QuotaSnapshot>());
+  const refresh = useRef<() => void>(() => {});
+  const providers = JSON.stringify(agents);
+  const task = project.task?.id;
+  useEffect(() => {
+    if (!enabled) { setQuotas(new Map()); return; }
+    let stopped = false;
+    const pending = new Set<string>();
+    const last = new Map<string, number>();
+    const publish = (provider: string, quota?: QuotaSnapshot | null) => {
+      if (stopped) return;
+      setQuotas(previous => {
+        if (quota) return new Map(previous).set(provider, quota);
+        if (!previous.has(provider)) return previous;
+        const next = new Map(previous);
+        next.delete(provider);
+        return next;
+      });
+    };
+    const load = () => {
+      for (const provider of JSON.parse(providers) as string[]) {
+        if (pending.has(provider) || Date.now() - (last.get(provider) ?? -Infinity) < 15000) continue;
+        pending.add(provider);
+        void lanCall<{ Quota: QuotaSnapshot | null }>({ type: "quota", key: project.key, project: project.id, provider, task })
+          .then(({ Quota }) => publish(provider, Quota))
+          .catch(() => publish(provider))
+          .finally(() => { pending.delete(provider); last.set(provider, Date.now()); });
+      }
+    };
+    refresh.current = load;
+    load();
+    const timer = setInterval(load, 60000);
+    return () => { stopped = true; clearInterval(timer); refresh.current = () => {}; };
+  }, [project.key, project.id, providers, enabled, task, running]);
+  return { quotas, refreshQuota: () => refresh.current() };
+}
 
 function useRemoteModels(project: LanProject, provider: string, enabled: boolean) {
   const [revision, reload] = useState(0);
@@ -47,6 +91,9 @@ export function useLanConversation(project: LanProject, copy: LanCopy) {
   const [preview, setPreview] = useState<Preview>();
   const [conversation, setConversation] = useState<Conversation>();
   const scope = JSON.stringify([project.key, link?.revision, project.id, project.version, id]);
+  const files = useAttachments(undefined, lan.drafts.get(scope)?.files);
+  const [responding, setResponding] = useState<string>();
+  const [paging, setPaging] = useState(false);
   const [draft, setDraft] = useState(() => lan.drafts.get(scope)?.text ?? "");
   const [choice, setChoice] = useState<Choice | undefined>(() => lan.drafts.get(scope)?.choice);
   const [failure, setFailure] = useState("");
@@ -56,9 +103,9 @@ export function useLanConversation(project: LanProject, copy: LanCopy) {
   const [cancelling, setCancelling] = useState(false);
   const [retry, setRetry] = useState<LanTurn | undefined>(() => lan.drafts.get(scope)?.retry);
   useEffect(() => {
-    if (draft || choice) lan.drafts.set(scope, { text: draft, choice, retry });
+    if (draft || choice || files.items.length) lan.drafts.set(scope, { text: draft, choice, retry, files: files.items });
     else lan.drafts.delete(scope);
-  }, [scope, draft, choice, retry, lan.drafts]);
+  }, [scope, draft, choice, retry, lan.drafts, files.items]);
   const [asking, setAsking] = useState(false);
   const [asked, setAsked] = useState(false);
   const [revision, reload] = useState(0);
@@ -76,10 +123,13 @@ export function useLanConversation(project: LanProject, copy: LanCopy) {
         const { Project: result } = await lanCall<{ Project: Preview }>({ type: "read", project: project.id, key: project.key });
         if (stopped) return;
         setPreview(result);
+        setFailure(old => old === "Network" ? "" : old);
         if (!result.chat) setConversation(undefined);
         if (result.chat) {
           if (asked) lan.refreshHistory();
           setAsked(false);
+          // The owner can connect or disconnect an SSH target while this view stays open.
+          if (project.target) timer = setTimeout(poll, result.agents.length ? 30000 : 5000);
         } else if (result.asking) {
           setAsked(true);
           timer = setTimeout(poll, 2000);
@@ -91,11 +141,12 @@ export function useLanConversation(project: LanProject, copy: LanCopy) {
         if (stopped) return;
         setPreview(undefined);
         setFailure(String(e));
+        if (String(e) === "Network") timer = setTimeout(poll, 3000);
       }
     }
     void poll();
     return () => { stopped = true; clearTimeout(timer); };
-  }, [project.key, project.id, !!current, current?.allowed, linked, asked, revision]);
+  }, [project.key, project.id, !!current, current?.allowed, linked, asked, revision, project.target, offline]);
 
   const allowed = !!preview?.chat && !missing;
   useEffect(() => {
@@ -108,7 +159,12 @@ export function useLanConversation(project: LanProject, copy: LanCopy) {
         if (stopped) return;
         if (state.task !== task) throw "Denied";
         setReadError("");
-        setConversation(state);
+        setConversation(old => {
+          if (!old || !state.before) return state;
+          const index = old.messages.findIndex(m => m.itemId === state.before);
+          if (index <= 0) return state;
+          return { ...state, before: old.before, messages: [...old.messages.slice(0, index), ...state.messages] };
+        });
         setSyncing(false);
         // A single subscription per open task. Re-read the canonical timeline
         // after reconnect or a missed event, never append untrusted event data.
@@ -126,6 +182,32 @@ export function useLanConversation(project: LanProject, copy: LanCopy) {
     void poll(id);
     return () => { stopped = true; clearTimeout(timer); };
   }, [allowed, id, project.id, project.key, row?.version, row?.running, revision, sending, cancelling, offline]);
+
+  async function loadOlder() {
+    const before = conversation?.before;
+    if (!id || !before || paging || !allowed) return;
+    setPaging(true);
+    try {
+      const { Conversation: page } = await lanCall<{ Conversation: Conversation }>({ type: "conversation", project: project.id, key: project.key, task: id, before });
+      if (page.task !== id || page.before === before) throw "Denied";
+      setConversation(current => current?.before === before
+        ? { ...current, before: page.before, messages: [...page.messages, ...current.messages] } : current);
+    } catch (e) { setFailure(String(e)); }
+    finally { setPaging(false); }
+  }
+
+  async function answer(approval: PendingApproval, optionId: string, value?: QuestionAnswer) {
+    if (!lan.runtime || !allowed || !conversation || !id || responding || offline || flight.current) return;
+    flight.current = true;
+    setResponding(approval.approvalId);
+    setFailure("");
+    try {
+      await lan.runtime.call("answer", { expected: conversation.version, response: { taskId: id,
+        approvalId: approval.approvalId, turnId: approval.turnId, requestedAtSequence: approval.requestedAtSequence, optionId, answer: value } });
+      setConversation(current => current && ({ ...current, approvals: current.approvals?.filter(a => a.requestedAtSequence !== approval.requestedAtSequence) }));
+    } catch (e) { setFailure(e instanceof Error ? e.message : String(e)); }
+    finally { flight.current = false; setResponding(undefined); refresh(); }
+  }
 
   async function request() {
     setAsking(true);
@@ -148,20 +230,47 @@ export function useLanConversation(project: LanProject, copy: LanCopy) {
       executor: executor(active.provider), state: "running", startedAt: active.started } : null,
   };
   const models = useRemoteModels(project, provider, allowed && !offline);
+  const quota = useHostQuotas(project, agents, allowed && !offline, !!active);
   const tooLong = new TextEncoder().encode(draft).length > 12000;
-  const blocked = !allowed || !!offline || sending || syncing || cancelling || tooLong || !provider
+  const overLimit = exceedsAttachmentLimit(files.items);
+  const blocked = overLimit || !allowed || !!offline || sending || syncing || cancelling || tooLong || !provider
     || (!!id && (!conversation || !!readError || conversation.running));
+  // A delayed acknowledgment is ambiguous. Reconcile against the owner's
+  // durable, fingerprint-checked receipt without creating a task or a turn.
+  useEffect(() => {
+    if (!retry || !allowed || sending || offline) return;
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout>;
+    async function check(turn: LanTurn) {
+      try {
+        const receipt = await lanCall<"Unconfirmed" | { Sent: { task: string } }>({ type: "send", key: project.key, turn, check: true });
+        if (stopped || flight.current || receipt === "Unconfirmed") return;
+        lan.drafts.delete(scope);
+        lan.refreshHistory();
+        setFailure(""); setRetry(undefined); setDraft(""); files.clear();
+        if (!id) lan.open({ ...project, task: { id: receipt.Sent.task, title: turn.prompt.slice(0, 72),
+          project: project.id, provider: turn.provider, version: 1, running: true } });
+        else refresh();
+      } catch (cause) {
+        if (!stopped && String(cause) === "Network") timer = setTimeout(() => void check(turn), 5000);
+      }
+    }
+    timer = setTimeout(() => void check(retry), 1500);
+    return () => { stopped = true; clearTimeout(timer); };
+  }, [retry, sending, offline, allowed, scope]);
+
   async function send() {
-    if (blocked || !draft.trim() || flight.current) return;
+    if (blocked || (!draft.trim() && !files.items.length) || files.pending || flight.current) return;
     flight.current = true;
     setSending(true);
     setFailure("");
     const turn: LanTurn = retry ?? {
       operation: crypto.randomUUID(), project: project.id, version: project.version, task: id,
-      expected: conversation?.version, provider, prompt: draft.trim(),
+      expected: conversation?.version, provider, prompt: draft.trim() || t("app.attachment"),
       ...(choice?.provider === provider && choice.model ? { model: choice.model, thinking: choice.thinking } : {}),
     };
     try {
+      if (files.items.length && !turn.attachments) turn.attachments = await uploadFiles(project, files.items, attachmentMime);
       const { Sent } = await lanCall<{ Sent: { task: string } }>({ type: "send", key: project.key, turn });
       lan.refreshHistory();
       lan.drafts.delete(scope);
@@ -171,13 +280,14 @@ export function useLanConversation(project: LanProject, copy: LanCopy) {
       }
       if (!mounted.current) return;
       setRetry(undefined);
+      files.clear();
       setDraft("");
       if (!id) lan.open({ ...project, task: { id: Sent.task, title: turn.prompt.slice(0, 72),
         project: project.id, provider, version: 1, running: true } });
       else { setSyncing(true); refresh(); }
     } catch (e) {
       setFailure(String(e));
-      if (String(e) === "Network") lan.drafts.set(scope, { text: draft, choice, retry: turn });
+      if (String(e) === "Network") lan.drafts.set(scope, { text: draft, choice, files: files.items, retry: turn });
       setRetry(String(e) === "Network" ? turn : undefined);
     } finally { flight.current = false; setSending(false); }
   }
@@ -193,9 +303,12 @@ export function useLanConversation(project: LanProject, copy: LanCopy) {
   }
 
   const error = missing ? copy.errors.Denied : offline ? copy.errors.Network : retry ? copy.retryNote
-    : tooLong ? copy.tooLong : failure || readError ? lanError(copy, failure || readError)
+    : overLimit ? t("attachments.limit") : tooLong ? copy.tooLong : failure || readError ? lanError(copy, failure || readError)
     : allowed && !provider ? copy.noAgents : conversation?.failed ? copy.failedTurn : "";
-  return { missing, offline, preview, allowed, conversation, task, agents, provider, models, draft, error,
+  return { ...quota, files, responding, answer, paging, loadOlder,
+    addFiles: (items: File[]) => { if (!sending && items.length) { setRetry(undefined); void files.add(items); } },
+    removeFile: (file: string) => { setRetry(undefined); files.remove(file); },
+    missing, offline, preview, allowed, conversation, task, agents, provider, models, draft, error,
     blocked, sending, syncing, cancelling, asked, asking, request, send, cancel, choice, retry,
     refresh: () => { setFailure(""); setReadError(""); refresh(); },
     select: (next: ExecutorRef, model?: string, thinking?: string | null) => {
