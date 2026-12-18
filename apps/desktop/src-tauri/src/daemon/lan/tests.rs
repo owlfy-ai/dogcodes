@@ -130,9 +130,12 @@ impl Computer {
         self.connect_with(other, "all").await;
     }
     async fn connect_with(&self, other: &Self, mode: &str) {
+        self.connect_as(other, mode, false).await;
+    }
+    async fn connect_as(&self, other: &Self, mode: &str, trusted: bool) {
         let id = self.pair(other).await;
         other
-            .call(json!({"type":"approve","mode":mode,"id":id}))
+            .call(json!({"type":"approve","mode":mode,"id":id,"trusted":trusted}))
             .await;
         assert_eq!(
             other
@@ -1055,6 +1058,18 @@ async fn terminal_ownership_and_revoke() {
     );
     b.call(policy("deny")).await;
     assert!(a.call(get).await["Runtime"]["error"].is_string());
+
+    let trust =
+        |trusted: bool| json!({"type":"trust","key":a.key,"revision":revision,"trusted":trusted});
+    b.call(trust(true)).await;
+    let second = uuid::Uuid::new_v4();
+    let open = action(json!({"action":"open","id":second,"directoryIndex":0,"cols":80,"rows":24}));
+    let opened = timeout(Duration::from_secs(4), a.call(open)).await.unwrap();
+    assert_eq!(opened["Runtime"]["data"]["id"], json!(second), "{opened}");
+    b.call(trust(false)).await;
+    assert!(
+        a.call(action(json!({"action":"get","id":second}))).await["Runtime"]["error"].is_string()
+    );
 }
 
 #[tokio::test]
@@ -1635,4 +1650,137 @@ async fn ssh_menu_uses_the_target_installation_even_if_the_owner_has_the_same_ag
         .await;
     let result = a.call(query).await;
     assert_eq!(result["Quota"]["windows"][0]["usedPercent"], 17.0);
+}
+
+#[tokio::test]
+async fn trust_is_directional_persisted_scoped_and_revocable() {
+    let a = Computer::boot("viewer").await;
+    let b = Computer::boot("host").await;
+    let (project, task) = b.project("one").await;
+    let (other, _) = b.project("two").await;
+    let (ssh, _) = b
+        .project_on(
+            "ssh",
+            "/srv/app".into(),
+            Some(agent_domain::TargetId::new()),
+        )
+        .await;
+    a.connect_as(&b, "perProject", true).await;
+    assert_eq!(a.status().await["grants"], json!([]));
+    let saved = || {
+        serde_json::from_slice::<Config>(
+            &std::fs::read(b.lan.directory.join("peers.json")).unwrap(),
+        )
+        .unwrap()
+    };
+    assert!(saved().grants[&a.key].trusted);
+    let grant = &b.status().await["grants"][0];
+    assert_eq!(grant["trusted"], true);
+    assert_eq!(grant["delegate"], true);
+    assert_eq!(grant["terminal"], "allow");
+    let change = |trusted: bool| json!({"type":"trust","key":a.key,"revision":grant["revision"],"trusted":trusted});
+    let action = |kind: &str, args: Value| json!({"type":"runtime","key":b.key,"project":project,"task":task,"operation":{"kind":kind,"args":args}});
+    assert_eq!(
+        a.lan
+            .call(&a.core, action("devices", json!("browser")))
+            .await
+            .unwrap_err(),
+        "Denied"
+    );
+    a.call(json!({"type":"ask","key":b.key,"project":project,"version":1}))
+        .await;
+    let ticket = b.status().await["requests"][0]["id"].clone();
+    b.call(json!({"type":"decide","id":ticket,"allow":true}))
+        .await;
+    assert_eq!(a.read(&b, &other).await.unwrap()["Project"]["chat"], false);
+    assert_eq!(a.read(&b, &ssh).await, Err(Error::Denied));
+    for device in ["browser", "phone"] {
+        let answer = timeout(
+            Duration::from_secs(3),
+            a.call(action("devices", json!(device))),
+        )
+        .await
+        .unwrap();
+        assert_eq!(answer["Runtime"]["data"], true);
+    }
+    assert_eq!(b.status().await["deviceRequests"], json!([]));
+    let mut stale = change(false);
+    stale["revision"] = json!("expired");
+    assert_eq!(b.lan.call(&b.core, stale).await.unwrap_err(), "Denied");
+    b.call(change(false)).await;
+    let untrusted = b.status().await;
+    assert_eq!(untrusted["grants"][0]["sharing"], false);
+    assert_eq!(untrusted["grants"][0]["delegate"], false);
+    assert_eq!(untrusted["grants"][0]["terminal"], "ask");
+    assert!(!saved().grants[&a.key].trusted);
+    assert_eq!(
+        a.lan
+            .call(&a.core, action("browser", json!({"type":"status"})))
+            .await
+            .unwrap_err(),
+        "Denied"
+    );
+    assert_eq!(a.read(&b, &project).await.unwrap()["Project"]["chat"], true);
+    b.call(change(true)).await;
+    assert_eq!(b.status().await["grants"][0]["trusted"], true);
+    assert!(serde_json::from_value::<Request>(change(true)).is_err());
+}
+
+#[tokio::test]
+async fn collaboration_requires_consent_for_direct_and_continued_git_writes() {
+    let a = Computer::boot("viewer").await;
+    let b = Computer::boot("host").await;
+    let (project, task) = b.project("one").await;
+    a.connect(&b).await;
+    let revision = b.status().await["grants"][0]["revision"].clone();
+    b.call(json!({"type":"terminalPolicy","key":a.key,"revision":revision,"policy":"allow"}))
+        .await;
+    for action in ["commit", "push", "sync", "advance"] {
+        let id = uuid::Uuid::new_v4();
+        let request = if action == "advance" {
+            json!({"operation":"git_advance","arguments":{"taskId":task,"operationId":id}})
+        } else {
+            json!({"operation":"git_action","arguments":{"taskId":task,"operationId":id,"rootId":"missing","action":action,"message":"demo"}})
+        };
+        let query = json!({"type":"runtime","key":b.key,"project":project,"task":task,"operation":{"kind":"review","args":request}});
+        let deny = async {
+            loop {
+                let ticket = &b.status().await["deviceRequests"][0];
+                if let Some(id) = ticket["id"].as_str() {
+                    assert_eq!(ticket["device"], "git");
+                    b.call(json!({"type":"deviceDecision","id":id,"allow":false,"always":false}))
+                        .await;
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        };
+        let (reply, ()) = timeout(Duration::from_secs(3), async {
+            tokio::join!(a.call(query), deny)
+        })
+        .await
+        .unwrap();
+        assert_eq!(reply["Runtime"]["error"], "GitConsentDenied");
+    }
+    b.call(json!({"type":"trust","key":a.key,"revision":revision,"trusted":true}))
+        .await;
+    let host = b.lan.running.lock().await.as_ref().unwrap().shared.clone();
+    let grant = host.state.lock().await.config.grants[&a.key].clone();
+    let p = catalog::projects(&b.core.bootstrap().await.unwrap())
+        .find(|p| p.id == project.as_str())
+        .unwrap();
+    for device in [
+        access::Device::Run,
+        access::Device::Terminal,
+        access::Device::Preview,
+        access::Device::Git,
+    ] {
+        timeout(
+            Duration::from_secs(1),
+            host.consent(&a.key, &grant, &p, device, String::new()),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    }
 }

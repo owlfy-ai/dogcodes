@@ -14,8 +14,8 @@ type Status = { enabled: false; name: string; startupError?: string } | {
   pending: Pending[]; pairError?: string;
   links: (Computer & { nearby: boolean; revision: string })[];
   requests: (Computer & { id: string; project: Project })[];
-  deviceRequests?: { id: string; name: string; device: "terminal" | "preview" | "run" | "browser" | "phone"; project: Project; detail: string }[];
-  grants: (Computer & { delegate?: boolean; sharing?: boolean; terminal: TerminalPolicy; mode: Mode; approved: Project[]; revision: string })[];
+  deviceRequests?: { id: string; name: string; device: "terminal" | "preview" | "run" | "browser" | "phone" | "git"; project: Project; detail: string }[];
+  grants: (Computer & { trusted?: boolean; delegate?: boolean; sharing?: boolean; terminal: TerminalPolicy; mode: Mode; approved: Project[]; revision: string })[];
 };
 type Project = { target?: string; id: string; name: string; version: number };
 export type LanTask = {

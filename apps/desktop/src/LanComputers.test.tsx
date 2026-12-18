@@ -69,7 +69,7 @@ function button(text: string) {
 const click = async (selector: string) => act(async () => node.querySelector<HTMLButtonElement>(selector)!.click());
 
 describe("LAN computers", () => {
-  it.each(["terminal", "preview", "browser", "phone", "run"])("prompts for %s without opening LAN settings", async device => {
+  it.each(["terminal", "preview", "browser", "phone", "run", "git"])("prompts for %s without opening LAN settings", async device => {
     const pending = { id: "ticket", name: "Windows", project, device, detail: "127.0.0.1:8765" };
     let decision: unknown;
     invoke.mockImplementation(async (_, { call }) => {
@@ -113,12 +113,49 @@ describe("LAN computers", () => {
     const dialog = document.querySelector("dialog[open]")!;
     expect(dialog.textContent).toContain("AABB CCDD EEFF");
     expect(dialog.textContent).toContain("全部项目");
+    expect(dialog.querySelector<HTMLInputElement>('input[type="checkbox"]')?.checked).toBe(false);
     expect(dialog.textContent).toContain("每个项目独立授权");
     const radio = dialog.querySelector<HTMLInputElement>('input[value="' + mode + '"]')!;
     await act(async () => radio.click());
     await act(async () => button("同意连接").click());
     expect(invoke).toHaveBeenCalledWith("core_lan_control", { call: { type: "approve", id: request.id, mode } });
     expect(document.querySelector("dialog")).toBeNull();
+  });
+
+  it("pairs as trusted without widening project scope", async () => {
+    invoke.mockImplementation(async (_, { call }) => ({ ...base, pending: call.type === "approve" ? [] : [request] }));
+    await mount(<div />);
+    const dialog = document.querySelector("dialog")!;
+    expect(dialog.textContent).toContain("这是我的电脑，信任它");
+    await act(async () => dialog.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click());
+    expect(dialog.textContent).toContain("SSH 项目仍需单独共享");
+    expect(dialog.querySelector<HTMLInputElement>('input[value="perProject"]')?.checked).toBe(true);
+    await act(async () => button("同意连接").click());
+    expect(invoke).toHaveBeenCalledWith("core_lan_control", { call: { type: "approve", id: request.id, mode: "perProject", trusted: true } });
+  });
+
+  it("confirms a change of trust on an existing pairing and restores collaboration settings", async () => {
+    let trusted = false;
+    invoke.mockImplementation(async (_, { call }) => {
+      if (call.type === "trust") trusted = call.trusted;
+      return { ...base, grants: [{ key: "pin", name: "Windows", revision: "link", mode: "all", approved: [], trusted }] };
+    });
+    await mount();
+    const select = node.querySelector<HTMLSelectElement>('[aria-label="Windows · 电脑身份"]')!;
+    expect([...select.options].map(o => o.textContent)).toEqual(["协作电脑", "受信任电脑"]);
+    const choose = (level: string) => act(async () => {
+      select.value = level;
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await choose("trusted");
+    expect(trusted).toBe(false);
+    await act(async () => button("信任这台电脑").click());
+    expect(invoke).toHaveBeenCalledWith("core_lan_control", { call: { type: "trust", key: "pin", revision: "link", trusted: true } });
+    expect(node.querySelector(".lan-terminal-policy")).toBeNull();
+    await choose("collaborator");
+    await act(async () => button("改为协作电脑").click());
+    expect(trusted).toBe(false);
+    expect(node.querySelector(".lan-terminal-policy")).not.toBeNull();
   });
 
   it("automatically shows the project after the other computer accepts and drops it on revocation", async () => {
@@ -286,7 +323,8 @@ describe("LAN computers", () => {
   it("has one access setting for all conversations in an authorized project", async () => {
     invoke.mockResolvedValue({ ...base, grants: [{ name: "Windows", key: "pin", revision: "link", mode: "all", approved: [] }] });
     await mount();
-    expect(node.querySelectorAll(".lan-grant .page-row-actions > select > option")).toHaveLength(2);
+    const scope = node.querySelector<HTMLSelectElement>('[aria-label="Windows · 允许对方操作的项目范围"]')!;
+    expect([...scope.options].map(o => o.value)).toEqual(["all", "perProject"]);
     expect(node.querySelector(".lan-grant input[type=checkbox]")).toBeNull();
     expect(node.textContent).toContain("已有会话");
   });
@@ -462,7 +500,7 @@ describe("LAN remote chats", () => {
     await mount();
     await act(async () => button("撤销项目授权").click());
     expect(invoke).toHaveBeenCalledWith("core_lan_control", { call: { type: "revokeProject", key: "mac", revision: "link", project: project.id } });
-    const select = node.querySelector("select")!;
+    const select = node.querySelector<HTMLSelectElement>('[aria-label="Mac · 允许对方操作的项目范围"]')!;
     await act(async () => { select.value = "all"; select.dispatchEvent(new Event("change", { bubbles: true })); });
     expect(invoke).toHaveBeenCalledWith("core_lan_control", { call: { type: "setMode", key: "mac", revision: "link", mode: "all" } });
   });

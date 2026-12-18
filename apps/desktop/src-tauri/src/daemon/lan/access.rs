@@ -28,6 +28,7 @@ pub(super) enum Device {
     Browser,
     Phone,
     Preview,
+    Git,
 }
 #[derive(Serialize, Deserialize)]
 #[serde(
@@ -196,8 +197,9 @@ impl Access {
     }
     pub(super) fn release(&mut self, peer: &str) {
         self.devices.retain(|b| b.peer != peer);
-        self.pending
-            .retain(|_, p| p.peer != peer || matches!(p.device, Device::Terminal | Device::Run));
+        self.pending.retain(|_, p| {
+            p.peer != peer || matches!(p.device, Device::Terminal | Device::Run | Device::Git)
+        });
     }
     pub(super) fn sharing(&self, peer: &str) -> bool {
         self.devices.iter().any(|b| b.peer == peer)
@@ -322,6 +324,9 @@ impl Shared {
         device: Device,
         detail: String,
     ) -> Result<()> {
+        if grant.trusted {
+            return Ok(());
+        }
         if matches!(device, Device::Terminal | Device::Run) {
             if grant.terminal == Policy::Allow {
                 return Ok(());
@@ -492,7 +497,7 @@ impl Shared {
             .config
             .grants
             .get(peer)
-            .filter(|v| v.id == g.id && v.can_operate(project))
+            .filter(|v| v.id == g.id && v.trusted == g.trusted && v.can_operate(project))
             .ok_or_else(denied)?;
         super::chat::checked_task(&snapshot, current, &project.id, task).map_err(|_| denied())?;
         let p = snapshot

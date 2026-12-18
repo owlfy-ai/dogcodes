@@ -33,12 +33,12 @@ const ADDRESS = /^(\d{1,3}\.){3}\d{1,3}:\d{1,5}$/;
 function PairDialog({ lang, pending }: { lang: string; pending: Pending }) {
   const { run, busy, error } = useLan()!;
   const copy = lanCopy(lang);
-  const [terminal, setTerminal] = useState(false);
+  const [trusted, setTrusted] = useState(false);
   const [mode, setMode] = useState<Mode>("perProject");
   const reject = () => { if (!busy) run({ type: "reject", id: pending.id }); };
   return <AppDialog title={<><bdi>{pending.name}</bdi> · {copy.incoming}</>} onCancel={reject} actions={<>
     <DialogButton icon="cancel" disabled={busy} onClick={reject}>{copy.reject}</DialogButton>
-    <DialogButton tone="primary" icon="check" disabled={busy} onClick={() => run({ type: "approve", id: pending.id, mode, ...(terminal && { terminal }) })}>{copy.allow}</DialogButton>
+    <DialogButton tone="primary" icon="check" disabled={busy} onClick={() => run({ type: "approve", id: pending.id, mode, ...(trusted && { trusted }) })}>{copy.allow}</DialogButton>
   </>}>
     <div className="lan-verify"><span>{copy.verify}</span><code className="lan-code">{formatCode(pending.code)}</code></div>
     <fieldset className="lan-scope" disabled={busy}>
@@ -48,9 +48,9 @@ function PairDialog({ lang, pending }: { lang: string; pending: Pending }) {
         <span>{copy[choice]}<small>{choice === "all" ? copy.allHint : copy.individualHint}</small></span>
       </label>)}
     </fieldset>
-    <label className="lan-terminal-grant"><input type="checkbox" disabled={busy} checked={terminal}
-      onChange={e => setTerminal(e.target.checked)} /> {copy.terminalGrant}</label>
-    <p className="lan-dialog-note">{copy.terminalRisk}</p>
+    <label className="lan-terminal-grant"><input type="checkbox" disabled={busy} checked={trusted}
+      onChange={e => setTrusted(e.target.checked)} /> {copy.trustMine}</label>
+    <p className="lan-dialog-note">{trusted ? copy.trustHint : copy.collaboratorHint} {copy.terminalRisk}</p>
     <p className="lan-dialog-note">{copy.chatScope} {copy.agentNotice}</p>
     {error && <p className="lan-dialog-error" role="alert">{lanError(copy, error)}</p>}
   </AppDialog>;
@@ -64,7 +64,7 @@ export function LanRequests({ lang }: { lang: string }) {
   const queue = status?.enabled ? [...status.pending.filter(p => p.inbound), ...status.requests, ...status.deviceRequests ?? []] : [];
   const next = queue.find(r => r.id === active) ?? queue[0];
   useEffect(() => setActive(next?.id ?? ""), [next?.id]);
-  if (!lan || !next) return null;
+  if (!lan || !next || !status?.enabled) return null;
   if ("inbound" in next) return <PairDialog key={next.id} lang={lang} pending={next} />;
   const copy = lanCopy(lang);
   if ("device" in next) {
@@ -77,7 +77,7 @@ export function LanRequests({ lang }: { lang: string }) {
       </>}>
       <p><bdi>{next.project.name}</bdi></p>
       {next.detail && <pre style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}><bdi>{next.detail}</bdi></pre>}
-      <p className="lan-dialog-note">{next.device === "terminal" || next.device === "run" ? copy.terminalRisk : next.device === "preview" ? copy.previewRisk : copy.deviceRisk}</p>
+      <p className="lan-dialog-note">{next.device === "git" ? copy.gitRisk : next.device === "terminal" || next.device === "run" ? copy.terminalRisk : next.device === "preview" ? copy.previewRisk : copy.deviceRisk}</p>
       {lan.error && <p className="lan-dialog-error" role="alert">{lanError(copy, lan.error)}</p>}
     </AppDialog>;
   }
@@ -86,6 +86,7 @@ export function LanRequests({ lang }: { lang: string }) {
     confirmLabel={copy.allowChat} cancelLabel={copy.reject} busy={lan.busy}
     onConfirm={() => decide(true)} onCancel={() => decide(false)}>
     <p><strong><bdi>{next.project.name}</bdi></strong> · {copy.onlyProject}</p>
+    {status.grants.some(g => g.key === next.key && g.trusted) && <p className="lan-dialog-note">{copy.trustHint}</p>}
     <p className="lan-dialog-note">{copy.chatScope} {copy.agentNotice}</p>
     {lan.error && <p className="lan-dialog-error" role="alert">{lanError(copy, lan.error)}</p>}
   </ConfirmDialog>;
@@ -116,6 +117,8 @@ function SectionHeader({ title, count, hint, children }: { title: string; count?
 }
 
 export function LanComputers({ lang, projects = [] }: { lang: string; projects?: ProjectSummary[] }) {
+  const [trust, setTrust] = useState<{ key: string; revision: string; name: string; trusted: boolean }>();
+  const trustTrigger = useRef<HTMLSelectElement>(null);
   const [share, setShare] = useState<{ key: string; revision: string; name: string; project: ProjectSummary }>();
   const servers = projects.filter(p => p.targetId && p.streamVersion != null);
   const targetIds = JSON.stringify(servers.map(p => p.targetId));
@@ -281,22 +284,32 @@ export function LanComputers({ lang, projects = [] }: { lang: string; projects?:
                     <span className="page-row-meta"><code data-tooltip={g.key}>{g.key.slice(0, 12)}</code></span>
                   </div>
                   <div className="page-row-actions">
+                    <select className="page-select" aria-label={g.name + " · " + copy.trustLevel}
+                      value={g.trusted ? "trusted" : "collaborator"} onChange={event => {
+                        trustTrigger.current = event.currentTarget;
+                        setTrust({ key: g.key, revision: g.revision, name: g.name, trusted: event.currentTarget.value === "trusted" });
+                      }}>
+                      <option value="collaborator">{copy.collaborator}</option>
+                      <option value="trusted">{copy.trusted}</option>
+                    </select>
                     <select className="page-select" aria-label={g.name + " · " + copy.scope} value={g.mode}
                       onChange={e => run({ type: "setMode", key: g.key, revision: g.revision, mode: e.target.value as Mode })}>
                       <option value="all">{copy.all}</option><option value="perProject">{copy.perProject}</option>
                     </select>
-                    <label className="lan-terminal-policy">{copy.terminal}
-                      <select className="page-select" aria-label={g.name + " · " + copy.terminal} value={g.terminal ?? "ask"}
-                        onChange={e => run({ type: "terminalPolicy", key: g.key, revision: g.revision, policy: e.target.value as TerminalPolicy })}>
-                        <option value="ask">{copy.ask}</option><option value="allow">{copy.always}</option><option value="deny">{copy.deny}</option>
-                      </select>
-                    </label>
-                    <label className="lan-terminal-policy">{copy.delegate}
-                      <select className="page-select" aria-label={g.name + " · " + copy.delegate} value={g.delegate ? "allow" : "deny"}
-                        onChange={e => run({ type: "delegate", key: g.key, revision: g.revision, allow: e.target.value === "allow" })}>
-                        <option value="deny">{copy.onlyHost}</option><option value="allow">{copy.both}</option>
-                      </select>
-                    </label>
+                    {!g.trusted && <>
+                      <label className="lan-terminal-policy">{copy.terminal}
+                        <select className="page-select" aria-label={g.name + " · " + copy.terminal} value={g.terminal ?? "ask"}
+                          onChange={e => run({ type: "terminalPolicy", key: g.key, revision: g.revision, policy: e.target.value as TerminalPolicy })}>
+                          <option value="ask">{copy.ask}</option><option value="allow">{copy.always}</option><option value="deny">{copy.deny}</option>
+                        </select>
+                      </label>
+                      <label className="lan-terminal-policy">{copy.delegate}
+                        <select className="page-select" aria-label={g.name + " · " + copy.delegate} value={g.delegate ? "allow" : "deny"}
+                          onChange={e => run({ type: "delegate", key: g.key, revision: g.revision, allow: e.target.value === "allow" })}>
+                          <option value="deny">{copy.onlyHost}</option><option value="allow">{copy.both}</option>
+                        </select>
+                      </label>
+                    </>}
                     {g.sharing && <button type="button" className="page-button" onClick={() => run({ type: "releaseDevices", key: g.key, revision: g.revision })}>{copy.stopSharing}</button>}
                     <button type="button" className="page-button" data-tone="danger" onClick={event => setConfirm({ type: "revoke", key: g.key, name: g.name }, event.currentTarget)}>{copy.revoke}</button>
                   </div>
@@ -322,6 +335,16 @@ export function LanComputers({ lang, projects = [] }: { lang: string; projects?:
         </>}
       </fieldset>
     </div>
+    {trust && <ConfirmDialog title={lanFormat(trust.trusted ? copy.trustTitle : copy.downgradeTitle, { name: trust.name })}
+      busy={busy} confirmLabel={trust.trusted ? copy.trustConfirm : copy.downgrade} cancelLabel={copy.cancel} returnFocus={trustTrigger}
+      onCancel={() => setTrust(undefined)} onConfirm={() => {
+        run({ type: "trust", key: trust.key, revision: trust.revision, trusted: trust.trusted });
+        setTrust(undefined);
+      }}>
+      <p><bdi>{trust.name}</bdi> · <code>{trust.key.slice(0, 12)}</code></p>
+      <p>{trust.trusted ? copy.trustHint : copy.downgradeNote}</p>
+      {trust.trusted && <p className="lan-dialog-note">{copy.terminalRisk}</p>}
+    </ConfirmDialog>}
     {share && <ConfirmDialog title={copy.shareSsh} busy={busy} confirmLabel={copy.shareSsh} cancelLabel={copy.cancel}
       onCancel={() => setShare(undefined)} onConfirm={() => {
         run({ type: "shareSsh", key: share.key, revision: share.revision, project: share.project.projectId, version: share.project.streamVersion!, target: share.project.targetId! });
@@ -329,6 +352,7 @@ export function LanComputers({ lang, projects = [] }: { lang: string; projects?:
       }}>
       <p><bdi>{share.name}</bdi> → <bdi>{sshLabel(share.project.targetId!)}{share.project.displayName}</bdi></p>
       <p><bdi>{share.project.path}</bdi></p>
+      {status?.enabled && status.grants.some(g => g.key === share.key && g.trusted) && <p className="lan-dialog-note">{copy.trustHint}</p>}
       <p className="lan-dialog-note">{copy.sshRisk} {copy.chatScope} {copy.terminalRisk}</p>
     </ConfirmDialog>}
     {confirm && <ConfirmDialog tone="danger" icon="trash"

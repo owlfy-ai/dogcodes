@@ -80,6 +80,9 @@ struct Link {
 }
 #[derive(Clone, Deserialize, Serialize, PartialEq)]
 struct Grant {
+    // A local decision for this inbound pairing, never a peer-supplied claim.
+    #[serde(default)]
+    trusted: bool,
     #[serde(default)]
     terminal: access::Policy,
     #[serde(default)]
@@ -98,6 +101,17 @@ enum Mode {
 }
 
 impl Grant {
+    fn set_trusted(&mut self, trusted: bool) {
+        if self.trusted != trusted {
+            self.trusted = trusted;
+            self.delegate = trusted;
+            self.terminal = if trusted {
+                access::Policy::Allow
+            } else {
+                access::Policy::Ask
+            };
+        }
+    }
     fn can_operate(&self, project: &Project) -> bool {
         (self.all_projects && project.target.is_none())
             || self.approved.get(&project.id) == Some(project)
@@ -384,7 +398,7 @@ impl Shared {
         let mut state = self.state.lock().await;
         let mut config = state.config.clone();
         let mut revoke_terminals = None;
-        let reset = match &call {
+        let mut reset = match &call {
             Call::SetMode { key, .. } | Call::Revoke { key } => Some((key.clone(), None)),
             Call::RevokeProject { key, project, .. } => Some((key.clone(), Some(project.clone()))),
             Call::Approve { id, .. } => state.pending.get(id).map(|p| (p.peer.clone(), None)),
@@ -400,6 +414,21 @@ impl Shared {
                 state.access.release(&key);
                 return Ok(());
             }
+            Call::Trust {
+                key,
+                revision,
+                trusted,
+            } => {
+                let g = config
+                    .grants
+                    .get_mut(&key)
+                    .filter(|g| g.id == revision)
+                    .ok_or(Error::Denied)?;
+                if g.trusted && !trusted {
+                    reset = Some((key, None));
+                }
+                g.set_trusted(trusted);
+            }
             Call::TerminalPolicy {
                 key,
                 revision,
@@ -408,14 +437,14 @@ impl Shared {
                 let g = config
                     .grants
                     .get_mut(&key)
-                    .filter(|g| g.id == revision)
+                    .filter(|g| g.id == revision && !g.trusted)
                     .ok_or(Error::Denied)?;
                 if g.terminal != policy && policy != access::Policy::Allow {
                     revoke_terminals = Some(key);
                 }
                 g.terminal = policy;
             }
-            Call::Approve { id, mode, terminal } => {
+            Call::Approve { id, mode, trusted } => {
                 let p = state
                     .pending
                     .get(&id)
@@ -424,21 +453,17 @@ impl Shared {
                 if p.address.is_some() {
                     return Err(Error::Invalid);
                 }
-                config.grants.insert(
-                    p.peer.clone(),
-                    Grant {
-                        delegate: false,
-                        terminal: if terminal {
-                            access::Policy::Allow
-                        } else {
-                            access::Policy::Ask
-                        },
-                        name: p.name.clone(),
-                        all_projects: mode == Mode::All,
-                        approved: BTreeMap::new(),
-                        id: id.clone(),
-                    },
-                );
+                let mut grant = Grant {
+                    trusted: false,
+                    delegate: false,
+                    terminal: access::Policy::Ask,
+                    name: p.name.clone(),
+                    all_projects: mode == Mode::All,
+                    approved: BTreeMap::new(),
+                    id: id.clone(),
+                };
+                grant.set_trusted(trusted);
+                config.grants.insert(p.peer.clone(), grant);
                 clear_requests = Some(p.peer.clone());
                 confirmed = Some(id);
             }
@@ -464,7 +489,7 @@ impl Shared {
                 let g = config
                     .grants
                     .get_mut(&key)
-                    .filter(|g| g.id == revision)
+                    .filter(|g| g.id == revision && !g.trusted)
                     .ok_or(Error::Denied)?;
                 g.delegate = allow;
             }
@@ -657,7 +682,7 @@ impl Runtime {
                     Mode::PerProject
                 };
                 json!({
-                    "key": key, "name": g.name, "mode": mode, "revision": g.id,"delegate":g.delegate,"terminal":g.terminal,"sharing":state.access.sharing(key),
+                    "key": key, "name": g.name, "mode": mode, "revision": g.id,"trusted":g.trusted,"delegate":g.delegate,"terminal":g.terminal,"sharing":state.access.sharing(key),
                     "approved": g.approved.values().collect::<Vec<_>>()
                 })
             })
@@ -711,9 +736,14 @@ enum Call {
         revision: String,
         policy: access::Policy,
     },
+    Trust {
+        key: String,
+        revision: String,
+        trusted: bool,
+    },
     Approve {
         #[serde(default)]
-        terminal: bool,
+        trusted: bool,
         id: String,
         mode: Mode,
     },

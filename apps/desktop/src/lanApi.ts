@@ -10,6 +10,7 @@ export type LanTurn = {
 export type Mode = "all" | "perProject";
 export type TerminalPolicy = "ask" | "allow" | "deny";
 export type Action =
+  | { type: "trust"; key: string; revision: string; trusted: boolean }
   | { type: "delegate"; key: string; revision: string; allow: boolean }
   | { type: "shareSsh"; key: string; revision: string; project: string; target: string; version: number }
   | { type: "deviceDecision"; id: string; allow: boolean; always: boolean }
@@ -17,7 +18,7 @@ export type Action =
   | { type: "terminalPolicy"; key: string; revision: string; policy: TerminalPolicy }
   | { type: "enable"; name: string } | { type: "disable" }
   | { type: "pair"; address: string } | { type: "reject"; id: string }
-  | { type: "approve"; id: string; mode: Mode; terminal?: boolean }
+  | { type: "approve"; id: string; mode: Mode; trusted?: boolean }
   | { type: "decide"; id: string; allow: boolean }
   | { type: "revoke" | "forget"; key: string }
   | { type: "setMode"; key: string; revision: string; mode: Mode }
