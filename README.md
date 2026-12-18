@@ -1,4 +1,4 @@
-<!-- Feature illustrations live in docs/images/readme/en/ and are shared by every README language. -->
+<!-- Feature illustrations live in .github/images/readme/en/ and are shared by every README language. -->
 <div align="center">
 
 <img src="apps/desktop/src-tauri/icons/128x128@2x.png" alt="dog.codes" width="96" height="96" />
@@ -7,7 +7,7 @@
 
 **Every coding agent. One workspace. Command it from anywhere.**
 
-<strong>English</strong> · <a href="docs/i18n/README.zh-CN.md">简体中文</a> · <a href="docs/i18n/README.zh-TW.md">繁體中文</a> · <a href="docs/i18n/README.ja.md">日本語</a> · <a href="docs/i18n/README.ko.md">한국어</a> · <a href="docs/i18n/README.es.md">Español</a> · <a href="docs/i18n/README.fr.md">Français</a> · <a href="docs/i18n/README.de.md">Deutsch</a> · <a href="docs/i18n/README.pt-BR.md">Português (Brasil)</a>
+<strong>English</strong> · <a href=".github/i18n/README.zh-CN.md">简体中文</a> · <a href=".github/i18n/README.zh-TW.md">繁體中文</a> · <a href=".github/i18n/README.ja.md">日本語</a> · <a href=".github/i18n/README.ko.md">한국어</a> · <a href=".github/i18n/README.es.md">Español</a> · <a href=".github/i18n/README.fr.md">Français</a> · <a href=".github/i18n/README.de.md">Deutsch</a> · <a href=".github/i18n/README.pt-BR.md">Português (Brasil)</a>
 
 </div>
 
@@ -20,27 +20,27 @@ dog.codes brings your coding agents, conversations, code changes, and project co
 Connect the agents you already use. The 14 integrations below are implemented; available models, approvals, usage data, and recovery behavior vary by agent and installed version. Install and sign in to your chosen agent through its own tools first.
 
 <p align="center">
-  <a href="https://developers.openai.com/codex/"><img src="docs/images/readme/agents/codex.png" alt="Codex" height="36" /></a>
-  <a href="https://code.claude.com/docs/en/overview"><img src="docs/images/readme/agents/claude-code.png" alt="Claude Code" height="36" /></a>
-  <a href="https://cursor.com/"><img src="docs/images/readme/agents/cursor.png" alt="Cursor" height="36" /></a>
-  <a href="https://www.kimi.com/"><img src="docs/images/readme/agents/kimi.png" alt="Kimi Code" height="36" /></a>
-  <a href="https://grok.com/"><img src="docs/images/readme/agents/grok.png" alt="Grok Build" height="36" /></a>
+  <a href="https://developers.openai.com/codex/"><img src=".github/images/readme/agents/codex.png" alt="Codex" height="36" /></a>
+  <a href="https://code.claude.com/docs/en/overview"><img src=".github/images/readme/agents/claude-code.png" alt="Claude Code" height="36" /></a>
+  <a href="https://cursor.com/"><img src=".github/images/readme/agents/cursor.png" alt="Cursor" height="36" /></a>
+  <a href="https://www.kimi.com/"><img src=".github/images/readme/agents/kimi.png" alt="Kimi Code" height="36" /></a>
+  <a href="https://grok.com/"><img src=".github/images/readme/agents/grok.png" alt="Grok Build" height="36" /></a>
   <br />
-  <a href="https://z.ai/"><img src="docs/images/readme/agents/zcode.png" alt="ZCode" height="36" /></a>
-  <a href="https://antigravity.google/"><img src="docs/images/readme/agents/antigravity.png" alt="Antigravity" height="36" /></a>
-  <a href="https://www.codebuddy.ai/"><img src="docs/images/readme/agents/codebuddy.png" alt="CodeBuddy" height="36" /></a>
-  <a href="https://pi.dev/"><img src="docs/images/readme/agents/pi.png" alt="Pi" height="36" /></a>
-  <a href="https://opencode.ai/"><img src="docs/images/readme/agents/opencode.png" alt="OpenCode" height="36" /></a>
+  <a href="https://z.ai/"><img src=".github/images/readme/agents/zcode.png" alt="ZCode" height="36" /></a>
+  <a href="https://antigravity.google/"><img src=".github/images/readme/agents/antigravity.png" alt="Antigravity" height="36" /></a>
+  <a href="https://www.codebuddy.ai/"><img src=".github/images/readme/agents/codebuddy.png" alt="CodeBuddy" height="36" /></a>
+  <a href="https://pi.dev/"><img src=".github/images/readme/agents/pi.png" alt="Pi" height="36" /></a>
+  <a href="https://opencode.ai/"><img src=".github/images/readme/agents/opencode.png" alt="OpenCode" height="36" /></a>
   <br />
-  <a href="https://github.com/deepseek-ai/deepseek-harness"><img src="docs/images/readme/agents/deepseek-harness.png" alt="DeepSeek Harness" height="36" /></a>
-  <a href="https://kiro.dev/"><img src="docs/images/readme/agents/kiro.png" alt="Kiro" height="36" /></a>
-  <a href="https://code.minimax.cn/"><img src="docs/images/readme/agents/minimax-code.png" alt="MiniMax Code" height="36" /></a>
-  <a href="https://qoder.com/"><img src="docs/images/readme/agents/qoder.png" alt="Qoder" height="36" /></a>
+  <a href="https://github.com/deepseek-ai/deepseek-harness"><img src=".github/images/readme/agents/deepseek-harness.png" alt="DeepSeek Harness" height="36" /></a>
+  <a href="https://kiro.dev/"><img src=".github/images/readme/agents/kiro.png" alt="Kiro" height="36" /></a>
+  <a href="https://code.minimax.cn/"><img src=".github/images/readme/agents/minimax-code.png" alt="MiniMax Code" height="36" /></a>
+  <a href="https://qoder.com/"><img src=".github/images/readme/agents/qoder.png" alt="Qoder" height="36" /></a>
 </p>
 
 ## One place to work
 
-![One place to work — desktop first, phone where available](docs/images/readme/en/overview.png)
+![One place to work — desktop first, phone where available](.github/images/readme/en/overview.png)
 
 <a id="features"></a>
 
@@ -54,7 +54,7 @@ Connect the agents you already use. The 14 integrations below are implemented; a
 - When one agent runs out of quota, another picks up the work without you restating the requirements.
 - The previous conversation travels with the handoff, and the new agent can look up earlier turns through built-in history tools — it truly continues instead of starting over.
 
-![Hand off work between agents seamlessly — desktop](docs/images/readme/en/switch-agent.png)
+![Hand off work between agents seamlessly — desktop](.github/images/readme/en/switch-agent.png)
 
 ### Know your quota and usage at a glance
 
@@ -65,7 +65,7 @@ Connect the agents you already use. The 14 integrations below are implemented; a
 - Installed agents are discovered automatically, along with their sign-in status.
 - **Multiple accounts per agent.** Open Agent management in the desktop app to add accounts for Codex, Claude Code, or Grok Build. Choose an account in the conversation's Agent picker. Each account keeps its own sign-in, sessions, and quota.
 
-![Know your quota and usage at a glance — desktop](docs/images/readme/en/usage.png)
+![Know your quota and usage at a glance — desktop](.github/images/readme/en/usage.png)
 
 ### Cross-agent code review and repair
 
@@ -75,7 +75,7 @@ Connect the agents you already use. The 14 integrations below are implemented; a
 - Findings are ranked high, medium, and low; select the ones you want and start the repair with one click.
 - The repair goes back to the main agent together with the review report and selected findings, keeping the context intact.
 
-![Cross-agent code review and repair — desktop](docs/images/readme/en/review-fix.png)
+![Cross-agent code review and repair — desktop](.github/images/readme/en/review-fix.png)
 
 ### Fork across agents and compare approaches
 
@@ -84,7 +84,7 @@ Connect the agents you already use. The 14 integrations below are implemented; a
 - With worktrees, the code changes of each approach stay isolated from one another.
 - Let different agents each produce a version of the same task, then keep the best one.
 
-![Fork across agents and compare approaches — desktop](docs/images/readme/en/fork.png)
+![Fork across agents and compare approaches — desktop](.github/images/readme/en/fork.png)
 
 ### Git management that feels familiar
 
@@ -93,7 +93,7 @@ Connect the agents you already use. The 14 integrations below are implemented; a
 - Stage, unstage, discard, ignore, Commit, and Commit & Push, with tree and list views.
 - Have any agent write the commit message with one click, in the language you choose.
 
-![Git management that feels familiar — desktop](docs/images/readme/en/git-changes.png)
+![Git management that feels familiar — desktop](.github/images/readme/en/git-changes.png)
 
 ### Discover how to run a project, then run it in one click
 
@@ -102,7 +102,7 @@ Connect the agents you already use. The 14 integrations below are implemented; a
 - No more remembering each project's start command or opening a terminal just to launch it — one click runs it.
 - Output is collected in one place so you can check it any time.
 
-![Discover how to run a project — desktop](docs/images/readme/en/run-project.png)
+![Discover how to run a project — desktop](.github/images/readme/en/run-project.png)
 
 ### Multi-folder projects
 
@@ -110,7 +110,7 @@ Connect the agents you already use. The 14 integrations below are implemented; a
 
 - Even agents without native multi-folder support can work on multi-folder projects through dog.codes.
 
-![Multi-folder projects — desktop](docs/images/readme/en/multi-folder.png)
+![Multi-folder projects — desktop](.github/images/readme/en/multi-folder.png)
 
 ### Per-turn usage, crystal clear
 
@@ -118,7 +118,7 @@ Connect the agents you already use. The 14 integrations below are implemented; a
 
 - Understand exactly what the current conversation and each turn consumed, and where your tokens went.
 
-![Per-turn usage, crystal clear — desktop](docs/images/readme/en/turn-usage.png)
+![Per-turn usage, crystal clear — desktop](.github/images/readme/en/turn-usage.png)
 
 ### Run agents on your remote hosts
 
@@ -129,9 +129,9 @@ Connect the agents you already use. The 14 integrations below are implemented; a
 - Choose an agent running on that host, assign tasks, and follow streamed responses, permission requests and questions in the familiar conversation UI.
 - Work with remote files, Git changes, code reviews, terminals and project run commands from the desktop.
 
-![Install agents and manage their quotas and versions on a remote host](docs/images/readme/en/remote-host-agents.png)
+![Install agents and manage their quotas and versions on a remote host](.github/images/readme/en/remote-host-agents.png)
 
-![Choose a remote directory and assign a development task to Cursor on that host](docs/images/readme/en/remote-host-project.png)
+![Choose a remote directory and assign a development task to Cursor on that host](.github/images/readme/en/remote-host-project.png)
 
 ### Codex-level computer use for every agent
 
@@ -143,7 +143,7 @@ Connect the agents you already use. The 14 integrations below are implemented; a
 
 Requires a compatible agent/CLI and system permissions. Pi is not supported; this feature requires macOS 13 or later on Mac.
 
-![Cursor uses the computer to verify invoice filters and CSV export — desktop](docs/images/readme/en/computer-use.png)
+![Cursor uses the computer to verify invoice filters and CSV export — desktop](.github/images/readme/en/computer-use.png)
 
 **Open source · Free · Cross-platform**: licensed under MIT, desktop apps for macOS and Windows are released; Linux is awaiting real-machine testing.
 
@@ -155,35 +155,35 @@ Requires a compatible agent/CLI and system permissions. Pi is not supported; thi
 
 Pair a phone once and run everything below from anywhere. Your code and your agents stay on your computer.
 
-![Command your agents from your phone — desktop first, phone where available](docs/images/readme/en/phone-remote.png)
+![Command your agents from your phone — desktop first, phone where available](.github/images/readme/en/phone-remote.png)
 
 - **Continue or start conversations.** Pick up any conversation from your computer, or start a new one — choose the agent, model and thinking effort, watch the output stream in live, and search, pin, archive or fork sessions.
 
-  ![Hand off work between agents seamlessly — desktop first, phone where available](docs/images/readme/en/switch-agent-phone.png)
+  ![Hand off work between agents seamlessly — desktop first, phone where available](.github/images/readme/en/switch-agent-phone.png)
 
 - **Approve and answer.** Permission requests and agent questions reach your phone with push notifications; one tap and the agent carries on. Every approval is checked against the original run on your computer.
 
-  ![Approve permissions and answer questions — desktop first, phone where available](docs/images/readme/en/permissions.png)
+  ![Approve permissions and answer questions — desktop first, phone where available](.github/images/readme/en/permissions.png)
 
 - **Review and commit.** See the changes in every project folder, stage files, have an agent write the commit message, then commit, push, pull or sync. Browse commit history and compare branches read-only.
 
-  ![Git management that feels familiar — desktop first, phone where available](docs/images/readme/en/git-changes-phone.png)
+  ![Git management that feels familiar — desktop first, phone where available](.github/images/readme/en/git-changes-phone.png)
 
 - **Add projects from your PC.** Browse the folders on your computer and add one as a project without sitting back down at your desk.
 
-  ![Add projects from your computer — desktop first, phone where available](docs/images/readme/en/add-project.png)
+  ![Add projects from your computer — desktop first, phone where available](.github/images/readme/en/add-project.png)
 
 - **Run commands in your PC’s terminal.** Open terminals in any project folder and work in the real shell of your computer.
 
-  ![Run commands in your PC terminal — desktop first, phone where available](docs/images/readme/en/terminal.png)
+  ![Run commands in your PC terminal — desktop first, phone where available](.github/images/readme/en/terminal.png)
 
 - **Run the project, see it on your phone.** Start the launch entries on your computer and open the running web app right on the phone.
 
-  ![Discover how to run a project — desktop first, phone where available](docs/images/readme/en/run-project-phone.png)
+  ![Discover how to run a project — desktop first, phone where available](.github/images/readme/en/run-project-phone.png)
 
 - **Remote desktop when you need it.** View your computer’s screen and tap, drag, scroll, pinch, type, or paste text and images — with quality that adapts to the network.
 
-![Remote desktop when you need it — desktop first, phone where available](docs/images/readme/en/remote-desktop.png)
+![Remote desktop when you need it — desktop first, phone where available](.github/images/readme/en/remote-desktop.png)
 
 ### How it connects
 

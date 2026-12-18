@@ -1,8 +1,7 @@
 # Desktop packaging
 
 The first release targets Windows, macOS and Linux. These build instructions do
-not mean those platforms have passed release acceptance yet. See
-[the current work list](../docs/CURRENT_WORK.md) for the release gates.
+not mean those platforms have passed release acceptance yet.
 
 The macOS package requires macOS 12.3 or later because the application links
 ScreenCaptureKit for remote desktop video. `bundle.macOS.minimumSystemVersion`
@@ -35,8 +34,7 @@ application even on X11; it must be installed before the executable can load.
 GStreamer plugins and GPU drivers remain optional, with software encoding as
 the fallback. A current ARM64 debug DEB has been built and installed in a clean
 Debian 12 container without recommended packages: runtime libraries resolved,
-and the desktop entry, icons and license resources matched the sources. See
-[the validation record](../docs/implementation/linux-hardware-video-2026-10-26.md#2026-10-27deb-实际构建与干净环境安装).
+and the desktop entry, icons and license resources matched the sources.
 Release builds on the target distributions and actual desktop/GPU operation
 still require validation.
 
@@ -144,8 +142,7 @@ Run `pnpm desktop:package --signed` only after filling the required settings:
   archived from the stapled app, unpacked and verified again, then signed. On
   Windows the final Authenticode-signed `-Setup.exe` is signed as is. Losing this
   key means installed copies can no longer update themselves; keep an offline
-  backup of the key and its password. See
-  [automatic app updates](../docs/implementation/app-auto-update.md).
+  backup of the key and its password.
 
 The local JSON accepts only signing-related fields: macOS identity, hardened
 runtime, provider short name and entitlements; Windows certificate thumbprint,
@@ -359,8 +356,7 @@ dependency/build paths and filled signing examples. It checks both working files
 and staged example bytes: restoring a blank working copy does not hide a filled
 copy already in the index. It also rejects local experiment captures and everything
 under `output/`, even if force-added. Experiment source and four explicitly
-reviewed protocol JSON fixtures remain public; see the
-[source evidence policy](../docs/implementation/source-evidence.md). The output says how many examples are actually staged;
+reviewed protocol JSON fixtures remain public. The output says how many examples are actually staged;
 untracked examples passing this check do not prove a complete release commit.
 Parse/validation errors do not echo private JSON contents. The examples accept
 only their documented blank fields and the public SHA-256 digest setting.
@@ -374,10 +370,8 @@ separate review, including versions still reachable in Git history.
 The initial reviewed snapshot is already public on GitHub. The private development
 history remains separate. The one-time snapshot exporter and its tests were
 retired after that initial publication; subsequent releases use committed source
-and version tags in the existing GitHub repository. See the
-[initial publication record](../docs/implementation/github-source-release-checklist-2026-10-17.md)
-for historical evidence.
+and version tags in the existing GitHub repository.
 
 README screenshots are captured from existing product components using isolated
-demo data. See [screenshot maintenance](../docs/README-MAINTENANCE.md); they do not
+demo data. They do not
 replace real-provider or native-platform acceptance.

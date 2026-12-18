@@ -20,4 +20,4 @@ protocol compatibility.
 
 Each invocation creates local files in `runs/`. Raw traces may contain task content
 or native identifiers even after the probe's best-effort filtering. They are
-excluded from public source under the [evidence policy](../../docs/implementation/source-evidence.md).
+excluded from public source.
