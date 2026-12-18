@@ -3,8 +3,8 @@ use serde_json::{Value, json};
 use std::io::{BufRead, Write};
 
 /// A fake form window for `run_steps`, with the driver's documented by-name
-/// targeting and `expect` checks. It mirrors the driver's description, not
-/// captured driver output, so it proves the proxy's handling and the audit
+/// targeting and `expect` checks. Step messages copy the wording observed from
+/// cua-driver 0.76.3 on a web field; the rest follows the driver's description, so it proves the proxy's handling and the audit
 /// shape, not real application behaviour.
 ///
 /// Fields: `Title`, `Subtitle`, `Notes` (text fields) and a `Save` button.
@@ -34,7 +34,7 @@ impl Form {
                     }
                     self.saved = false;
                     return Ok(
-                        json!({"ok":true,"tool":tool,"committed":if committed {"committed"} else {"not_committed"}}),
+                        json!({"ok":true,"tool":tool,"message":if committed {"Sent (unverified) AXValue on [3] AXTextField. Commit unproven: web content echoes an AXValue write through accessibility whether or not the page took it."} else {"Sent (unverified) AXValue on [3] AXTextField."}}),
                     );
                 }
                 "click" if name == Some("Save") => {

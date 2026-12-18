@@ -164,6 +164,19 @@ fn step_parts(step: &Value) -> (Option<&str>, Value) {
         })
 }
 
+/// The verification class of a step message, from fixed phrases only.
+fn message_class(message: &str) -> Option<&'static str> {
+    if message.contains("Commit unproven") {
+        Some("commit_unproven")
+    } else if message.contains("effect not verified") {
+        Some("effect_not_verified")
+    } else if message.contains("(unverified)") {
+        Some("sent_unverified")
+    } else {
+        None
+    }
+}
+
 /// How a `run_steps` call was written, for comparing agent behaviour across
 /// releases. Only tool names, argument key names and counts are kept: never a
 /// value, label, title or typed text.
@@ -205,7 +218,28 @@ pub(super) fn batch_shape(args: &Value, result: Option<&Value>) -> Value {
             .filter(|text| text.len() <= 40)
             .map(str::to_owned)
     };
+    // The driver reports how far a write was verified only in each step's `message`
+    // text (observed on cua-driver 0.76.3: "Commit unproven: web content echoes an
+    // AXValue write ...", "Sent, effect not verified: ..."), not in a field. Keep the
+    // class of that message from a fixed phrase list and never the message itself,
+    // which can quote page content. Key names are kept too so a change in the report
+    // shape shows up in the audit.
+    let mut verification = std::collections::BTreeMap::<&str, u64>::new();
+    let mut result_keys = std::collections::BTreeSet::<String>::new();
+    for step in structured
+        .and_then(|content| content["steps"].as_array())
+        .map_or(&[][..], Vec::as_slice)
+    {
+        if let Some(object) = step.as_object() {
+            result_keys.extend(object.keys().filter(|key| key.len() <= 40).cloned());
+        }
+        if let Some(class) = step["message"].as_str().and_then(message_class) {
+            *verification.entry(class).or_default() += 1;
+        }
+    }
     serde_json::json!({
+        "verification": verification,
+        "resultKeys": result_keys,
         "steps": steps.len(),
         "tools": tools,
         "named": named,
@@ -314,6 +348,22 @@ mod tests {
         );
     }
     #[test]
+    fn batch_shape_classifies_messages_without_keeping_them() {
+        let result = json!({"structuredContent":{"steps":[
+            {"ok":true,"tool":"set_value","message":"Sent (unverified) AXValue on [3]. Commit unproven: web content echoes ... \"Quarterly plan\""},
+            {"ok":true,"tool":"set_value","message":"Sent (unverified) AXValue on [7]."},
+            {"ok":true,"tool":"click","message":"Sent, effect not verified: Performed AXPress on [13] AXButton \"Save\"."},
+            {"ok":true,"tool":"click","message":"something new and unknown"},
+            {"ok":true,"tool":"click"}]}});
+        let shape = batch_shape(&json!({"steps":[]}), Some(&result));
+        assert_eq!(
+            shape["verification"],
+            json!({"commit_unproven":1,"effect_not_verified":1,"sent_unverified":1})
+        );
+        let text = shape.to_string();
+        assert!(!text.contains("Quarterly plan") && !text.contains("AXPress"));
+    }
+    #[test]
     fn batch_shape_counts_spellings_and_never_keeps_values() {
         let args = json!({"observe":{},"steps":[
             {"set_value":{"role":"textfield","name":"Title","value":"secret-title"},
@@ -338,6 +388,8 @@ mod tests {
         assert_eq!(shape["failedStep"], 1);
         assert_eq!(shape["failedPhase"], "find");
         assert_eq!(shape["failedCode"], "ambiguous");
+        assert_eq!(shape["verification"], json!({}));
+        assert_eq!(shape["resultKeys"], json!(["code", "ok", "phase", "tool"]));
         let text = shape.to_string();
         for secret in ["secret-title", "private text", "Title"] {
             assert!(!text.contains(secret), "leaked {secret}");

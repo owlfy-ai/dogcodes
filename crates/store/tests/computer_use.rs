@@ -697,7 +697,12 @@ async fn form_batches_stop_before_submit_and_audit_only_their_shape() {
     let done = query(&computer, 1, "run_steps", batch("Quarterly plan", "Title")).await;
     let content = &done["result"]["structuredContent"];
     assert_eq!(content["ok"], true, "{done}");
-    assert_eq!(content["steps"][0]["committed"], "committed");
+    assert!(
+        content["steps"][0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("Commit unproven")
+    );
     // 2. An app that ignores the write: the read-back fails and Save never runs.
     let dropped = query(&computer, 2, "run_steps", batch("!drop:Other", "Title")).await;
     let content = &dropped["result"]["structuredContent"];
@@ -730,6 +735,8 @@ async fn form_batches_stop_before_submit_and_audit_only_their_shape() {
             assert!(!text.contains(secret), "audit leaked {secret}");
         }
     }
+    assert_eq!(audits[0].1["batch"]["verification"]["commit_unproven"], 1);
+    assert!(!audits[0].1.to_string().contains("echoes an AXValue"));
     assert!(audits[0].1["batch"]["failedStep"].is_null());
     assert_eq!(audits[1].1["batch"]["failedStep"], 0);
     assert_eq!(audits[1].1["batch"]["failedPhase"], "expect");

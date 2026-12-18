@@ -1,0 +1,24 @@
+diff --git a/crates/core/src/computer_use/runtime.rs b/crates/core/src/computer_use/runtime.rs
+--- a/crates/core/src/computer_use/runtime.rs
++++ b/crates/core/src/computer_use/runtime.rs
+@@ -387,7 +387,7 @@ fn compact_schema(value: &mut Value) {
+     }
+     if value["name"] == "run_steps" {
+         value["description"] = json!(
+-            "Run 1–32 known actions or wait_for/expect checks, stopping on failure. Steps: {tool,args}, {click:{...}}, {wait_for:{...}}. A step can name its target without an earlier read: args may use role/name/nth/app/window instead of element_token; several matches fail and list candidates. For a form, put each set_value before its expect:[{name,value}] check and the submit click after them, so a mismatch stops the batch before anything is submitted. In web content a value read-back only echoes the write, so also expect a receipt after the submit click, and treat a step message saying Commit unproven as unconfirmed until the result shows it. Use observe:{} for one final read. Wait for observed completion/loading state, not a guessed title. Inspect partial results and truncated reads before recovery; never replay uncertain actions automatically."
++            "Run 1–32 known actions or wait_for/expect checks, stopping on failure. Steps: {tool,args}, {click:{...}}, {wait_for:{...}}. Use observe:{} for one final read. Wait for observed completion/loading state, not a guessed title. Inspect partial results and truncated reads before recovery; never replay uncertain actions automatically."
+         );
+         value["inputSchema"]["properties"]["steps"]["maxItems"] = json!(32);
+     }
+diff --git a/crates/core/src/computer_use/workflow.md b/crates/core/src/computer_use/workflow.md
+--- a/crates/core/src/computer_use/workflow.md
++++ b/crates/core/src/computer_use/workflow.md
+@@ -14,8 +14,6 @@ Foreground delivery requires the host's visible warning and emergency Escape obs
+ 
+ Keep visual context focused: capture the target window or a useful crop, avoid repeating unchanged full-desktop screenshots, and use include_screenshot:false for ordinary semantic reads when no new visual grounding is needed. Capture again when appearance, geometry or coordinates change, and keep before/after evidence for visual tests.
+ 
+-Fill a form with known labels in one run_steps, without a separate read first: name each target by role/name (and app/window once), follow every set_value with expect:[{name,value}], and put the submit click after all of them so a value mismatch stops the batch before anything is submitted. Example: {"app":"Notes","steps":[{"set_value":{"role":"textfield","name":"Title","value":"Plan"},"expect":[{"name":"Title","value":"Plan"}]},{"click":{"role":"button","name":"Save"},"expect":[{"text":"Saved"}]}],"observe":{}}. Several matches fail with candidates: add nth or a fuller name rather than guessing. In web content the read-back is only an echo of the write (the driver says so: a step message reads Commit unproven), so a matching value does not prove the page took it: also expect a receipt after the submit click and check the saved result. Secure fields are for the user to fill.
+-
+ Use run_steps with observe:{} for short known sequences. Split at points requiring judgement. Use bounded wait_for/expect checks rather than long sleeps. A batch may partially execute; inspect failed_step and steps before recovery. Stale elements require a new read. After timeout, disconnect, partial or unverifiable results, observe before retrying; never duplicate an uncertain text insertion or submit.
+ 
+ For searches, uploads and remote/mobile operations, observe the actual loading/progress/completion state first. Choose a bounded wait appropriate to the observed operation rather than reusing a fixed 10-second deadline. Wait for a stable completion indicator or loading state to end; product titles, result counts and search modes can change and are poor readiness markers. On a wait timeout, read fresh status and distinguish still running, explicit application error and inaccessible/truncated UI. If still running, continue waiting within an overall bounded budget; do not restart the app or resubmit the search merely because one wait expired. Stop and report the observed state when that budget is exhausted.
