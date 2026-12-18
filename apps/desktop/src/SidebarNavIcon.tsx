@@ -1,4 +1,4 @@
-export function SidebarNavIcon({ kind }: { kind: "chat" | "compose" | "agent" | "quota" | "phone" | "server" }) {
+export function SidebarNavIcon({ kind }: { kind: "chat" | "compose" | "agent" | "quota" | "phone" | "lan" | "server" }) {
   return <svg className="sidebar-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
     {kind === "chat" ? <>
       <path d="M4 6.5A2.5 2.5 0 0 1 6.5 4h11A2.5 2.5 0 0 1 20 6.5v8a2.5 2.5 0 0 1-2.5 2.5H10l-4.5 3.5V17A2.5 2.5 0 0 1 4 14.5Z" />
@@ -9,6 +9,11 @@ export function SidebarNavIcon({ kind }: { kind: "chat" | "compose" | "agent" | 
     </> : kind === "phone" ? <>
       <rect x="6" y="2.5" width="12" height="19" rx="3" />
       <path d="M10 5.5h4M11 18.5h2" />
+    </> : kind === "lan" ? <>
+      <rect x="6" y="3" width="12" height="8" rx="1.5" />
+      <path d="M12 11v4m-7 3v-3h14v3" />
+      <rect x="2" y="18" width="6" height="3" rx="1" />
+      <rect x="16" y="18" width="6" height="3" rx="1" />
     </> : kind === "server" ? <>
       <rect x="3" y="4" width="18" height="7" rx="2" />
       <rect x="3" y="13" width="18" height="7" rx="2" />

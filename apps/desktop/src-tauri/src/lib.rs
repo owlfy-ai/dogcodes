@@ -82,6 +82,19 @@ async fn core_remote_control(
     state.core.remote_control(call).await
 }
 
+/// Controls project sharing, so only the main window may use it.
+#[tauri::command]
+async fn core_lan_control(
+    window: tauri::WebviewWindow,
+    state: tauri::State<'_, DesktopState>,
+    call: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    if window.label() != "main" {
+        return Err("backendText.m66f59e00".into());
+    }
+    state.core.lan_control(call).await
+}
+
 /// Carries connection secrets, so only the main window may use it.
 #[tauri::command]
 async fn core_execution_target(
@@ -1611,6 +1624,7 @@ pub fn run() {
             voice_input::voice_input_cancel,
             voice_input::voice_input_finish,
             core_remote_control,
+            core_lan_control,
             core_execution_target,
             external_links::open_website,
             agent_login::open_agent_login,

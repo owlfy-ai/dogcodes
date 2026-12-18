@@ -1,4 +1,6 @@
 import { InlineError } from "./InlineError";
+import { LanComputers } from "./LanComputers";
+import { lanCopy } from "./i18n/lan";
 import { RemoteDevices } from "./RemoteDevices";
 import { ComputerUsePreviewOverlay } from "./ComputerUsePreviewOverlay";
 import { ComputerUseControl } from "./ComputerUseControl";
@@ -518,7 +520,7 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
   const [botTools,setBotTools] = useState<HTMLDivElement | null>(null);
   const [botPage, setBotPage] = useState(0);
   const [deliveryFocus, setDeliveryFocus] = useState<{id:string}>();
-  const [activeView, setActiveView] = useState<"conversation" | "quota" | "remote" | "targets" | "workflow">("conversation");
+  const [activeView, setActiveView] = useState<"conversation" | "quota" | "remote" | "lan" | "targets" | "workflow">("conversation");
   const targetsOpened = useRef(false);
   if (activeView === "targets") targetsOpened.current = true;
   /** A host chosen in the project picker on the way to a project; `entry` is null for a new one. */
@@ -1548,6 +1550,7 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
             ["conversation", "chat", t("nav.conversations", undefined, resolvedLang), null],
             ["quota", "quota", t("nav.agentManagement", undefined, resolvedLang), "U"],
             ["remote", "phone", t("remoteDevices.title", undefined, resolvedLang), null],
+            ...(isTauri() ? [["lan", "lan", lanCopy(resolvedLang).title, null] as const] : []),
             ...(isTauri() ? [["targets", "server", t("executionTargets.title", undefined, resolvedLang), null] as const] : []),
           ] as const).map(([view, icon, label, shortcut]) => (
             <button key={view} ref={view === "quota" ? quotaButton : undefined} type="button" className={activeView === view ? "active" : ""}
@@ -1624,6 +1627,8 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
             ? <div className="task-heading"><h1>{t("agentManagement.title", undefined, resolvedLang)}</h1></div>
             : activeView === "remote"
             ? <div className="task-heading"><h1>{t("remoteDevices.title", undefined, resolvedLang)}</h1></div>
+            : activeView === "lan"
+            ? <div className="task-heading"><h1>{lanCopy(resolvedLang).title}</h1></div>
             : activeView === "targets"
             ? <div className="task-heading"><h1>{t("executionTargets.title", undefined, resolvedLang)}</h1></div>
             : <div className="task-heading"><h1>{taskDisplayTitle(selectedTask.title)}</h1><span>{selectedProject ? projectDisplayName(selectedProject.displayName) : t("header.temporaryWorkspace", undefined, resolvedLang)}</span></div>}
@@ -1652,7 +1657,7 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
           onOpenTask={taskId => { void refresh().then(() => selectHistoryTask(taskId as TaskId)); }} />
       ) : activeView === "quota" ? (
         <QuotaCenter views={quotaViews} installations={installationsOnTarget(snapshot.installations, null)} agentUpdates={agentUpdates} refreshProgress={agentRefreshProgress} onRefresh={() => refreshAgentStatus.current()} onRecheck={(id, provider) => recheckAgent.current(id, provider)} onDetect={detectAgents} lang={resolvedLang} client={client} />
-      ) : activeView === "remote" ? <RemoteDevices lang={resolvedLang} /> : activeView === "targets" ? null : <section className={`workspace ${showConversation ? "has-history" : "empty-workspace"}`}
+      ) : activeView === "lan" ? <LanComputers lang={resolvedLang} /> : activeView === "remote" ? <RemoteDevices lang={resolvedLang} /> : activeView === "targets" ? null : <section className={`workspace ${showConversation ? "has-history" : "empty-workspace"}`}
         onDragEnter={event => { if (event.dataTransfer.types.includes("Files")) { event.preventDefault(); dragDepth.current++; setDraggingFiles(true); } }}
         onDragOver={event => { if (event.dataTransfer.types.includes("Files")) { event.preventDefault(); event.dataTransfer.dropEffect = sending ? "none" : "copy"; } }}
         onDragLeave={event => { event.preventDefault(); if (--dragDepth.current <= 0) { dragDepth.current = 0; setDraggingFiles(false); } }}

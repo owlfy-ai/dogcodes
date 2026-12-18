@@ -19,6 +19,9 @@ review-acceptance = ["agent-workspace/review-acceptance"]
 tauri-build = { version = "2.6.3", features = [] }
 
 [dependencies]
+mdns-sd = { version = "0.23", default-features = false, features = ["async"] }
+if-addrs = "0.15"
+zeroize = "1"
 rusqlite.workspace = true
 async-trait.workspace = true
 dogcodes-endpoint = { path = "../../../crates/remote-endpoint", default-features = false }
@@ -108,7 +111,6 @@ aes = "0.8"
 cbc = "0.1"
 pbkdf2 = "0.12"
 sha1 = "0.10"
-zeroize = "1"
 notification-center = { path = "../../../crates/notification-center" }
 objc2 = "0.6.4"
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSScreen"] }

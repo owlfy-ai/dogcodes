@@ -1,0 +1,90 @@
+//! Local projections only. Never forward daemon RPCs or return raw Core records.
+use super::{
+    Core, Error, Grant, Result,
+    wire::{Message, Reply, Task},
+};
+use agent_protocol::{BootstrapSnapshot, ProjectSummary};
+use serde::{Deserialize, Serialize};
+
+#[derive(Serialize, Deserialize, Clone, PartialEq)]
+pub(super) struct Project {
+    pub id: String,
+    pub name: String,
+    version: u64,
+}
+fn allowed(project: &ProjectSummary) -> bool {
+    project.target_id.is_none() && project.display_name != agent_domain::SCRATCH_PROJECT_NAME
+}
+pub(super) async fn snapshot(core: &Core) -> Result<BootstrapSnapshot> {
+    core.bootstrap().await.map_err(|_| Error::Storage)
+}
+pub(super) fn projects(snapshot: &BootstrapSnapshot) -> impl Iterator<Item = Project> + '_ {
+    snapshot
+        .projects
+        .iter()
+        .filter(|p| allowed(p))
+        .map(|p| Project {
+            id: p.project_id.as_str().into(),
+            name: p.display_name.clone(),
+            version: p.stream_version,
+        })
+}
+
+pub(super) async fn read(core: &Core, grant: &Grant, task: Option<String>) -> Result<Reply> {
+    let snapshot = snapshot(core).await?;
+    if !projects(&snapshot).any(|p| p == grant.project) {
+        return Err(Error::Denied);
+    }
+    let mut tasks = snapshot
+        .tasks
+        .iter()
+        .filter(|t| t.project_id.as_str() == grant.project.id && t.working_directory.is_none());
+    if let Some(id) = task {
+        if !grant.messages {
+            return Err(Error::Denied);
+        }
+        let task = tasks
+            .find(|t| t.task_id.as_str() == id)
+            .ok_or(Error::Denied)?;
+        let items = core
+            .timeline(&task.task_id)
+            .await
+            .map_err(|_| Error::Denied)?;
+        let mut messages = items
+            .iter()
+            .rev()
+            .filter(|m| {
+                m.task_id == task.task_id
+                    && matches!(m.kind.as_str(), "user_message" | "assistant_message")
+            })
+            .take(8)
+            .map(|m| Message {
+                user: m.kind == "user_message",
+                text: excerpt(&m.text, 900),
+            })
+            .collect::<Vec<_>>();
+        messages.reverse();
+        return Ok(Reply::Messages(messages));
+    }
+    Ok(Reply::Project {
+        name: excerpt(&grant.project.name, 120),
+        messages: grant.messages,
+        tasks: tasks
+            .take(50)
+            .map(|t| Task {
+                id: t.task_id.as_str().into(),
+                title: excerpt(&t.title, 120),
+                running: t.active_primary_run.is_some(),
+            })
+            .collect(),
+    })
+}
+
+fn excerpt(text: &str, limit: usize) -> String {
+    let mut chars = text.chars();
+    let mut s = chars.by_ref().take(limit).collect::<String>();
+    if chars.next().is_some() {
+        s.push('…');
+    }
+    s
+}

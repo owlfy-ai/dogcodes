@@ -1,5 +1,6 @@
 //! Versioned local desktop RPC. Execution ownership stays in the service.
 mod access;
+mod lan;
 pub(crate) mod lifecycle;
 mod remote;
 mod review_watch;
@@ -91,6 +92,10 @@ impl CoreClient {
             }),
         ))
     }
+    pub async fn lan_control(&self, call: Value) -> Result<Value, String> {
+        self.call("lan_control", call).await
+    }
+
     pub async fn remote_control(&self, call: Value) -> Result<Value, String> {
         self.call("remote_control", call).await
     }
@@ -1576,6 +1581,7 @@ async fn read_frame<T: DeserializeOwned>(stream: &mut TcpStream) -> Result<T, St
     serde_json::from_slice(&bytes).map_err(|e| e.to_string())
 }
 struct ServiceControl {
+    lan: lan::Lan,
     remote: Arc<remote::RemoteHost>,
     targets: Arc<crate::execution_targets::TargetHost>,
     submissions: crate::submission_intents::SubmissionIntents,
@@ -1602,6 +1608,7 @@ impl ServiceControl {
         let targets: Arc<crate::execution_targets::TargetHost> = Arc::default();
         project_runs.targets = targets.clone();
         Self {
+            lan: lan::Lan::new(directory.join("lan")),
             remote: Arc::new(remote::RemoteHost::for_default_service(
                 directory.join("remote"),
             )),
@@ -1634,6 +1641,9 @@ async fn dispatch_service(
     method: &str,
     args: Value,
 ) -> Result<Value, String> {
+    if method == "lan_control" {
+        return Box::pin(control.lan.call(core, args)).await;
+    }
     if method == "target_control" {
         // Boxed: this state machine would otherwise grow every call through this function.
         return Box::pin(control.targets.call(core, args)).await;

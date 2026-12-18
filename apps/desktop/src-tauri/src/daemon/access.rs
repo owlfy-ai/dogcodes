@@ -88,6 +88,7 @@ pub(crate) fn method_access(method: &str) -> Option<MethodAccess> {
         "subscribe" | "subscribe_project" | "review_watch" | "project_runs_watch"
         | "submission_watch" | "workspace_watch" => Stream,
         "live_thought_preview"
+        | "lan_control"
         | "remote_control"
         | "target_control"
         | "browser_use"

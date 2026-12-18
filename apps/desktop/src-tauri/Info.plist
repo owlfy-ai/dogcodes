@@ -2,6 +2,12 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>Find nearby DogCodes computers and connect to the projects you choose to share.</string>
+  <key>NSBonjourServices</key>
+  <array>
+    <string>_dogcodes._tcp</string>
+  </array>
   <key>NSMicrophoneUsageDescription</key>
   <string>dog.codes uses the microphone to transcribe speech into your message draft on this device.</string>
 </dict>
