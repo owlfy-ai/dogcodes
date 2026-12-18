@@ -34,7 +34,9 @@ if [ -w "$(npm root -g)" ]; then npm install -g @deepseek-ai/dsh@latest
 else npm install -g --prefix "$HOME/.local" @deepseek-ai/dsh@latest; fi
 "#;
 
-fn script(provider: &str) -> Option<String> {
+/// The vendor's own install command for `provider`, as POSIX shell. `None` when it has none here.
+#[must_use]
+pub fn script(provider: &str) -> Option<String> {
     let steps = match provider {
         "antigravity" => official("bash", "https://antigravity.google/cli/install.sh", ""),
         "claude-code" => official("bash", "https://claude.ai/install.sh", ""),
@@ -44,6 +46,7 @@ fn script(provider: &str) -> Option<String> {
         "kiro" => official("bash", "https://cli.kiro.dev/install", "--force"),
         "opencode" => official("bash", "https://opencode.ai/install", ""),
         "pi" => official("sh", "https://pi.dev/install.sh", ""),
+        "muse" => official("bash", "https://dev.meta.ai/install.sh", ""),
         "qoder" => official("bash", "https://qoder.com/install", ""),
         "qoder-cn" => official(
             "bash",
@@ -58,7 +61,8 @@ fn script(provider: &str) -> Option<String> {
                 "",
             ),
         ),
-        "codebuddy" => npm_or(
+        // WorkBuddy runs on the CodeBuddy CLI, signed in to a WorkBuddy account.
+        "codebuddy" | "workbuddy" => npm_or(
             "@tencent-ai/codebuddy-code",
             &official("bash", "https://www.codebuddy.cn/cli/install.sh", ""),
         ),

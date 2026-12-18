@@ -1,4 +1,5 @@
 //! A conversation-owned Chromium page shared by its local Agent and the desktop.
+pub(crate) mod acceptance;
 mod activity;
 mod annotations;
 mod chromium;
@@ -31,8 +32,17 @@ use tokio::{
     sync::{Mutex, Semaphore},
 };
 
-const MAX_PAGES: usize = 4;
+pub(crate) const MAX_PAGES: usize = 4;
 type BrowserTargets = Arc<RwLock<BTreeMap<TargetId, SharedTarget>>>;
+pub(crate) static TOOL_NAMES: std::sync::LazyLock<Vec<String>> = std::sync::LazyLock::new(|| {
+    tools::catalog()["tools"]
+        .as_array()
+        .unwrap()
+        .clone()
+        .iter()
+        .filter_map(|tool| tool["name"].as_str().map(str::to_owned))
+        .collect()
+});
 pub(crate) const MCP_NAME: &str = "dogcodes_browser";
 
 pub(crate) struct Host {
@@ -288,6 +298,20 @@ impl Drop for Lease {
     }
 }
 
+impl Host {
+    pub(crate) fn configured(&self, local: bool) -> bool {
+        self.program.is_some() && (!local || self.desktop_runtime_ready())
+    }
+
+    // Desktop hosts register their CEF runtime under browser-profiles.
+    // Standalone Core clients without a desktop still use their own Chromium.
+    fn desktop_runtime_ready(&self) -> bool {
+        self.profiles
+            .as_deref()
+            .is_none_or(|root| runtime::BrowserRuntime::new(root).native().is_some())
+    }
+}
+
 impl Core {
     #[must_use]
     pub fn with_browser_program(mut self, program: PathBuf) -> Self {
@@ -359,13 +383,8 @@ impl Core {
         }
         let available = match target {
             Some(id) => self.browser_use.remote_chromium(id).await,
-            None => self.browser_use.profiles.as_deref().map_or_else(
-                || chromium::executable().is_some(),
-                |root| {
-                    let runtime = runtime::BrowserRuntime::new(root);
-                    runtime.native().is_some() || runtime.selected().is_some()
-                },
-            ),
+            None if self.browser_use.profiles.is_some() => self.browser_use.desktop_runtime_ready(),
+            None => chromium::executable().is_some(),
         };
         if !available {
             return Ok(None);
@@ -916,6 +935,10 @@ impl Page {
 }
 
 impl TaskBrowser {
+    fn requires_cef(&self) -> bool {
+        self.remote.is_none() && self.runtime.is_some()
+    }
+
     async fn allowed(&self, profile: Option<&(String, PathBuf)>) -> bool {
         let Some(policy) = &self.policy else {
             return true;
@@ -973,6 +996,7 @@ impl TaskBrowser {
         paired: bool,
     ) -> Result<Value, String> {
         let mut page = self.page.lock().await;
+        let agent_requires_cef = agent.is_some() && self.requires_cef();
         let original = page.id.clone();
         let generation = page.generation;
         let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
@@ -1009,6 +1033,14 @@ impl TaskBrowser {
             if agent.is_some_and(|active| !active.load(Ordering::Acquire)) {
                 return Err(
                     "Browser tools are available only during this Agent's active turn.".into(),
+                );
+            }
+            if agent_requires_cef
+                && page.browser.as_ref().is_some_and(|b| !b.embedded())
+                && !matches!(action, Action::Status | Action::Tabs { .. })
+            {
+                return Err(
+                    "Open a new built-in CEF tab with browser_tabs before continuing.".into(),
                 );
             }
             if agent.is_none()
@@ -1417,7 +1449,7 @@ impl TaskBrowser {
                         slots,
                         target,
                         self.runtime.as_ref(),
-                        embedded,
+                        embedded || agent_requires_cef,
                         embedded && agent.is_none() && !paired,
                     )
                     .await?;
@@ -1677,6 +1709,34 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn desktop_mcp_navigation_requires_cef_even_without_an_embedded_flag() {
+        let profiles = tempfile::tempdir().unwrap();
+        let host = Host {
+            profiles: Some(profiles.path().into()),
+            program: Some(std::env::current_exe().unwrap()),
+            ..Host::default()
+        };
+        assert!(!host.configured(true));
+        assert!(host.configured(false));
+        let task = TaskBrowser {
+            runtime: Some(runtime::BrowserRuntime::new(profiles.path())),
+            ..Default::default()
+        };
+        let request = json!({"method":"tools/call","params":{
+            "name":"browser_navigate","arguments":{"url":"http://127.0.0.1/"}
+        }});
+        let reply = tools::reply(&task, &AtomicBool::new(true), &host.slots, &request).await;
+        assert_eq!(reply["result"]["isError"], true);
+        assert!(
+            reply["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("not installed")
+        );
+        assert!(task.page.lock().await.browser.is_none());
+    }
+
+    #[tokio::test]
     async fn tab_switch_rejects_stale_input_and_rechecks_policy() {
         let rules = Arc::new(Mutex::new(BTreeMap::new()));
         let task = TaskBrowser {
@@ -1851,18 +1911,12 @@ mod tests {
         };
         let slots = Arc::new(Semaphore::new(1));
         let agent = AtomicBool::new(true);
-        let (url, server) = serve_page(r#"<title>0</title><input autofocus><script>document.onclick=()=>document.title=String(+document.title+1)</script>"#).await;
-        let status = task
-            .execute(
-                Action::Navigate {
-                    url,
-                    embedded: true,
-                },
-                Some(&agent),
-                &slots,
-            )
-            .await
-            .unwrap();
+        let (url, server) = serve_page(r"<title>0</title><input autofocus><script>document.onclick=()=>document.title=String(+document.title+1)</script>").await;
+        let request = json!({"method":"tools/call","params":{
+            "name":"browser_navigate","arguments":{"url":url}
+        }});
+        let reply = tools::reply(&task, &agent, &slots, &request).await;
+        let status = content(&reply["result"]);
         assert_eq!(status["embedded"], true);
         assert_eq!(status["manual"], false);
         let click = || Action::Click {

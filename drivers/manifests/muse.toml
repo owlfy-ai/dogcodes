@@ -1,0 +1,39 @@
+schema_version = 1
+id = "muse"
+display_name = "Muse Code"
+homepage = "https://dev.meta.ai/docs/muse-code"
+runtime_kind = "external_process"
+
+[discovery]
+candidate_executables = ["muse"]
+version_args = ["--version"]
+# Check for the ACP command as well as the name. Older MSP-only CLIs
+# and unrelated executables named muse must not receive session requests.
+identity_args = ["acp", "--help"]
+version_output_markers = ["muse acp"]
+env_allowlist = ["PATH", "HOME"]
+timeout_millis = 10000
+output_limit_bytes = 65536
+launch_args = ["acp"]
+
+[discovery.env_overrides]
+MUSE_NO_AUTO_UPDATE = "1"
+
+[discovery.user_paths]
+macos = [".local/bin/muse"]
+linux = [".local/bin/muse"]
+windows = [".local/bin/muse.exe"]
+
+[supported_versions]
+denylist = []
+
+[protocol]
+kind = "acp"
+version = "stable_v1"
+framing = "json_rpc_stdio"
+
+[capability_expectations]
+streaming_text = "native"
+session_resume = "runtime_negotiated"
+approvals = "native_request_permission"
+cancellation = "native_cancel"

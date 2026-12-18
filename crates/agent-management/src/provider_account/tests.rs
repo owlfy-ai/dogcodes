@@ -141,9 +141,26 @@ mod opencode {
             .await
             .map_err(|failure| failure.message)
             .unwrap();
-        assert_eq!(found[0].key, "access-private");
-        assert_eq!(found[0].org_id.as_deref(), Some("org-private"));
-        assert_eq!(found[0].endpoint, "https://opencode.ai/zen/go/v1/usage");
+        // The workspace balance by the same sign-in, then Go, both only on the official host.
+        let read: Vec<_> = found
+            .iter()
+            .map(|c| (c.kind, c.endpoint.as_str()))
+            .collect();
+        assert_eq!(
+            read,
+            [
+                (
+                    Kind::OpenCodeBalance,
+                    "https://opencode.ai/console/api/billing/status"
+                ),
+                (Kind::Go, "https://opencode.ai/zen/go/v1/usage"),
+            ]
+        );
+        assert!(
+            found
+                .iter()
+                .all(|c| c.key == "access-private" && c.org_id.as_deref() == Some("org-private"))
+        );
     }
 
     #[tokio::test]

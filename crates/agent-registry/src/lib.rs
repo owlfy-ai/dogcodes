@@ -2,8 +2,8 @@
 
 mod macos;
 mod windows;
-pub use macos::macos_desktop_executables;
-pub use windows::windows_desktop_executables;
+pub use macos::{macos_app_bundles, macos_desktop_executables};
+pub use windows::{windows_desktop_executables, windows_registered_install_directories};
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -316,8 +316,10 @@ pub const BUILTIN_MANIFESTS: &[&str] = &[
     include_str!("../../../drivers/manifests/grok.toml"),
     include_str!("../../../drivers/manifests/zcode.toml"),
     include_str!("../../../drivers/manifests/codebuddy.toml"),
+    include_str!("../../../drivers/manifests/workbuddy.toml"),
     include_str!("../../../drivers/manifests/antigravity.toml"),
     include_str!("../../../drivers/manifests/pi.toml"),
+    include_str!("../../../drivers/manifests/muse.toml"),
     include_str!("../../../drivers/manifests/opencode.toml"),
     include_str!("../../../drivers/manifests/deepseek-harness.toml"),
     include_str!("../../../drivers/manifests/kiro.toml"),
@@ -524,7 +526,6 @@ pub async fn probe_installation(
 ) -> Result<InstallationProbe, RegistryError> {
     let metadata = std::fs::metadata(&executable)?;
     let fingerprint = executable_fingerprint(&executable, &metadata);
-    let timeout_millis = installation_probe_timeout(manifest.discovery.timeout_millis, &executable);
     let bundled_script = manifest.bundled_script_for(&executable);
     let mut env_overrides = manifest
         .discovery
@@ -535,6 +536,13 @@ pub async fn probe_installation(
     if manifest.discovery.bundled_executable.is_some() && bundled_script.is_none() {
         env_overrides.remove("ELECTRON_RUN_AS_NODE");
     }
+    let timeout_millis = installation_probe_timeout(
+        manifest.discovery.timeout_millis,
+        &executable,
+        env_overrides
+            .get("ELECTRON_RUN_AS_NODE")
+            .is_some_and(|value| value == "1"),
+    );
     let spec = ProcessSpec {
         executable: executable.clone(),
         args: probe_args(bundled_script.as_deref(), &manifest.discovery.version_args),
@@ -727,7 +735,7 @@ pub fn target_candidates(
     found
 }
 
-fn installation_probe_timeout(requested: u64, executable: &Path) -> u64 {
+fn installation_probe_timeout(requested: u64, executable: &Path, electron_node: bool) -> u64 {
     // Native Windows launchers can start cmd, PowerShell and a bundled Node
     // runtime before answering --version. Keep those cold starts bounded while
     // leaving native executables and other platforms on their declared budget.
@@ -742,8 +750,14 @@ fn installation_probe_timeout(requested: u64, executable: &Path) -> u64 {
     {
         return requested.max(8000);
     }
+    // A desktop app's Electron binary run in node mode loads the whole app
+    // image; a first start that antivirus scans can take well over 5 seconds.
+    #[cfg(windows)]
+    if requested > 0 && electron_node {
+        return requested.max(15000);
+    }
     #[cfg(not(windows))]
-    let _ = executable;
+    let _ = (executable, electron_node);
     requested
 }
 
@@ -917,16 +931,31 @@ mod tests {
     #[test]
     #[cfg(windows)]
     fn batch_launcher_startup_budget_does_not_change_native_or_longer_probe_limits() {
-        assert_eq!(installation_probe_timeout(3000, Path::new("dsh.CMD")), 8000);
         assert_eq!(
-            installation_probe_timeout(3000, Path::new("kimi.exe")),
+            installation_probe_timeout(3000, Path::new("dsh.CMD"), false),
+            8000
+        );
+        assert_eq!(
+            installation_probe_timeout(3000, Path::new("kimi.exe"), false),
             3000
         );
         assert_eq!(
-            installation_probe_timeout(12000, Path::new("dsh.cmd")),
+            installation_probe_timeout(12000, Path::new("dsh.cmd"), false),
             12000
         );
-        assert_eq!(installation_probe_timeout(0, Path::new("invalid.cmd")), 0);
+        assert_eq!(
+            installation_probe_timeout(0, Path::new("invalid.cmd"), false),
+            0
+        );
+        // Electron desktop apps in node mode get a cold-start budget too.
+        assert_eq!(
+            installation_probe_timeout(5000, Path::new("ZCode.exe"), true),
+            15000
+        );
+        assert_eq!(
+            installation_probe_timeout(20000, Path::new("ZCode.exe"), true),
+            20000
+        );
     }
 
     #[test]
@@ -1111,6 +1140,41 @@ mod tests {
         ] {
             assert!(!Platform::Windows.absolute_path(Path::new(path)));
         }
+    }
+
+    #[test]
+    fn muse_requires_the_acp_entrypoint() {
+        let manifest =
+            ProviderManifest::parse_toml(include_str!("../../../drivers/manifests/muse.toml"))
+                .unwrap();
+        assert_eq!(manifest.discovery.launch_args, ["acp"]);
+        assert_eq!(manifest.discovery.identity_args, ["acp", "--help"]);
+        let check = |help| {
+            version_verdict(
+                &manifest,
+                help,
+                true,
+                Some(0),
+                "Muse Code 1.4.28 (1.4.28-R10562.1)",
+                "",
+            )
+        };
+        assert_eq!(check("Usage: muse serve").0, InstallationStatus::Broken);
+        let (status, version, ..) = check("Usage: muse acp [OPTIONS]");
+        assert_eq!(status, InstallationStatus::Installed);
+        assert_eq!(version, Some(Version::new(1, 4, 28)));
+    }
+
+    #[tokio::test]
+    #[ignore = "requires DOGCODES_MUSE_BINARY pointing to the Muse Code CLI"]
+    async fn probes_muse_cli() {
+        let manifest =
+            ProviderManifest::parse_toml(include_str!("../../../drivers/manifests/muse.toml"))
+                .unwrap();
+        let executable = PathBuf::from(std::env::var_os("DOGCODES_MUSE_BINARY").unwrap());
+        let probe = probe_installation(&manifest, executable).await.unwrap();
+        assert_eq!(probe.status, InstallationStatus::Installed);
+        assert!(probe.version.is_some());
     }
 
     #[test]

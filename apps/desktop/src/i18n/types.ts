@@ -126,7 +126,6 @@ export interface TranslationDict extends UiMessages {
     selectAgent: string;
     nextRoundAgent: string;
     currentAgent: string;
-    quotaExhausted: string;
     tooltipShortcuts: string;
     quotaOut: string;
     quotaNoOtherAgent: string;

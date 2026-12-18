@@ -20,6 +20,8 @@ fn fixture(root: &Path) -> (ProjectRunHost, Arc<Core>, ProjectSummary) {
         shell: shell().into(),
         generation: "v1".into(),
         executor: None,
+        model: None,
+        thinking: None,
         directories: vec![RunDirectory {
             path: project.path.clone(),
             status: "ready".into(),
@@ -37,6 +39,8 @@ fn request() -> AnalyzeRequest {
         task_id: "task".into(),
         expected_generation: "v1".into(),
         executor: None,
+        model: None,
+        thinking: None,
         overwrite_generation: None,
     }
 }

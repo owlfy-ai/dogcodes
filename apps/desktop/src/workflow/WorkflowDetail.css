@@ -1,0 +1,425 @@
+/* Workflow run detail. Colors come from the app's theme variables; status hues are local and re-tuned for light. */
+
+.workflow-detail {
+  --wf-ok: #9acb6c;
+  --wf-run: #8fb8ff;
+  --wf-fail: #e18b7c;
+  --wf-warn: #d6bd84;
+  display: grid;
+  gap: 18px;
+  min-width: 0;
+  padding: 16px 0 28px;
+  color: inherit;
+  font-size: calc(14px * var(--ui-scale));
+}
+
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) .workflow-detail {
+    --wf-ok: #4f7f14;
+    --wf-run: #2f6fd1;
+    --wf-fail: #b4473a;
+    --wf-warn: #8a6a1f;
+  }
+}
+
+:root[data-theme="light"] .workflow-detail {
+  --wf-ok: #4f7f14;
+  --wf-run: #2f6fd1;
+  --wf-fail: #b4473a;
+  --wf-warn: #8a6a1f;
+}
+
+.workflow-detail h2,
+.workflow-detail h3,
+.workflow-detail h4 {
+  margin: 0;
+  font-weight: 600;
+}
+.workflow-detail h2 {
+  font-size: calc(18px * var(--ui-scale));
+}
+.workflow-detail h3 {
+  font-size: calc(15px * var(--ui-scale));
+}
+.workflow-detail h4 {
+  margin-top: 6px;
+  font-size: calc(13px * var(--ui-scale));
+  color: var(--muted);
+}
+.workflow-detail code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: calc(12px * var(--ui-scale));
+  overflow-wrap: anywhere;
+}
+.workflow-detail ul,
+.workflow-detail ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.wf-muted {
+  margin: 0;
+  color: var(--muted);
+  font-size: calc(13px * var(--ui-scale));
+}
+.wf-error {
+  margin: 0;
+  color: var(--wf-fail);
+  font-size: calc(13px * var(--ui-scale));
+  overflow-wrap: anywhere;
+}
+
+/* Header */
+.wf-header {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+.wf-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.wf-meta {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+}
+.wf-meta > div {
+  display: grid;
+  grid-template-columns: minmax(70px, max-content) minmax(0, 1fr);
+  gap: 12px;
+}
+.wf-meta dt {
+  color: var(--muted);
+  font-size: calc(13px * var(--ui-scale));
+}
+.wf-meta dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.wf-instruction {
+  white-space: pre-wrap;
+  max-height: 9em;
+  overflow: auto;
+}
+
+.wf-status,
+.wf-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 9px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--muted);
+  font-size: calc(12px * var(--ui-scale));
+  white-space: nowrap;
+}
+.wf-status--active {
+  color: var(--wf-run);
+}
+.wf-status--completed {
+  color: var(--wf-ok);
+}
+.wf-status--needs_attention,
+.wf-status--cancelling {
+  color: var(--wf-warn);
+}
+.wf-status--cancelled {
+  color: var(--muted);
+}
+.wf-status--paused {
+  color: var(--wf-warn);
+}
+
+/* Controls */
+.wf-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.wf-button {
+  min-height: 30px;
+  padding: 5px 12px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--panel-raised);
+  color: inherit;
+  font-size: calc(13px * var(--ui-scale));
+  cursor: pointer;
+}
+.wf-button:hover:not(:disabled) {
+  border-color: var(--muted);
+}
+.wf-button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.wf-button--primary {
+  border-color: var(--green);
+}
+.wf-button--danger {
+  color: var(--wf-fail);
+}
+.wf-button[aria-pressed="true"] {
+  border-color: var(--green);
+  background: var(--green-soft);
+}
+.wf-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+}
+.wf-link:hover code {
+  text-decoration: underline;
+}
+
+.workflow-detail button:focus-visible {
+  outline: 2px solid var(--green);
+  outline-offset: 2px;
+}
+
+/* Problems */
+.wf-problems {
+  display: grid;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+}
+.wf-problems ul {
+  display: grid;
+  gap: 6px;
+}
+.wf-problem {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+  font-size: calc(13px * var(--ui-scale));
+}
+.wf-problem--failed,
+.wf-problem--unknown {
+  color: var(--wf-fail);
+}
+.wf-problem--blocked {
+  color: var(--wf-warn);
+}
+
+/* Topology */
+.wf-topology {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+.wf-stages {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(190px, 1fr);
+  gap: 28px;
+  align-items: start;
+  overflow-x: auto;
+  padding-bottom: 4px;
+}
+.wf-stage {
+  position: relative;
+  display: grid;
+  gap: 8px;
+  align-content: start;
+  min-width: 0;
+}
+.wf-stage + .wf-stage::before {
+  content: "";
+  position: absolute;
+  top: 20px;
+  left: -16px;
+  width: 12px;
+  border-top: 1px dashed var(--line);
+}
+.wf-stage > ul {
+  display: grid;
+  gap: 8px;
+}
+
+.wf-node {
+  display: grid;
+  gap: 5px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--line);
+  border-radius: 9px;
+  background: var(--panel);
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  min-width: 0;
+}
+.wf-node:hover {
+  border-color: var(--muted);
+}
+.wf-node[aria-pressed="true"] {
+  border-color: var(--green);
+  background: var(--panel-raised);
+}
+.wf-node-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.wf-node-kind,
+.wf-node-deps {
+  color: var(--muted);
+  font-size: calc(12px * var(--ui-scale));
+  overflow-wrap: anywhere;
+}
+.wf-node-hint {
+  color: var(--wf-warn);
+  font-size: calc(12px * var(--ui-scale));
+  overflow-wrap: anywhere;
+}
+.wf-node--succeeded {
+  border-left-color: var(--wf-ok);
+}
+.wf-node--succeeded .wf-state {
+  color: var(--wf-ok);
+}
+.wf-node--running {
+  border-left-color: var(--wf-run);
+}
+.wf-node--running .wf-state {
+  color: var(--wf-run);
+}
+.wf-node--failed,
+.wf-node--unknown {
+  border-left-color: var(--wf-fail);
+}
+.wf-node--failed .wf-state,
+.wf-node--unknown .wf-state {
+  color: var(--wf-fail);
+}
+.wf-node--blocked {
+  border-left-color: var(--wf-warn);
+}
+.wf-node--blocked .wf-state {
+  color: var(--wf-warn);
+}
+
+.wf-node--running .wf-state > span {
+  animation: wf-pulse 1.6s ease-in-out infinite;
+}
+@keyframes wf-pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .wf-node--running .wf-state > span {
+    animation: none;
+  }
+}
+
+/* Node detail and attempts */
+.wf-detail-panel,
+.wf-report,
+.wf-final {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+}
+.wf-detail-head,
+.wf-report-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.wf-detail-head h3,
+.wf-report-head h3 {
+  overflow-wrap: anywhere;
+}
+.wf-attempts {
+  display: grid;
+  gap: 8px;
+}
+.wf-attempt {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.wf-attempt-title {
+  font-weight: 600;
+}
+.wf-attempt-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.wf-report-text {
+  max-height: 420px;
+  margin: 0;
+  padding: 12px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel-raised);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: calc(12px * var(--ui-scale));
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* Final recommendation */
+.wf-final ul {
+  display: grid;
+  gap: 8px;
+}
+.wf-final-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+/* Narrow windows: stack stages vertically instead of scrolling sideways. */
+@media (max-width: 720px) {
+  .wf-stages {
+    grid-auto-flow: row;
+    grid-auto-columns: auto;
+    gap: 14px;
+    overflow-x: visible;
+  }
+  .wf-stage + .wf-stage::before {
+    display: none;
+  }
+  .wf-meta > div {
+    grid-template-columns: 1fr;
+    gap: 2px;
+  }
+  .wf-attempt-actions {
+    margin-left: 0;
+  }
+}

@@ -1,3 +1,4 @@
+import { InlineError } from "./InlineError";
 import { LoadingStatus } from "./LoadingStatus";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { CoreClient, ReviewFinding, ReviewSource, TurnReviewRun } from "@dogcodes/protocol";
@@ -34,7 +35,7 @@ export function ReviewFindingDiff({ client, run, finding, onClose }: {
     <header><h2 tabIndex={-1} id={titleId}>{t("findingDiff.title")}</h2><button type="button" aria-label={t("findingDiff.close")} onClick={onClose}>×</button></header>
     <p>{finding.path} · {t(finding.side === "before" ? "reviewResult.citationBefore" : "reviewResult.citationAfter", { start: finding.startLine, end: finding.endLine })}</p>
     <p>{new Date(run.createdAt).toLocaleString()}</p>
-    {error ? <p role="alert">{error}<button type="button" onClick={() => setRetry(n => n + 1)}>{t("common.retry")}</button></p> : !source ? <LoadingStatus layout="panel">{t("findingDiff.loading")}</LoadingStatus> : diff ?
+    {error ? <InlineError onRetry={() => setRetry(n => n + 1)}>{error}</InlineError> : !source ? <LoadingStatus layout="panel">{t("findingDiff.loading")}</LoadingStatus> : diff ?
       <ReviewText diff={diff} split={false} path={source.path} focusLine={{ side: finding.side, start: finding.startLine, end: finding.endLine }}/> :
       <><p role="status">{t("findingDiff.excerptOnly")}</p><pre>{excerpt?.map((line, index) => `${Math.max(1, finding.startLine - 5) + index}  ${line}`).join("\n") ?? t("findingDiff.sourceUnavailable")}</pre></>}
   </dialog>;

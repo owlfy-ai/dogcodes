@@ -44,4 +44,20 @@ describe("composer quota bar", () => {
     expect(render()).toContain(">64<small>%</small>");
     expect(render()).toContain("已用 64%");
   });
+
+  it("shows Codex's credits and earned resets beside its figure", () => {
+    const codex = { key: "codex", executor: { providerId: "codex", installationId: "ins_codex" }, quota: {
+      ...quota([{ id: "primary", windowMinutes: 300, usedPercent: 0, resetsAtUnix: future }]),
+      credits: { balance: 54518 }, resetCredits: { available: 2, nextExpiresAtUnix: future },
+    } };
+    const html = renderToStaticMarkup(<ComposerQuotaBar lang="zh-CN" disabled={false} current={codex.executor}
+      onSelect={() => {}} onRefresh={() => {}} options={[codex, claude]} />);
+    expect(html).toContain("54,518 积分");
+    expect(html).toContain("可用重置 2 次");
+    expect(html.match(/composer-quota-extra/g)).toHaveLength(2);
+    // No credits and no resets: nothing extra beside Claude's figure.
+    const plain = renderToStaticMarkup(<ComposerQuotaBar lang="zh-CN" disabled={false} current={claude.executor}
+      onSelect={() => {}} onRefresh={() => {}} options={[claude, { ...codex, quota: { ...codex.quota, credits: null, resetCredits: { available: 0 } } }]} />);
+    expect(plain).not.toContain("composer-quota-extra");
+  });
 });

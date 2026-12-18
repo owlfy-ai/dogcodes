@@ -1442,6 +1442,113 @@ mod tests {
         assert_eq!(fresh.unwrap_err(), "phone.serviceNotConfigured");
     }
     #[tokio::test]
+    async fn paired_workflow_rpc_pins_the_answer_to_the_requesting_phone() {
+        let directory = tempfile::tempdir().unwrap();
+        let core = Arc::new(Core::new(Arc::new(
+            agent_store::SqliteStore::open_in_memory().unwrap(),
+        )));
+        let control = ServiceControl::new(directory.path());
+        let actor = ActorRef::PairedDevice(agent_domain::DeviceId::new());
+        let request = agent_domain::CommandId::new();
+        let send =
+            json!({"type":"phone_ask","requestId":request,"text":"记住全局：示例项目使用合成数据"});
+        let query = json!({"type":"phone_proposal","requestId":request});
+        for _ in 0..2 {
+            let ack = remote_call(&core, &control, "workflow", send.clone(), actor.clone())
+                .await
+                .unwrap();
+            assert_eq!(ack["requestId"], json!(request));
+        }
+        let answer = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let response =
+                    remote_call(&core, &control, "workflow", query.clone(), actor.clone())
+                        .await
+                        .unwrap();
+                if response["pending"] != true {
+                    break response;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(answer["saved"], true);
+        assert!(answer["token"].is_null());
+        let other = ActorRef::PairedDevice(agent_domain::DeviceId::new());
+        assert!(
+            remote_call(&core, &control, "workflow", query, other)
+                .await
+                .is_err()
+        );
+        let forged = json!({"type":"phone_proposal","requestId":request,"plan":{}});
+        assert!(
+            remote_call(&core, &control, "workflow", forged, actor)
+                .await
+                .is_err()
+        );
+    }
+
+    #[tokio::test]
+    async fn paired_workflow_rpc_uses_connection_identity_and_requires_version() {
+        let directory = tempfile::tempdir().unwrap();
+        let core = Arc::new(Core::new(Arc::new(
+            agent_store::SqliteStore::open_in_memory().unwrap(),
+        )));
+        let control = ServiceControl::new(directory.path());
+        let actor = ActorRef::PairedDevice(agent_domain::DeviceId::new());
+        let list = json!({"type":"list"});
+        assert!(
+            remote_call(
+                &core,
+                &control,
+                "workflow",
+                list.clone(),
+                ActorRef::LocalUser
+            )
+            .await
+            .is_err()
+        );
+        assert_eq!(
+            remote_call(&core, &control, "workflow", list, actor.clone())
+                .await
+                .unwrap(),
+            json!([])
+        );
+        for bad in [
+            json!({"type":"list","actor":"local_user"}),
+            json!({"type":"control","id":agent_domain::WorkflowId::new(),"control":{"action":"retry","nodeId":"a"}}),
+        ] {
+            assert!(
+                remote_call(&core, &control, "workflow", bad, actor.clone())
+                    .await
+                    .is_err()
+            );
+        }
+        let id = agent_domain::MemoryId::new();
+        remote_call(
+            &core,
+            &control,
+            "workflow",
+            json!({"type":"save_memory","kind":"note","text":"one","id":id,"version":0}),
+            actor.clone(),
+        )
+        .await
+        .unwrap();
+        let memories = remote_call(
+            &core,
+            &control,
+            "workflow",
+            json!({"type":"memories"}),
+            actor.clone(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(memories[0]["author"], json!(actor));
+        assert_eq!(memories[0]["version"], 1);
+    }
+
+    #[tokio::test]
     async fn remote_gateway_rejects_host_and_internal_commands() {
         let directory = tempfile::tempdir().unwrap();
         let core = Arc::new(Core::new(Arc::new(

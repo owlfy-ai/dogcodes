@@ -1,3 +1,4 @@
+import { InlineError } from "./InlineError";
 import { userFacingError } from "./userFacingError";
 import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
@@ -130,7 +131,7 @@ export function ReviewWorkspaceBrowser({ taskId, running, page = "changes", visi
         </span>}
       </div>}
       {showGit && target?.error && <p className="review-workspace-error" role="status">{t("workspaces.statusFailed", { error: target.error })}</p>}
-      {error && <p className="review-workspace-error" role="alert">{error}<button type="button" disabled={loading || locked} onClick={refresh}>{t("common.retry")}</button></p>}
+      {error && <InlineError className="review-workspace-error" retryDisabled={loading || locked} onRetry={refresh}>{error}</InlineError>}
       {open && <FloatingPopover className="review-workspace-menu" role="menu" aria-label={t("workspaces.list")}
         placement="bottom" align="start" onKeyDown={event => {
           const buttons = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('[role^="menuitem"]:not(:disabled)')];

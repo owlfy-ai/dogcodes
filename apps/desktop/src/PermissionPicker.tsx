@@ -76,7 +76,7 @@ export function PermissionPicker({client,executor,taskId,version,run,disabled,on
   };
   // Present at render time so labels follow the current UI language.
   const modes=catalog?catalog.modes.map(item => permissionPresentation(executor.providerId, item)):[];
-  const current=modes.find(m=>m.id===selected);
+  const current=modes.find(m=>m.id===(run ? run.permissionMode : selected));
   const currentLabel = current?.label??t(error?error==="busy"?"permissionPicker.agentBusy":"permissionPicker.unavailable":catalog?"permissionPicker.defaultPermission":"permissionPicker.settings");
   // With nothing to choose, the trigger only reports the default policy instead of opening an empty menu.
   const fixed=Boolean(catalog && !catalog.modes.length && !error);

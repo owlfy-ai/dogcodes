@@ -16,10 +16,10 @@
 .review-context button { color: inherit; background: transparent; border: 0; cursor: pointer; }
 .review-no-newline { grid-column: 4; color: #888; font-style: italic; }
 .review-split-row .review-no-newline { grid-column: 2; }
-.review-panel button, .review-panel select, .review-panel input { font: inherit; color: inherit; background: transparent; border: 1px solid #8885; border-radius: 5px; padding: 5px 8px; }
+.review-panel :is(button, select, input):not(:where(.composer-model-menu *)) { font: inherit; color: inherit; background: transparent; border: 1px solid #8885; border-radius: 5px; padding: 5px 8px; }
 .review-panel select option { background: #191919; color: #ddd; }
 .review-panel button { cursor: pointer; }
-.review-panel button:disabled { opacity: .5; cursor: default; }
+.review-panel button:not(:where(.composer-model-menu *)):disabled { opacity: .5; cursor: default; }
 .review-controls select { min-width: 0; max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .review-controls .review-directory-select { flex: 0 1 12em; width: 12em; }
 .review-controls .review-mode-select { flex: 0 0 auto; width: 8em; max-width: 45%; }
@@ -38,18 +38,18 @@
 .review-panel > header button { border: 0; font-size: calc(20px * var(--ui-scale, 1)); width: 30px; height: 30px; padding: 0; }
 .review-panel select { background: var(--review-sidebar); padding: 6px 10px; border-color: var(--review-border); border-radius: 6px; }
 .review-controls button { margin-left: auto; border-color: var(--review-border); }
-.review-panel button:hover:not(:disabled) { background: var(--review-hover); }
-.review-panel button:focus-visible, .review-panel input:focus-visible, .review-panel select:focus-visible { outline: 2px solid #6d9cdc; outline-offset: -2px; }
+.review-panel button:not(:disabled):not(:where(.composer-model-menu *)):hover { background: var(--review-hover); }
+.review-panel :is(button, input, select):not(:where(.composer-model-menu *)):focus-visible { outline: 2px solid #6d9cdc; outline-offset: -2px; }
 .review-total { display: flex; gap: 8px; align-items: center; padding: 9px 20px 0; font: calc(12px * var(--ui-scale, 1)) ui-monospace, monospace; }
 .review-total small { font: calc(11px * var(--ui-scale, 1)) system-ui, sans-serif; color: var(--review-muted); }
 .review-body { display: grid; min-height: 0; flex: 1; grid-template-columns: clamp(290px, 30%, 380px) minmax(0, 1fr); }
-.review-body nav { overflow: auto; border-right: 1px solid; padding: 10px 0; background: var(--review-sidebar); border-color: var(--review-border); }
+.review-body > nav { overflow: auto; border-right: 1px solid; padding: 10px 0; background: var(--review-sidebar); border-color: var(--review-border); }
 .review-sidebar-header { display: flex; flex: none; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; overflow-x: auto; padding: 4px 16px 12px; color: var(--review-muted); font-size: calc(13px * var(--ui-scale, 1)); letter-spacing: .05em; }
 .review-sidebar-header > span { flex-shrink: 0; }
 .review-sidebar-header > span:first-child { flex-shrink: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .review-sidebar-actions { display: flex; align-items: center; gap: 8px; }
 .review-body nav > input { box-sizing: border-box; display: block; margin: 0 12px 12px; width: calc(100% - 24px); padding: 7px 10px; border-color: var(--review-border); background: var(--review-bg); font-size: calc(13px * var(--ui-scale, 1)); }
-.review-body nav button { width: 100%; display: flex; flex-direction: row; align-items: center; gap: 7px; height: 30px; margin: 0; padding: 0 10px 0 6px; border: 0; border-radius: 3px; white-space: nowrap; overflow: hidden; text-align: left; }
+.review-body nav button:not(:where(.composer-model-menu *)) { width: 100%; display: flex; flex-direction: row; align-items: center; gap: 7px; height: 30px; margin: 0; padding: 0 10px 0 6px; border: 0; border-radius: 3px; white-space: nowrap; overflow: hidden; text-align: left; }
 .review-root { margin-bottom: 10px; }
 .review-body nav .review-root-heading { display: flex; font-weight: 600; padding-left: 12px; height: 36px; border-radius: 0; font-size: calc(13px * var(--ui-scale, 1)); }
 .review-root[data-active] > .review-root-heading { color: #f0f3f8; background: var(--review-hover); }
@@ -215,9 +215,9 @@
   height: var(--window-titlebar-height); padding: 0 14px; gap: 12px;
   background: var(--review-bg);
 }
-.review-panel :is(button, select, input, textarea) { border-radius: 8px; }
-.review-panel button:disabled { opacity: .35; }
-.review-panel :is(button, input, select, textarea):focus-visible { outline: 2px solid var(--muted); outline-offset: 1px; }
+.review-panel :is(button, select, input, textarea):not(:where(.composer-model-menu *)) { border-radius: 8px; }
+.review-panel button:not(:where(.composer-model-menu *)):disabled { opacity: .35; }
+.review-panel :is(button, input, select, textarea):not(:where(.composer-model-menu *)):focus-visible { outline: 2px solid var(--muted); outline-offset: 1px; }
 .review-panel select {
   appearance: none; -webkit-appearance: none; min-height: 28px;
   padding: 4px calc(26px * var(--ui-scale, 1)) 4px 9px; border: 1px solid var(--review-border);
@@ -227,15 +227,15 @@
 .review-panel select option { background: var(--review-bg); color: inherit; }
 .review-controls button { border: 0; padding: 5px 8px; color: var(--review-muted); }
 .review-total { padding: 10px 14px 0; gap: 6px; }
-.review-body nav { padding: 8px 0; }
+.review-body > nav { padding: 8px 0; }
 .review-sidebar-header { padding: 4px 10px 4px 14px; font-size: calc(12px * var(--ui-scale)); line-height: 1; letter-spacing: 0; }
 .review-body nav > input {
   height: 32px; padding: 6px 9px; border: 1px solid var(--review-border);
   background: var(--review-bg); font-size: calc(12px * var(--ui-scale));
 }
 .review-body nav > input { margin: 0 10px 10px; width: calc(100% - 20px); }
-.review-panel input::placeholder { color: var(--review-muted); opacity: .8; }
-.review-body nav button { height: 32px; border-radius: 6px; }
+.review-panel input:not(:where(.composer-model-menu *))::placeholder { color: var(--review-muted); opacity: .8; }
+.review-body nav button:not(:where(.composer-model-menu *)) { height: 32px; border-radius: 6px; }
 .review-root[data-view="list"] { margin: 0; }
 .review-root[data-view="list"] .review-root-content { padding: 0 8px; }
 .review-root[data-active] > .review-root-heading,
@@ -293,14 +293,14 @@
 @media (prefers-color-scheme: light) { :root:not([data-theme="dark"]) .review-commit { --commit-accent-fg: #fff; } }
 .review-commit-input, .review-commit-buttons { position: relative; display: flex; min-width: 0; }
 .review-commit-input { flex-direction: column; border: 1px solid var(--review-border); border-radius: 8px; background: var(--review-sidebar); transition: border-color .12s; }
-.review-commit-input:has(input:focus) { border-color: color-mix(in srgb, currentColor 32%, transparent); box-shadow: 0 0 0 1px color-mix(in srgb, currentColor 32%, transparent); }
-.review-panel .review-commit .review-commit-input input:focus-visible { outline: none; }
-.review-commit input { box-sizing: border-box; width: 100%; min-width: 0; padding: 9px 10px 4px; border: 0; border-radius: inherit; background: transparent; color: inherit; font: inherit; line-height: 1.5; outline: none; }
-.review-commit input::placeholder { color: var(--review-muted); opacity: .8; }
+.review-commit-input:has(> input:focus) { border-color: color-mix(in srgb, currentColor 32%, transparent); box-shadow: 0 0 0 1px color-mix(in srgb, currentColor 32%, transparent); }
+.review-panel .review-commit .review-commit-input > input:focus-visible { outline: none; }
+.review-commit-input > input { box-sizing: border-box; width: 100%; min-width: 0; padding: 9px 10px 4px; border: 0; border-radius: inherit; background: transparent; color: inherit; font: inherit; line-height: 1.5; outline: none; }
+.review-commit-input > input::placeholder { color: var(--review-muted); opacity: .8; }
 .review-commit-tools { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 0 5px 5px; min-width: 0; }
 .review-panel .review-commit :is(.review-commit-tools, .review-commit-buttons, .review-commit-confirm-actions) > button,
 .review-panel .review-commit .review-commit-tools .review-generate-group > button { justify-content: center; gap: 6px; padding: 6px 10px; height: auto; min-height: 30px; font: inherit; cursor: pointer; }
-.review-panel .review-commit button:disabled { cursor: default; opacity: .5; }
+.review-panel .review-commit button:not(:where(.composer-model-menu *)):disabled { cursor: default; opacity: .5; }
 .review-panel .review-commit .review-commit-tools > button,
 .review-panel .review-commit .review-commit-tools .review-generate-group > button { width: auto; min-width: 0; min-height: 26px; padding: 3px 7px; gap: 5px; border-radius: 6px; color: var(--review-muted); background: transparent; }
 .review-panel .review-commit .review-commit-tools > button:not(:disabled):hover,
@@ -404,7 +404,7 @@
 .review-panel .review-sidebar-actions .review-icon-button { color: var(--review-muted); transition: background-color .12s, color .12s; }
 .review-panel .review-sidebar-actions .review-icon-button:hover:not(:disabled) { color: inherit; }
 .review-panel .review-body > nav { background: var(--review-bg); }
-.review-panel .review-body nav button { transition: background-color .1s; }
+.review-panel .review-body nav button:not(:where(.composer-model-menu *)) { transition: background-color .1s; }
 .review-panel .review-empty-state h3 { color: inherit; font-weight: 500; }
 @media (prefers-reduced-motion: reduce) { .review-panel * { transition: none !important; } }
 

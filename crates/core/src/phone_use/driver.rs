@@ -483,6 +483,14 @@ impl Driver {
             .await
     }
 
+    pub(super) async fn android_xml(&self, device: &DeviceRef) -> Result<String, String> {
+        let file = format!("/data/local/tmp/dogcodes-{}.xml", uuid::Uuid::new_v4());
+        self.shell(device, &["uiautomator", "dump", &file]).await?;
+        let xml = self.shell(device, &["cat", &file]).await;
+        let _ = self.shell(device, &["rm", "-f", &file]).await;
+        Ok(String::from_utf8_lossy(&xml?).into_owned())
+    }
+
     pub(super) async fn gesture(
         &self,
         device: &DeviceRef,

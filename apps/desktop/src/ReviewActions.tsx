@@ -1,8 +1,8 @@
-import { useEffect, useRef } from "react";
-import type { ExecutorRef, QuotaSnapshotView, ReviewKind } from "@dogcodes/protocol";
-import { providerLabel } from "./agentPresentation";
-import { AgentPickerTrigger } from "./AgentPickerTrigger";
-import { AgentPickerMenu } from "./AgentPickerMenu";
+import { useState } from "react";
+import type { CoreClient, ExecutorRef, ReviewKind, TaskId } from "@dogcodes/protocol";
+import { AuxiliaryModelPicker, type AgentModelChoice } from "./AuxiliaryModelPicker";
+import { auxiliaryModelCache } from "./modelCatalogCache";
+import { executorKey } from "./agentOptions";
 import "./reviewActions.css";
 import { translate as t } from "./i18n";
 
@@ -13,7 +13,6 @@ export const reviewLabels = {
   get performance() { return t("turnActions.review.performance"); },
 };
 export const reviewKinds = ["code", "security", "performance"] as const;
-import { executorKey } from "./agentOptions";
 
 export function ActionIcon({ name }: { name: string }) {
   const paths: Record<string, string> = {
@@ -33,27 +32,38 @@ export function ReviewActionButton({ kind, disabled, tooltip, onClick }: {
   return <button type="button" className="turn-action" aria-label={reviewLabels[kind]} data-tooltip={tooltip} disabled={disabled} onClick={onClick}><ActionIcon name={kind}/></button>;
 }
 
-export function ReviewAgentPicker({ executors, executor, quotas, open, onOpenChange, onSelect, label = t("reviewActions.selectAgent") }: {
-  executors: ExecutorRef[]; executor: ExecutorRef | undefined; quotas: QuotaSnapshotView[];
-  open: boolean; onOpenChange: (open: boolean) => void; onSelect: (key: string) => void; label?: string;
+const reviewerKey = "dogcodes.review.executor";
+const reviewModelKey = "dogcodes.review.model";
+
+export function useReviewChoice(executors: ExecutorRef[]) {
+  const [saved, setSaved] = useState(() => {
+    try {
+      const key = localStorage.getItem(reviewerKey) ?? "";
+      const model = JSON.parse(localStorage.getItem(reviewModelKey) ?? "null");
+      return { key, model: model?.key === key && typeof model.model === "string" ? model.model as string : undefined,
+        thinking: model?.key === key && typeof model.thinking === "string" ? model.thinking as string : undefined };
+    } catch { return { key: "", model: undefined, thinking: undefined }; }
+  });
+  const exact = executors.find(executor => executorKey(executor) === saved.key);
+  const executor = exact ?? executors.find(executor => executor.providerId === saved.key.split(":")[0]) ?? executors[0];
+  const choice = !executor ? undefined : exact ? { executor, model: saved.model, thinking: saved.thinking } : { executor };
+  const choose = ({ executor, model, thinking }: AgentModelChoice) => {
+    const key = executorKey(executor);
+    setSaved({ key, model: model ?? undefined, thinking: thinking ?? undefined });
+    try {
+      localStorage.setItem(reviewerKey, key);
+      localStorage.setItem(reviewModelKey, JSON.stringify({ key, model, thinking }));
+    } catch { /* Optional preference. */ }
+  };
+  return { choice, executor, choose };
+}
+
+export function ReviewAgentPicker({ client, taskId, executors, choice, open, onOpenChange, onSelect, label = t("reviewActions.selectAgent") }: {
+  client: CoreClient; taskId: TaskId; executors: ExecutorRef[]; choice?: AgentModelChoice;
+  open: boolean; onOpenChange: (open: boolean) => void; onSelect: (choice: AgentModelChoice) => void; label?: string;
 }) {
-  const picker = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    const outside = (event: PointerEvent) => { if (!picker.current?.contains(event.target as Node)) onOpenChange(false); };
-    const escape = (event: KeyboardEvent) => { if (event.key === "Escape") { onOpenChange(false); picker.current?.querySelector("button")?.focus(); } };
-    document.addEventListener("pointerdown", outside);
-    document.addEventListener("keydown", escape);
-    return () => { document.removeEventListener("pointerdown", outside); document.removeEventListener("keydown", escape); };
-  }, [open, onOpenChange]);
-  return <div className="turn-review-agent" ref={picker}>
-    <AgentPickerTrigger providerId={executor?.providerId} label={label} tooltip={executor ? t("reviewActions.agentTooltip", { agent: providerLabel(executor.providerId) }) : t("projectRun.noAgent")} open={open} onClick={() => onOpenChange(!open)}/>
-    {open && <AgentPickerMenu options={executors.map(candidate => ({ key: executorKey(candidate), executor: candidate }))}
-      selectedKey={executor ? executorKey(executor) : ""} quotas={quotas} title={t("reviewActions.chooseAgent")} label={t("reviewActions.agentList")} onSelect={option => {
-        onSelect(option.key);
-        try { localStorage.setItem("dogcodes.review.executor", option.key); } catch { /* Optional preference. */ }
-        onOpenChange(false);
-        picker.current?.querySelector("button")?.focus();
-      }}/>}
+  return <div className="turn-review-agent">
+    <AuxiliaryModelPicker taskId={taskId} cache={auxiliaryModelCache(client)} executors={executors} choice={choice}
+      label={label} open={open} onOpenChange={onOpenChange} onChoose={onSelect} />
   </div>;
 }

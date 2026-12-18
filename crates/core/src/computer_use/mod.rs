@@ -1,10 +1,13 @@
 //! Globally enabled host-desktop capability with per-turn leases and cancellation.
+pub(crate) mod acceptance;
 mod activity;
 mod namespace;
 mod preview;
+mod revision;
 mod runtime;
 pub use activity::{ActivityMode, ComputerActivity};
 pub use preview::{ComputerPreview, PreviewMarker};
+pub(crate) use runtime::TOOLS;
 
 use crate::{AppendRequest, Core, CoreError, CoreRepository};
 use agent_domain::{CommandId, ProviderId, TaskId, TurnId};
@@ -46,11 +49,13 @@ struct Config {
     bundle_id: Option<String>,
 }
 
+type Endpoints = Arc<Mutex<BTreeMap<TaskId, Arc<Endpoint>>>>;
+
 #[derive(Default)]
 pub(crate) struct Host {
     config: Option<Config>,
     unavailable_reason: Option<String>,
-    endpoints: Mutex<BTreeMap<TaskId, Arc<Endpoint>>>,
+    endpoints: Endpoints,
     desktop: Arc<Mutex<()>>,
     settings: Mutex<()>,
     external_input: Arc<AtomicUsize>,
@@ -104,6 +109,12 @@ impl Drop for ComputerLease {
         tokio::spawn(async move {
             endpoint.close_generation(Some(generation)).await;
         });
+    }
+}
+
+impl Host {
+    pub(crate) fn configured(&self) -> bool {
+        self.config.is_some()
     }
 }
 
@@ -632,7 +643,9 @@ impl Endpoint {
             receipts.push((key, value.clone()));
         }
         drop(slot);
-        if method == "tools/call" {
+        // Independent acceptance sessions have no conversational turn.
+        // Their evidence belongs to the delivery check, not a synthetic task.
+        if method == "tools/call" && turn.is_some() {
             let tool = request["params"]["name"].as_str().unwrap_or("unknown");
             let item = self
                 .audit(
@@ -641,6 +654,7 @@ impl Endpoint {
                     started.elapsed().as_millis(),
                     planned_activity.as_ref(),
                     turn.as_ref(),
+                    request["params"].get("arguments").unwrap_or(&Value::Null),
                 )
                 .await;
             if let (Some(item), Ok(value)) = (item, &result) {
@@ -709,6 +723,7 @@ impl Endpoint {
         elapsed: u128,
         activity: Option<&ComputerActivity>,
         turn: Option<&(TurnId, ProviderId)>,
+        arguments: &Value,
     ) -> Option<String> {
         let id = CommandId::new();
         let images = result
@@ -727,6 +742,9 @@ impl Endpoint {
             "computer_use.action",
             json!({"taskId":self.task,"tool":tool,"elapsedMs":elapsed,"imageCount":images,"transportOk":result.is_some(),"isError":result.and_then(|result| result["isError"].as_bool()),"effect":result.and_then(|result| result.pointer("/structuredContent/effect")).filter(|value| value.is_string()),"mode":activity.map(|activity|activity.mode),"foregroundPossible":activity.map(|activity|activity.foreground_possible)}),
         );
+        if tool == "run_steps" {
+            event.payload["batch"] = activity::batch_shape(arguments, result);
+        }
         if let Some((turn, provider)) = turn {
             event.payload["turnId"] = json!(turn);
             event.payload["providerId"] = json!(provider);
@@ -789,6 +807,17 @@ pub fn run_proxy_if_requested() -> bool {
         while let Ok(Some(line)) = lines.next_line().await {
             if line.len() > runtime::MAX_FRAME { break; }
             let Ok(request) = serde_json::from_str::<Value>(&line) else { continue; };
+            // Newer clients probe for a future protocol before trying initialize.
+            // An MCP tool error here would be parsed as a successful discovery response.
+            if request["method"] == "server/discover" {
+                if let Some(id) = request.get("id") {
+                    let error = json!({"jsonrpc":"2.0","id":id,"error":{"code":-32601,"message":"Method not found"}});
+                    let mut out = output.lock().await;
+                    let _ = out.write_all(format!("{error}\n").as_bytes()).await;
+                    let _ = out.flush().await;
+                }
+                continue;
+            }
             if request["method"] == "notifications/cancelled" {
                 let _ = proxy_query(address, json!({"token":args[3],"client":client,"cancel":true,"requestId":request["params"]["requestId"]})).await;
                 continue;

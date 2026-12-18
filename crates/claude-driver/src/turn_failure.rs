@@ -105,11 +105,29 @@ pub fn result_failure(event: &Value) -> String {
 pub struct TurnErrors {
     authentication: Option<&'static str>,
     assistant_error: bool,
+    rate_limited: bool,
+    rejected_window: Option<i64>,
 }
 impl TurnErrors {
     pub fn observe(&mut self, event: &Value) {
+        // A 429 alone may be transient. Claude reports a subscription cap
+        // separately from the synthetic assistant error and terminal result.
+        if event["type"] == "rate_limit_event"
+            && event["parent_tool_use_id"]
+                .as_str()
+                .is_none_or(str::is_empty)
+        {
+            let info = &event["rate_limit_info"];
+            self.rejected_window = match info["rateLimitType"].as_str() {
+                Some("five_hour" | "seven_day") if info["status"] == "rejected" => {
+                    info["resetsAt"].as_i64().filter(|t| *t > 0)
+                }
+                _ => None,
+            };
+        }
         if root(event) && event["error"].as_str().is_some_and(|code| !code.is_empty()) {
             self.assistant_error = true;
+            self.rate_limited |= event["error"] == "rate_limit";
             if let Some(code) = quota_failure(event)
                 && (self.authentication.is_none() || self.authentication == Some(AUTH_FAILURE))
             {
@@ -122,6 +140,16 @@ impl TurnErrors {
         if let Some(reason) = errors.authentication {
             DriverEvent::TurnFailed {
                 reason: reason.into(),
+            }
+        } else if errors.rate_limited
+            && errors.rejected_window.is_some()
+            && matches!(
+                event,
+                DriverEvent::TurnFailed { .. } | DriverEvent::TurnQuotaExhausted { .. }
+            )
+        {
+            DriverEvent::TurnQuotaExhausted {
+                resets_at_unix: errors.rejected_window,
             }
         } else if errors.assistant_error && matches!(event, DriverEvent::TurnCompleted { .. }) {
             DriverEvent::TurnFailed {
@@ -140,6 +168,44 @@ mod tests {
         DriverEvent::TurnCompleted {
             summary: "done".into(),
         }
+    }
+    #[test]
+    fn rejected_window_and_root_rate_error_must_belong_to_the_same_turn() {
+        let mut errors = TurnErrors::default();
+        let rejected = json!({"type":"rate_limit_event","rate_limit_info":{
+            "status":"rejected","rateLimitType":"five_hour","resetsAt":1_797_319_200}});
+        let limited = json!({"type":"assistant","error":"rate_limit"});
+        let failed = || DriverEvent::TurnFailed {
+            reason: "error".into(),
+        };
+        errors.observe(&rejected);
+        errors.observe(&limited);
+        assert!(matches!(
+            errors.finish(failed()),
+            DriverEvent::TurnQuotaExhausted {
+                resets_at_unix: Some(1_797_319_200)
+            }
+        ));
+        errors.observe(&limited);
+        assert!(matches!(
+            errors.finish(failed()),
+            DriverEvent::TurnFailed { .. }
+        ));
+        errors.observe(&rejected);
+        errors.observe(
+            &json!({"type":"assistant","parent_tool_use_id":"child","error":"rate_limit"}),
+        );
+        assert!(matches!(
+            errors.finish(failed()),
+            DriverEvent::TurnFailed { .. }
+        ));
+        errors.observe(&json!({"type":"rate_limit_event","rate_limit_info":{
+            "status":"allowed","rateLimitType":"seven_day","overageStatus":"rejected","resetsAt":1_797_319_200}}));
+        errors.observe(&limited);
+        assert!(matches!(
+            errors.finish(failed()),
+            DriverEvent::TurnFailed { .. }
+        ));
     }
     #[test]
     fn native_auth_error_is_retained_until_result_and_reset_for_next_turn() {

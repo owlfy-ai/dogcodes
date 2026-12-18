@@ -246,10 +246,17 @@ impl Core {
             core.save_review(run, None).await.map_err(|_| "backendText.m50d39098".to_owned())?;
             if *cancel.borrow() { return Err("backendText.m2564c873".into()); }
             let startup_additional = additional.clone();
+            let model = run.request.model.clone();
+            let thinking = run.request.thinking.clone();
             let startup = crate::auxiliary_session::Session::start_in_workspace(
                 driver.clone(), Some(lifetime), cwd.clone(),
                 move |driver, cwd, _| async move {
-                    driver.create_review_session(&cwd, &startup_additional).await
+                    let session = if model.is_none() && thinking.is_none() {
+                        driver.create_review_session(&cwd, &startup_additional).await
+                    } else {
+                        driver.create_selected_review_session(&cwd, &startup_additional, model.as_deref(), thinking.as_deref()).await
+                    };
+                    session
                         .map_err(|error| format!("backendText.m5b5c4d00\u{1e}{}", serde_json::to_string(&[error.to_string()]).unwrap_or_else(|_| "[]".into())))
                 },
             );

@@ -484,47 +484,47 @@ fn operation(name: &str, args: &Value) -> Result<Call, String> {
     })
 }
 
-fn catalog() -> Vec<Value> {
+pub(super) fn catalog() -> Vec<Value> {
     let tool = |name: &str, description: &str, properties: Value, required: &[&str]| {
         json!({"name":name,"description":description,"inputSchema":{
             "type":"object","properties":properties,"required":required,"additionalProperties":false
         }})
     };
     let device = json!({"type":"object","required":["platform","id"],"properties":{
-        "platform":{"enum":["ios","android"]},"id":{"type":"string"}
+        "platform":{"type":"string","enum":["ios","android"]},"id":{"type":"string"}
     }});
     let point = json!({"type":"object","required":["x","y"],"properties":{
         "x":{"type":"number","minimum":0,"maximum":1},"y":{"type":"number","minimum":0,"maximum":1}
     }});
-    let variant = |kind: &str, field: &str, definition: Value| json!({"type":"object","required":["type",field],"properties":{"type":{"const":kind},(field):definition}});
-    let actions = json!({"oneOf":[
-        {"type":"object","required":["type","start","end"],"properties":{"type":{"const":"gesture"},"start":point,"end":point}},
-        variant("key","key",json!({"enum":["home","back","recents","lock","enter","backspace","delete","tab","left","right","up","down"]})),
-        variant("rotate","orientation",json!({"enum":["portrait","landscape"]})),
-        variant("appearance","appearance",json!({"enum":["light","dark"]})),
+    let variant = |kind: &str, field: &str, definition: Value| json!({"type":"object","required":["type",field],"properties":{"type":{"type":"string","const":kind},(field):definition}});
+    let actions = json!({"type":"object","oneOf":[
+        {"type":"object","required":["type","start","end"],"properties":{"type":{"type":"string","const":"gesture"},"start":point,"end":point}},
+        variant("key","key",json!({"type":"string","enum":["home","back","recents","lock","enter","backspace","delete","tab","left","right","up","down"]})),
+        variant("rotate","orientation",json!({"type":"string","enum":["portrait","landscape"]})),
+        variant("appearance","appearance",json!({"type":"string","enum":["light","dark"]})),
         variant("text","text",json!({"type":"string","maxLength":1024})),
         variant("launch","app",json!({"type":"string"})),
         variant("terminate","app",json!({"type":"string"})),
         variant("openUrl","url",json!({"type":"string"})),
         variant("install","path",json!({"type":"string","description":"Project-relative .app or .apk built for the simulator"})),
         variant("tap","element",json!({"type":"string","pattern":"^e[0-9]+@[0-9]+$","description":"The full versioned ref from the latest device_snapshot"})),
-        {"type":"object","required":["type","element","text"],"properties":{"type":{"const":"fill"},"element":{"type":"string"},"text":{"type":"string","maxLength":4096}}},
-        {"type":"object","required":["type","element"],"properties":{"type":{"const":"longPress"},"element":{"type":"string"},"durationMs":{"type":"integer","minimum":200,"maximum":5000}}},
+        {"type":"object","required":["type","element","text"],"properties":{"type":{"type":"string","const":"fill"},"element":{"type":"string"},"text":{"type":"string","maxLength":4096}}},
+        {"type":"object","required":["type","element"],"properties":{"type":{"type":"string","const":"longPress"},"element":{"type":"string"},"durationMs":{"type":"integer","minimum":200,"maximum":5000}}},
         variant("pinch","scale",json!({"type":"number","minimum":0.1,"maximum":10})),
         variant("prepareInspector","app",json!({"type":"string","description":"iOS only. Bring this bundle to the foreground and prepare its element reader."})),
-        variant("textSize","size",json!({"enum":["small","default","large","extraLarge"]})),
-        {"type":"object","required":["type","latitude","longitude"],"properties":{"type":{"const":"location"},
+        variant("textSize","size",json!({"type":"string","enum":["small","default","large","extraLarge"]})),
+        {"type":"object","required":["type","latitude","longitude"],"properties":{"type":{"type":"string","const":"location"},
             "latitude":{"type":"number","minimum":-90,"maximum":90},"longitude":{"type":"number","minimum":-180,"maximum":180}}},
-        {"type":"object","required":["type"],"properties":{"type":{"const":"clearLocation"}},"description":"iOS only"},
-        {"type":"object","required":["type","app","permission","decision"],"properties":{"type":{"const":"permission"},
+        {"type":"object","required":["type"],"properties":{"type":{"type":"string","const":"clearLocation"}},"description":"iOS only"},
+        {"type":"object","required":["type","app","permission","decision"],"properties":{"type":{"type":"string","const":"permission"},
             "app":{"type":"string","description":"Bundle identifier or Android package"},
-            "permission":{"enum":["camera","microphone","photos","contacts","calendar","reminders","location","notifications","motion","media-library","faceid"]},
-            "decision":{"enum":["grant","revoke","reset"]}}},
+            "permission":{"type":"string","enum":["camera","microphone","photos","contacts","calendar","reminders","location","notifications","motion","media-library","faceid"]},
+            "decision":{"type":"string","enum":["grant","revoke","reset"]}}},
         {"type":"object","required":["type","app","payload"],"description":"iOS only: deliver a push notification",
-            "properties":{"type":{"const":"push"},"app":{"type":"string"},
+            "properties":{"type":{"type":"string","const":"push"},"app":{"type":"string"},
             "payload":{"description":"Alert text, or a full APNs payload object","oneOf":[{"type":"string"},{"type":"object"}]}}},
-        {"type":"object","required":["type","setting","enabled"],"properties":{"type":{"const":"setting"},
-            "setting":{"enum":["reduceMotion","increaseContrast","reduceTransparency","showBorders","voiceOver","network"],
+        {"type":"object","required":["type","setting","enabled"],"properties":{"type":{"type":"string","const":"setting"},
+            "setting":{"type":"string","enum":["reduceMotion","increaseContrast","reduceTransparency","showBorders","voiceOver","network"],
                 "description":"network is Android only; reduceTransparency, showBorders and voiceOver are iOS only"},
             "enabled":{"type":"boolean"}}}
     ]});
@@ -590,6 +590,26 @@ fn catalog() -> Vec<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn strict_tool_models_receive_typed_phone_properties() {
+        fn check(value: &Value) {
+            if let Some(fields) = value["properties"].as_object() {
+                for (name, field) in fields {
+                    if name != "payload" {
+                        assert!(field["type"].is_string(), "missing type for {name}");
+                    }
+                    check(field);
+                }
+            }
+            for option in value["oneOf"].as_array().into_iter().flatten() {
+                check(option);
+            }
+        }
+        for tool in catalog() {
+            check(&tool["inputSchema"]);
+        }
+    }
 
     async fn attach(
         device: DeviceRef,

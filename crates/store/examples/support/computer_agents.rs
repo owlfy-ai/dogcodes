@@ -5,28 +5,10 @@ use std::{path::PathBuf, sync::Arc};
 
 type Error = Box<dyn std::error::Error>;
 pub fn manifests() -> Result<Vec<ProviderManifest>, Error> {
-    [
-        "codex",
-        "claude-code",
-        "deepseek-harness",
-        "kimi",
-        "grok",
-        "codebuddy",
-        "kiro",
-        "opencode",
-        "antigravity",
-        "zcode",
-    ]
-    .into_iter()
-    .map(|name| {
-        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../drivers/manifests")
-            .join(format!("{name}.toml"));
-        Ok(ProviderManifest::parse_toml(&std::fs::read_to_string(
-            path,
-        )?)?)
-    })
-    .collect()
+    agent_registry::BUILTIN_MANIFESTS
+        .iter()
+        .map(|source| Ok(ProviderManifest::parse_toml(source)?))
+        .collect()
 }
 
 pub async fn discover() -> Result<(), Error> {
@@ -54,6 +36,7 @@ pub async fn connect(
     let probe = agent_registry::probe_installation(&manifest, executable.clone()).await?;
     let version = probe.version.as_ref().map(ToString::to_string);
     Ok(match provider {
+        "pi" => Arc::new(pi_driver::PiDriver::connect_ready(identity, executable, version).await?),
         "codex" => Arc::new(codex_driver::CodexDriver::new(
             &executable,
             identity.into(),
@@ -66,13 +49,15 @@ pub async fn connect(
             version,
             SessionResumeCapability::Supported,
         )?),
-        "antigravity" => Arc::new(antigravity_driver::AntigravityDriver::new(
-            provider,
-            identity,
-            executable,
-            version,
-            SessionResumeCapability::Supported,
-        )?),
+        "antigravity" => Arc::new(
+            antigravity_driver::AntigravityDriver::connect_ready(
+                provider,
+                identity,
+                executable.into(),
+                version,
+            )
+            .await?,
+        ),
         "zcode" => {
             let resources = agent_runtime::electron_resources_directory(&executable)
                 .ok_or("ZCode resources unavailable")?;

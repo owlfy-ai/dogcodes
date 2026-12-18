@@ -511,6 +511,13 @@ impl CoreClient {
         self.call("refresh_agent_accounts", json!((provider_id, replace)))
             .await
     }
+    pub async fn workflow(
+        &self,
+        call: agent_core::workflow::WorkflowCall,
+    ) -> Result<Value, String> {
+        self.call("workflow", json!(call)).await
+    }
+
     pub async fn agent_preferences(
         &self,
     ) -> Result<agent_protocol::AgentPreferencesSnapshot, String> {
@@ -969,7 +976,13 @@ impl CoreClient {
         #[cfg(any(test, feature = "review-acceptance"))]
         if let Self::Local(core, _) = self {
             return core
-                .summarize_commit(executor, changes, language.as_deref(), model.as_deref())
+                .summarize_commit(
+                    executor,
+                    changes,
+                    language.as_deref(),
+                    model.as_deref(),
+                    None,
+                )
                 .await;
         }
         self.call(
@@ -1142,6 +1155,12 @@ async fn dispatch(core: &Arc<Core>, method: &str, args: Value) -> Result<Value, 
             let (provider_id, replace): (String, bool) =
                 serde_json::from_value(args).map_err(|e| e.to_string())?;
             serde_json::to_value(crate::agent_accounts::refresh(core, &provider_id, replace).await?)
+                .map_err(|e| e.to_string())
+        }
+        "workflow" => {
+            let call = serde_json::from_value(args).map_err(|e| e.to_string())?;
+            Box::pin(core.workflow_call(ActorRef::LocalUser, call))
+                .await
                 .map_err(|e| e.to_string())
         }
         "agent_preferences" => {
@@ -1452,7 +1471,13 @@ async fn dispatch(core: &Arc<Core>, method: &str, args: Value) -> Result<Value, 
                 Option<String>,
             ) = serde_json::from_value(args).map_err(|e| e.to_string())?;
             let result = core
-                .summarize_commit(executor, changes, language.as_deref(), model.as_deref())
+                .summarize_commit(
+                    executor,
+                    changes,
+                    language.as_deref(),
+                    model.as_deref(),
+                    None,
+                )
                 .await?;
             serde_json::to_value(result).map_err(|e| e.to_string())
         }
@@ -1952,6 +1977,13 @@ fn project_scoped(
     project: &agent_domain::ProjectId,
     tasks: &mut std::collections::HashSet<String>,
 ) -> bool {
+    // The desktop assistant spans projects. Neither its profile nor its
+    // messages belong to any project subscription, even for linked work.
+    if event.stream.stream_type == agent_protocol::StreamType::System
+        && event.event_type.starts_with("bot.")
+    {
+        return false;
+    }
     match event.stream.stream_type {
         agent_protocol::StreamType::Project => event.stream.stream_id == project.as_str(),
         agent_protocol::StreamType::Task => {
@@ -2102,6 +2134,11 @@ async fn run_service(directory: PathBuf, owned: bool) -> Result<(), String> {
     let (store, scratch) = prepare_desktop_storage(&directory)
         .map_err(|code| format!("service storage unavailable: {code:?}"))?;
     drop(storage);
+    for dir in crate::computer_use::resource_directories("workflow-git") {
+        if agent_core::workflow::delivery::configure_git(&dir) {
+            break;
+        }
+    }
     let core = Arc::new(crate::computer_use::configure(
         Core::with_workspace_context(
             Arc::new(store),
@@ -2130,6 +2167,7 @@ async fn run_service(directory: PathBuf, owned: bool) -> Result<(), String> {
     ))
     .await;
     initialize_builtin_installations(&core).await;
+    tokio::spawn(Core::run_workflows(Arc::downgrade(&core)));
     let control = Arc::new(ServiceControl::new(&directory));
     if owned {
         watch_parent(std::io::stdin(), control.clone());
@@ -3516,7 +3554,7 @@ mod tests {
             let executor = driver.executor.clone();
             let caller = tokio::spawn(async move {
                 if summary {
-                    core.summarize_commit(executor, "private diff".into(), Some("en"), None)
+                    core.summarize_commit(executor, "private diff".into(), Some("en"), None, None)
                         .await
                 } else {
                     core.analyze_project_commands(executor, "private packet".into())

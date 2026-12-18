@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import type { CoreClient } from "@dogcodes/protocol";
 import { TurnFiles } from "./TurnFiles";
+import { loadTurnArtifact } from "./turnArtifactCache";
 import { turnHasGitRoot } from "./turnFileActions";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(), isTauri: () => false }));
@@ -43,7 +44,8 @@ async function render(data: object) {
   const metadata = { artifactId: `art_${hash.slice(0, 8)}` as `art_${string}`, payloadSha256: hash, byteLength: bytes.length, mediaType: "application/json", createdAt: "2026-11-09T00:00:00Z", redactionRulesetVersion: 0, redactionCount: 0 };
   const client = { readArtifact: vi.fn(async () => ({ metadata, offset: 0, bytes: Array.from(bytes), nextOffset: null })) } as unknown as CoreClient;
   await act(async () => root.render(<TurnFiles taskId="tsk_test" metadata={metadata} client={client} />));
-  await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+  // Wait for the card's shared read and async digest before checking its actions.
+  await act(async () => { await loadTurnArtifact(client, "tsk_test", metadata); });
 }
 
 it("keeps a Diff icon and explains unavailable undo for a recovered image", async () => {

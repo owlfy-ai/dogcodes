@@ -58,7 +58,11 @@ fn config<'a>(value: &'a Value, category: &str) -> Option<&'a Value> {
     value["configOptions"].as_array()?.iter().find(|c| {
         c["category"] == category
             || c["id"] == category
-            || (category == "thought_level" && c["id"] == "effortLevel")
+            || (category == "thought_level"
+                && matches!(
+                    c["id"].as_str(),
+                    Some("effortLevel" | "thinking" | "effort")
+                ))
     })
 }
 pub(super) fn model_config(value: &Value) -> Option<&Value> {

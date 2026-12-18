@@ -520,6 +520,7 @@ pub(super) async fn commit_summary(
     executor: agent_domain::ExecutorRef,
     language: Option<String>,
     model: Option<String>,
+    thinking: Option<String>,
 ) -> Result<String, String> {
     let changes = {
         let _gate = state.review.gate.lock().await;
@@ -639,7 +640,7 @@ pub(super) async fn commit_summary(
     };
     state
         .core
-        .summarize_commit(executor, changes, language, model)
+        .summarize_commit(executor, changes, language, model, thinking)
         .await
 }
 
@@ -713,6 +714,8 @@ pub enum ReviewCall {
         language: Option<String>,
         #[serde(default)]
         model: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        thinking: Option<String>,
     },
     BatchFiles {
         operation_id: String,
@@ -945,7 +948,10 @@ pub async fn dispatch(
             executor,
             language,
             model,
-        } => response!(commit_summary(state, task_id, root_id, executor, language, model).await?),
+            thinking,
+        } => response!(
+            commit_summary(state, task_id, root_id, executor, language, model, thinking).await?
+        ),
         BatchFiles {
             operation_id,
             request,

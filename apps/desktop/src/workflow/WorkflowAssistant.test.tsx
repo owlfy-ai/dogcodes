@@ -1,0 +1,1543 @@
+// @vitest-environment jsdom
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { CoreClient, ProjectSummary } from "@dogcodes/protocol";
+import { setAgentEnabled } from "../agentPreferences";
+import { AgentQuotaContext } from "../AgentQuotaRing";
+import { AgentAccountsContext } from "../agentPickerOptions";
+import { BotSettings } from "./BotSettings";
+import { BotEntry } from "./BotNavigation";
+import { WorkflowAssistant } from "./WorkflowAssistant";
+import { DeliveryPanel } from "./DeliveryPanel";
+import { WorkflowDetail } from "./WorkflowDetail";
+import type { Plan, Workflow } from "./types";
+
+let host: HTMLDivElement;
+let root: Root;
+const projects = ["one", "two"].map((projectId, i) => ({
+  projectId,
+  displayName: "钵钵虾",
+  path: "/" + projectId,
+  targetId: i ? "remote" : null,
+  streamVersion: i + 1,
+})) as ProjectSummary[];
+const mockProfile = {
+  version: 0,
+  profile: {
+    name: "DogCodes",
+    persona: "",
+    systemPrompt: "",
+    executor: null,
+    model: null,
+    learn: true,
+    recall: true,
+  },
+};
+const executor = { providerId: "antigravity", installationId: "test" };
+const spec = { id: "proposal", kind: "propose", instruction: "出方案", agent: "gemini", inputs: [] };
+function state(plan: Plan): Workflow {
+  return { id: "draft", version: 1, status: "active", actor: { kind: "local" }, attempts: {}, updatedAt: 1, plan };
+}
+const click = async (el: HTMLElement) => act(async () => el.click());
+const change = async (el: HTMLSelectElement, value: string) =>
+  act(async () => {
+    el.value = value;
+    el.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+beforeEach(() => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  Object.assign(HTMLDialogElement.prototype, { showModal: vi.fn(), close: vi.fn() });
+  host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+});
+afterEach(async () => {
+  await act(async () => root.unmount());
+  host.remove();
+  vi.unstubAllGlobals();
+});
+
+it("invalidates a pending retry on a newer version and enforces the cap", async () => {
+  const w = state({
+    goal: "统计",
+    deliverable: "proposal",
+    nodes: [{ ...spec, after: [], executor }],
+    maxAttempts: 2,
+    maxParallel: 1,
+  } as unknown as Plan);
+  w.status = "needs_attention";
+  w.attempts.proposal = [
+    {
+      number: 1,
+      taskId: "task",
+      inputs: [],
+      createFingerprint: "fp",
+      binding: null,
+      terminalSequence: null,
+      phase: { state: "unknown", reason: "interrupted" },
+    },
+  ];
+  const control = vi.fn();
+  const render = async () =>
+    act(async () =>
+      root.render(
+        <WorkflowDetail workflow={{ ...w }} onControl={control} onOpenTask={vi.fn()} readReport={vi.fn()} />
+      )
+    );
+  const retry = () => Array.from(host.querySelectorAll("button")).find((b) => b.textContent?.includes("重试"));
+  await render();
+  await click(retry()!);
+  expect(control).not.toHaveBeenCalled();
+  expect(document.body.textContent).toContain("旧进程");
+  w.version++;
+  w.plan.maxAttempts = 1;
+  await render();
+  expect(document.body.textContent).not.toContain("旧进程");
+  expect(retry()).toBeUndefined();
+});
+
+it("presents only an approval for the currently bound run", async () => {
+  const workflow = state({
+    goal: "统计",
+    deliverable: "proposal",
+    nodes: [{ ...spec, after: [], executor }],
+    maxAttempts: 2,
+    maxParallel: 1,
+  } as unknown as Plan);
+  workflow.attempts.proposal = [
+    {
+      number: 1,
+      taskId: "child",
+      inputs: [],
+      createFingerprint: "fp",
+      binding: { runId: "live", turnId: "turn", queuedSequence: 9 },
+      terminalSequence: null,
+      phase: { state: "running" },
+    },
+  ];
+  const open = vi.fn();
+  const render = async (runId: string) =>
+    act(async () =>
+      root.render(
+        <WorkflowDetail
+          workflow={workflow}
+          onOpenTask={open}
+          onControl={vi.fn()}
+          readReport={vi.fn()}
+          tasks={
+            [
+              { taskId: "child", activePrimaryRun: { runId, turnId: "turn", state: "waiting_for_approval" } },
+            ] as unknown as import("@dogcodes/protocol").TaskSummary[]
+          }
+        />
+      )
+    );
+  await render("old");
+  expect(host.textContent).not.toContain("处理审批");
+  await render("live");
+  await click(host.querySelector(".wf-problems button")!);
+  expect(open).toHaveBeenCalledWith("child");
+});
+const enterText = async (value: string, selector = ".bot-composer textarea") =>
+  act(async () => {
+    const field = document.querySelector(selector)!;
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), "value")!.set!.call(field, value);
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+const buttonNamed = (text: string) =>
+  Array.from(document.querySelectorAll("button")).find(
+    (b) => b.textContent?.trim() === text || b.getAttribute("aria-label") === text
+  )!;
+
+function homeClient(response: Record<string, unknown> = { text: "正在执行" }) {
+  let settings = mockProfile;
+  const flow = state({
+    goal: "订单统计",
+    projectId: "one",
+    deliverable: "proposal",
+    maxAttempts: 3,
+    nodes: [{ ...spec, executor }],
+  } as unknown as Plan);
+  const items: unknown[] = [];
+  const workflow = vi.fn(async (call: Record<string, unknown>): Promise<unknown> => {
+    if (call.type === "changes") return { cursor: 1, rows: [flow], more: false };
+    if (call.type === "control") return { ...flow, version: 2, status: "paused" };
+    if (call.type !== "bot") return [];
+    const req = call.request as { action: string; profile: typeof settings.profile; text: string; requestId: string };
+    switch (req.action) {
+      case "runtimes":
+        return { automatic: executor, choices: [executor, { providerId: "codex", installationId: "second" }] };
+      case "profile":
+        return settings;
+      case "inbox":
+        return { items, more: false, pending: false, cursor: items.length };
+      case "send":
+        items.push(
+          { sequence: 1, at: 10, event: "bot.user", data: { text: req.text, projectId: "one" } },
+          {
+            sequence: 2,
+            at: 11,
+            event: "bot.reply",
+            data: { name: "DogCodes", requestId: req.requestId, projectId: "one", response },
+          },
+          {
+            sequence: 3,
+            at: 12,
+            event: "workflow.settled",
+            data: { workflowId: "draft", node: "proposal", result: "succeeded", excerpt: "取消工作流" },
+          }
+        );
+        break;
+      case "save":
+        settings = { version: 1, profile: req.profile };
+        return settings;
+      case "instruct":
+        return { ...flow, version: 2 };
+    }
+  });
+  return { workflow, client: { workflow } as unknown as CoreClient };
+}
+
+it("starts globally, asks about a linked workflow, and renders a report without executing its text", async () => {
+  const { client, workflow } = homeClient();
+  await act(async () => root.render(<WorkflowAssistant client={client} projects={projects} onOpenTask={vi.fn()} />));
+  const project = host.querySelector(".bot-selects .project-picker-trigger")!;
+  const topic = host.querySelector<HTMLSelectElement>(".bot-selects select");
+  expect(project.textContent).toContain("由助手识别项目");
+  await change(topic!, "draft");
+  expect(project.getAttribute("data-tooltip")).toBe("/one");
+  await enterText("现在进度怎么样？");
+  await click(host.querySelector(".bot-composer .composer-submit")!);
+  expect(workflow).toHaveBeenCalledWith({
+    type: "bot",
+    request: expect.objectContaining({
+      action: "send",
+      version: 0,
+      projectId: "one",
+      workflowId: "draft",
+      text: "现在进度怎么样？",
+    }),
+  });
+  expect(host.querySelector(".bot-reply")?.textContent).toContain("正在执行");
+  expect(host.querySelector(".bot-event")?.textContent).toContain("取消工作流");
+  expect(document.querySelector("dialog")).toBeNull();
+  expect(workflow.mock.calls.some(([c]) => c.type === "control")).toBe(false);
+});
+
+it.each([
+  "波波虾的功能还有什么不完善的？让ChatGPT看一下。",
+  "在钵钵虾项目中，订单统计在哪里？",
+  "顺便看看钵钵虾项目，找两个人分头查查退货流程",
+  "看看 client 哪儿没做完",
+])("passes the original message to the Bot without local project matching: %s", async (text) => {
+  const { client, workflow } = homeClient();
+  await act(async () => root.render(<WorkflowAssistant client={client} projects={projects} onOpenTask={vi.fn()} />));
+  await enterText(text);
+  await click(host.querySelector(".bot-composer .composer-submit")!);
+  expect(workflow).toHaveBeenCalledWith({
+    type: "bot",
+    request: expect.objectContaining({ action: "send", text, projectId: null, workflowId: null }),
+  });
+  expect(
+    workflow.mock.calls.some(([c]) => ["resolve_project", "preview", "propose", "start"].includes(String(c.type)))
+  ).toBe(false);
+  expect(host.querySelector(".wf-new, .wf-compose, .bot-examples")).toBeNull();
+});
+
+it("keeps permission approval in chat and starts both independent reports with one user action", async () => {
+  const plan = {
+    projectId: "one",
+    goal: "检查功能缺口",
+    deliverable: "r2",
+    additionalDeliverables: ["r1"],
+    nodes: ["claude-code", "kimi"].map((providerId, i) => ({
+      id: "r" + (i + 1),
+      executor: { providerId, installationId: providerId },
+      kind: "research",
+      instruction: "独立核查",
+      devices: i === 0 ? ["browser", "computer"] : ["phone"],
+      access: "supervised",
+      inputs: [],
+    })),
+  } as unknown as Plan;
+  const dispatch = { id: "pair", plan };
+  const workflow = vi.fn(async (call: Record<string, unknown>) => {
+    if (call.type === "changes") return { rows: [], cursor: 0, more: false };
+    if (call.type === "start") return { ...state(plan), id: "pair" };
+    if ((call.request as { action: string }).action === "profile") return mockProfile;
+    return {
+      items: [
+        {
+          sequence: 1,
+          at: 0,
+          event: "bot.reply",
+          data: { name: "DogCodes", projectId: "two", response: { dispatch } },
+        },
+      ],
+      cursor: 1,
+      pending: false,
+      more: false,
+    };
+  });
+  await act(async () =>
+    root.render(
+      <WorkflowAssistant
+        client={{ workflow } as unknown as CoreClient}
+        projects={[projects[0]!, { ...projects[1]!, displayName: "日历" }]}
+        onOpenTask={vi.fn()}
+      />
+    )
+  );
+  expect(host.querySelector(".bot-reply > small")?.textContent).toContain("钵钵虾");
+  expect(host.querySelectorAll(".bot-assignment")).toHaveLength(2);
+  expect(host.querySelector(".bot-dispatch")?.textContent).toContain("Kimi");
+  expect(workflow.mock.calls.some(([call]) => call.type === "start")).toBe(false);
+  const grants = host.querySelector(".br-device-grants")?.textContent;
+  expect(grants).toContain("Claude Code 可以查看并操作浏览器、本机桌面");
+  expect(grants).toContain("Kimi 可以查看并操作移动模拟器");
+  await click(buttonNamed("允许执行"));
+  expect(workflow).toHaveBeenCalledWith({ type: "start", ...dispatch });
+  expect(host.querySelector(".bot-dispatch .wf-primary")).toBeNull();
+});
+
+it("confirms a natural language amendment against the exact step and workflow version", async () => {
+  const { client, workflow } = homeClient({
+    decision: {
+      id: "draft",
+      version: 1,
+      control: { action: "instruct", nodeId: "proposal", text: "核对退款口径", requestId: "cmd-test" },
+    },
+  });
+  await act(async () => root.render(<WorkflowAssistant client={client} projects={projects} onOpenTask={vi.fn()} />));
+  await change(host.querySelectorAll<HTMLSelectElement>(".bot-selects select")[0]!, "draft");
+  await enterText("给做方案的同学捎句话，退款口径也核对下");
+  await click(host.querySelector(".bot-composer .composer-submit")!);
+  const payload = {
+    type: "bot",
+    request: expect.objectContaining({
+      action: "instruct",
+      version: 1,
+      id: "draft",
+      nodeId: "proposal",
+      text: "核对退款口径",
+    }),
+  };
+  expect(workflow).not.toHaveBeenCalledWith(payload);
+  expect(document.querySelector("dialog")?.textContent).toContain("核对退款口径");
+  await click(buttonNamed("确认"));
+  expect(workflow).toHaveBeenCalledWith(payload);
+});
+
+it("shows tool activity and refuses a stale or replayed control proposal", async () => {
+  const { client, workflow } = homeClient({
+    tools: ["list_workflows", "read_report", "read_report", "control_workflow"],
+    decision: { id: "draft", version: 0, control: { action: "cancel" } },
+  });
+  await act(async () => root.render(<WorkflowAssistant client={client} projects={projects} onOpenTask={vi.fn()} />));
+  await enterText("停掉上次那单");
+  await click(host.querySelector(".bot-composer .composer-submit")!);
+  expect(host.querySelector(".bot-reply")?.textContent).toContain("查询工作流 · 读取报告");
+  expect(host.querySelector<HTMLButtonElement>(".bot-reply button")?.disabled).toBe(true);
+  expect(document.querySelector("dialog")).toBeNull();
+  expect(workflow.mock.calls.some(([c]) => c.type === "control")).toBe(false);
+});
+
+it("saves Bot identity, system prompt and automatic recall preference", async () => {
+  const onName = vi.fn();
+  const { client, workflow } = homeClient();
+  await act(async () =>
+    root.render(<WorkflowAssistant onName={onName} client={client} projects={projects} onOpenTask={vi.fn()} />)
+  );
+  await click(buttonNamed("Bot 设置"));
+  expect(document.querySelectorAll(".be-detail")).toHaveLength(0);
+  await enterText("Milo", "[name=bot-name]");
+  await enterText("Use Chinese", "[name=bot-instructions]");
+  await click(buttonNamed("执行权限"));
+  await click(document.querySelector('input[name="bot-publish"]')!);
+  await click(buttonNamed("风格与记忆"));
+  await enterText("concise", "[name=bot-persona]");
+  await click(document.querySelector("input[name=bot-recall]")!);
+  await click(document.querySelector("dialog button[type=submit]")!);
+  expect(workflow).toHaveBeenCalledWith({
+    type: "bot",
+    request: {
+      action: "save",
+      version: 0,
+      profile: expect.objectContaining({
+        name: "Milo",
+        autonomy: "deliver",
+        persona: "concise",
+        systemPrompt: "Use Chinese",
+        recall: false,
+      }),
+    },
+  });
+  expect(onName).toHaveBeenLastCalledWith("Milo");
+});
+
+it("keeps sharing project memory opt-in and dependent on recall", async () => {
+  const { client, workflow } = homeClient();
+  await act(async () => root.render(<WorkflowAssistant client={client} projects={projects} onOpenTask={vi.fn()} />));
+  await click(buttonNamed("Bot 设置"));
+  await click(buttonNamed("风格与记忆"));
+  const share = document.querySelector<HTMLInputElement>("[name=bot-share-memory]")!;
+  expect(share.checked).toBe(false);
+  await click(document.querySelector("[name=bot-recall]")!);
+  expect(share.disabled).toBe(true);
+  await click(document.querySelector("[name=bot-recall]")!);
+  await click(share);
+  await click(document.querySelector("dialog button[type=submit]")!);
+  expect(workflow).toHaveBeenCalledWith({
+    type: "bot",
+    request: expect.objectContaining({ profile: expect.objectContaining({ shareProjectMemory: true }) }),
+  });
+});
+
+it("confirms pause for the linked workflow and returns to global scope on a new topic", async () => {
+  const { client, workflow } = homeClient({ decision: { id: "draft", version: 1, control: { action: "pause" } } });
+  await act(async () => root.render(<WorkflowAssistant client={client} projects={projects} onOpenTask={vi.fn()} />));
+  const project = host.querySelector(".bot-selects .project-picker-trigger")!;
+  const topic = host.querySelector<HTMLSelectElement>(".bot-selects select");
+  await change(topic!, "draft");
+  await enterText("先让他们歇会儿，等我说继续");
+  await click(host.querySelector(".bot-composer .composer-submit")!);
+  const expected = { type: "control", id: "draft", version: 1, control: { action: "pause" } };
+  expect(workflow).not.toHaveBeenCalledWith(expected);
+  await click(buttonNamed("确认"));
+  expect(workflow).toHaveBeenCalledWith(expected);
+  await click(buttonNamed("新话题"));
+  await click(buttonNamed("确认"));
+  expect(workflow).toHaveBeenCalledWith({ type: "bot", request: expect.objectContaining({ action: "reset" }) });
+  expect(project.textContent).toContain("由助手识别项目");
+  expect(topic!.value).toBe("");
+});
+
+it("keeps chat scope in the memory view and treats an explicit memory as local even when it mentions agents", async () => {
+  const { client, workflow } = homeClient();
+  await act(async () => root.render(<WorkflowAssistant client={client} projects={projects} onOpenTask={vi.fn()} />));
+  await click(host.querySelector(".bot-selects .project-picker-trigger")!);
+  await click(host.querySelector(".project-picker-list button")!);
+  await enterText("记住：我喜欢让 Claude 和 Gemini 各自出方案");
+  await click(host.querySelector(".bot-composer .composer-submit")!);
+  expect(workflow).toHaveBeenCalledWith({
+    type: "bot",
+    request: expect.objectContaining({ action: "send", projectId: "one" }),
+  });
+  expect(workflow.mock.calls.some(([c]) => c.type === "preview")).toBe(false);
+  await click(buttonNamed("记忆"));
+  expect(workflow).toHaveBeenCalledWith({ type: "memories", projectId: "one" });
+  await click(host.querySelector(".bot-nav")!);
+  expect(host.querySelector(".bot-selects .project-picker-trigger")?.getAttribute("data-tooltip")).toBe("/one");
+});
+
+it("only saves the chosen Bot model and effort, preserves the draft and sends with the new profile version", async () => {
+  const { client, workflow } = homeClient();
+  client.availableModels = vi.fn(async () => ({
+    defaultModel: "one",
+    models: [
+      { id: "one", label: "Model One", thinkingOptions: [{ id: "low", label: "Low" }], defaultThinking: "low" },
+      {
+        id: "locked",
+        label: "Locked",
+        unavailableReason: "access_denied",
+        thinkingOptions: [],
+        defaultThinking: null,
+      },
+    ],
+  }));
+  await act(async () => root.render(<WorkflowAssistant client={client} projects={projects} onOpenTask={vi.fn()} />));
+  await enterText("Claude 和 Kimi 各自出方案");
+  const pick = (selector: string) => click(document.querySelector<HTMLButtonElement>(selector)!);
+  await pick(".bot-composer .composer-model-trigger");
+  await pick('.composer-model-rail button[aria-label="Codex"]');
+  await act(async () => {
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+  });
+  expect(workflow.mock.calls.some(([c]) => (c.request as { action?: string })?.action === "save")).toBe(false);
+  await pick(".bot-composer .composer-model-trigger");
+  expect(
+    document.querySelector('.composer-model-rail button[aria-label="Antigravity"]')?.getAttribute("aria-pressed")
+  ).toBe("true");
+  await pick('.composer-model-rail button[aria-label="Codex"]');
+  expect(document.querySelector<HTMLButtonElement>(".composer-model-option.unavailable")?.disabled).toBe(true);
+  await pick(".composer-model-efforts button");
+  expect(workflow).toHaveBeenCalledWith({
+    type: "bot",
+    request: {
+      action: "save",
+      version: 0,
+      profile: {
+        ...mockProfile.profile,
+        executor: { providerId: "codex", installationId: "second" },
+        model: "one",
+        thinking: "low",
+      },
+    },
+  });
+  expect(host.querySelector(".bot-composer .composer-model-trigger")?.textContent).toContain("Model One");
+  await pick(".bot-composer .composer-submit");
+  expect(workflow).toHaveBeenCalledWith({
+    type: "bot",
+    request: expect.objectContaining({ action: "send", version: 1, text: "Claude 和 Kimi 各自出方案" }),
+  });
+});
+
+it("creates a named bot with defaults and a persisted portrait in one dialog", async () => {
+  const {client, workflow} = homeClient();
+  const onClose = vi.fn();
+  await act(async () => root.render(<BotSettings client={client} request={client.workflow!} onClose={onClose} />));
+  const submit = document.querySelector<HTMLButtonElement>("dialog button[type=submit]")!;
+  expect(submit.disabled).toBe(true);
+  expect(document.activeElement).toBe(document.querySelector("[name=bot-name]"));
+  await enterText("   ", "[name=bot-name]");
+  expect(submit.disabled).toBe(true);
+  await enterText("  Atlas  ", "[name=bot-name]");
+  expect(submit.disabled).toBe(false);
+  await click(buttonNamed("更换头像"));
+  const portraits = Array.from(document.querySelectorAll('dialog [role="group"][aria-label="更换头像"] button'));
+  const labels = portraits.map(button => button.getAttribute("aria-label"));
+  expect(labels).toHaveLength(16);
+  expect(new Set(labels).size).toBe(labels.length);
+  expect(labels.slice(0, 6)).toEqual(["DogCodes", "边牧", "德牧", "古牧", "澳大利亚牧羊犬", "苏格兰牧羊犬"]);
+  expect(buttonNamed("柯基").getAttribute("aria-pressed")).toBe("true");
+  for (const button of portraits) {
+    expect(button.getAttribute("data-tooltip")).toBe(button.getAttribute("aria-label"));
+  }
+  await click(buttonNamed("金毛"));
+  await click(submit);
+  expect(onClose).toHaveBeenCalledOnce();
+  expect(workflow).toHaveBeenCalledWith({type:"bot", request:{action:"save",version:0,profile:{
+    ...mockProfile.profile, name:"Atlas", avatar:3,
+  }}});
+});
+
+it("reopens an existing sheepdog portrait and saves a different breed when editing a bot", async () => {
+  const { client, workflow } = homeClient();
+  const profile = { ...mockProfile.profile, avatar: 7 };
+  await act(async () => root.render(<BotSettings client={client} request={client.workflow!}
+    initial={{ version: 3, profile }} onClose={vi.fn()} />));
+  const trigger = buttonNamed("更换头像");
+  await click(trigger);
+  expect(buttonNamed("古牧").getAttribute("aria-pressed")).toBe("true");
+  await click(buttonNamed("德牧"));
+  expect(document.activeElement).toBe(trigger);
+  await click(trigger);
+  expect(buttonNamed("德牧").getAttribute("aria-pressed")).toBe("true");
+  await click(buttonNamed("腊肠犬"));
+  await click(document.querySelector("dialog button[type=submit]")!);
+  expect(workflow).toHaveBeenLastCalledWith({ type: "bot", request: {
+    action: "save", version: 3, profile: { ...profile, avatar: 15 },
+  }});
+});
+
+it("retains the draft when the automatic coordinator is disabled", async () => {
+  const { client, workflow } = homeClient();
+  setAgentEnabled(executor.providerId, false);
+  try {
+    await act(async () => root.render(<WorkflowAssistant client={client} projects={projects} onOpenTask={vi.fn()} />));
+    await enterText("检查代码");
+    await click(host.querySelector(".composer-submit")!);
+    expect(host.textContent).toContain("请指定主助手");
+    expect(host.querySelector<HTMLTextAreaElement>(".bot-composer textarea")?.value).toBe("检查代码");
+    expect(workflow).not.toHaveBeenCalledWith(expect.objectContaining({ request: expect.objectContaining({ action: "send" }) }));
+  } finally {
+    await act(async () => setAgentEnabled(executor.providerId, true));
+  }
+});
+
+it("asks for a primary account if automatic routing is ambiguous", async () => {
+  const { client, workflow } = homeClient();
+  const choices = [executor, { ...executor, accountId: "acc_123" }];
+  const accounts = { revision: 1, accounts: [{ ...choices[1], accountId: "acc_123", label: "工作账号", signedIn: true,
+    ready: true, email: "team@example.org", plan: null, organization: null }] };
+  workflow.mockResolvedValueOnce({ choices, automatic: null });
+  await act(async () => root.render(<AgentAccountsContext.Provider value={accounts}>
+    <BotSettings client={client} request={client.workflow!} onClose={vi.fn()} />
+  </AgentAccountsContext.Provider>));
+  await enterText("Atlas", "[name=bot-name]");
+  const submit = document.querySelector<HTMLButtonElement>("dialog button[type=submit]")!;
+  expect(submit.disabled).toBe(true);
+  expect(buttonNamed("编排助手").textContent).toContain("请选择主助手");
+  await click(buttonNamed("编排助手"));
+  await click(document.querySelector(".bot-settings .composer-model-trigger")!);
+  expect(buttonNamed("Antigravity · 默认账号")).toBeTruthy();
+  await click(buttonNamed("Antigravity · 工作账号"));
+  expect(submit.disabled).toBe(true);
+  await click(document.querySelector(".composer-model-list .composer-model-option")!);
+  expect(buttonNamed("编排助手").textContent).toContain("工作账号");
+  expect(document.querySelector(".bot-settings")?.innerHTML).not.toContain("acc_123");
+  expect(submit.disabled).toBe(false);
+  await click(submit);
+  expect(workflow).toHaveBeenLastCalledWith({type: "bot", request: {
+    action: "save", version: 0, profile: expect.objectContaining({ executor: choices[1] }),
+  }});
+});
+
+it("keeps one primary model picker and does not submit a picker search", async () => {
+  const { client, workflow } = homeClient();
+  const views = [{ providerId: "codex", installationId: "second", diagnostic: null, quota: {
+    windows: [{ id: "five-hour", windowMinutes: 300, usedPercent: 25, resetsAtUnix: null, scope: null }],
+    context: null, collectedAtUnixMs: Date.now(), staleAfterUnixMs: Date.now() + 60_000,
+    planType: null, source: "native", confidence: "provider_reported", parserVersion: "test",
+  } }] satisfies import("@dogcodes/protocol").QuotaSnapshotView[];
+  await act(async () => root.render(<AgentQuotaContext.Provider value={views}>
+    <BotSettings client={client} request={client.workflow!} onClose={vi.fn()} section="agent" />
+  </AgentQuotaContext.Provider>));
+  await enterText("Atlas", "[name=bot-name]");
+  await click(document.querySelector(".bot-settings .composer-model-trigger")!);
+  await enterText("missing", ".composer-model-search input");
+  const enter = new KeyboardEvent("keydown", { key: "Enter", cancelable: true, bubbles: true });
+  await act(async () => { document.querySelector(".composer-model-search input")!.dispatchEvent(enter); });
+  expect(enter.defaultPrevented).toBe(true);
+  const escape = new KeyboardEvent("keydown", { key: "Escape", cancelable: true, bubbles: true });
+  await act(async () => { document.dispatchEvent(escape); });
+  expect(escape.defaultPrevented).toBe(true);
+  expect(document.querySelector("dialog .composer-model-menu")).toBeNull();
+  expect(document.querySelectorAll(".bot-settings .composer-model-trigger")).toHaveLength(1);
+  expect(document.querySelector("dialog")?.textContent).not.toContain("备用助手");
+  const takeover = document.querySelector<HTMLInputElement>("[name=bot-takeover]")!;
+  const cross = document.querySelector<HTMLInputElement>("[name=bot-cross-provider]")!;
+  expect(takeover.checked).toBe(true);
+  expect(cross.checked).toBe(false);
+  await click(cross);
+  expect(workflow).toHaveBeenCalledTimes(1);
+  await click(document.querySelector("dialog button[type=submit]")!);
+  expect(workflow).toHaveBeenLastCalledWith({type: "bot", request: {
+    action: "save", version: 0, profile: expect.objectContaining({ takeover: "enabled" }),
+  }});
+});
+
+it("clears cross-provider consent when automatic takeover is disabled", async () => {
+  const { client, workflow } = homeClient();
+  const initial = { ...mockProfile, profile: { ...mockProfile.profile, takeover: "enabled" as const } };
+  await act(async () => root.render(
+    <BotSettings initial={initial} client={client} request={client.workflow!} onClose={vi.fn()} section="agent" />
+  ));
+  const toggle = document.querySelector<HTMLInputElement>("[name=bot-takeover]")!;
+  await click(toggle);
+  expect(document.querySelector("[name=bot-cross-provider]")).toBeNull();
+  await click(toggle);
+  expect(document.querySelector<HTMLInputElement>("[name=bot-cross-provider]")?.checked).toBe(false);
+  await click(toggle);
+  await click(document.querySelector("dialog button[type=submit]")!);
+  expect(workflow).toHaveBeenLastCalledWith({ type: "bot", request: {
+    action: "save", version: 0, profile: expect.objectContaining({ takeover: "off" }),
+  }});
+});
+
+it("keeps a failed edit open for retry and preserves collapsed settings", async () => {
+  const { client, workflow } = homeClient();
+  const onClose = vi.fn();
+  const profile = { ...mockProfile.profile, fullAccess: true, avatar: 5, persona: "简洁", recall: false };
+  await act(async () => root.render(<BotSettings client={client} request={client.workflow!}
+    initial={{ version: 7, profile }} onClose={onClose} />));
+  await enterText("Leo", "[name=bot-name]");
+  const submit = document.querySelector<HTMLButtonElement>("dialog button[type=submit]")!;
+  workflow.mockRejectedValueOnce(new Error("offline"));
+  await click(submit);
+  expect(onClose).not.toHaveBeenCalled();
+  expect(document.querySelector("dialog [role=alert]")?.textContent).toContain("未能保存");
+  expect(document.querySelector<HTMLInputElement>("[name=bot-name]")?.value).toBe("Leo");
+  await click(submit);
+  expect(workflow).toHaveBeenLastCalledWith({type: "bot", request: {
+    action: "save", version: 7, profile: { ...profile, name: "Leo" },
+  }});
+  expect(onClose).toHaveBeenCalledOnce();
+});
+
+it("keeps chat and unsaved changes intact until discard is confirmed", async () => {
+  const {client, workflow} = homeClient();
+  await act(async () => root.render(<WorkflowAssistant client={client} projects={projects} onOpenTask={vi.fn()} />));
+  await enterText("未发送的需求");
+  const trigger = buttonNamed("Bot 设置");
+  await click(trigger);
+  await enterText("名字", "[name=bot-name]");
+  await click(document.querySelector("dialog footer button")!);
+  await click(buttonNamed("继续编辑"));
+  expect(document.querySelector<HTMLInputElement>("[name=bot-name]")?.value).toBe("名字");
+  await click(document.querySelector("dialog footer button")!);
+  await click(buttonNamed("放弃更改"));
+  expect(document.querySelector("dialog")).toBeNull();
+  expect(host.querySelector<HTMLTextAreaElement>(".bot-composer textarea")?.value).toBe("未发送的需求");
+  expect(workflow).not.toHaveBeenCalledWith(expect.objectContaining({request: expect.objectContaining({action:"save"})}));
+  expect(document.activeElement).toBe(trigger);
+});
+
+it("resets the model and effort together when restoring automatic orchestration", async () => {
+  const { client, workflow } = homeClient();
+  client.availableModels = vi.fn(async () => ({
+    defaultModel: "one",
+    models: [
+      { id: "one", label: "Model One", thinkingOptions: [{ id: "low", label: "low" }], defaultThinking: null },
+    ],
+  }));
+  await act(async () => root.render(<WorkflowAssistant client={client} projects={projects} onOpenTask={vi.fn()} />));
+  await click(buttonNamed("Bot 设置"));
+  await click(buttonNamed("编排助手"));
+  const trigger = document.querySelector<HTMLButtonElement>(".bot-settings .composer-model-trigger")!;
+  await click(trigger);
+  await click(document.querySelector('.bot-settings .composer-model-rail [aria-label="Codex"]')!);
+  await click(buttonNamed("Model One"));
+  await click(document.querySelector(".bot-settings .composer-model-efforts button")!);
+  expect(trigger.textContent).toContain("Model One");
+  expect(trigger.textContent).toContain("低");
+  await click(trigger);
+  await click(buttonNamed("自动选择"));
+  expect(document.querySelectorAll(".bot-settings select")).toHaveLength(0);
+  await click(document.querySelector("dialog button[type=submit]")!);
+  expect(workflow).toHaveBeenCalledWith({
+    type: "bot",
+    request: { action: "save", version: 0, profile: { ...mockProfile.profile, thinking: null } },
+  });
+});
+
+function inlineRun(join: boolean, otherIds: string[] = []) {
+  const nodes = ["claude-code", "kimi", "codex"].slice(0, join ? 3 : 2).map((providerId, i) => ({
+    id: "n" + i,
+    kind: i === 2 ? "evaluate" : "research",
+    access: "supervised",
+    executor: { providerId, installationId: providerId },
+    instruction: "检查功能 " + i,
+    inputs: i === 2 ? ["n0", "n1"] : [],
+    after: [],
+  }));
+  const plan = {
+    projectId: "one",
+    goal: "功能核查",
+    nodes,
+    maxParallel: 2,
+    maxAttempts: 3,
+    deliverable: join ? "n2" : "n1",
+    additionalDeliverables: join ? [] : ["n0"],
+  } as unknown as Plan;
+  const flow = state(plan);
+  const others = otherIds.map((id) => ({ ...state(plan), id }));
+  const items: unknown[] = [];
+  function add(event: string, data: Record<string, unknown>) {
+    items.push({ sequence: items.length + 1, at: 10, event, data });
+  }
+  function step(node: string, phase: Record<string, unknown>, number = 1) {
+    flow.attempts[node] = [
+      { number, taskId: node, phase, binding: { runId: "run", turnId: "turn" } },
+    ] as unknown as Workflow["attempts"][string];
+    flow.version++;
+  }
+  const api = vi.fn(async (call: Record<string, unknown>) => {
+    if (call.type === "changes")
+      return { cursor: flow.version, rows: structuredClone([flow, ...others]), more: false };
+    if (call.type === "control") {
+      const { action } = call.control as { action: "pause" | "resume" | "cancel" };
+      const status = { pause: "paused", resume: "active", cancel: "cancelling" } as const;
+      flow.version++;
+      flow.status = status[action];
+      return structuredClone(flow);
+    }
+    if (call.type === "memories") return [{ id: "m1", version: 2, kind: "note", projectId: "one", text: "退款按支付时间统计" }];
+    if (call.type === "delete_memory") return {};
+    if (call.type === "save_memory") return { id: call.id, version: 1 };
+    if (call.type === "screenshot") return "anBlZw==";
+    if (call.type === "approval_history") return [{node:"n0",attempt:1,at:10,state:"resolved"}];
+    if (call.type === "answer" || call.type==="resume_test") return structuredClone(flow);
+    if (call.type === "report") return "## 完整核查\n\n**完成**";
+    if (call.type !== "bot") throw Error(String(call.type));
+    const req = call.request as { action: string };
+    if (req.action === "profile") return mockProfile;
+    if (req.action === "runtimes") return { choices: [executor], automatic: executor };
+    if (req.action === "start_directory") return structuredClone(flow);
+    return { items, cursor: items.length, more: false, pending: false };
+  });
+  const open = vi.fn();
+  const render = async (tasks: unknown[] = []) =>
+    act(async () => {
+      root.render(
+        <WorkflowAssistant
+          client={{ workflow: api } as unknown as CoreClient}
+          projects={projects}
+          onOpenTask={open}
+          tasks={tasks as import("@dogcodes/protocol").TaskSummary[]}
+        />
+      );
+    });
+  return { api, step, add, render, open, flow };
+}
+
+it("shows the current project note and waits for confirmation before forgetting it", async () => {
+  const { add, api, render } = inlineRun(false);
+  add("bot.reply", { name: "Milo", response: { memoryChange: { action: "forget", id: "m1", version: 2, projectId: "one" } } });
+  await render();
+  await click(buttonNamed("删除记忆"));
+  expect(document.querySelector("dialog")?.textContent).toContain("退款按支付时间统计");
+  expect(api).not.toHaveBeenCalledWith(expect.objectContaining({ type: "delete_memory" }));
+  await click(document.querySelector("dialog footer .app-dialog-button--danger")!);
+  expect(api).toHaveBeenCalledWith({ type: "delete_memory", id: "m1", version: 2, projectId: "one", kind: "note" });
+  expect(host.textContent).toContain("记忆已更新");
+});
+
+it("never applies a memory correction to a newer version", async () => {
+  const { add, api, render } = inlineRun(false);
+  add("bot.reply", { name: "Milo", response: {
+    memoryChange: { action: "update", id: "m1", version: 1, projectId: "one", text: "按退款时间统计" },
+  } });
+  await render();
+  await click(buttonNamed("更新记忆"));
+  expect(api).toHaveBeenCalledWith({ type: "memories", projectId: "one" });
+  expect(document.querySelector("dialog")).toBeNull();
+  expect(api).not.toHaveBeenCalledWith(expect.objectContaining({ type: "save_memory" }));
+});
+
+it("identifies both sources and remembers the folder only after confirmation", async () => {
+  const { add, api, render } = inlineRun(false);
+  const directoryLink = "📁 测试后端 → /tmp/go-server";
+  add("bot.reply", { name: "Milo", response: { readProjectId: "one", readDirectories: ["go-server"], directoryLink } });
+  await render();
+  expect(host.querySelector(".bot-reply small")?.textContent).toContain("go-server + 钵钵虾");
+  expect(api).not.toHaveBeenCalledWith(expect.objectContaining({ type: "save_memory" }));
+  await click(buttonNamed("记住此目录，以后允许 Bot 查阅"));
+  expect(api).toHaveBeenCalledWith(expect.objectContaining({ type: "save_memory", text: directoryLink, projectId: null }));
+});
+
+it("shows the directory before starting the exact proposal by request ID", async () => {
+  const { add, api, render, flow } = inlineRun(false);
+  const directory = { ...projects[0], projectId: "new", displayName: "go-server", path: "/tmp/go-server" };
+  const dispatch = { id: "preview", plan: { ...flow.plan, projectId: "new" }, directory };
+  add("bot.reply", { name: "Milo", requestId: "r", response: { dispatch } });
+  await render();
+  expect(host.querySelector(".br-permission")?.textContent).toContain("确认后将此目录加入项目并执行任务 /tmp/go-server");
+  await click(host.querySelector(".br-permission button")!);
+  expect(api).toHaveBeenCalledWith({ type: "bot", request: { action: "start_directory", requestId: "r" } });
+});
+
+it.each([
+  ["response_format", "未能生成完整答复"],
+  ["runtime_unavailable", "推理强度不可用"],
+  ["project_required", "未能确定项目"],
+])("keeps %s replies text-only even with memory references", async (error, expected) => {
+  const { add, render } = inlineRun(true);
+  add("bot.user", { requestId: "r", text: "这个项目在哪里扣积分？" });
+  add("bot.reply", { requestId: "r", name: "Milo", response: {
+    error, tools: ["inspect_project"], recalled: [{ id: "memo", version: 1 }],
+  } });
+  await render();
+  const reply = host.querySelector(".bot-reply")!;
+  expect(reply.querySelector('[role="alert"]')?.textContent).toContain(expected);
+  expect(reply.querySelector("button")).toBeNull();
+  expect(host.textContent).not.toContain("重新编辑");
+});
+
+it.each(["profile", "inbox"])("clears a transient %s error after a read-only refresh", async (action) => {
+  vi.useFakeTimers();
+  try {
+    const { workflow } = homeClient();
+    const handler = workflow.getMockImplementation()!;
+    let offline = true;
+    workflow.mockImplementation(async (call) => {
+      if (offline && call.type === "bot" && (call.request as { action: string }).action === action)
+        throw new Error("暂时离线");
+      return handler(call);
+    });
+    const client = { workflow } as unknown as CoreClient;
+    await act(async () => root.render(<WorkflowAssistant client={client} projects={projects} onOpenTask={vi.fn()} />));
+    const alert = () => host.querySelector('.bot-home > [role="alert"]');
+    expect(alert()?.textContent).toContain("暂时离线");
+    expect(alert()?.querySelector("button")).toBeNull();
+    offline = false;
+    await act(async () => { await vi.advanceTimersByTimeAsync(5100); });
+    expect(alert()).toBeNull();
+    expect(workflow.mock.calls.some(([call]) => (call.request as { action?: string })?.action === "send")).toBe(false);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("keeps a failed send in the composer and never resends on refresh", async () => {
+  const { client, workflow } = homeClient();
+  await act(async () => root.render(<WorkflowAssistant client={client} projects={projects} onOpenTask={vi.fn()} />));
+  await enterText("保留这条消息");
+  workflow.mockRejectedValueOnce(new Error("暂时离线"));
+  await click(host.querySelector(".bot-composer .composer-submit")!);
+  const notice = host.querySelector('.bot-home > [role="alert"]')!;
+  expect(notice.textContent).toContain("已保留草稿");
+  expect(notice.querySelector("button")).toBeNull();
+  expect(host.querySelector<HTMLTextAreaElement>(".bot-composer textarea")?.value).toBe("保留这条消息");
+  const sends = () => workflow.mock.calls.filter(([call]) => (call.request as { action?: string })?.action === "send");
+  expect(sends()).toHaveLength(1);
+  await click(host.querySelector(".bot-composer .composer-submit")!);
+  expect(sends()).toHaveLength(2);
+  expect(sends()[0][0]).toEqual(sends()[1][0]);
+  expect(host.querySelector('.bot-home > [role="alert"]')).toBeNull();
+});
+
+it.each([
+  ["delivery_schema", "验收配置"],
+  ["node_schema", "工具调用格式"],
+  ["invalid_graph", "依赖关系"],
+  [undefined, "计划未通过校验"],
+])("explains planning failures without blaming missing user input (%s)", async (reason, message) => {
+  const { add, render } = inlineRun(true);
+  add("bot.user", { requestId: "r", text: "检查订单页面并优化" });
+  add("bot.reply", {
+    requestId: "r", name: "Milo",
+    response: { error: "invalid_dispatch", reason, tools: ["inspect_project"] },
+  });
+  await render();
+  const alert = host.querySelector('[role="alert"]')?.textContent;
+  expect(alert).toContain(message);
+  expect(alert).toContain("未派发任务");
+  expect(alert).not.toContain("补充目标");
+});
+
+it("shows the exhausted executor and its replacement on the task card", async () => {
+  const { flow, add, step, render } = inlineRun(true);
+  add("workflow.started", { workflowId: flow.id });
+  step("n2", { state: "running" }, 2);
+  flow.attempts.n2.unshift({
+    ...flow.attempts.n2[0],
+    taskId: "first",
+    number: 1,
+    executor: flow.plan.nodes[0].executor,
+    phase: { state: "failed", reason: "quota_exhausted", retryAt: null },
+  });
+  await render();
+  expect(host.querySelector('[data-node="n2"] .br-agent')?.textContent).toContain("Codex");
+  const note = host.querySelector('[data-node="n2"] .br-switch');
+  expect(note?.textContent).toBe("接替了 Claude Code");
+  expect(note?.getAttribute("data-tooltip")).toBe("额度已用尽");
+  expect(host.querySelector('[data-node="n2"] .br-error')).toBeNull();
+});
+
+it("shows an account change in chat without repeating the provider", async () => {
+  const { add, render } = inlineRun(false);
+  add("bot.reply", { name: "Milo", response: { orchestrator: "codex", takenOverFrom: "codex", text: "完成" } });
+  await render();
+  expect(host.textContent).toContain("Codex · 已切换账号");
+  expect(host.textContent).not.toContain("Codex → Codex");
+});
+
+it.each([false, true])("keeps quota wait and recovery in the graph (restored=%s)", async (restored) => {
+  const { flow, add, step, render } = inlineRun(true);
+  const primary = flow.plan.nodes[0].executor;
+  const backup = flow.plan.nodes[2].executor;
+  const retryAt = Date.now() + 60_000;
+  flow.plan.supervision = { executor: primary, takeoverExecutors: [backup] } as Plan["supervision"];
+  flow.desk = {
+    quotaBlocks: [{ at: 1, ticket: 1, executor: primary, until: retryAt }],
+    history: (restored ? [backup, primary] : [backup]).map((coordinator, i) => ({
+      at: i ? retryAt + 1 : 2, wake: { coordinator, ticket: 2 + i }, decision: { summary: "继续" },
+    })),
+  } as unknown as Workflow["desk"];
+  add("workflow.started", { workflowId: flow.id });
+  step("n0", { state: "failed", reason: "quota_exhausted", retryAt });
+  if (restored) {
+    const first = { ...flow.attempts.n0[0], executor: primary };
+    step("n0", { state: "running" }, 2);
+    flow.attempts.n0.unshift(first);
+  }
+  await render();
+  const hub = host.querySelector(".br-hub");
+  const node = host.querySelector('[data-node="n0"]');
+  expect(hub?.textContent).toContain(restored ? "Claude Code · 已恢复主助手" : "Claude Code → Codex");
+  expect(node?.textContent).toContain(restored ? "已自动续跑" : "等待额度恢复 · 预计重试");
+  if (restored) expect(node?.textContent).not.toContain("预计重试");
+  expect(node?.querySelector(".br-error")).toBeNull();
+  const history = host.querySelector(".br-history");
+  expect(history?.textContent).toContain("额度已用尽");
+  if (restored) expect(history?.textContent).toMatch(/额度已用尽.*Claude Code → Codex.*已恢复主助手/);
+});
+
+it("does not report a later consultation retry as another quota wait", async () => {
+  const { flow, add, render } = inlineRun(true);
+  const primary = flow.plan.nodes[0].executor;
+  flow.plan.supervision = { executor: primary } as Plan["supervision"];
+  flow.desk = {
+    quotaBlocks: [{ at: 1, ticket: 1, executor: primary, until: 2 }],
+    pending: { ticket: 3, coordinator: primary },
+    retryConsultAt: 40000,
+    history: [],
+  } as unknown as Workflow["desk"];
+  add("workflow.started", { workflowId: flow.id });
+  await render();
+  expect(host.querySelector(".br-hub")?.textContent).not.toContain("等待额度恢复");
+});
+
+it("controls only the card that was clicked, independently of the linked conversation", async () => {
+  const { flow, api, add, render } = inlineRun(true, ["other"]);
+  add("workflow.started", { workflowId: "other" });
+  add("workflow.started", { workflowId: flow.id });
+  await render();
+  const topic = host.querySelector<HTMLSelectElement>(".bot-topic select")!;
+  await change(topic, "other");
+  const footer = host.querySelector('[data-bot-run="draft"] .br-footer')!;
+  const button = (text: string) => Array.from(footer.querySelectorAll("button")).find((b) => b.textContent === text)!;
+  expect(host.querySelector(".bot-composer")?.textContent).not.toMatch(/暂停|恢复|停止|取消运行|定位流程/);
+  expect(host.querySelector(".bot-locate")?.textContent).toBe("定位流程");
+  await click(button("暂停"));
+  expect(document.querySelector("dialog")).toBeNull();
+  expect(footer.querySelector(".br-confirm")?.textContent).toContain("正在执行的节点不受影响");
+  expect(api.mock.calls.some(([call]) => call.type === "control")).toBe(false);
+  await click(button("确认暂停"));
+  expect(api).toHaveBeenCalledWith({ type: "control", id: flow.id, version: 1, control: { action: "pause" } });
+  expect(host.querySelector('[data-bot-run="other"] .br-controls')?.textContent).toContain("暂停");
+  expect(topic.value).toBe("other");
+  await click(button("恢复"));
+  await click(button("确认恢复"));
+  expect(api).toHaveBeenCalledWith({ type: "control", id: flow.id, version: 2, control: { action: "resume" } });
+  await click(button("停止"));
+  await click(button("取消"));
+  expect(footer.querySelector(".br-confirm")).toBeNull();
+  await click(button("停止"));
+  await click(button("确认停止"));
+  expect(api).toHaveBeenCalledWith({ type: "control", id: flow.id, version: 3, control: { action: "cancel" } });
+  expect(footer.querySelector(".br-controls")).toBeNull();
+  expect(api.mock.calls.filter(([call]) => call.type === "control")).toHaveLength(3);
+});
+
+it("drops a stale footer confirmation and removes controls after completion", async () => {
+  const { flow, api, step, add, render } = inlineRun(false);
+  add("workflow.started", { workflowId: flow.id });
+  await render();
+  await click(buttonNamed("停止"));
+  expect(buttonNamed("确认停止")).toBeTruthy();
+  flow.status = "needs_attention";
+  step("n0", { state: "failed", reason: "中断" });
+  await render();
+  expect(buttonNamed("确认停止")).toBeUndefined();
+  expect(buttonNamed("暂停")).toBeUndefined();
+  expect(buttonNamed("停止")).toBeTruthy();
+  flow.status = "completed";
+  step("n0", { state: "succeeded" }, 2);
+  step("n1", { state: "succeeded" });
+  await render();
+  expect(host.querySelector(".br-controls")).toBeNull();
+  expect(api.mock.calls.some(([call]) => call.type === "control")).toBe(false);
+});
+
+it("keeps both forks when the plan feeds reviewers across the implementation stage", async () => {
+  const { flow, api, add, render } = inlineRun(true);
+  const { plan } = flow;
+  function node(
+    id: string,
+    providerId: string,
+    kind: Plan["nodes"][number]["kind"],
+    inputs: string[] = []
+  ): Plan["nodes"][number] {
+    return {
+      ...plan.nodes[0],
+      id,
+      kind,
+      executor: { providerId, installationId: providerId },
+      inputs,
+      access: kind === "implement" ? "write" : "supervised",
+    };
+  }
+  plan.nodes = [
+    node("ux", "antigravity", "evaluate"),
+    node("ui", "claude-code", "evaluate"),
+    node("plan", "codex", "plan", ["ux", "ui"]),
+    node("code", "claude-code", "implement", ["plan"]),
+    node("a", "grok", "review", ["plan", "code"]),
+    node("b", "kimi", "review", ["plan", "code"]),
+    node("summary", "codex", "evaluate", ["a", "b"]),
+  ];
+  plan.deliverable = "summary";
+  add("bot.reply", { name: "Milo", response: { dispatch: { id: "preview", plan }, orchestrator: "codex" } });
+  await render();
+  const card = host.querySelector(".bot-dispatch")!;
+  expect(card.textContent).toContain("5 个阶段 · 7 个步骤");
+  expect(
+    Array.from(card.querySelectorAll(".br-stage"), (row) => row.querySelectorAll(".bot-assignment").length)
+  ).toEqual([2, 1, 1, 2, 1]);
+  expect(card.querySelectorAll(".br-map > .br-links")).toHaveLength(6);
+  const direct = Array.from(
+    card.querySelectorAll("g[data-from][data-to]:not([data-via])"),
+    (edge) => edge.getAttribute("data-from") + "→" + edge.getAttribute("data-to")
+  );
+  expect(direct).toEqual(["ux→plan", "ui→plan", "plan→code", "code→a", "code→b", "a→summary", "b→summary"]);
+  for (const reviewer of ["a", "b"]) {
+    const side = 'g[data-from="plan"][data-to="' + reviewer + '"][data-via="side"]';
+    expect(card.querySelectorAll(side)).toHaveLength(3);
+    expect(card.querySelector('[data-stage="3"] .br-rail ' + side)).toBeTruthy();
+    expect(card.querySelector('[data-node="' + reviewer + '"] .br-via')?.textContent).toContain(
+      "沿用 02 · Codex 规划"
+    );
+  }
+  expect(card.querySelector(".wf-primary")).toBeTruthy();
+  expect(api.mock.calls.some(([call]) => call.type === "start")).toBe(false);
+});
+
+it("distinguishes an ordering constraint from a report and routes early deliverables to collection", async () => {
+  const { flow, add, render } = inlineRun(true);
+  const { plan } = flow;
+  plan.nodes[2].after = ["n0"];
+  plan.nodes[2].inputs = ["n1"];
+  plan.nodes.push({ ...plan.nodes[2], id: "final", after: [], inputs: ["n2"] });
+  plan.deliverable = "final";
+  plan.additionalDeliverables = ["n0"];
+  add("bot.reply", { name: "Milo", response: { dispatch: { id: "preview", plan } } });
+  await render();
+  const card = host.querySelector(".bot-dispatch")!;
+  expect(card.querySelector('g[data-from="n0"][data-to="n2"][data-order]')).toBeTruthy();
+  expect(card.querySelector('g[data-from="n1"][data-to="n2"][data-order]')).toBeNull();
+  expect(card.querySelector('[data-node="n2"] .br-meta')?.textContent).toContain(
+    "接收 Kimi · 依赖 Claude Code"
+  );
+  const early = 'g[data-from="n0"][data-via="side"]:not([data-to])';
+  expect(card.querySelectorAll(early)).toHaveLength(5);
+  expect(card.querySelectorAll(".br-rail " + early)).toHaveLength(2);
+  expect(card.querySelectorAll(".br-map > .br-links " + early)).toHaveLength(3);
+});
+
+it("updates an auto-start in place from fork to join and reads only the selected attempt as Markdown", async () => {
+  const { flow, api, step, add, render } = inlineRun(true);
+  add("workflow.started", { workflowId: flow.id });
+  add("bot.reply", { name: "Milo", response: { started: flow.id, orchestrator: "codex" } });
+  step("n0", { state: "succeeded" });
+  step("n1", { state: "running" });
+  add("workflow.settled", {
+    workflowId: flow.id,
+    node: "n0",
+    attempt: 1,
+    result: "succeeded",
+    excerpt: "## 已交付",
+  });
+  await render();
+  const card = host.querySelector(".bot-dispatch")!;
+  expect(host.querySelectorAll(".bot-dispatch")).toHaveLength(1);
+  expect(host.querySelector(".bot-event")).toBeNull();
+  expect(card.querySelectorAll(".br-stage")).toHaveLength(2);
+  expect(card.querySelector(".br-stage")!.querySelectorAll(".bot-assignment")).toHaveLength(2);
+  expect(card.textContent).toContain("等待 Kimi");
+  expect(card.textContent).toContain("已接收 1 / 2");
+  expect(card.querySelector(".br-current")).toBeTruthy();
+  expect(card.querySelector(".br-reports")).toBeNull();
+  step("n1", { state: "succeeded" });
+  step("n2", { state: "succeeded" }, 2);
+  flow.status = "completed";
+  add("workflow.settled", {
+    workflowId: flow.id,
+    node: "n2",
+    attempt: 1,
+    result: "succeeded",
+    excerpt: "旧版",
+  });
+  add("workflow.settled", {
+    workflowId: flow.id,
+    node: "n2",
+    attempt: 2,
+    result: "succeeded",
+    excerpt: "## 评估结果",
+  });
+  await render();
+  expect(host.querySelector(".bot-dispatch")).toBe(card);
+  expect(card.querySelector("progress")?.value).toBe(3);
+  expect(card.querySelector(".br-current")).toBeNull();
+  expect(card.querySelector(".br-reports h2")?.textContent).toBe("评估结果");
+  expect(card.textContent).not.toContain("旧版");
+  expect(api.mock.calls.some(([c]) => c.type === "report")).toBe(false);
+  await click(card.querySelector<HTMLElement>(".br-reports button")!);
+  expect(api).toHaveBeenCalledWith({ type: "report", id: flow.id, nodeId: "n2", attempt: 2 });
+  expect(card.querySelector(".br-full strong")?.textContent).toBe("完成");
+  expect(host.querySelector(".bot-composer")).toBeTruthy();
+});
+
+it("retries a failed read from the report header without adding a button below the error", async () => {
+  const { flow, api, add, step, render } = inlineRun(true);
+  add("workflow.started", { workflowId: flow.id });
+  for (const node of ["n0", "n1", "n2"]) step(node, { state: "succeeded" });
+  flow.status = "completed";
+  add("workflow.settled", { workflowId: flow.id, node: "n2", attempt: 1, result: "succeeded", excerpt: "摘要" });
+  await render();
+  const trigger = host.querySelector<HTMLButtonElement>(".br-reports .br-report-trigger")!;
+  api.mockRejectedValueOnce(new Error("暂时离线"));
+  await click(trigger);
+  expect(host.querySelector(".br-reports [role=alert]")?.textContent).toContain("暂时离线");
+  expect(host.querySelectorAll(".br-reports button")).toHaveLength(1);
+  expect(trigger.textContent).toContain("重试");
+  await click(trigger);
+  expect(host.querySelector(".br-reports [role=alert]")).toBeNull();
+  expect(host.querySelector(".br-full strong")?.textContent).toBe("完成");
+});
+
+it("keeps independent results together and only drafts a request for synthesis", async () => {
+  const { flow, api, add, step, render } = inlineRun(false);
+  add("bot.reply", { name: "Milo", response: { dispatch: { id: flow.id, plan: flow.plan } } });
+  add("workflow.started", { workflowId: flow.id });
+  for (const node of ["n0", "n1"]) {
+    step(node, { state: "succeeded" });
+    add("workflow.settled", {
+      workflowId: flow.id,
+      node,
+      attempt: 1,
+      result: "succeeded",
+      excerpt: "**发现** " + node,
+    });
+  }
+  flow.status = "completed";
+  await render();
+  expect(host.querySelectorAll(".br-reports .br-report")).toHaveLength(2);
+  expect(host.querySelectorAll(".bot-dispatch")).toHaveLength(1);
+  expect(host.querySelector(".bot-dispatch .wf-primary")).toBeNull();
+  await click(buttonNamed("请助手汇总"));
+  expect(host.querySelector<HTMLTextAreaElement>(".bot-composer textarea")?.value).toContain("所有最终报告");
+  expect(host.querySelector<HTMLSelectElement>(".bot-topic select")?.value).toBe(flow.id);
+  expect(
+    api.mock.calls.some(([c]) => c.type === "start" || (c.request as { action?: string })?.action === "send")
+  ).toBe(false);
+});
+
+it("only offers matching approvals and shows a blocked handoff and retry without navigating", async () => {
+  const { flow, api, step, add, render, open } = inlineRun(true);
+  add("workflow.started", { workflowId: flow.id });
+  step("n0", { state: "running" });
+  const task = (runId: string) => [
+    { taskId: "n0", activePrimaryRun: { runId, turnId: "turn", state: "waiting_for_approval" } },
+  ];
+  await render(task("old"));
+  expect(buttonNamed("处理审批")).toBeUndefined();
+  await render(task("run"));
+  await click(buttonNamed("处理审批"));
+  expect(open).toHaveBeenCalledWith("n0");
+  flow.status = "needs_attention";
+  step("n0", { state: "failed", reason: "网络中断" });
+  await render();
+  expect(host.querySelector(".br-error")?.textContent).toContain("网络中断");
+  expect(host.querySelector('[data-state="blocked"]')?.textContent).toContain("Claude Code");
+  await click(buttonNamed("重试"));
+  expect(document.body.textContent).toContain("旧进程");
+  expect(api.mock.calls.some(([c]) => c.type === "control")).toBe(false);
+});
+
+it("shows integration evidence in chat and discards stale node states when work is reassigned", async () => {
+  const { flow, add, render, step } = inlineRun(true);
+  flow.plan.delivery = {base:"0".repeat(40),maxReworks:2,candidates:false,checks:["node"]};
+  flow.plan.nodes[0].kind = "implement";
+  flow.plan.nodes[1].kind = "test";
+  flow.plan.nodes[2].kind = "review";
+  flow.delivery = {
+    head:"1".repeat(40),directory:"/private/tests",round:2,pending:["n0","n1","n2"],checking:false,
+    ready:false,issue:null,revisions:[],feedback:["积分不正确"],
+    checks:[{command:"node --test",round:1,at:10,head:"1".repeat(40),exit:1,check:"node",definition:"v1",environment:"CI",output:"expected 42"}]
+  };
+  step("n0",{state:"succeeded"});
+  add("workflow.started",{workflowId:flow.id});
+  await render();
+  expect(host.querySelector(".br-gate")?.textContent).toContain("返工 1 / 2");
+  expect(host.querySelector(".br-gate")?.textContent).toContain("积分不正确");
+  expect(host.querySelector(".br-gate")?.textContent).toContain("expected 42");
+  expect(host.querySelector(".br-progress progress")?.getAttribute("value")).toBe("0");
+  expect(host.querySelector(".br-gate")?.textContent).not.toContain("待验收");
+});
+
+it("requires explicit confirmation before applying a verified revision from the chat card", async () => {
+  const { flow, add, render, api } = inlineRun(true);
+  flow.plan.delivery = { base: "0".repeat(40), maxReworks: 2, candidates: false, checks: ["node"] };
+  const head = "a".repeat(40);
+  flow.status = "completed";
+  flow.delivery = {
+    head, directory: "/tmp/isolated", round: 1, pending: [], checking: false, ready: true,
+    issue: null, revisions: [], feedback: [], checks: [],
+  };
+  add("workflow.started", { workflowId: flow.id });
+  await render();
+  await click(host.querySelector<HTMLButtonElement>(".br-adopt button")!);
+  expect(api.mock.calls.some(([call]) => call.type === "adopt_delivery")).toBe(false);
+  expect(document.body.textContent).toContain("不会提交或推送");
+  const action = Array.from(document.querySelectorAll<HTMLButtonElement>("dialog button"))
+    .find((b) => b.textContent?.includes("采纳到原项目"));
+  await click(action!);
+  expect(api).toHaveBeenCalledWith({ type:"adopt_delivery", id:flow.id, version:flow.version, head });
+});
+
+it("keeps sidebar selections and status queries scoped to the chosen bot", async () => {
+  const bot = {id:"other", name:"Inspector"};
+  const open = vi.fn();
+  const workflow = vi.fn(async call => call.type === "bots"
+    ? [{id:null,name:"DogCodes"},bot] : {rows:[],cursor:0,more:false});
+  await act(async () => root.render(<BotEntry client={{workflow} as unknown as CoreClient}
+    name={bot.name} onName={vi.fn()} active selected={bot.id} open={open} create={vi.fn()} />));
+  expect(host.querySelectorAll(".bot-entry")).toHaveLength(2);
+  const active=host.querySelector<HTMLButtonElement>(".bot-entry[aria-current=page]")!;
+  expect(active.textContent).toContain(bot.name);
+  await click(active);
+  expect(open).toHaveBeenCalledWith(bot);
+  expect(workflow).toHaveBeenCalledWith({type:"as_bot",botId:bot.id,call:{type:"changes",after:0}});
+});
+
+it("applies linked revisions only when checked in the confirmation dialog",async()=>{
+  const {flow,add,render,api}=inlineRun(true);
+  const head="a".repeat(40), linked="b".repeat(40);
+  flow.status="completed";
+  flow.plan.delivery={base:"0".repeat(40),maxReworks:2,candidates:false,checks:["node"]};
+  flow.plan.supervision={executor:flow.plan.nodes[0].executor,model:null,criteria:[],
+    maxTurns:24,maxStarts:32,maxMinutes:240,stallMinutes:10,delayMinutes:0,
+    companions:[{id:"related",plan:{...flow.plan,goal:"关联接口",projectId:"two"}}]};
+  flow.desk={deadline:1,startAt:1,pending:null,attention:null,turns:2,approved:head,history:[],
+    imports:[{id:"related",head:linked,summary:"ok"}]};
+  flow.delivery={head,directory:"/tmp/isolated",round:1,pending:[],checking:false,ready:true,
+    issue:null,revisions:[],feedback:[],checks:[]};
+  add("workflow.started",{workflowId:flow.id});
+  await render();
+  await click(host.querySelector<HTMLButtonElement>(".br-adopt button")!);
+  const option=document.querySelector<HTMLInputElement>("dialog input[type=checkbox]")!;
+  expect(option.checked).toBe(false);
+  await click(option);
+  expect(document.querySelector("dialog")!.textContent).toContain("关联接口");
+  expect(api.mock.calls.some(([call])=>call.type==="adopt_group")).toBe(false);
+  await click(Array.from(document.querySelectorAll<HTMLButtonElement>("dialog button"))
+    .find(b=>b.textContent?.includes("采纳到原项目"))!);
+  expect(api).toHaveBeenCalledWith({type:"adopt_group",id:flow.id,version:flow.version,head});
+});
+
+it("shows decisions and submits a versioned answer from the inline team card",async()=>{
+  const {flow,add,render,api}=inlineRun(true);
+  flow.status="needs_attention";
+  flow.plan.revision=2;
+  flow.plan.delivery={base:"0".repeat(40),maxReworks:2,candidates:false,checks:["node","acceptance"]};
+  flow.plan.supervision={executor:flow.plan.nodes[0].executor,model:null,criteria:[{kind:"contract",label:"积分余额"}],
+    maxTurns:24,maxStarts:32,maxMinutes:240,stallMinutes:10,companions:[],delayMinutes:0};
+  flow.desk={deadline:Date.now()+60000,startAt:1,pending:null,attention:"余额要保留小数吗？",turns:2,imports:[],approved:null,
+    history:[{at:10,wake:{ticket:1,revision:1,signal:{kind:"reports"}},decision:{summary:"补充分录",action:"proceed",
+      owners:[],messages:{n0:"使用 balance"},evidence:[],edits:[{id:"ledger",template:"n0",before:"n1",instruction:"新增流水"}]}}]};
+  add("workflow.started",{workflowId:flow.id});
+  await render();
+  const panel=host.querySelector(".br-team")!;
+  expect(panel.textContent).toContain("余额要保留小数吗？");
+  expect(panel.textContent).toContain("补充分录");
+  expect(panel.textContent).toContain("使用 balance");
+  expect(panel.textContent).toContain("DC01");
+  expect(panel.textContent).not.toContain("待验收");
+  await enterText("只保留整数",".br-team-answer input");
+  await click(buttonNamed("回复并继续"));
+  expect(api).toHaveBeenCalledWith({type:"answer",id:flow.id,version:flow.version,reply:"只保留整数"});
+});
+
+it("retrieves evidence only when expanded and binds it to the failed revision", async () => {
+  const { flow, add, render, api } = inlineRun(true);
+  flow.plan.delivery = { base: "0".repeat(40), maxReworks: 2, candidates: false, checks: ["acceptance"], uiRuntime: "android" };
+  const head = "1".repeat(40);
+  flow.delivery = {
+    head: "2".repeat(40), directory: "/private/tests", round: 2, pending: [], checking: false,
+    ready: false, issue: null, revisions: [], feedback: [],
+    checks: [{ command: "DogCodes acceptance", round: 1, at: 10, head, exit: 1, check: "acceptance",
+      definition: "v1", environment: "CI", output: "expected Settings", screenshots: { DC01: "b".repeat(64) } }],
+  };
+  add("workflow.started", { workflowId: flow.id });
+  await render();
+  expect(host.querySelector(".br-gate")?.textContent).toContain("Phone Use");
+  expect(api.mock.calls.some(([call]) => call.type === "screenshot")).toBe(false);
+  const evidence = host.querySelector<HTMLDetailsElement>(".br-screenshot")!;
+  await act(async () => {
+    evidence.open = true;
+    evidence.dispatchEvent(new Event("toggle"));
+  });
+  expect(api).toHaveBeenCalledWith({ type: "screenshot", id: flow.id, head, round: 1, tag: "DC01" });
+  expect(evidence.querySelector("img")?.src).toBe("data:image/jpeg;base64,anBlZw==");
+});
+
+it("discloses automatic UI actions and screenshot recipients for every project before approval", async () => {
+  const { flow, add, render, api } = inlineRun(true);
+  const { plan } = flow;
+  plan.nodes[0].kind = "implement";
+  plan.nodes[0].access = "write";
+  plan.nodes[1].kind = "test";
+  plan.nodes[2].kind = "review";
+  plan.delivery = { base: "a".repeat(40), maxReworks: 2, candidates: false, checks: ["acceptance"], uiRuntime: "electron" };
+  const child: Plan = { ...plan, projectId: "two", delivery: { ...plan.delivery, uiRuntime: "ios" } };
+  plan.supervision = {
+    executor: plan.nodes[0].executor, model: null, maxTurns: 12, maxStarts: 12, maxMinutes: 60,
+    stallMinutes: 10, criteria: [{ label: "打开设置", kind: "ui" }], delayMinutes: 0,
+    companions: [{ id: "mobile", plan: child }],
+  };
+  add("bot.reply", { name: "Milo", response: { dispatch: { id: "preview", plan } } });
+  await render();
+  const card = host.querySelector(".bot-dispatch .br-gate")!;
+  const terms = card.querySelector(".br-terms")!.textContent;
+  expect(terms).toContain("自动打开桌面应用");
+  expect(terms).toContain("自动打开 iOS 模拟器");
+  expect(terms?.match(/验收通过后发给 Codex 复核/g)).toHaveLength(2);
+  expect(terms).not.toContain("Computer Use");
+  expect(api.mock.calls.some(([call]) => call.type === "start")).toBe(false);
+});
+
+it("keeps permission scope visible and separates acceptance criteria from execution details", async () => {
+  const { flow, add, render, api } = inlineRun(true);
+  const { plan } = flow;
+  plan.nodes[0].kind = "implement";
+  plan.nodes[0].access = "write";
+  plan.nodes[0].devices = ["computer"];
+  plan.nodes[1].executor = plan.nodes[0].executor;
+  plan.nodes[1].devices = ["computer"];
+  plan.nodes[2].kind = "review";
+  plan.delivery = {
+    base: "a".repeat(40), sourceHead: "b".repeat(40), maxReworks: 2, candidates: false,
+    checks: ["npm_ci", "web_build", "acceptance"], uiRuntime: "electron",
+  };
+  plan.supervision = {
+    executor: plan.nodes[0].executor, model: null, maxTurns: 24, maxStarts: 32, maxMinutes: 240,
+    stallMinutes: 10, delayMinutes: 0, companions: [],
+    criteria: [{ label: "重启后订单列表正常显示", kind: "explore" }, { label: "清除筛选后列表恢复", kind: "ui" }],
+  };
+  add("bot.reply", { name: "Milo", response: { dispatch: { id: "preview", plan } } });
+  await render();
+  const terms = host.querySelector(".br-terms")!;
+  expect(terms.textContent).toContain("未提交的改动");
+  expect(terms.textContent).toContain("本机运行项目测试");
+  expect(terms.textContent).toContain("截图保存在本机");
+  expect(terms.textContent).toContain("发给 Codex 复核");
+  expect(terms.textContent).toContain("读取界面");
+  const grants = host.querySelector(".br-device-grants")!;
+  expect(grants.textContent).toBe("Claude Code 可以查看并操作本机桌面。");
+  const criteria = host.querySelector<HTMLDetailsElement>(".br-criteria")!;
+  const execution = host.querySelector<HTMLDetailsElement>(".br-technical")!;
+  expect(criteria.open).toBe(false);
+  expect(execution.open).toBe(false);
+  await click(criteria.querySelector("summary")!);
+  expect(criteria.open).toBe(true);
+  expect(criteria.querySelectorAll("li")).toHaveLength(2);
+  expect(criteria.textContent).not.toMatch(/DC01|npm ci|每个项目上限/);
+  expect(execution.open).toBe(false);
+  await click(execution.querySelector("summary")!);
+  expect(execution.open).toBe(true);
+  expect(execution.textContent).toContain("npm ci");
+  expect(execution.textContent).toContain("0/24");
+  expect(api.mock.calls.some(([call]) => call.type === "start")).toBe(false);
+  expect(buttonNamed("允许修改并执行")).toBeTruthy();
+});
+
+it("discloses local drafts before launch and restricts snapshot results to local adoption", async () => {
+  const { flow } = inlineRun(true);
+  const head = "1".repeat(40);
+  flow.plan.delivery = { base:"0".repeat(40), sourceHead:"2".repeat(40), maxReworks:1, candidates:false, checks:["acceptance"] };
+  const request = vi.fn();
+  await act(async () => root.render(<DeliveryPanel allowPublish plan={flow.plan} request={request}/>));
+  expect(host.textContent).toContain("工作区快照");
+  expect(host.textContent).toContain("包括未忽略的新文件");
+  flow.status = "completed";
+  flow.delivery = { head, directory:"/tmp/isolated", round:1, pending:[], checking:false, ready:true,
+    issue:null, revisions:[], feedback:[], checks:[] };
+  flow.desk = {deadline:100, startAt:1, pending:null, attention:null, turns:1, imports:[], approved:head, history:[]};
+  await act(async () => root.render(<DeliveryPanel allowPublish plan={flow.plan} flow={flow} request={request}/>));
+  expect(host.textContent).not.toContain("推送已验收版本");
+  await click(host.querySelector<HTMLButtonElement>(".br-adopt button")!);
+  expect(document.querySelector("dialog")?.textContent).toContain("只应用 Agent 相对快照的改动");
+  expect(request).not.toHaveBeenCalled();
+});
+
+it("binds publication to the displayed remote and accepted revision, with draft PR opt-in", async () => {
+  const { flow } = inlineRun(true);
+  const head = "1".repeat(40);
+  flow.plan.delivery = { base:"0".repeat(40), maxReworks:1, candidates:false, checks:["acceptance"] };
+  flow.status = "completed";
+  flow.delivery = { head, directory:"/tmp/isolated", round:1, pending:[], checking:false, ready:true,
+    issue:null, revisions:[], feedback:[], checks:[] };
+  flow.desk = {deadline:100, startAt:1, pending:null, attention:null, turns:1, imports:[], approved:head, history:[]};
+  const origin = "https://github.com/example/sample.git";
+  const request = vi.fn().mockResolvedValueOnce(origin).mockResolvedValueOnce("codex/dogcodes-example");
+  await act(async () => root.render(<DeliveryPanel allowPublish plan={flow.plan} flow={flow} request={request}/>));
+  await click(buttonNamed("推送已验收版本"));
+  expect(request).toHaveBeenCalledTimes(1);
+  expect(request).toHaveBeenCalledWith({ type:"publication_target", id:flow.id, version:flow.version, head });
+  expect(document.querySelector("dialog")?.textContent).toContain(origin);
+  const draft = document.querySelector<HTMLInputElement>("dialog input[type=checkbox]")!;
+  expect(draft.checked).toBe(false);
+  await click(draft);
+  await click(Array.from(document.querySelectorAll<HTMLButtonElement>("dialog button"))
+    .find(b => b.textContent?.includes("推送已验收版本"))!);
+  expect(request).toHaveBeenLastCalledWith({ type:"publish_candidate", id:flow.id, version:flow.version, head, origin, openPr:true });
+});
+
+it("offers only autonomous or full execution permissions and persists explicit consent", async () => {
+  const {client, workflow} = homeClient();
+  await act(async () => root.render(<WorkflowAssistant client={client} projects={projects} onOpenTask={vi.fn()} />));
+  await click(buttonNamed("Bot 设置"));
+  await click(buttonNamed("执行权限"));
+  const choices = document.querySelectorAll<HTMLInputElement>('input[name="bot-execution-permission"]');
+  expect(choices).toHaveLength(2);
+  expect(choices[0].checked).toBe(true);
+  await click(choices[1]);
+  await click(document.querySelector("dialog button[type=submit]")!);
+  expect(workflow).toHaveBeenCalledWith({ type: "bot", request: { action:"save",version:0,
+    profile:expect.objectContaining({fullAccess:true}) } });
+});
+
+it("requires a distinct confirmation before a full access workflow starts", async () => {
+  const { flow, add, render, api } = inlineRun(true);
+  flow.plan.fullAccess = true;
+  flow.plan.nodes[0].permissionMode = "bypassPermissions";
+  add("bot.reply", { name:"Milo", response:{dispatch:{id:"preview",plan:flow.plan}} });
+  await render();
+  expect(host.querySelector(".br-full")?.textContent).toContain("项目外");
+  expect(host.querySelector('[data-node="n0"] .br-meta')?.textContent).toContain("完全访问");
+  expect(host.querySelector('[data-node="n1"] .br-meta')?.textContent).not.toContain("完全访问");
+  expect(api.mock.calls.some(([call])=>call.type==="start")).toBe(false);
+  expect(buttonNamed("允许完全访问并执行")).toBeTruthy();
+});
+
+it("renders the real feedback route, reason and round separately from a manual stop", async () => {
+  const { flow, add, step, render } = inlineRun(true);
+  const reason = "缩小窗口后订单从 1028 跳到 1026";
+  flow.status="needs_attention";
+  flow.desk = {deadline:100,startAt:1,pending:null,attention:null,turns:2,imports:[],approved:null,
+    history:[{at:11,wake:{ticket:2,revision:1,signal:{kind:"reports",tasks:{n2:"test-task"}}},
+      decision:{action:"repair",owners:["n0"],summary:reason,messages:{},edits:[],evidence:[]}}]};
+  step("n0",{state:"failed",reason:"user_stopped",retryAt:null},2);
+  add("workflow.started",{workflowId:flow.id});
+  await render();
+  expect(host.querySelector('.br-return [data-from="n2"][data-to="n0"]')).toBeTruthy();
+  const node = host.querySelector('[data-node="n0"]')!;
+  expect(node.querySelector(".br-rework summary")?.textContent).toContain("第 1 次返工");
+  expect(node.querySelector(".br-rework summary")?.textContent).toContain(reason);
+  expect(node.textContent).toContain("已手动停止");
+  expect(node.querySelector(".br-error button")).toBeTruthy();
+  step("n0",{state:"running"},3);
+  flow.attempts.n0[0].resumeTree = "a".repeat(40);
+  await render();
+  expect(host.querySelector('[data-node="n0"]')?.textContent).toContain("已恢复上次改动");
+  expect(host.querySelector(".br-rework summary")?.textContent).not.toContain("第 2 次返工");
+});
+
+it("shows direct repair owners even without a coordinating agent", async () => {
+  const {flow, add, render} = inlineRun(true);
+  flow.delivery = {head: "a".repeat(40), directory: "/private", round: 3, pending: ["n0", "n2"],
+    ready: false, checking: false, issue: null, revisions: [], checks: [],
+    feedback: ["首次验收未通过", "订单重复"], reworkOwners: ["n0"]};
+  add("workflow.started", {workflowId:flow.id});
+  await render();
+  expect(host.querySelectorAll(".br-rework")).toHaveLength(1);
+  const label = host.querySelector('[data-node="n0"] .br-rework summary');
+  expect(label?.textContent).toContain("第 2 次返工");
+  expect(label?.textContent).toContain("订单重复");
+  expect(host.querySelector('.br-return [data-from=""][data-to="n0"]')).toBeTruthy();
+});
+
+it("shows a per-attempt delivery receipt without claiming the inbox was read", async () => {
+  const {flow,step,add,render,api}=inlineRun(true);
+  step("n0",{state:"running"});
+  flow.messages=[{id:"m",node:"n0",ticket:null,attempt:1,task:"n0",at:10,text:"核对余额",status:"mailbox"}];
+  add("workflow.started",{workflowId:flow.id});
+  add("workflow.message",{workflowId:flow.id});
+  await render();
+  const node=host.querySelector('[data-node="n0"]')!;
+  expect(node.querySelector("summary")?.textContent).not.toContain("核对余额");
+  expect(node.textContent).toContain("未确认读取");
+  expect(host.querySelector('[data-node="n1"]')?.textContent).not.toContain("核对余额");
+  expect(api).not.toHaveBeenCalledWith({type:"approval_history",id:flow.id});
+  const log=host.querySelector<HTMLDetailsElement>(".br-history")!;
+  await act(async()=>{log.open=true;log.dispatchEvent(new Event("toggle"));});
+  expect(log.textContent).toContain("已处理授权");
+  expect(log.textContent).not.toContain("workflow.message");
+});
+
+it("offers scoped test aliases only when exploration needs the user", async () => {
+  const {flow,add,render,api}=inlineRun(true);
+  flow.status="needs_attention";
+  flow.plan.delivery={shadow:"folder",base:"0".repeat(40),checks:["acceptance"],candidates:false,maxReworks:1};
+  flow.delivery={head:"1".repeat(40),directory:"/private",round:1,pending:[],ready:false,checking:false,issue:"explorer_needs_user",revisions:[],checks:[],feedback:[]};
+  add("workflow.started",{workflowId:flow.id});
+  await render();
+  expect(host.textContent).toContain("继续验收");
+  const form=host.querySelector<HTMLFormElement>(".br-team-answer form")!;
+  expect(form.checkValidity()).toBe(true);
+  await act(async()=>form.requestSubmit());
+  expect(api).toHaveBeenCalledWith({type:"resume_test",id:flow.id,version:flow.version,profile:{projectId:"one",account:"test-demo",dataset:"test-demo",search:"00000000000"}});
+});

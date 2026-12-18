@@ -1,3 +1,4 @@
+import { InlineError } from "./InlineError";
 import { TabBar } from "./TabBar";
 import { LoadingStatus } from "./LoadingStatus";
 import { ReviewEmptyState } from "./ReviewEmptyState";
@@ -53,7 +54,7 @@ export function HistoryBrowser({client, taskId, onBack}: {client: CoreClient; ta
       title={t(page?.nextCursor != null ? "historyBrowser.emptyPage" : query ? "historyBrowser.noResults" : kind === "decisions" ? "historyBrowser.noDecisions" : kind === "changes" ? "historyBrowser.noChanges" : "historyBrowser.noTurns")}
       description={t(page?.nextCursor != null ? "historyBrowser.moreToSearch" : query ? "historyBrowser.tryOther" : "historyBrowser.emptyHint")}
       action={<>{page?.nextCursor != null && <button type="button" className="review-empty-action" onClick={() => void load(true)}>{t("historyBrowser.continue")}</button>}{query ? <button type="button" className={`review-empty-action${page?.nextCursor != null ? " review-empty-action--secondary" : ""}`} onClick={() => { setText(""); setQuery(""); setKind("turns"); searchInput.current?.focus(); }}>{t("historyBrowser.clear")}</button> : page?.nextCursor == null && <button type="button" className="review-empty-action" onClick={onBack}>{t("recovery.back")}</button>}</>} />}
-    {error && <p role="alert">{error} <button type="button" onClick={() => void load(items.length > 0)}>{t("common.retry")}</button></p>}
+    {error && <InlineError onRetry={() => void load(items.length > 0)}>{error}</InlineError>}
     {busy && <LoadingStatus layout={items.length ? "inline" : "panel"}>{t("historyBrowser.querying")}</LoadingStatus>}
     {page?.nextCursor != null && items.length > 0 && <button disabled={busy} type="button" onClick={() => void load(true)}>{t("historyBrowser.nextPage")}</button>}
   </section>;

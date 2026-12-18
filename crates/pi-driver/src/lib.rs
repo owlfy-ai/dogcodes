@@ -57,16 +57,31 @@ impl Drop for PiDriver {
         self.stopping.send_replace(true);
     }
 }
-fn permissions() -> PermissionCatalog {
-    PermissionCatalog::new(
-        "native",
-        &[(
+impl PiDriver {
+    fn permissions(&self) -> PermissionCatalog {
+        let mut modes = vec![(
             "native",
             "backendText.m0406c17d",
             "backendText.mb667b333",
             true,
-        )],
-    )
+        )];
+        // Only expose the restricted tool list on a locally verified CLI generation.
+        if self.runs_on_this_machine()
+            && self
+                .version
+                .as_deref()
+                .and_then(|s| semver::Version::parse(s.trim_start_matches('v')).ok())
+                .is_some_and(|version| version >= semver::Version::new(1, 10, 0))
+        {
+            modes.push((
+                "inspect",
+                "permissionPicker.mode.read",
+                "permissionPicker.description.piInspect",
+                false,
+            ));
+        }
+        PermissionCatalog::new("native", &modes)
+    }
 }
 fn model_id(value: &Value) -> Option<String> {
     Some(format!(
@@ -196,11 +211,33 @@ impl PiDriver {
         model: Option<&str>,
         thinking: Option<&str>,
     ) -> Result<SessionHandle, DriverError> {
-        permissions().validate(request.permission_mode.as_deref())?;
+        self.open_inner(request, resume, model, thinking, None)
+            .await
+    }
+    async fn open_inner(
+        &self,
+        request: SessionRequest,
+        resume: Option<&str>,
+        model: Option<&str>,
+        thinking: Option<&str>,
+        system: Option<&str>,
+    ) -> Result<SessionHandle, DriverError> {
+        self.permissions()
+            .validate(request.permission_mode.as_deref())?;
         if request
             .app_mcps
             .iter()
-            .any(|server| !matches!(server.name.as_str(), "dogcodes_phone" | "dogcodes_browser"))
+            .any(|server| !match server.name.as_str() {
+                "dogcodes_phone" | "dogcodes_browser" => true,
+                name => {
+                    self.supports_computer_mcp()
+                        && name.starts_with("dogcodes_cu_")
+                        && name
+                            .bytes()
+                            .all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-')
+                        && server.is_computer()
+                }
+            })
         {
             return Err(DriverError::CapabilityUnavailable(
                 "Unsupported app MCP server for Pi".into(),
@@ -227,7 +264,9 @@ impl PiDriver {
         if let Some(session) = existing {
             let connection = &session.connection;
             let _admission = connection.admission.lock().await;
-            let mcp_changed = session.workspace.app_mcps != request.app_mcps;
+            let mcp_changed = session.workspace.app_mcps != request.app_mcps
+                || (session.workspace.permission_mode.as_deref() == Some("inspect"))
+                    != (request.permission_mode.as_deref() == Some("inspect"));
             if mcp_changed && {
                 let state = connection.state.lock().expect("Pi state");
                 state.turn.is_some() || state.cancelling
@@ -282,12 +321,21 @@ impl PiDriver {
             ));
         }
         let extension = mcp::Extension::prepare(&self.executable.target, &request.app_mcps).await?;
+        let allowed_tools = (request.permission_mode.as_deref() == Some("inspect")).then(|| {
+            let mut names = String::from("read,grep,find,ls");
+            for mcp in &request.app_mcps {
+                let _ = write!(names, ",mcp__{}__*", mcp.name);
+            }
+            names
+        });
         let connection = Arc::new(Connection::spawn_with_extension(
             &self.executable,
             &request.working_directory,
             resume,
-            false,
+            system.is_some(),
             extension,
+            system,
+            allowed_tools.as_deref(),
         )?);
         connection.observe_owner(self.stopping.subscribe());
         let result = Self::configure(&connection, model, thinking).await;
@@ -299,14 +347,18 @@ impl PiDriver {
                 return Err(error);
             }
         };
-        let Some(id) = state["sessionFile"]
-            .as_str()
-            .filter(|path| {
-                // A path on the server, which `Path` would judge by this machine's rules.
-                std::path::Path::new(path).is_absolute() || path.starts_with('/')
-            })
-            .map(str::to_owned)
-        else {
+        // Pi intentionally has no session file in --no-session mode.
+        let Some(id) = (if system.is_some() {
+            Some(format!("bot-{}", uuid::Uuid::now_v7()))
+        } else {
+            state["sessionFile"]
+                .as_str()
+                .filter(|path| {
+                    // A path on the server, which `Path` would judge by this machine's rules.
+                    std::path::Path::new(path).is_absolute() || path.starts_with('/')
+                })
+                .map(str::to_owned)
+        }) else {
             connection.request_close();
             connection.confirmed().await;
             return Err(DriverError::Protocol(
@@ -351,6 +403,25 @@ impl PiDriver {
 
 #[async_trait]
 impl AgentDriver for PiDriver {
+    fn supports_orchestrator(&self) -> bool {
+        self.executable.target.is_local()
+    }
+    async fn create_orchestrator_session(
+        &self,
+        directory: &str,
+        model: Option<&str>,
+        thinking: Option<&str>,
+        system: &str,
+    ) -> Result<SessionHandle, DriverError> {
+        self.open_inner(
+            session_request(directory),
+            None,
+            model,
+            thinking,
+            Some(system),
+        )
+        .await
+    }
     fn execution_target(&self) -> agent_runtime::SharedTarget {
         self.executable.target.clone()
     }
@@ -371,6 +442,9 @@ impl AgentDriver for PiDriver {
     }
     fn supports_app_mcp(&self) -> bool {
         false
+    }
+    fn supports_computer_mcp(&self) -> bool {
+        self.runs_on_this_machine() && self.supports_phone_mcp()
     }
     fn supports_browser_mcp(&self) -> bool {
         self.supports_phone_mcp()
@@ -397,7 +471,7 @@ impl AgentDriver for PiDriver {
         attachments::deliver_to_target(&self.executable.target, items).await
     }
     async fn permission_catalog(&self, _: Option<&str>) -> Result<PermissionCatalog, DriverError> {
-        Ok(permissions())
+        Ok(self.permissions())
     }
     async fn create_session(&self, request: SessionRequest) -> Result<SessionHandle, DriverError> {
         self.open(request, None, None, None).await
@@ -456,12 +530,15 @@ impl AgentDriver for PiDriver {
         handle: &SessionHandle,
         request: PromptRequest,
     ) -> Result<DriverEventStream, DriverError> {
-        permissions().validate(request.permission_mode.as_deref())?;
+        self.permissions()
+            .validate(request.permission_mode.as_deref())?;
         let session = self.session_for(handle).await?;
         let connection = session.connection.clone();
         let _admission = connection.admission.lock().await;
         connection.validate_scope(handle)?;
-        if session.workspace.working_directory != request.working_directory
+        if (session.workspace.permission_mode.as_deref() == Some("inspect"))
+            != (request.permission_mode.as_deref() == Some("inspect"))
+            || session.workspace.working_directory != request.working_directory
             || session.workspace.additional_directories != request.additional_directories
         {
             return Err(DriverError::SessionIncompatible(

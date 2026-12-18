@@ -102,6 +102,14 @@ impl Activities {
     }
 
     pub fn update(&mut self, raw: &Value) -> Vec<DriverEvent> {
+        if raw["update"]["sessionUpdate"] == "plan"
+            && (self.active_session.as_deref() != raw["sessionId"].as_str()
+                || raw["update"]["_meta"]["codebuddy.ai/parentToolCallId"]
+                    .as_str()
+                    .is_some_and(|v| !v.is_empty()))
+        {
+            return Vec::new();
+        }
         let mut events = presentation_events("acp", "session/update", raw);
         let u = &raw["update"];
         if let Some(parent) = u["_meta"]["codebuddy.ai/parentToolCallId"]
@@ -283,6 +291,20 @@ fn patch(c: &Value, budget: &mut usize) -> Option<Value> {
 }
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn checklist_only_tracks_the_active_root_session() {
+        use super::*;
+        let mut activity = Activities::default();
+        activity.begin_turn("root");
+        let mut notification =
+            json!({"sessionId":"child","update":{"sessionUpdate":"plan","entries":[]}});
+        assert!(activity.update(&notification).is_empty());
+        notification["sessionId"] = json!("root");
+        assert_eq!(activity.update(&notification).len(), 1);
+        notification["update"]["_meta"] = json!({"codebuddy.ai/parentToolCallId":"child"});
+        assert!(activity.update(&notification).is_empty());
+    }
+
     #[test]
     fn first_output_is_per_root_turn_and_excludes_children() {
         use super::*;

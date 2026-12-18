@@ -83,7 +83,12 @@ const items = [
     input: { command: "pnpm test" },
     output: "7 tests passed",
   }),
-  row("todo", { type: "tool", name: "TodoWrite", title: "Updating todo list", status: "completed" }),
+  row("todo", { type: "tool", name: "TodoWrite", status: "completed", input: { todos: [
+    { content: "检查事件映射", status: "completed" },
+    { content: "合并文件修改和命令摘要", status: "completed" },
+    { content: "验证 Markdown 和代码块渲染", status: "in_progress" },
+    { content: "运行回归测试", status: "pending" },
+  ] } }),
   row("pkg", { type: "tool", name: "Edit", status: "completed", input: { file_path: "package.json", old_string: "\"sign\": false\n", new_string: "\"sign\": true\n" } }),
   row("check", { type: "tool", name: "Bash", status: "failed", input: { command: "node --check scripts/notarize.cjs" }, output: "SyntaxError: Unexpected token" }),
   row("build", { type: "tool", name: "Bash", status: "completed", input: { command: "npm run typecheck && npm run build" }, output: "built in 3.1s" }),
@@ -127,12 +132,13 @@ function Preview() {
         <div className="timeline"><div className="conversation-flow">
         <ConversationContent
           items={items}
+          activeTurnId="trn_preview"
           client={client}
           onSubagent={setSelected}
           renderEntry={(i) => <MarkdownMessage key={i.itemId} text={i.text} />}
         />
         </div></div>
-        <div style={{position:"fixed",bottom:24,left:80,zIndex:100,padding:12,borderRadius:16,background:"var(--panel-raised)"}}>
+        <div style={{display:"flex",alignItems:"center",gap:12,marginTop:16,padding:12,borderRadius:16,background:"var(--panel-raised)"}}>
           <ContextUsageRing providerId="codex" quota={{ windows: [], collectedAtUnixMs: Date.now(), staleAfterUnixMs: Date.now() + 60000, source: "preview", confidence: "provider_reported", parserVersion: "preview", sessionUsage: { contextUsedTokens: 157624, contextWindowTokens: 258400, cacheHitRatePercent: 99.2, cacheReadTokens: 640500000, cacheWriteTokens: 0, reasoningTokens: 708500, totalTokens: 657000000, inputTokens: 654400000, outputTokens: 2600000, totalsScope: "session", observedAtUnixMs: Date.now() } }} />
           <PermissionPicker client={client} executor={{providerId:"claude-code",installationId:"ins_preview"}} taskId="tsk_preview" disabled={false} onChange={()=>{}} />
         </div>

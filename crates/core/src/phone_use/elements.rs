@@ -297,6 +297,12 @@ pub(super) fn ios_reader(data: &Value) -> Snapshot {
 
 /// A `uiautomator dump`: `<node>` elements whose `bounds` are `[x1,y1][x2,y2]` in pixels.
 pub(super) fn android(xml: &str) -> Snapshot {
+    android_for_app(xml, None)
+}
+
+/// Retain the full display bounds, but never turn a system dialog or a
+/// background app into a candidate for an app-specific interaction.
+pub(super) fn android_for_app(xml: &str, package: Option<&str>) -> Snapshot {
     let nodes: Vec<Vec<(String, String)>> = xml
         .match_indices("<node")
         .filter_map(|(start, _)| attributes(&xml[start + "<node".len()..]))
@@ -316,6 +322,9 @@ pub(super) fn android(xml: &str) -> Snapshot {
     };
     for node in &nodes {
         let text = |key| attribute(node, key).unwrap_or_default();
+        if package.is_some_and(|p| text("package") != p) {
+            continue;
+        }
         let flag = |key| attribute(node, key) == Some("true");
         let class = text("class");
         let role = class.rsplit('.').next().unwrap_or(class);

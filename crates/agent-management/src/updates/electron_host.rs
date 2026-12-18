@@ -90,15 +90,17 @@ pub fn opencode_app(executable: &Path) -> Option<PathBuf> {
         .extension()
         .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
     {
-        vec![
+        // The per-user default, then a folder the user chose in the installer.
+        let mut apps = vec![
             crate::user_data_dir(home, "LOCALAPPDATA", "AppData/Local")
                 .join("Programs/ai.opencode.desktop"),
-        ]
+        ];
+        apps.extend(agent_registry::windows_registered_install_directories(
+            "OpenCode",
+        ));
+        apps
     } else {
-        vec![
-            home.join("Applications/OpenCode.app"),
-            PathBuf::from("/Applications/OpenCode.app"),
-        ]
+        agent_registry::macos_app_bundles("OpenCode.app", &context)
     };
     Some(
         candidates

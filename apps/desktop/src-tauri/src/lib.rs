@@ -156,6 +156,43 @@ fn acquire_host_lease(app_data: &std::path::Path) -> Result<HostLease, StartupFa
     Ok(HostLease { file })
 }
 
+/// A development checkout can require a newer store than the installed app.
+/// Route the entire service (lease, endpoint and side files included) before
+/// startup. Never retry a failed open against a blank database.
+#[cfg(all(debug_assertions, not(feature = "review-acceptance")))]
+fn development_data_directory(
+    default: std::path::PathBuf,
+    override_dir: Option<std::ffi::OsString>,
+) -> Result<std::path::PathBuf, &'static str> {
+    if let Some(value) = override_dir {
+        let path = std::path::PathBuf::from(value);
+        if !path.is_absolute() {
+            return Err("isolated data directory must be absolute");
+        }
+        return Ok(path);
+    }
+
+    let version = rusqlite::Connection::open_with_flags(
+        default.join("app-v5.db"),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )
+    .and_then(|db| db.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0)));
+    let current = agent_store::STORE_FORMAT_VERSION;
+    // Unknown, damaged, unversioned and newer stores retain the normal
+    // diagnostics. Only a positively identified older format is isolated.
+    if let Ok(previous) = version
+        && (1..current).contains(&previous)
+    {
+        let name = format!("dev-store-v{current}");
+        eprintln!(
+            "DogCodes dev: default database format {previous} is older than {current}. \
+             Using separate data in {name}/. Original projects and conversations remain in the default database."
+        );
+        return Ok(default.join(name));
+    }
+    Ok(default)
+}
+
 fn prepare_desktop_storage(
     app_data: &std::path::Path,
 ) -> Result<(SqliteStore, std::path::PathBuf), StartupFailureCode> {
@@ -615,8 +652,8 @@ fn core_startup_trace(window: tauri::WebviewWindow, stage: String, elapsed_ms: u
     {
         return;
     }
-    if let Ok(directory) = window.app_handle().path().app_data_dir() {
-        daemon::record_frontend_startup(&directory, &stage, elapsed_ms);
+    if let Some(directory) = window.try_state::<service_diagnostics::DiagnosticDirectory>() {
+        daemon::record_frontend_startup(&directory.0, &stage, elapsed_ms);
     }
 }
 
@@ -859,6 +896,14 @@ async fn core_refresh_agent_accounts(
     // Accounts that started now have quota to read and can take conversations.
     let _ = app.emit("quota-provider-ready", ());
     Ok(view)
+}
+
+#[tauri::command]
+async fn core_workflow(
+    state: tauri::State<'_, DesktopState>,
+    call: agent_core::workflow::WorkflowCall,
+) -> Result<serde_json::Value, String> {
+    state.core.workflow(call).await
 }
 
 #[tauri::command]
@@ -1406,16 +1451,10 @@ pub fn run() {
             {
                 let app_data = app.path().app_data_dir()?;
                 #[cfg(debug_assertions)]
-                let app_data = match std::env::var_os("DOGCODES_DESKTOP_DATA_DIR") {
-                    Some(value) => {
-                        let path = std::path::PathBuf::from(value);
-                        if !path.is_absolute() {
-                            return Err("isolated data directory must be absolute".into());
-                        }
-                        path
-                    }
-                    None => app_data,
-                };
+                let app_data = development_data_directory(
+                    app_data,
+                    std::env::var_os("DOGCODES_DESKTOP_DATA_DIR"),
+                )?;
                 service_diagnostics::install(&app_data);
                 agent_accounts::install(&app_data);
                 app.manage(service_diagnostics::DiagnosticDirectory(app_data.clone()));
@@ -1506,6 +1545,7 @@ pub fn run() {
                 tauri::async_runtime::block_on(async {
                     core.register_driver(fake_driver).await;
                     initialize_builtin_installations(&core).await;
+                    tauri::async_runtime::spawn(Core::run_workflows(Arc::downgrade(&core)));
                 });
                 app.manage(DesktopState {
                     core: daemon::CoreClient::local_at(Arc::clone(&core), &app_data),
@@ -1574,6 +1614,7 @@ pub fn run() {
             core_execution_target,
             external_links::open_website,
             agent_login::open_agent_login,
+            agent_login::open_agent_install,
             app_update::app_update_ready,
             app_update::app_update_install,
             attachments::core_save_attachment,
@@ -1661,6 +1702,7 @@ pub fn run() {
             core_export_startup_diagnostics,
             core_startup_trace,
             core_bootstrap,
+            core_workflow,
             core_agent_preferences,
             core_agent_accounts,
             core_refresh_agent_accounts,
@@ -3104,6 +3146,66 @@ esac
         assert_eq!(std::fs::read(&path).unwrap(), before);
     }
 
+    #[cfg(all(debug_assertions, not(feature = "review-acceptance")))]
+    #[test]
+    fn development_data_directory_isolates_older_store_and_reopens_the_same_dev_store() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        let path = root.join("app-v5.db");
+        let current = agent_store::STORE_FORMAT_VERSION;
+        let db = rusqlite::Connection::open(&path).unwrap();
+        db.execute_batch(
+            "CREATE TABLE old_data(value TEXT); INSERT INTO old_data VALUES ('keep');",
+        )
+        .unwrap();
+        db.pragma_update(None, "user_version", current - 1).unwrap();
+        drop(db);
+        let original = std::fs::read(&path).unwrap();
+        let select = || development_data_directory(root.into(), None).unwrap();
+        let dev = select();
+        assert_eq!(dev, root.join(format!("dev-store-v{current}")));
+        let (store, scratch) = prepare_desktop_storage(&dev).unwrap();
+        assert_eq!(scratch, dev.join("scratch"));
+        assert!(!root.join("scratch").exists());
+        drop(store);
+        assert_eq!(select(), dev);
+        drop(prepare_desktop_storage(&select()).unwrap());
+        assert_eq!(std::fs::read(&path).unwrap(), original);
+        assert_eq!(
+            development_data_directory(root.into(), Some(root.into())).unwrap(),
+            root
+        );
+        assert!(development_data_directory(root.into(), Some("relative".into())).is_err());
+    }
+
+    #[cfg(all(debug_assertions, not(feature = "review-acceptance")))]
+    #[test]
+    fn development_data_directory_preserves_first_launch_and_storage_errors() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        let path = root.join("app-v5.db");
+        let select = || development_data_directory(root.into(), None).unwrap();
+        assert_eq!(select(), root);
+        assert!(!path.exists());
+        std::fs::write(&path, b"damaged fixture").unwrap();
+        assert_eq!(select(), root);
+        assert!(prepare_desktop_storage(&select()).is_err());
+        let clean = root.join("clean");
+        drop(prepare_desktop_storage(&clean).unwrap());
+        assert_eq!(
+            development_data_directory(clean.clone(), None).unwrap(),
+            clean
+        );
+        rusqlite::Connection::open(clean.join("app-v5.db"))
+            .unwrap()
+            .pragma_update(None, "user_version", agent_store::STORE_FORMAT_VERSION + 1)
+            .unwrap();
+        assert_eq!(
+            development_data_directory(clean.clone(), None).unwrap(),
+            clean
+        );
+    }
+
     #[test]
     fn first_launch_prepares_store_and_scratch() {
         let directory = tempfile::tempdir().unwrap();
@@ -3179,8 +3281,10 @@ esac
             include_str!("../../../../drivers/manifests/grok.toml"),
             include_str!("../../../../drivers/manifests/zcode.toml"),
             include_str!("../../../../drivers/manifests/codebuddy.toml"),
+            include_str!("../../../../drivers/manifests/workbuddy.toml"),
             include_str!("../../../../drivers/manifests/antigravity.toml"),
             include_str!("../../../../drivers/manifests/pi.toml"),
+            include_str!("../../../../drivers/manifests/muse.toml"),
             include_str!("../../../../drivers/manifests/opencode.toml"),
             include_str!("../../../../drivers/manifests/deepseek-harness.toml"),
             include_str!("../../../../drivers/manifests/kiro.toml"),

@@ -28,6 +28,8 @@ impl crate::AcceptedExecution {
         analyze_with_driver(
             self.driver.clone(),
             packet,
+            None,
+            None,
             Some(self.auxiliary_activity.lease(None)),
         )
         .await
@@ -37,6 +39,8 @@ impl crate::AcceptedExecution {
     pub async fn analyze_project_commands_with_lifetime(
         &self,
         packet: String,
+        model: Option<String>,
+        thinking: Option<String>,
         lifetime: std::sync::Arc<dyn AnalysisLifetime>,
     ) -> Result<String, String> {
         if packet.len() > 180_000 {
@@ -45,6 +49,8 @@ impl crate::AcceptedExecution {
         analyze_with_driver(
             self.driver.clone(),
             packet,
+            model,
+            thinking,
             Some(self.auxiliary_activity.lease(Some(lifetime))),
         )
         .await
@@ -54,6 +60,8 @@ impl crate::AcceptedExecution {
 async fn analyze_with_driver(
     driver: std::sync::Arc<dyn driver_api::AgentDriver>,
     packet: String,
+    model: Option<String>,
+    thinking: Option<String>,
     lifetime: Option<std::sync::Arc<dyn AnalysisLifetime>>,
 ) -> Result<String, String> {
     let driver = driver
@@ -64,9 +72,9 @@ async fn analyze_with_driver(
         driver.clone(),
         lifetime,
         crate::auxiliary_session::Purpose::Analysis,
-        |driver, cwd, _| async move {
+        move |driver, cwd, _| async move {
             driver
-                .create_analysis_session(&cwd)
+                .create_selected_analysis_session(&cwd, model.as_deref(), thinking.as_deref())
                 .await
                 .map_err(|e| e.to_string())
         },
@@ -128,6 +136,7 @@ mod tests {
     };
     struct Driver {
         inner: driver_api::FakeDriver,
+        selection: Mutex<Option<(String, String)>>,
         events: Mutex<Vec<DriverEvent>>,
         interrupted: AtomicBool,
         stopped: Arc<AtomicBool>,
@@ -170,6 +179,17 @@ mod tests {
                 self.create_release.notified().await;
             }
             Ok(SessionHandle::new("analysis".into()))
+        }
+        async fn create_selected_analysis_session(
+            &self,
+            directory: &str,
+            model: Option<&str>,
+            thinking: Option<&str>,
+        ) -> Result<SessionHandle, DriverError> {
+            *self.selection.lock().unwrap() = model
+                .zip(thinking)
+                .map(|(model, thinking)| (model.to_owned(), thinking.to_owned()));
+            self.create_analysis_session(directory).await
         }
         async fn prompt(
             &self,
@@ -232,6 +252,7 @@ mod tests {
     fn driver(events: Vec<DriverEvent>) -> Arc<Driver> {
         Arc::new(Driver {
             inner: driver_api::FakeDriver::new("fake").unwrap(),
+            selection: Mutex::default(),
             events: Mutex::new(events),
             interrupted: AtomicBool::new(false),
             stopped: Arc::new(AtomicBool::new(false)),
@@ -272,10 +293,20 @@ mod tests {
             events.push(complete());
             let driver = driver(events);
             assert_eq!(
-                analyze_with_driver(driver.clone(), "macos".into(), None)
-                    .await
-                    .unwrap(),
+                analyze_with_driver(
+                    driver.clone(),
+                    "macos".into(),
+                    Some("model".into()),
+                    Some("high".into()),
+                    None
+                )
+                .await
+                .unwrap(),
                 expected
+            );
+            assert_eq!(
+                *driver.selection.lock().unwrap(),
+                Some(("model".into(), "high".into()))
             );
             assert!(driver.stopped.load(Ordering::SeqCst));
             assert!(!driver.interrupted.load(Ordering::SeqCst));
@@ -289,7 +320,7 @@ mod tests {
             summary: "run".into(),
         }]);
         assert!(
-            analyze_with_driver(driver.clone(), "macos".into(), None)
+            analyze_with_driver(driver.clone(), "macos".into(), None, None, None)
                 .await
                 .is_err()
         );
@@ -334,7 +365,8 @@ mod tests {
             let lifetime = Arc::new(Lifetime(released.clone()));
             let analysis_driver = driver.clone();
             let worker = tokio::spawn(async move {
-                analyze_with_driver(analysis_driver, "macos".into(), Some(lifetime)).await
+                analyze_with_driver(analysis_driver, "macos".into(), None, None, Some(lifetime))
+                    .await
             });
             wait_for_signal(&driver.entered, "prompt entry").await;
             if !panic {
@@ -359,7 +391,7 @@ mod tests {
         let lifetime = Arc::new(Lifetime(released.clone()));
         let analysis_driver = driver.clone();
         let worker = tokio::spawn(async move {
-            analyze_with_driver(analysis_driver, "macos".into(), Some(lifetime)).await
+            analyze_with_driver(analysis_driver, "macos".into(), None, None, Some(lifetime)).await
         });
         wait_for_signal(&driver.closing, "session shutdown").await;
         worker.abort();
@@ -394,7 +426,8 @@ mod tests {
             released: released.clone(),
             pending: pending.clone(),
         });
-        let result = analyze_with_driver(driver.clone(), "macos".into(), Some(lifetime)).await;
+        let result =
+            analyze_with_driver(driver.clone(), "macos".into(), None, None, Some(lifetime)).await;
         assert!(result.unwrap_err().contains("backendText.mfd1e8505"));
         assert!(pending.load(Ordering::SeqCst));
         assert!(!released.load(Ordering::SeqCst));
@@ -419,7 +452,7 @@ mod tests {
         let lifetime = Arc::new(Lifetime(released.clone()));
         let analysis_driver = driver.clone();
         let worker = tokio::spawn(async move {
-            analyze_with_driver(analysis_driver, "macos".into(), Some(lifetime)).await
+            analyze_with_driver(analysis_driver, "macos".into(), None, None, Some(lifetime)).await
         });
         wait_for_signal(&driver.creating, "session creation").await;
         worker.abort();

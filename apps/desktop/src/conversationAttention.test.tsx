@@ -150,3 +150,36 @@ it("ranks what needs action above what can wait", () => {
   expect(strongestAttention(["completed", "failed"])).toBe("failed");
   expect(strongestAttention([undefined])).toBeUndefined();
 });
+
+it("only announces the verified delivery once and opens its workflow on click", async () => {
+  const open = vi.fn();
+  function Delivery() {
+    current = useConversationAttention({ client, tasks: [task("child")], viewingTaskId: null, onOpen, onOpenWorkflow: open });
+    return null;
+  }
+  await act(async () => root.render(<Delivery />));
+  await send(event("turn.completed", "child", { workflowId:"wfl_points" }));
+  const ready = event("workflow.ready", "wfl_points", { step: { candidates:false } });
+  ready.stream.streamType = "workflow";
+  await send({...ready, eventType:"workflow.checked"});
+  await send({...ready, payload:{step:{prerequisite:true}}});
+  expect(notifications()).toHaveLength(0);
+  await send(ready);
+  await send(ready);
+  expect(notifications()).toEqual([{taskId:"wfl_points",title:"dog.codes",body:"集成版本已通过检查，请验收"}]);
+  eventApi.handler?.({payload:"wfl_points"});
+  expect(open).toHaveBeenCalledWith("wfl_points");
+  expect(onOpen).not.toHaveBeenCalled();
+});
+
+it("notifies once per distinct coordination question without alerting on automatic decisions",async()=>{
+  await show([]);
+  const question=event("workflow.question","wfl_question");
+  question.stream.streamType="workflow";
+  await send({...question,eventType:"workflow.coordinated"});
+  expect(notifications()).toHaveLength(0);
+  await send({...question,sequence:4});
+  await send({...question,sequence:4});
+  await send({...question,sequence:9});
+  expect(notifications()).toHaveLength(2);
+});

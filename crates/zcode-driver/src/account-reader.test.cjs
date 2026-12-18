@@ -226,7 +226,7 @@ test('zai_cn: quota uses the linked BigModel account of a z.ai China login', asy
       { type: 'TOKENS_LIMIT', unit: 6, number: 1, percentage: 40 },
     ] } });
   });
-  assert.deepEqual(result.snapshot.windows.map(w => [w.windowMinutes, w.usedPercent]), [[300, 20], [10080, 40]]);
+  assert.deepEqual(result.snapshot.windows.map(w => [w.windowMinutes, w.usedPercent]), [[300, 20], [10080, 40], [43200, 3]]);
   assert.equal(result.snapshot.planType, 'BigModel');
   assert.ok(!JSON.stringify(result).includes('fixture-linked-token'));
   // A refused token is reported in the body with HTTP 200; that is a sign-in problem.

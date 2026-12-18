@@ -1,6 +1,6 @@
 import { createContext, Fragment, useEffect, useState } from "react";
 import type { QuotaSnapshotView, QuotaWindow } from "@dogcodes/protocol";
-import { getGlobalResolvedLanguage, translate as t } from "./i18n";
+import { getGlobalResolvedLanguage, translate as t, type ResolvedLanguage } from "./i18n";
 import { shownDetail, shownPercent, useQuotaDisplay, type QuotaDisplay } from "./quotaDisplay";
 import { composerQuotaWindows, formatProviderBalance, formatResetCountdown, formatResetTime, nativeResetDisplay, pickerQuotaWindows, pickerWindowLabel, quotaColor, quotaIsLow, quotaNativeResetLabel, quotaWindowHasReset, remainingPercent } from "./quotaPresentation";
 
@@ -23,6 +23,25 @@ function meterReading(window: QuotaWindow, mode: QuotaDisplay) {
   return { pendingReset, remaining, text, detail };
 }
 
+export function quotaMeterRows(windows: QuotaWindow[], quota: QuotaSnapshotView["quota"], providerId: string, mode: QuotaDisplay, lang: ResolvedLanguage) {
+  return windows.map((window) => {
+    const reading = meterReading(window, mode);
+    const label = pickerWindowLabel(window, providerId, lang);
+    const resetLabel = quota
+      ? window.resetsAtUnix != null
+        ? t("agentUi.resetAt", { time: formatResetTime(window.resetsAtUnix, Date.now(), lang) })
+        : quotaNativeResetLabel(quota, window, lang)
+      : "";
+    // A native reading has only a date, which a countdown would make look more exact than it is.
+    const counting = window.resetsAtUnix != null && !reading.pendingReset;
+    const resetText = reading.pendingReset ? t("quota.resetDue")
+      : counting ? formatResetCountdown(window.resetsAtUnix!, Date.now(), lang)
+      : quota ? nativeResetDisplay(quota, window, lang) : "";
+    const exact = counting ? `${t("quota.resetsIn", { time: formatResetCountdown(window.resetsAtUnix!, Date.now(), lang, true) })}\n` : "";
+    return { id: window.id, label, resetAt: resetLabel, resetLabel: `${exact}${resetLabel}`, resetText, ...reading };
+  });
+}
+
 /** Compact quota rows inside an Agent picker option, or the shorter set under the composer. */
 export function AgentQuotaRing({ quota, providerId, model = null, composer = false }: { quota: QuotaSnapshotView["quota"]; providerId: string; model?: string | null; composer?: boolean }) {
   const lang = getGlobalResolvedLanguage();
@@ -37,34 +56,21 @@ export function AgentQuotaRing({ quota, providerId, model = null, composer = fal
   const windows = (composer ? composerQuotaWindows : pickerQuotaWindows)(quota?.windows ?? [], providerId, model);
   if (!windows.length && quota?.balances?.length) {
     const rows = quota.balances.map((balance) => ({
-      label: balance.label,
       value: formatProviderBalance(balance.amount, balance.currency, lang),
+      granted: !!balance.granted,
     }));
-    const label = rows.map((row) => row.value).join("\n");
+    // The row has room for paid money only; the tooltip lists granted money too, marked as such.
+    const paid = rows.filter((row) => !row.granted);
+    const label = rows.map((row) => row.granted ? `${row.value} · ${t("agentUi.balanceGranted", undefined, lang)}` : row.value).join("\n");
     return <span className="agent-option-quota" data-tooltip={label} aria-label={label}>
-      {rows.map((row, index) => <span className="picker-quota-amount" key={`${row.value}:${index}`}>{row.value}</span>)}
+      {(paid.length ? paid : rows).map((row, index) => <span className="picker-quota-amount" key={`${row.value}:${index}`}>{row.value}</span>)}
     </span>;
   }
   if (!windows.length) {
     const label = t("quota.noReading");
-    return <span className="agent-option-quota" data-tooltip={label} aria-label={label}><span className="quota-ring-value picker-quota-amount">?</span></span>;
+    return <span className="agent-option-quota" data-tooltip={label} aria-label={label}><span className="quota-ring-value picker-quota-amount">{composer ? "?" : "—"}</span></span>;
   }
-  const rows = windows.map((window) => {
-    const reading = meterReading(window, mode);
-    const label = pickerWindowLabel(window, providerId, lang);
-    const resetLabel = quota
-      ? window.resetsAtUnix != null
-        ? t("agentUi.resetAt", { time: formatResetTime(window.resetsAtUnix, Date.now(), lang) })
-        : quotaNativeResetLabel(quota, window, lang)
-      : "";
-    // A native reading has only a date, which a countdown would make look more exact than it is.
-    const counting = window.resetsAtUnix != null && !reading.pendingReset;
-    const resetText = reading.pendingReset ? t("quota.resetDue")
-      : counting ? formatResetCountdown(window.resetsAtUnix!, Date.now(), lang)
-      : quota ? nativeResetDisplay(quota, window, lang) : "";
-    const exact = counting ? `${t("quota.resetsIn", { time: formatResetCountdown(window.resetsAtUnix!, Date.now(), lang, true) })}\n` : "";
-    return { id: window.id, label, resetLabel: `${exact}${resetLabel}`, resetText, ...reading };
-  });
+  const rows = quotaMeterRows(windows, quota, providerId, mode, lang);
   const tooltip = rows.map((row) => [ `${row.label} ${row.detail}`, row.resetLabel, row.pendingReset ? t("quota.resetWaiting") : "" ].filter(Boolean).join("\n")).join("\n");
   return (
     <span className="agent-option-quota" data-tooltip={tooltip} aria-label={tooltip}>

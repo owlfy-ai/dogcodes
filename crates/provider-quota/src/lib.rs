@@ -110,7 +110,7 @@ impl AccountMonitor {
     fn redirected(&self, mut credential: Credential) -> Credential {
         if let Some((go, deepseek)) = &self.endpoints {
             credential.endpoint = match credential.kind {
-                Kind::Go => go.clone(),
+                Kind::Go | Kind::OpenCodeBalance => go.clone(),
                 Kind::DeepSeek
                 | Kind::DeepSeekPlatform
                 | Kind::MiniMaxCode
@@ -181,6 +181,9 @@ fn snapshot(readings: Vec<Reading>) -> Result<QuotaSnapshot, DriverError> {
                 .map_err(driver_error)
                 .and_then(|payload| match reading.kind {
                     Kind::Go => Ok((projection::go(&payload)?, Vec::new())),
+                    Kind::OpenCodeBalance => {
+                        Ok((Vec::new(), projection::opencode_balance(&payload)?))
+                    }
                     Kind::DeepSeek => Ok((Vec::new(), projection::deepseek(&payload)?)),
                     Kind::DeepSeekPlatform => {
                         Ok((Vec::new(), projection::deepseek_platform(&payload)?))

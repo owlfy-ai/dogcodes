@@ -9,7 +9,7 @@ of the desktop app (Rust targets: x86_64-pc-windows-msvc, aarch64-apple-darwin, 
 
 ## Bundled computer-use sidecar
 
-Windows x64 builds additionally include Cua Driver 0.38.0 and its UIA helper,
+Windows x64 builds additionally include Cua Driver 0.76.3 and its UIA helper,
 from https://github.com/trycua/cua (MIT, Copyright (c) 2025 Cua AI, Inc.).
 The exact upstream license is preserved in `scripts/licenses/cua-driver-MIT.txt`
 and distributed as `computer-use/LICENSE.txt`. The pinned release archive and
@@ -20197,4 +20197,32 @@ LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON
 ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
+## Muse Code icon
+
+`apps/desktop/src/assets/muse.svg` and `website/assets/agents/muse.svg` from [T3 Code](https://github.com/pingdotgg/t3code/blob/ec00ae1758/apps/mobile-nitro/src/features/modelPicker/icons/muse-light.svg).
+
+```text
+MIT License
+
+Copyright (c) 2026 T3 Tools Inc.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 ```

@@ -1,0 +1,172 @@
+.wf-assistant {
+  container: assistant / inline-size;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+  font-size: calc(14px * var(--ui-scale, 1));
+  line-height: 1.55;
+}
+.wf-main {
+  overflow: auto;
+  min-width: 0;
+  flex: 1;
+}
+.wf-assistant > .bot-toolbar {
+  justify-content: flex-end;
+  padding: 6px 14px;
+}
+.wf-content > p,
+.wf-memory > p,
+.wf-node-inputs,
+.wf-assistant small {
+  color: var(--muted);
+}
+.wf-content {
+  max-width: 850px;
+  margin: auto;
+  padding: clamp(16px, 4cqw, 46px);
+  overflow-wrap: anywhere;
+}
+.wf-content > h2 {
+  font-size: 1.65em;
+  font-weight: 580;
+  letter-spacing: -0.025em;
+  margin: 0 0 10px;
+}
+.wf-content > p {
+  margin: 8px 0 26px;
+}
+.wf-assistant
+  :where(.wf-content)
+  :where(button:not(.agent-picker-option), input:not([type="checkbox"]), select, textarea):not(
+    :where(.project-picker *)
+  ) {
+  box-sizing: border-box;
+  color: inherit;
+  background: var(--panel);
+  font: inherit;
+  padding: 8px 11px;
+  max-width: 100%;
+  min-width: 0;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+}
+.wf-assistant :where(button:not(:disabled), select, summary) {
+  cursor: pointer;
+}
+.wf-assistant button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.wf-assistant :where(.wf-content) :where(button:hover:not(:disabled), button[aria-pressed="true"]) {
+  background: var(--panel-raised);
+}
+.wf-assistant :where(button, input, select, textarea, summary):focus-visible {
+  outline: 2px solid var(--green);
+  outline-offset: 2px;
+}
+.wf-assistant .wf-primary {
+  background: var(--green);
+  border-color: transparent;
+  font-weight: 590;
+  color: #19230b;
+}
+.wf-assistant .wf-primary:hover:not(:disabled) {
+  filter: brightness(0.93);
+}
+.wf-pickers label,
+.wf-pickers > div,
+.wf-memory-edit label {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.wf-memory {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  margin-top: 20px;
+}
+.wf-pickers,
+.wf-memory-edit {
+  display: grid;
+  align-items: end;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin: 12px 0;
+}
+.wf-pickers > div > button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.wf-assistant [role="alert"] {
+  color: var(--wf-fail, #d87566);
+}
+.wf-notice {
+  padding: 10px 14px;
+  background: color-mix(in srgb, #cf9315 11%, transparent);
+  border-radius: 8px;
+}
+.wf-notice p {
+  margin: 0 0 8px;
+}
+.wf-memory-edit {
+  grid-template-columns: auto minmax(90px, 1fr) auto auto;
+}
+.wf-memory-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--line);
+}
+.wf-memory-row label {
+  flex: 1;
+  display: flex;
+  gap: 8px;
+  min-width: 0;
+}
+.wf-memory-row small {
+  display: block;
+}
+.wf-assistant input[type="checkbox"] {
+  accent-color: var(--green);
+}
+@container assistant (max-width: 760px) {
+  .wf-pickers,
+  .wf-memory-edit {
+    grid-template-columns: 1fr;
+  }
+}
+@container assistant (max-width: 520px) {
+  .wf-memory-row {
+    flex-wrap: wrap;
+  }
+  .wf-memory-row label {
+    flex-basis: 100%;
+  }
+}
+
+.wf-page-title h2 {
+  font-size: 1.42em;
+  margin: 0;
+  font-weight: 590;
+}
+.wf-project-line {
+  margin: 14px 0;
+  flex-wrap: wrap;
+}
+.wf-project-line .project-picker {
+  padding: 0;
+  height: auto;
+  max-width: 100%;
+}
+.wf-project-line .project-picker-trigger {
+  color: inherit;
+  background: color-mix(in srgb, currentColor 6%, transparent);
+  margin: 0;
+}

@@ -1,24 +1,31 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { ExecutorRef, ModelCatalog, ModelOption } from "@dogcodes/protocol";
+import type { ExecutorRef, ModelCatalog, ModelOption, QuotaSnapshot } from "@dogcodes/protocol";
 import { AgentIcon, providerLabel } from "./agentPresentation";
+import { agentLabel, ComposerPickerMenu, PickerCheck, PickerColumns, PickerListHeader } from "./ComposerPickerMenu";
 import { enabledAgents, useAgentPreferences } from "./agentPreferences";
 import { executorKey } from "./agentOptions";
 import { focusComposerInput } from "./composerFocus";
 import { DropdownRefreshIcon } from "./DropdownRefreshIcon";
-import { FloatingPopover } from "./FloatingPopover";
+import { LoadingStatus } from "./LoadingStatus";
 import { useI18n } from "./i18n";
 import type { ModelCatalogCache } from "./modelCatalogCache";
-import "./composerModelPicker.css";
+import { PickerQuotaValue, useModelPickerQuota } from "./ModelPickerQuota";
 
 export interface ComposerModelOption {
   key: string;
   executor: ExecutorRef;
   /** Which managed account this is; absent for the agent's own login. */
   detail?: string | null;
+  quota?: QuotaSnapshot | null;
 }
 
 // Known effort ids get translated labels; unknown ones keep the agent's label.
 const knownEfforts = new Set(["off", "auto", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"]);
+export function useEffortLabel() {
+  const { t } = useI18n();
+  return (id: string | null, fallback?: string) => (id && knownEfforts.has(id) ? t(`modelPicker.effort.${id}`) : undefined) ?? fallback;
+}
+
 const knownRefusals = new Set(["insufficient_balance", "access_denied", "subscription_required"]);
 const EMPTY: ModelCatalog = { models: [], defaultModel: null };
 
@@ -29,10 +36,17 @@ const EMPTY: ModelCatalog = { models: [], defaultModel: null };
  */
 export function ComposerModelPicker({
   options, current, currentDetail, catalog, model, thinking, loading, refreshing = false, error, disabled,
-  refreshDisabled = false, modelCache, versionOf, onRetry, onOpen, onSelectAgent, onChoose,
+  triggerLabel, defaultLabel, resetOption, allowEffort = true, refreshDisabled = false, modelCache, versionOf, onRetry, onOpen, onSelectAgent, onChoose, onChooseDefault, onDismiss, disableUnavailable = false,
+  label, placeholder, triggerTooltip: tooltip, placement, open: controlledOpen, onOpenChange, returnToComposer = true, closeOnAgentSelect = false,
+  showQuotaFallback = false, loadingOptions = false,
 }: {
   options: ComposerModelOption[];
-  current: ExecutorRef;
+  triggerLabel?: string;
+  defaultLabel?: string;
+  resetOption?: { label: string; active: boolean; select: () => void };
+  /** Some services accept a model but no reasoning effort. */
+  allowEffort?: boolean;
+  current: ExecutorRef | undefined;
   currentDetail?: string | null;
   /** The current agent's catalog, as the composer already reads it. */
   catalog: ModelCatalog;
@@ -48,48 +62,67 @@ export function ComposerModelPicker({
   versionOf?: (executor: ExecutorRef) => string | null;
   onRetry: () => void;
   onOpen?: () => void;
+  onDismiss?: () => void;
+  disableUnavailable?: boolean;
+  /** Explicit native default, for callers that store a nullable selection. */
+  onChooseDefault?: (executor: ExecutorRef) => void;
   onSelectAgent: (executor: ExecutorRef) => void;
   onChoose: (executor: ExecutorRef, model: string, thinking: string | null) => void;
+  label?: string;
+  placeholder?: string;
+  triggerTooltip?: string;
+  placement?: "bottom";
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  returnToComposer?: boolean;
+  closeOnAgentSelect?: boolean;
+  showQuotaFallback?: boolean;
+  loadingOptions?: boolean;
 }) {
   const { t } = useI18n();
-  const effortLabel = (id: string | null, fallback?: string) => (id && knownEfforts.has(id) ? t(`modelPicker.effort.${id}`) : undefined) ?? fallback;
-  const [open, setOpen] = useState(false);
+  const effortLabel = useEffortLabel();
+  const [localOpen, setLocalOpen] = useState(false);
+  const open = controlledOpen ?? localOpen;
+  const setOpen = onOpenChange ?? setLocalOpen;
   const [query, setQuery] = useState("");
   const [focus, setFocus] = useState<{ key: string; model: string } | null>(null);
   const [others, setOthers] = useState<Record<string, ModelCatalog>>({});
   const root = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
-  const list = useRef<HTMLDivElement>(null);
   const preferences = useAgentPreferences();
   // Keyed by sign-in, so the current agent is found however a caller names its options.
   const agents = enabledAgents(options, option => option.executor.providerId, preferences).map(option => ({ ...option, key: executorKey(option.executor) }));
   const currentKey = executorKey(current);
-  const hasModels = current.providerId !== "fake";
-
-  const selected = model ? catalog.models.find(option => option.id === model) : catalog.models[0];
+  const quotaFor = useModelPickerQuota(agents, open);
+  const currentQuota = quotaFor(currentKey, model);
+  const alert = currentQuota?.warning && !triggerLabel ? currentQuota : undefined;
+  const hasModels = !!current && current.providerId !== "fake";
+  const selected = catalog.models.find(option => option.id === model);
   const effectiveThinking = thinking ?? selected?.defaultThinking ?? null;
-  const agentName = providerLabel(current.providerId);
-  const modelLabel = !hasModels ? agentName : selected?.label ?? t(model ? "modelPicker.savedModel" : loading ? "modelPicker.model" : "modelPicker.chooseModel");
+  const agentName = current ? providerLabel(current.providerId) : t("agentPicker.empty");
+  const modelLabel = !hasModels ? agentName : onChooseDefault && !model ? agentName + " · " + t("modelPicker.default") : selected?.label ?? t(model ? "modelPicker.savedModel" : loading ? "modelPicker.model" : "modelPicker.chooseModel");
   const efforts = selected?.thinkingOptions ?? [];
-  const thinkingLabel = efforts.length || thinking
+  const thinkingLabel = allowEffort && (efforts.length || thinking)
     ? effortLabel(effectiveThinking, efforts.find(option => option.id === effectiveThinking)?.label) ?? t(thinking ? "modelPicker.savedEffort" : "modelPicker.default")
     : null;
 
   const close = (refocus = true) => {
+    setOthers({});
+    onDismiss?.();
     setOpen(false);
     setQuery("");
     setFocus(null);
-    if (refocus && !focusComposerInput(root.current)) trigger.current?.focus();
+    if (refocus && (!returnToComposer || !focusComposerInput(root.current))) trigger.current?.focus();
   };
   useEffect(() => {
     if (!open) return;
     const outside = (event: PointerEvent) => { if (!root.current?.contains(event.target as Node)) close(false); };
-    const escape = (event: KeyboardEvent) => { if (event.key === "Escape") { event.stopPropagation(); close(false); trigger.current?.focus(); } };
+    const escape = (event: KeyboardEvent) => { if (event.key === "Escape" && !event.isComposing) { event.preventDefault(); event.stopPropagation(); close(false); trigger.current?.focus(); } };
     document.addEventListener("pointerdown", outside);
     document.addEventListener("keydown", escape);
     return () => { document.removeEventListener("pointerdown", outside); document.removeEventListener("keydown", escape); };
   });
-  useEffect(() => { if (disabled) setOpen(false); }, [disabled]);
+  useEffect(() => { if (disabled && open) close(false); }, [disabled, open]);
 
   // Search reaches every agent; their catalogs are usually warm already.
   const searching = query.trim().length > 0;
@@ -107,12 +140,11 @@ export function ComposerModelPicker({
     }
     return () => { active = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- read once per opened search.
-  }, [open, searching, currentKey]);
+  }, [open, searching, currentKey, modelCache, agents.map(option => option.key).join("|")]);
 
   const catalogOf = (option: ComposerModelOption) => option.key === currentKey ? catalog : others[option.key] ?? EMPTY;
-  const agentLabel = (option: ComposerModelOption) => [providerLabel(option.executor.providerId), option.detail].filter(Boolean).join(" · ");
   const rows = useMemo(() => {
-    if (!searching) return catalog.models.map(entry => ({ option: agents.find(option => option.key === currentKey) ?? { key: currentKey, executor: current }, model: entry }));
+    if (!searching) return current ? catalog.models.map(entry => ({ option: agents.find(option => option.key === currentKey) ?? { key: currentKey, executor: current }, model: entry })) : [];
     const needle = query.trim().toLowerCase();
     return agents.flatMap(option => {
       const agentMatches = agentLabel(option).toLowerCase().includes(needle);
@@ -121,27 +153,29 @@ export function ComposerModelPicker({
         .map(entry => ({ option, model: entry }));
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [searching, query, catalog, others, agents.map(option => option.key).join("|"), currentKey]);
+  }, [searching, query, catalog, others, agents.map(option => agentLabel(option) + option.key).join("|"), currentKey]);
 
   const isChosen = (key: string, id: string) => key === currentKey && selected?.id === id;
   const focused = (() => {
     const wanted = focus ?? (selected ? { key: currentKey, model: selected.id } : null);
     return rows.find(row => row.option.key === wanted?.key && row.model.id === wanted?.model)
-      ?? (!searching && wanted?.key === currentKey ? catalog.models.filter(entry => entry.id === wanted.model).map(entry => ({ option: { key: currentKey, executor: current }, model: entry }))[0] : undefined)
       ?? rows[0];
   })();
+  const headerQuota = !searching && focus?.key === currentKey
+    ? quotaFor(currentKey, focus.model, true) ?? currentQuota : currentQuota;
   const focusedEfforts = focused?.model.thinkingOptions ?? [];
   const focusedThinking = focused && isChosen(focused.option.key, focused.model.id) ? effectiveThinking : null;
 
   const chooseModel = (option: ComposerModelOption, entry: ModelOption) => {
-    onChoose(option.executor, entry.id, isChosen(option.key, entry.id) ? thinking : entry.defaultThinking ?? null);
+    onChoose(option.executor, entry.id, !allowEffort ? null : isChosen(option.key, entry.id) ? thinking : entry.defaultThinking ?? null);
     close();
   };
   // Clicking a model only shows its reasoning efforts; picking an effort is what changes the
   // selection, so nobody wonders whether a click already switched models. A model with no
   // efforts to pick has nothing more to decide, so its click is the choice.
   const pickModel = (option: ComposerModelOption, entry: ModelOption) => {
-    if (!entry.thinkingOptions?.length) { chooseModel(option, entry); return; }
+    if (disableUnavailable && entry.unavailableReason) return;
+    if (!allowEffort || !entry.thinkingOptions?.length) { chooseModel(option, entry); return; }
     setFocus({ key: option.key, model: entry.id });
   };
   const chooseEffort = (effort: string) => {
@@ -151,93 +185,94 @@ export function ComposerModelPicker({
   };
   const toggle = () => {
     if (open) { close(false); return; }
-    if (error && !loading && !refreshDisabled) onRetry(); else onOpen?.();
+    onOpen?.();
+    if (error && !loading && !refreshDisabled) onRetry();
     setOpen(true);
   };
 
   const missingModel = !!model && !selected && !loading;
-  const triggerTooltip = [currentDetail ? `${agentName} · ${currentDetail}` : agentName, hasModels ? modelLabel : null, thinkingLabel].filter(Boolean).join(" · ");
+  const triggerTooltip = [agentName, currentDetail, hasModels && (!onChooseDefault || model) ? modelLabel : null, thinkingLabel].filter(Boolean).join(" · ");
+  const pickerLabel = label ?? t("modelPicker.selectAgentModel");
   return <div className="composer-model-picker" ref={root}>
     <button type="button" ref={trigger} className="composer-model-trigger" aria-haspopup="dialog" aria-expanded={open}
-      aria-label={t("modelPicker.selectAgentModel")} data-tooltip={triggerTooltip} disabled={disabled} onClick={toggle}>
-      <AgentIcon providerId={current.providerId} size="small" />
-      <span className="composer-model-name composer-control-label">{modelLabel}</span>
-      {thinkingLabel && <span className="composer-model-effort">{thinkingLabel}</span>}
+      aria-label={pickerLabel} aria-description={alert?.description}
+      data-tooltip={tooltip ?? triggerLabel ?? triggerTooltip} data-tooltip-rows={alert?.tooltip} disabled={disabled} onClick={toggle}>
+      {current && <span className="model-trigger-icon" data-low={alert ? true : undefined}><AgentIcon providerId={current.providerId} size="small" /></span>}
+      <span className="composer-model-name composer-control-label">{triggerLabel ?? modelLabel}</span>
+      {!triggerLabel && thinkingLabel && <span className="composer-model-effort">{thinkingLabel}</span>}
     </button>
-    {open && <FloatingPopover className="composer-model-menu" role="dialog" aria-label={t("modelPicker.selectAgentModel")} layout="column">
-      <label className="composer-model-search">
-        <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.75" cy="8.75" r="5.5" /><path d="m13 13 4 4" /></svg>
-        <input autoFocus type="search" value={query} placeholder={t("modelPicker.searchAll")} aria-label={t("modelPicker.searchAll")}
-          onChange={event => { setQuery(event.target.value); setFocus(null); }}
-          onKeyDown={event => {
-            if (event.key === "Enter" && rows[0]) { event.preventDefault(); pickModel(rows[0].option, rows[0].model); }
-            if (event.key === "ArrowDown") { event.preventDefault(); list.current?.querySelector<HTMLButtonElement>("button")?.focus(); }
-          }} />
-      </label>
-      <div className="composer-model-body">
-        <nav className="composer-model-rail" aria-label={t("composer.selectAgent")}>
-          {agents.map(option => {
-            const active = option.key === currentKey;
-            const label = agentLabel(option);
-            return <button type="button" key={option.key} className={`agent-picker-option${active ? " active" : ""}`} aria-label={label}
-              aria-pressed={active} data-tooltip={label} onClick={() => { setQuery(""); setFocus(null); if (!active) onSelectAgent(option.executor); }}>
-              <AgentIcon providerId={option.executor.providerId} size="small" />
-              {option.detail && <span className="composer-model-account" aria-hidden="true">{option.detail.slice(0, 1).toUpperCase()}</span>}
-            </button>;
-          })}
-        </nav>
-        <div className="composer-model-list" ref={list} onKeyDown={event => {
+    {open && <ComposerPickerMenu label={pickerLabel} placeholder={placeholder ?? t("modelPicker.searchAll")} placement={placement}
+      query={query} onQuery={value => { setQuery(value); setFocus(null); }}
+      onEnter={() => { if (rows[0] && !(loading && rows[0].option.key === currentKey)) pickModel(rows[0].option, rows[0].model); }}>
+      <PickerColumns agents={agents} selectedKey={currentKey} allowEffort={allowEffort}
+        readingFor={option => option.key === currentKey ? headerQuota : quotaFor(option.key, null)}
+        onSelect={option => {
+          if (closeOnAgentSelect) { onSelectAgent(option.executor); close(); return; }
+          setQuery(""); setFocus(null);
+          if (option.key !== currentKey) onSelectAgent(option.executor);
+        }}>
+        <div className="composer-model-list" data-popover-scroll="" onKeyDown={event => {
           if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
-          const buttons = [...(list.current?.querySelectorAll<HTMLButtonElement>("button.composer-model-option") ?? [])];
+          const buttons = [...event.currentTarget.querySelectorAll<HTMLButtonElement>("button.composer-model-option:not(:disabled)")];
           const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
           const next = buttons[index + (event.key === "ArrowDown" ? 1 : -1)];
           if (next) { event.preventDefault(); next.focus(); }
         }}>
-          {!searching && <header>
-            <span data-tooltip-overflow="">{currentDetail ? `${agentName} · ${currentDetail}` : agentName}</span>
-            {hasModels && <button type="button" className="model-refresh" aria-busy={loading || refreshing}
+          {!searching && current && <PickerListHeader name={currentDetail ? agentName + " · " + currentDetail : agentName} reading={headerQuota}
+            quotaFallback={showQuotaFallback ? t("quota.noReading") : undefined}
+            actions={hasModels && <button type="button" className="model-refresh" aria-busy={loading || refreshing}
               aria-label={t(loading || refreshing ? "modelPicker.loading" : "modelPicker.refreshModels")}
               data-tooltip={t(loading || refreshing ? "modelPicker.loading" : refreshDisabled ? "modelPicker.refreshDisabled" : "modelPicker.refreshTooltip")}
               disabled={loading || refreshing || refreshDisabled} onClick={onRetry}>
               <DropdownRefreshIcon refreshing={loading || refreshing} />
-            </button>}
-          </header>}
+            </button>} />}
+          {!searching && resetOption && <button type="button" className="composer-model-option" aria-pressed={resetOption.active}
+            onClick={() => { resetOption.select(); close(); }}>{resetOption.label}
+            {resetOption.active && <PickerCheck />}
+          </button>}
+          {!searching && current && onChooseDefault && <button type="button" className="composer-model-option" aria-pressed={!model && !resetOption?.active}
+            onClick={() => { onChooseDefault(current); close(); }}>{defaultLabel ?? t("modelPicker.default")}</button>}
           {!searching && error && <p className="model-message" role="status">{t(catalog.models.length ? "modelPicker.refreshFailed" : "modelPicker.loadFailed")}</p>}
           {!searching && missingModel && !error && <p className="model-message" role="status">{t("modelPicker.modelMissing")}</p>}
           {rows.map(({ option, model: entry }) => {
             const chosen = isChosen(option.key, entry.id);
+            const reading = quotaFor(option.key, entry.id, true);
             const reason = entry.unavailableReason && knownRefusals.has(entry.unavailableReason) ? entry.unavailableReason : null;
             const isFocused = focused?.option.key === option.key && focused.model.id === entry.id;
-            return <button type="button" key={`${option.key}:${entry.id}`} disabled={loading && option.key === currentKey}
+            return <button type="button" key={`${option.key}:${entry.id}`} disabled={(loading && option.key === currentKey) || (disableUnavailable && !!entry.unavailableReason)}
               className={["composer-model-option", chosen ? "selected" : "", isFocused ? "focused" : "", reason ? "unavailable" : ""].filter(Boolean).join(" ")}
-              aria-pressed={chosen} data-tooltip={reason ? t(`modelPicker.unavailable.${reason}Hint`) : undefined}
-              aria-expanded={entry.thinkingOptions?.length ? isFocused : undefined}
+              aria-pressed={chosen} aria-description={reading?.description} data-tooltip-rows={reading?.tooltip}
+              data-tooltip={reason ? t(`modelPicker.unavailable.${reason}Hint`) : reading?.tooltip ? entry.label : undefined}
+              aria-expanded={allowEffort && entry.thinkingOptions?.length ? isFocused : undefined}
               onClick={() => pickModel(option, entry)}>
               {searching && <AgentIcon providerId={option.executor.providerId} size="small" />}
               <span className="model-option-label">{entry.label}
                 {searching && <small>{agentLabel(option)}</small>}
                 {reason && <small>{t(`modelPicker.unavailable.${reason}`)}</small>}
               </span>
-              {chosen && <svg className="composer-model-check" viewBox="0 0 16 16" aria-hidden="true"><path d="m3.5 8.5 3 3 6-7" /></svg>}
+              {reading?.remaining != null && <span aria-hidden="true"><PickerQuotaValue reading={reading} /></span>}
+              {chosen && <PickerCheck />}
             </button>;
           })}
           {searching && !rows.length && <p className="model-message">{t("modelPicker.noMatches")}</p>}
           {!searching && hasModels && !loading && !error && !catalog.models.length && <p className="model-message">{t("modelPicker.noModels")}</p>}
+          {!searching && !current && (loadingOptions ? <LoadingStatus>{t("agentPicker.loading")}</LoadingStatus>
+            : <p className="model-message">{t("agentPicker.empty")}</p>)}
         </div>
-        <div className="composer-model-efforts" aria-label={t("modelPicker.effort.title")}>
+        {allowEffort && <div className="composer-model-efforts" aria-label={t("modelPicker.effort.title")}>
           <header><span>{t("modelPicker.effort.title")}</span>{focused && <small data-tooltip-overflow="">{focused.model.label}</small>}</header>
           {focusedEfforts.map(option => {
             const chosen = focusedThinking === option.id;
-            return <button type="button" key={option.id} className={chosen ? "selected" : ""} aria-pressed={chosen} onClick={() => chooseEffort(option.id)}>
+            return <button type="button" key={option.id} className={chosen ? "selected" : ""} aria-pressed={chosen} disabled={disableUnavailable && !!focused?.model.unavailableReason} onClick={() => chooseEffort(option.id)}>
               <span>{effortLabel(option.id, option.label)}</span>
-              {chosen ? <svg className="composer-model-check" viewBox="0 0 16 16" aria-hidden="true"><path d="m3.5 8.5 3 3 6-7" /></svg>
+              {chosen ? <PickerCheck />
                 : option.id === focused?.model.defaultThinking ? <small>{t("modelPicker.default")}</small> : null}
             </button>;
           })}
           {/* An agent may only list a model's efforts once it is the chosen one. */}
           {focused && !focusedEfforts.length && isChosen(focused.option.key, focused.model.id) && !loading && <p className="model-message">{t("modelPicker.noEfforts")}</p>}
-        </div>
-      </div>
-    </FloatingPopover>}
+        </div>}
+      </PickerColumns>
+    </ComposerPickerMenu>}
   </div>;
 }

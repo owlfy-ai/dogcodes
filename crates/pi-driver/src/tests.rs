@@ -532,3 +532,91 @@ async fn steer_queued_after_settlement_is_rejected_and_cleared_before_reuse() {
     );
     driver.shutdown(session).await.unwrap();
 }
+
+#[tokio::test]
+async fn bot_uses_ephemeral_rpc_without_extensions_tools_or_session_file() {
+    let script = FAKE.replace("args=sys.argv", r#"args=sys.argv
+assert {'--no-tools','--no-extensions','--no-session','--no-mcp','--no-context-files','--no-skills'}.issubset(args)
+assert '--session' not in args and '--extension' not in args and 'PRIVATE' not in args
+assert open(args[args.index('--system-prompt')+1]).read()=='PRIVATE'"#)
+        .replace("'sessionFile':path,", "")
+        .replace("with open(path,'w') as f:f.write('{}')", "assert model['id']=='other' and level=='high'");
+    let (dir, driver) = fixture_with(&script);
+    let handle = driver
+        .create_orchestrator_session(
+            dir.path().to_str().unwrap(),
+            Some("test/other"),
+            Some("high"),
+            "PRIVATE",
+        )
+        .await
+        .unwrap();
+    let output = events(
+        driver
+            .prompt(&handle, prompt(dir.path(), "hello"))
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert!(
+        output
+            .iter()
+            .any(|event| matches!(event, Ok(DriverEvent::TurnCompleted { .. })))
+    );
+    driver.shutdown(handle).await.unwrap();
+}
+
+#[test]
+fn device_extensions_require_pi_099_and_do_not_enable_history() {
+    for (version, supported) in [
+        (None, false),
+        (Some("0.98.9"), false),
+        (Some("v0.99.0"), true),
+        (Some("1.10.0"), true),
+    ] {
+        let driver = PiDriver::new(
+            &agent_domain::InstallationId::new().to_string(),
+            std::env::current_exe().unwrap(),
+            version.map(String::from),
+        )
+        .unwrap();
+        assert_eq!(driver.supports_browser_mcp(), supported);
+        assert_eq!(driver.supports_phone_mcp(), supported);
+        assert_eq!(driver.supports_computer_mcp(), supported);
+        assert!(!driver.supports_app_mcp());
+    }
+}
+
+#[tokio::test]
+async fn inspect_mode_limits_pi_to_file_queries_and_registered_devices() {
+    let script = FAKE.replace(
+        "args=sys.argv",
+        r"args=sys.argv
+assert '--no-extensions' in args and '--no-approve' in args
+assert 'builtin:mcp' in args and '--no-mcp' not in args
+assert args[args.index('--tools')+1]=='read,grep,find,ls,mcp__dogcodes_phone__*'",
+    );
+    let (dir, mut driver) = fixture_with(&script);
+    assert!(driver.permissions().analysis_mode().is_err());
+    driver.version = Some("1.10.0".to_owned());
+    let mut request = session_request(&dir.path().to_string_lossy());
+    request.permission_mode = driver.permissions().device_analysis_mode().unwrap();
+    assert_eq!(request.permission_mode.as_deref(), Some("inspect"));
+    request.app_mcps.push(driver_api::AppMcp {
+        name: "dogcodes_phone".into(),
+        command: "no-command".into(),
+        args: vec![],
+        directory: String::new(),
+    });
+    let handle = driver.create_session(request).await.unwrap();
+    let mut message = prompt(dir.path(), "inspect");
+    assert!(driver.prompt(&handle, message.clone()).await.is_err());
+    message.permission_mode = Some("inspect".into());
+    let result = events(driver.prompt(&handle, message).await.unwrap()).await;
+    assert!(
+        result
+            .iter()
+            .any(|e| matches!(e, Ok(DriverEvent::TurnCompleted { .. })))
+    );
+    driver.shutdown(handle).await.unwrap();
+}

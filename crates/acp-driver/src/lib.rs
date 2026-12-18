@@ -14,18 +14,22 @@ mod auxiliary;
 #[cfg(all(test, unix))]
 mod cleanup_tests;
 mod codebuddy_question;
+mod grok_orchestrator;
 mod grok_quota;
 mod grok_usage;
 mod lifecycle;
 mod metadata;
 #[cfg(all(test, unix))]
 mod metadata_tests;
+mod muse_quota;
 mod opencode_models;
+mod orchestrator;
 #[cfg(test)]
 mod recovery_tests;
 mod request_usage;
 #[cfg(test)]
 mod retained_readiness_tests;
+mod usage_cli;
 
 mod session_usage;
 mod sessions;
@@ -86,6 +90,9 @@ const ENV_ALLOWLIST: &[&str] = &[
     "HOME",
     "GROK_HOME",
     "CODEBUDDY_CONFIG_DIR",
+    "CODEBUDDY_AUTH_FILE_PATH",
+    // Selects WorkBuddy's service and login page for the CodeBuddy CLI.
+    "ACC_PRODUCT_CONFIG_V3",
     "DSH_HOME",
     "QODER_CONFIG_DIR",
     "MINIMAX_DATA_DIR",
@@ -112,6 +119,12 @@ const ACP_CONTEXT_TTL_MS: i64 = 5 * 60 * 1_000;
 const GROK_QUOTA_TTL_MS_I64: i64 = 30_000;
 const GROK_BILLING_PARSER_VERSION: &str = "grok-x-ai-billing-v3";
 const KIMI_OAUTH_USAGE_PARSER_VERSION: &str = "kimi-oauth-usage-v2";
+
+/// `WorkBuddy` is the `CodeBuddy` CLI signed in to a `WorkBuddy` account, so it speaks
+/// `CodeBuddy`'s dialect of ACP in every respect.
+pub(crate) fn codebuddy_cli(provider: &str) -> bool {
+    matches!(provider, "codebuddy" | "workbuddy")
+}
 
 fn now_unix_ms() -> i64 {
     std::time::SystemTime::now()
@@ -314,12 +327,12 @@ impl RequestStderr<'_> {
             .iter()
             .rev()
             .filter(|(sequence, _)| *sequence >= self.start_sequence);
-        if lines
+        if let Some((_, line)) = lines
             .clone()
-            .any(|(_, line)| explicitly_reports_quota_exhaustion(line))
+            .find(|(_, line)| explicitly_reports_quota_exhaustion(line))
         {
             Some(DriverError::QuotaExhausted {
-                resets_at_unix: None,
+                resets_at_unix: driver_api::quota_reset_unix(line, chrono::Utc::now().timestamp()),
             })
         } else {
             lines
@@ -337,11 +350,14 @@ fn map_session_error(
     stderr: Option<&RequestStderr<'_>>,
 ) -> DriverError {
     let message = error.message.to_ascii_lowercase();
-    if message.contains("auth") || message.contains("login") || message.contains("unauthorized") {
+    if message.contains("auth") || message.contains("login") || message.contains("log in to muse") {
         DriverError::NotConfigured("agent requires login before sessions can be created".into())
     } else if explicitly_reports_quota_exhaustion(&error.message) {
         DriverError::QuotaExhausted {
-            resets_at_unix: None,
+            resets_at_unix: driver_api::quota_reset_unix(
+                &error.message,
+                chrono::Utc::now().timestamp(),
+            ),
         }
     } else if let Some(kind) = driver_api::failure::classify(&error.message).or_else(|| {
         // Some agents (OpenCode) put the provider's reason in `data` behind a
@@ -463,6 +479,7 @@ enum Command {
         reply: oneshot::Sender<Result<driver_api::ModelCatalog, DriverError>>,
     },
     NewSession {
+        require_ask: bool,
         app_mcps: Vec<driver_api::AppMcp>,
         grok: bool,
         permission_mode: Option<String>,
@@ -613,6 +630,7 @@ fn repeat_open_question(
 type PendingQuestions = Arc<std::sync::Mutex<HashMap<String, PendingQuestion>>>;
 
 struct Shared {
+    orchestrator: bool,
     launch: AcpLaunch,
     connection: tokio::sync::Mutex<Option<ConnectionHandle>>,
     lifecycle: std::sync::Mutex<()>,
@@ -661,6 +679,18 @@ impl Shared {
     // Called under lifecycle so admission, stopping, settlement and a response
     // cannot race. Vendors without a question session id bind to the sole turn.
     fn validate_interaction(&self, session: Option<&str>) -> Result<(), DriverError> {
+        if self.orchestrator {
+            // Never publish an approval/question card from an auxiliary turn.
+            // Even if the peer continues after cancellation, reject its reply.
+            if let Some(sink) = self.updates.lock().expect("updates sink").as_ref() {
+                let _ = sink.send(DriverEvent::TurnFailed {
+                    reason: "unexpected native orchestrator interaction".into(),
+                });
+            }
+            return Err(DriverError::CapabilityUnavailable(
+                "orchestrator interaction".into(),
+            ));
+        }
         if session.is_none() && self.pending_auxiliary.load(Ordering::Acquire) > 0 {
             return Err(DriverError::CapabilityUnavailable(
                 "ACP interaction has no session identity during a pending query".into(),
@@ -796,6 +826,7 @@ pub struct AcpLaunch {
 }
 
 pub struct AcpDriver {
+    bot_launch: std::sync::OnceLock<orchestrator::Launch>,
     startup_catalogs: std::sync::Mutex<driver_api::models::StartupCatalogs>,
     executor: ExecutorRef,
     native_version: Option<String>,
@@ -815,6 +846,28 @@ impl Drop for AcpDriver {
 }
 
 impl AcpDriver {
+    fn fresh_adapter(
+        &self,
+        orchestrator: bool,
+    ) -> Result<Option<Arc<dyn AgentDriver>>, DriverError> {
+        let mut driver = Self::new(
+            self.executor.provider_id.as_str(),
+            self.executor.installation_id.as_deref().unwrap_or(""),
+            self.shared.launch.clone(),
+            self.native_version.clone(),
+            self.resume_capability,
+        )
+        .map_err(|_| DriverError::Protocol("cannot recreate ACP installation".into()))?;
+        Arc::get_mut(&mut driver.shared)
+            .ok_or_else(driver_error_from_channel)?
+            .orchestrator = orchestrator;
+        driver
+            .executor
+            .account_id
+            .clone_from(&self.executor.account_id);
+        Ok(Some(Arc::new(driver)))
+    }
+
     async fn configured_session(
         &self,
         connection: ConnectionHandle,
@@ -864,7 +917,18 @@ impl AcpDriver {
         native_version: Option<String>,
         resume_capability: SessionResumeCapability,
     ) -> Result<Self, agent_domain::DomainError> {
+        // WorkBuddy runs CodeBuddy's CLI in a profile of its own, so the two can be
+        // signed in to different accounts at once. Every process it starts sees it.
+        let launch = if provider_id == "workbuddy" {
+            AcpLaunch {
+                executable: agent_runtime::as_workbuddy(launch.executable),
+                args: launch.args,
+            }
+        } else {
+            launch
+        };
         Ok(Self {
+            bot_launch: std::sync::OnceLock::new(),
             startup_catalogs: std::sync::Mutex::default(),
             executor: ExecutorRef {
                 provider_id: ProviderId::parse(provider_id)?,
@@ -885,6 +949,7 @@ impl AcpDriver {
             #[cfg(test)]
             metadata_timeout: std::time::Duration::from_secs(30),
             shared: Arc::new(Shared {
+                orchestrator: false,
                 activity: Arc::new(std::sync::Mutex::new(activity::Activities::default())),
                 launch,
                 connection: tokio::sync::Mutex::new(None),
@@ -1092,7 +1157,7 @@ impl AcpDriver {
             ));
         }
         let mut guard = self.shared.connection.lock().await;
-        let codebuddy_cwd = if provider == "codebuddy" {
+        let codebuddy_cwd = if self.shared.orchestrator || codebuddy_cli(provider) {
             cwd.map(PathBuf::from)
                 .or_else(|| guard.as_ref().and_then(|c| c.codebuddy_cwd.clone()))
         } else {
@@ -1189,10 +1254,16 @@ impl AcpDriver {
         let (cancel_tx, cancel_rx) = mpsc::unbounded_channel();
         let finished = Arc::new(AtomicBool::new(false));
         let mut launch = self.shared.launch.clone();
-        if antigravity && force {
+        if self.shared.orchestrator {
+            let bot = self
+                .bot_launch
+                .get()
+                .ok_or_else(|| DriverError::Protocol("missing isolated launch".into()))?;
+            launch.args.clone_from(&bot.args);
+        } else if antigravity && force {
             launch.args.push("--dangerously-skip-permissions".into());
         }
-        if provider == "codebuddy" {
+        if codebuddy_cli(provider) && !self.shared.orchestrator {
             // 2.178.1's deferred MCP wrapper can report PERMISSION_DENIED even
             // after both ACP approvals return Allow. Load tools directly to
             // avoid that wrapper; this CLI overlay leaves permission modes and
@@ -1207,7 +1278,8 @@ impl AcpDriver {
             codebuddy_cwd.as_deref(),
             Some(self.shared.quota.stderr_tail.clone()),
             std::time::Duration::from_secs(5),
-            antigravity,
+            provider,
+            self.shared.orchestrator && provider == "opencode",
         )?;
         child.control.observe_owner(self.stopping.subscribe());
         let native = child.control.clone();
@@ -1351,14 +1423,22 @@ fn electron_node_script(launch: &AcpLaunch) -> bool {
 }
 
 fn spawn_agent(launch: &AcpLaunch) -> Result<(lifecycle::Process, AgentTransport), DriverError> {
-    spawn_agent_in(launch, None, None, std::time::Duration::from_secs(5), false)
+    spawn_agent_in(
+        launch,
+        None,
+        None,
+        std::time::Duration::from_secs(5),
+        "",
+        false,
+    )
 }
 fn spawn_agent_in(
     launch: &AcpLaunch,
     cwd: Option<&std::path::Path>,
     stderr_tail: Option<StderrTail>,
     exit_grace: std::time::Duration,
-    antigravity: bool,
+    provider: &str,
+    isolated_opencode: bool,
 ) -> Result<(lifecycle::Process, AgentTransport), DriverError> {
     let mut command = if electron_node_script(launch) {
         // On macOS this is the background helper, so no Dock icon appears.
@@ -1374,9 +1454,18 @@ fn spawn_agent_in(
     for variable in ENV_ALLOWLIST {
         command.inherit(variable);
     }
-    if antigravity {
+    if provider == "muse" {
+        command.env("MUSE_NO_AUTO_UPDATE", "1");
+    }
+    if provider == "antigravity" {
         command.env("AGY_CLI_NONINTERACTIVE_HEADLESS", "1");
         command.env("AGY_CLI_DISABLE_AUTO_UPDATE", "true");
+    }
+    if isolated_opencode {
+        orchestrator::configure_opencode(
+            &mut command,
+            cwd.ok_or_else(|| DriverError::Protocol("missing isolated workspace".into()))?,
+        );
     }
     let temp_directory = launch.executable.target.temp_directory();
     command.current_dir(agent_runtime::external_path(cwd.unwrap_or(&temp_directory)));
@@ -1489,6 +1578,11 @@ async fn run_connection(
                 let records = tasks.quota.observe_live_grok(&raw);
                 if tasks.owner.is_some() && owner.as_ref().is_none_or(|owner| !owner.accepts_update(Some(notification.session_id.0.as_ref()))) { return Ok(()); }
                 if let Some(updates) = tasks.updates.lock().expect("updates sink").as_ref() {
+                    if owner.as_ref().is_some_and(|owner|owner.orchestrator)
+                        && matches!(notification.update,SessionUpdate::ToolCall(_)|SessionUpdate::ToolCallUpdate(_)){
+                        let _=updates.send(DriverEvent::TurnFailed{reason:"unexpected native orchestrator tool".into()});
+                        return Ok(());
+                    }
                     for request in records { let _ = updates.send(DriverEvent::UsageRecorded { request }); }
                     let raw=serde_json::to_value(&notification).unwrap_or_default();
                     for event in tasks.activity.lock().expect("activity").update(&raw) { let _ = updates.send(event); }
@@ -1940,6 +2034,7 @@ async fn handle_command(
             let _ = reply.send(result);
         }
         Command::NewSession {
+            require_ask,
             app_mcps,
             grok,
             permission_mode,
@@ -2004,6 +2099,11 @@ async fn handle_command(
                         .ok_or_else(|| {
                             DriverError::Protocol("Session setup was superseded".into())
                         })?;
+                    if require_ask && !permissions::confirmed_ask(&state) {
+                        return Err(DriverError::Protocol(
+                            "backendText.permissionModeUnconfirmed".into(),
+                        ));
+                    }
                     quota.observe_model(&session_id.to_string(), &state);
                     Ok(session_id.clone())
                 }
@@ -2463,7 +2563,7 @@ async fn attachment_blocks(
             let uri = attachment_uri(item)?;
             // CodeBuddy uses name before decoding uri into its native @file mention.
             // A basename would resolve against cwd and lose an out-of-workspace attachment.
-            let name = if provider == "codebuddy" {
+            let name = if codebuddy_cli(provider) {
                 driver_api::attachments::agent_path(item)
             } else {
                 item.name.as_str()
@@ -2499,15 +2599,55 @@ impl AgentDriver for AcpDriver {
         std::mem::take(&mut *self.startup_catalogs.lock().unwrap())
     }
     fn independent_session_driver(&self) -> Result<Option<Arc<dyn AgentDriver>>, DriverError> {
-        let driver = Self::new(
-            self.executor.provider_id.as_str(),
-            self.executor.installation_id.as_deref().unwrap_or(""),
-            self.shared.launch.clone(),
-            self.native_version.clone(),
-            self.resume_capability,
-        )
-        .map_err(|_| DriverError::Protocol("cannot recreate ACP installation".into()))?;
-        Ok(Some(Arc::new(driver)))
+        self.fresh_adapter(false)
+    }
+    fn supports_orchestrator(&self) -> bool {
+        self.execution_target().is_local()
+            && orchestrator::supported(
+                self.executor.provider_id.as_str(),
+                self.native_version.as_deref(),
+            )
+    }
+    fn orchestrator_driver(&self) -> Result<Option<Arc<dyn AgentDriver>>, DriverError> {
+        if !self.supports_orchestrator() {
+            return Err(DriverError::CapabilityUnavailable(
+                "isolated ACP profile unavailable".into(),
+            ));
+        }
+        if self.executor.provider_id.as_str() == "grok" {
+            return Ok(Some(Arc::new(grok_orchestrator::GrokText::new(
+                self.executor.clone(),
+                self.shared.launch.executable.clone(),
+            ))));
+        }
+        self.fresh_adapter(true)
+    }
+    async fn create_orchestrator_session(
+        &self,
+        directory: &str,
+        model: Option<&str>,
+        thinking: Option<&str>,
+        system: &str,
+    ) -> Result<SessionHandle, DriverError> {
+        if !self.shared.orchestrator || !self.supports_orchestrator() {
+            return Err(DriverError::CapabilityUnavailable(
+                "isolated ACP driver required".into(),
+            ));
+        }
+        let provider = self.executor.provider_id.as_str();
+        let request = orchestrator::prepare(provider, directory, system)?;
+        let launch = orchestrator::Launch::new(
+            provider,
+            self.shared.launch.args.clone(),
+            std::path::Path::new(directory),
+            model,
+            thinking,
+            system,
+        )?;
+        self.bot_launch
+            .set(launch)
+            .map_err(|_| DriverError::Protocol("duplicate orchestrator session".into()))?;
+        self.create_selected_session(request, model, thinking).await
     }
     fn session_usage_provider(self: Arc<Self>) -> Option<Arc<dyn QuotaProvider>> {
         Some(self)
@@ -2562,7 +2702,7 @@ impl AgentDriver for AcpDriver {
     fn supports_live_session_reuse(&self) -> bool {
         // CodeBuddy's normal turns can reuse the process. Cancelled/failed
         // turns mark it for replacement before the next session/load.
-        self.executor.provider_id.as_str() != "codebuddy"
+        !codebuddy_cli(self.executor.provider_id.as_str())
             || self.resume_capability == SessionResumeCapability::Supported
     }
 
@@ -2615,7 +2755,10 @@ impl AgentDriver for AcpDriver {
         // OpenCode and CodeBuddy report efforts only for the selected model. Probing each
         // model in its own process starts one Agent process per model in a row (CodeBuddy:
         // ~7s each, which also kept re-triggering upgrade consent); probe them in one.
-        if !matches!(self.executor.provider_id.as_str(), "opencode" | "codebuddy") {
+        if !matches!(
+            self.executor.provider_id.as_str(),
+            "opencode" | "codebuddy" | "workbuddy"
+        ) {
             return None;
         }
         let result = self
@@ -2643,6 +2786,8 @@ impl AgentDriver for AcpDriver {
             .await?;
         let (reply_tx, reply_rx) = oneshot::channel();
         let command = Command::NewSession {
+            require_ask: self.shared.orchestrator
+                && self.executor.provider_id.as_str() == "minimax-code",
             app_mcps: request.app_mcps.clone(),
             grok: self.executor.provider_id.as_str() == "grok",
             permission_mode: session_mode.map(str::to_owned),
@@ -2726,7 +2871,7 @@ impl AgentDriver for AcpDriver {
         let command = Command::LoadSession {
             app_mcps: workspace.app_mcps.clone(),
             grok: self.executor.provider_id.as_str() == "grok",
-            codebuddy: self.executor.provider_id.as_str() == "codebuddy",
+            codebuddy: codebuddy_cli(self.executor.provider_id.as_str()),
             permission_mode: session_mode.map(str::to_owned),
             model: model.map(Into::into),
             thinking: thinking.map(Into::into),
@@ -2767,8 +2912,15 @@ impl AgentDriver for AcpDriver {
     async fn prompt(
         &self,
         handle: &SessionHandle,
-        request: HubPromptRequest,
+        mut request: HubPromptRequest,
     ) -> Result<DriverEventStream, DriverError> {
+        if let Some(system) = self
+            .bot_launch
+            .get()
+            .and_then(|launch| launch.preamble.as_deref())
+        {
+            request.prompt = format!("{system}\n\nDogCodes request JSON:\n{}", request.prompt);
+        }
         let _setup = self.shared.setup.lock().await;
         {
             let _gate = self.shared.lifecycle.lock().expect("ACP lifecycle");
@@ -2874,7 +3026,7 @@ impl AgentDriver for AcpDriver {
                 .store(false, Ordering::Release);
             let (turn, completed) = turn::Turn::new(
                 handle.native_session_id.clone(),
-                (self.executor.provider_id.as_str() == "codebuddy")
+                codebuddy_cli(self.executor.provider_id.as_str())
                     .then(|| uuid::Uuid::now_v7().simple().to_string()),
                 connection.finished.clone(),
                 connection.native.clone(),
@@ -2953,7 +3105,7 @@ impl AgentDriver for AcpDriver {
         // stream ends when this task drops its sender.
         let shared = Arc::clone(&self.shared);
         let is_grok = self.executor.provider_id.as_str() == "grok";
-        let is_codebuddy = self.executor.provider_id.as_str() == "codebuddy";
+        let is_codebuddy = codebuddy_cli(self.executor.provider_id.as_str());
         let native_session = handle.native_session_id.clone();
         tokio::spawn(async move {
             let result = reply_rx
@@ -3101,7 +3253,7 @@ impl AgentDriver for AcpDriver {
                 .interrupt_requested
                 .store(true, Ordering::Release);
             self.shared.cancel_interactions(&handle.native_session_id);
-            if self.executor.provider_id.as_str() == "codebuddy" {
+            if codebuddy_cli(self.executor.provider_id.as_str()) {
                 self.shared
                     .reconnect_required
                     .store(true, Ordering::Release);
@@ -3531,7 +3683,7 @@ impl QuotaProvider for AcpDriver {
             if let Ok(Some(usage)) = tokio::task::spawn_blocking(move || {
                 let grok_home = grok_home.as_deref();
                 let old = session_usage::read_native(&provider, &directory, &session, grok_home);
-                if provider == "codebuddy" {
+                if codebuddy_cli(&provider) {
                     return old;
                 }
                 if let Some(mut next) =
@@ -3608,7 +3760,7 @@ impl QuotaProvider for AcpDriver {
     ) -> Result<QuotaSnapshot, DriverError> {
         if !matches!(
             self.executor.provider_id.as_str(),
-            "kimi" | "grok" | "kiro" | "qoder-cn" | "qoder"
+            "kimi" | "grok" | "kiro" | "muse" | "qoder-cn" | "qoder"
         ) {
             return self.context_only_quota(native_session_id);
         }
@@ -3632,6 +3784,9 @@ impl QuotaProvider for AcpDriver {
                 .map_err(|_| error);
         }
         let result = tokio::time::timeout(std::time::Duration::from_secs(27), async {
+            if self.executor.provider_id.as_str() == "muse" {
+                return muse_quota::read(&self.shared.launch).await;
+            }
             if self.executor.provider_id.as_str() == "kiro" {
                 let payload = self
                     .isolated_query("backendText.m3c8ac36b", None, |reply| {
@@ -4621,6 +4776,7 @@ mod tests {
                 let (reply_tx, reply_rx) = oneshot::channel();
                 commands_tx
                     .send(Command::NewSession {
+                        require_ask: false,
                         app_mcps: vec![],
                         grok: false,
                         permission_mode: None,
@@ -5303,6 +5459,65 @@ mod attachment_tests {
             false
         ));
     }
+    #[test]
+    fn workbuddy_runs_codebuddys_cli_in_its_own_profile_and_codebuddy_does_not() {
+        let launch = || AcpLaunch {
+            executable: std::path::PathBuf::from("/bin/codebuddy").into(),
+            args: vec!["--acp".into()],
+        };
+        let installation = agent_domain::InstallationId::new().to_string();
+        let login_file = |provider: &str| {
+            let driver = AcpDriver::new(
+                provider,
+                &installation,
+                launch(),
+                None,
+                SessionResumeCapability::Unsupported,
+            )
+            .unwrap();
+            driver
+                .shared
+                .launch
+                .executable
+                .target
+                .inherited("CODEBUDDY_AUTH_FILE_PATH")
+        };
+        let workbuddy = login_file("workbuddy").expect("WorkBuddy names its own login file");
+        assert!(
+            std::path::Path::new(&workbuddy).ends_with(".workbuddy-cli/auth/workbuddy.info"),
+            "{workbuddy:?}"
+        );
+        assert_eq!(
+            login_file("codebuddy"),
+            std::env::var_os("CODEBUDDY_AUTH_FILE_PATH")
+        );
+        let product = |provider: &str| {
+            AcpDriver::new(
+                provider,
+                &installation,
+                launch(),
+                None,
+                SessionResumeCapability::Unsupported,
+            )
+            .unwrap()
+            .shared
+            .launch
+            .executable
+            .target
+            .inherited("ACC_PRODUCT_CONFIG_V3")
+        };
+        // WorkBuddy's service and login page, not CodeBuddy's.
+        assert_eq!(
+            product("workbuddy"),
+            Some(agent_runtime::WORKBUDDY_PRODUCT.into())
+        );
+        assert_eq!(
+            product("codebuddy"),
+            std::env::var_os("ACC_PRODUCT_CONFIG_V3")
+        );
+        assert!(codebuddy_cli("workbuddy") && codebuddy_cli("codebuddy") && !codebuddy_cli("kimi"));
+    }
+
     #[tokio::test]
     async fn codebuddy_reference_name_retains_the_full_path_for_native_mentions() {
         let item = agent_domain::PromptAttachment {

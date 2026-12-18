@@ -6,16 +6,11 @@
 //! back to `_x.ai/billing` in the caller. No session is opened and no model
 //! turn is sent.
 use super::{
-    AcpLaunch, DriverError, ENV_ALLOWLIST, GROK_QUOTA_TTL_MS_I64, QuotaSnapshot, QuotaWindow,
-    driver_error_from_channel, lifecycle, now_unix_ms, parse_iso8601_unix,
+    AcpLaunch, DriverError, GROK_QUOTA_TTL_MS_I64, QuotaSnapshot, QuotaWindow, now_unix_ms,
+    parse_iso8601_unix,
 };
-use agent_runtime::Pipe;
-use tokio::io::AsyncReadExt;
 
 const GROK_CLI_USAGE_PARSER_VERSION: &str = "grok-cli-usage-v1";
-const MAX_OUTPUT_BYTES: u64 = 256 * 1_024;
-const CLI_QUERY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(18);
-const CLI_EXIT_GRACE: std::time::Duration = std::time::Duration::from_millis(200);
 
 pub(super) enum CliUsageOutcome {
     Snapshot(Box<QuotaSnapshot>),
@@ -26,41 +21,7 @@ pub(super) enum CliUsageOutcome {
 }
 
 pub(super) async fn read_cli(launch: &AcpLaunch) -> CliUsageOutcome {
-    let mut command = launch.executable.command();
-    command
-        .args(["usage", "--json"])
-        .current_dir(agent_runtime::external_path(
-            launch.executable.target.temp_directory(),
-        ))
-        .stdio(Pipe::Null, Pipe::Piped, Pipe::Piped);
-    for variable in ENV_ALLOWLIST {
-        command.inherit(variable);
-    }
-    let Ok(mut child) = command.spawn() else {
-        return CliUsageOutcome::Error(DriverError::Disconnected(
-            "Grok usage query could not start".into(),
-        ));
-    };
-    let stdout = child.stdout.take();
-    let stderr = child.stderr.take();
-    let process = lifecycle::Process::start_with_grace(child, None, CLI_EXIT_GRACE);
-    let output = tokio::time::timeout(CLI_QUERY_TIMEOUT, async {
-        let stdout = stdout.ok_or_else(driver_error_from_channel)?;
-        let stderr = stderr.ok_or_else(driver_error_from_channel)?;
-        let (stdout_bytes, stderr_bytes) = tokio::join!(read_bounded(stdout), read_bounded(stderr));
-        Ok::<_, DriverError>((stdout_bytes?, stderr_bytes?))
-    })
-    .await
-    .unwrap_or_else(|_| {
-        Err(DriverError::Disconnected(
-            "Grok usage query timed out".into(),
-        ))
-    });
-    process.control.request_close();
-    // Keep this helper's admission until its OS scope is proven gone.
-    while process.control.closed().await.is_err() {
-        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-    }
+    let output = super::usage_cli::read(launch, "Grok").await;
     match output {
         Ok((stdout_bytes, stderr_bytes)) => {
             let stdout_text = String::from_utf8_lossy(&stdout_bytes);
@@ -69,16 +30,6 @@ pub(super) async fn read_cli(launch: &AcpLaunch) -> CliUsageOutcome {
         }
         Err(error) => CliUsageOutcome::Error(error),
     }
-}
-
-async fn read_bounded(stream: agent_runtime::ProcessStream) -> Result<Vec<u8>, DriverError> {
-    let mut buffer = Vec::new();
-    stream
-        .take(MAX_OUTPUT_BYTES)
-        .read_to_end(&mut buffer)
-        .await
-        .map_err(|_| driver_error_from_channel())?;
-    Ok(buffer)
 }
 
 fn interpret_cli_output(stdout: &str, stderr: &str) -> CliUsageOutcome {
@@ -231,6 +182,23 @@ pub(super) fn parse(payload: &serde_json::Value) -> Result<QuotaSnapshot, Driver
     // When pay-as-you-go is active, exhausting the included plan bucket does
     // not block further requests.
     let scope = (on_demand == Some(true)).then(|| "included".to_owned());
+    // What pay-as-you-go has cost this period, in US cents.
+    let extra_usage = (on_demand == Some(true))
+        .then(|| {
+            object
+                .get("payAsYouGo")
+                .or_else(|| object.get("pay_as_you_go"))
+                .and_then(|value| value.get("usedCents").or_else(|| value.get("used_cents")))
+                .and_then(serde_json::Value::as_f64)
+                .filter(|cents| cents.is_finite() && *cents >= 0.0)
+        })
+        .flatten()
+        .map(|cents| driver_api::ExtraUsage {
+            currency: "USD".into(),
+            used: Some(cents / 100.0),
+            limit: None,
+            balance: None,
+        });
 
     let now = now_unix_ms();
     Ok(QuotaSnapshot {
@@ -246,6 +214,7 @@ pub(super) fn parse(payload: &serde_json::Value) -> Result<QuotaSnapshot, Driver
         context: None,
         plan_type,
         on_demand,
+        extra_usage,
         collected_at_unix_ms: now,
         stale_after_unix_ms: now.saturating_add(GROK_QUOTA_TTL_MS_I64),
         source: "native_pull".into(),
@@ -301,6 +270,15 @@ mod tests {
         let snapshot = parse(&verified_unified_payload()).unwrap();
         assert_eq!(snapshot.plan_type.as_deref(), Some("Premium"));
         assert_eq!(snapshot.on_demand, Some(true));
+        assert_eq!(
+            snapshot.extra_usage,
+            Some(driver_api::ExtraUsage {
+                currency: "USD".into(),
+                used: Some(0.0),
+                limit: None,
+                balance: None
+            })
+        );
         assert_eq!(snapshot.parser_version, GROK_CLI_USAGE_PARSER_VERSION);
         assert_eq!(snapshot.windows.len(), 1);
         let window = &snapshot.windows[0];
@@ -321,6 +299,7 @@ mod tests {
         payload["payAsYouGo"]["mode"] = json!("off");
         let snapshot = parse(&payload).unwrap();
         assert_eq!(snapshot.on_demand, Some(false));
+        assert!(snapshot.extra_usage.is_none());
         assert_eq!(snapshot.windows[0].scope, None);
         assert_eq!(snapshot.windows[0].used_percent, Some(100.0));
     }

@@ -38,6 +38,17 @@ export function readyAgentInstallations(installations: InstallationSummary[]): I
   return visibleAgentInstallations(installations).filter(installation => installation.status === "ready");
 }
 
+/** All ready sign-ins on the selected host, shared by conversation and auxiliary pickers. */
+export function readyAgentExecutors(installations: InstallationSummary[],
+  accounts: { providerId: string; accountId?: string | null; installationId?: string | null }[]): ExecutorRef[] {
+  return visibleAgentInstallations(installations).flatMap(({ providerId, installationId, status, targetId }) => {
+    const owned = targetId ? [] : accounts
+      .filter(account => account.accountId && account.providerId === providerId && (!account.installationId || account.installationId === installationId))
+      .map(({ accountId }) => ({ providerId, installationId, accountId }));
+    return status === "ready" ? [{ providerId, installationId }, ...owned] : owned;
+  });
+}
+
 /** An agent only works on directories on its own machine. */
 export function installationsOnTarget(installations: InstallationSummary[], targetId: string | null | undefined): InstallationSummary[] {
   return installations.filter(installation => (installation.targetId ?? null) === (targetId ?? null));
@@ -57,12 +68,6 @@ export function currentAgentExecutor(executor: ExecutorRef, installations: Insta
   // Do not guess when discovery is incomplete or the host exposes multiple installations.
   if (candidates.length !== 1) return executor;
   return { providerId: executor.providerId, installationId: candidates[0].installationId, ...(executor.accountId ? { accountId: executor.accountId } : {}) };
-}
-
-export function reviewAgentExecutors(installations: InstallationSummary[], connected: ExecutorRef[]): ExecutorRef[] {
-  return readyAgentInstallations(installations).filter(installation => connected.some(executor =>
-    executor.providerId === installation.providerId && executor.installationId === installation.installationId,
-  )).map(installation => ({ providerId: installation.providerId, installationId: installation.installationId }));
 }
 
 /** Version comparison is only for update notices, never installation selection. */

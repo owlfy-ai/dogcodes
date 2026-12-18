@@ -124,9 +124,11 @@ impl ReviewFacts for TargetFacts {
         changes: String,
         language: Option<String>,
         model: Option<String>,
+        thinking: Option<String>,
     ) -> Result<String, String> {
         self.require_executor(&executor).await?;
-        ReviewFacts::summarize_commit(&self.core, executor, changes, language, model).await
+        ReviewFacts::summarize_commit(&self.core, executor, changes, language, model, thinking)
+            .await
     }
     async fn review_run_exists(&self, task: &TaskId, run: &RunId) -> Result<bool, String> {
         self.require_task(task)?;
@@ -378,7 +380,7 @@ mod tests {
         };
         assert!(
             facts
-                .summarize_commit(local, "text from the server".into(), None, None)
+                .summarize_commit(local, "text from the server".into(), None, None, None)
                 .await
                 .is_err()
         );

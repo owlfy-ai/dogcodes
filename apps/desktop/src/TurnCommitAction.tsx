@@ -51,7 +51,7 @@ export function TurnCommitAction({ taskId, data, providerId, hidden = false }: {
     setPhase("summarizing");
     const chosen = await choice.resolve();
     if (!chosen) throw new Error(t("turnCommit.noAgent"));
-    const summary = await invoke<string>("core_review_commit_summary", { taskId, rootId: target.rootId, executor: chosen.executor, language: readSummaryLanguage(), model: chosen.model });
+    const summary = await invoke<string>("core_review_commit_summary", { taskId, rootId: target.rootId, executor: chosen.executor, language: readSummaryLanguage(), model: chosen.model, ...(chosen.thinking ? { thinking: chosen.thinking } : {}) });
     if (id !== run.current) return;
     setMessage(summary.replace(/[\r\n]+/g, " ").trim()); setPhase("ready");
   }

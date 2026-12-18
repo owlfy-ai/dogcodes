@@ -135,18 +135,23 @@ version = "0.1.6"
 dependencies = [
  "agent-domain",
  "agent-protocol",
+ "agent-registry",
  "agent-runtime",
  "async-trait",
  "base64 0.22.1",
  "chrono",
  "driver-api",
+ "flate2",
  "futures",
  "hex",
+ "ignore",
+ "image",
  "process-scope",
  "redaction",
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "tar",
  "tempfile",
  "thiserror 2.0.20",
  "tokio",
@@ -215,6 +220,7 @@ dependencies = [
  "thiserror 2.0.20",
  "tokio",
  "toml 0.9.12+spec-1.1.0",
+ "winreg 0.55.0",
 ]
 
 [[package]]

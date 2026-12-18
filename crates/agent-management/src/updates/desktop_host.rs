@@ -45,15 +45,10 @@ fn claude(executable: &Path) -> Option<PathBuf> {
     {
         return None;
     }
-    let home = agent_registry::DiscoveryContext::from_current_process().home_dir;
-    [
-        Some(PathBuf::from("/Applications")),
-        home.map(|h| h.join("Applications")),
-    ]
-    .into_iter()
-    .flatten()
-    .map(|dir| dir.join("Claude.app"))
-    .find(|app| bundle_id(app).as_deref() == Some(CLAUDE_BUNDLE_ID))
+    let context = agent_registry::DiscoveryContext::from_current_process();
+    agent_registry::macos_app_bundles("Claude.app", &context)
+        .into_iter()
+        .find(|app| bundle_id(app).as_deref() == Some(CLAUDE_BUNDLE_ID))
 }
 
 fn deepseek(executable: &Path) -> Option<PathBuf> {

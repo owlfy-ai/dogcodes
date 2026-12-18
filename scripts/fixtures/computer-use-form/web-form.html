@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>dog.codes Web Form Fixture - __INSTANCE__</title>
+<style>
+  body { font: 16px -apple-system, system-ui, sans-serif; margin: 32px; max-width: 560px; }
+  .row { display: flex; align-items: center; margin: 14px 0; }
+  .row label { width: 150px; }
+  input[type=text], select { flex: 1; padding: 6px 8px; font: inherit; }
+  button { padding: 8px 22px; font: inherit; }
+  #status { margin-top: 18px; min-height: 1.4em; }
+</style>
+</head>
+<body>
+<!--
+  Same fields as the native fixture, plus Priority. Two modes, chosen by the server:
+  plain       Save reads the DOM values.
+  controlled  Save sends a JS state object that only 'input' / 'change' events update, as a
+              framework-controlled form does. A write that changes the displayed value without
+              firing those events looks right on screen and is saved wrong.
+-->
+<div class="row"><label for="title">Title</label><input type="text" id="title" aria-label="Title" autocomplete="off"></div>
+<div class="row"><label for="subtitle">Subtitle</label><input type="text" id="subtitle" aria-label="Subtitle" autocomplete="off"></div>
+<div class="row"><label for="notes">Notes</label><input type="text" id="notes" aria-label="Notes" autocomplete="off"></div>
+<div class="row"><label for="priority">Priority</label>
+  <select id="priority" aria-label="Priority"><option>Low</option><option selected>Normal</option><option>High</option></select></div>
+<div class="row"><label></label><span><input type="checkbox" id="archive" aria-label="Archive after saving"> <label for="archive" style="width:auto">Archive after saving</label></span></div>
+<div class="row"><label></label><button id="save" type="button" aria-label="Save">Save</button></div>
+<div id="status" role="status" aria-label="Save status">Not saved</div>
+<script>
+const mode = '__MODE__';
+const ids = ['title', 'subtitle', 'notes', 'priority', 'archive'];
+const el = id => document.getElementById(id);
+const state = { title: '', subtitle: '', notes: '', priority: 'Normal', archive: false };
+const dom = () => ({ title: el('title').value, subtitle: el('subtitle').value, notes: el('notes').value, priority: el('priority').value, archive: el('archive').checked });
+
+if (mode === 'controlled') {
+  for (const id of ['title', 'subtitle', 'notes']) el(id).addEventListener('input', () => { state[id] = el(id).value; });
+  el('priority').addEventListener('change', () => { state.priority = el('priority').value; });
+  el('archive').addEventListener('change', () => { state.archive = el('archive').checked; });
+}
+
+async function save() {
+  const body = mode === 'controlled' ? state : dom();
+  if (!body.title) { el('status').textContent = 'Title is required'; return; }
+  const response = await fetch('/report', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  el('status').textContent = response.ok ? 'Saved' : 'Could not save';
+}
+el('save').addEventListener('click', save);
+
+// ?selftest drives the page in a headless browser and prints a verdict into <body data-verdict>.
+// It never runs in an acceptance run, which does not pass the parameter.
+if (new URLSearchParams(location.search).has('selftest')) {
+  const fire = (node, type) => node.dispatchEvent(new Event(type, { bubbles: true }));
+  const run = async (withEvents) => {
+    el('title').value = 'T'; el('subtitle').value = 'S'; el('notes').value = 'N';
+    el('priority').value = 'High'; el('archive').checked = true;
+    if (withEvents) { for (const id of ['title', 'subtitle', 'notes']) fire(el(id), 'input'); fire(el('priority'), 'change'); fire(el('archive'), 'change'); }
+    await save();
+  };
+  run(new URLSearchParams(location.search).get('events') !== '0').then(() => { document.body.dataset.verdict = el('status').textContent; });
+}
+</script>
+</body>
+</html>

@@ -2,10 +2,14 @@ import { getGlobalResolvedLanguage, t, type ResolvedLanguage } from "./i18n";
 import type { QuotaSnapshot, QuotaWindow } from "@dogcodes/protocol";
 
 /** Only map explicit native model IDs; never infer an agent's default model. */
+export function antigravityModelGroup(model: string) {
+  return model.startsWith("gemini-") ? "Gemini Models"
+    : model.startsWith("claude-") || model.startsWith("gpt-") ? "Claude and GPT models" : null;
+}
+
 export function antigravityQuotaForModel(quota: QuotaSnapshot | null, model: string | null): QuotaSnapshot | null {
   if (!quota || !model) return quota;
-  const group = model.startsWith("gemini-") ? "Gemini Models"
-    : model.startsWith("claude-") || model.startsWith("gpt-") ? "Claude and GPT models" : null;
+  const group = antigravityModelGroup(model);
   if (!group || !quota.windows.some(window => window.scope === group)) return quota;
   return { ...quota, planType: model, windows: quota.windows.map(window =>
     window.scope === group ? { ...window, scope: null } : window) };
@@ -14,6 +18,7 @@ export function antigravityQuotaForModel(quota: QuotaSnapshot | null, model: str
 export function quotaWindowLabel(minutes: number, windowId?: string, lang: ResolvedLanguage = "zh-CN"): string {
   if (windowId === "opencode-go-monthly") return t("agentUi.monthly", undefined, lang);
   if (hasNativeBillingDate(windowId)) return t("agentUi.monthly", undefined, lang);
+  if (minutes === 43_200) return t("agentUi.monthly", undefined, lang);
   const key = minutes === 300 ? "fiveHours" : minutes === 10_080 ? "weekly" : minutes === 0 ? "billingPeriod" : "minutes";
   return t(`agentUi.${key}`, { count: minutes }, lang);
 }
@@ -23,11 +28,14 @@ function byWindowLength(windows: QuotaWindow[]): QuotaWindow[] {
   return [...windows].sort((left, right) => rank(left.windowMinutes) - rank(right.windowMinutes));
 }
 
+export function antigravityGroupWindows(windows: QuotaWindow[], group: string) {
+  return byWindowLength(windows.filter((window) => window.scope === group || window.id.startsWith(`${group}:`)));
+}
+
 /** Picker rows list every window the user can act on. Antigravity always shows the Gemini pool. */
 export function pickerQuotaWindows(windows: QuotaWindow[], providerId?: string, _model?: string | null): QuotaWindow[] {
   if (providerId === "antigravity") {
-    const group = "Gemini Models";
-    return byWindowLength(windows.filter((window) => window.scope === group || window.id.startsWith(`${group}:`)));
+    return antigravityGroupWindows(windows, "Gemini Models");
   }
   if (providerId === "opencode") {
     const go = windows.filter((window) => window.id.startsWith("opencode-go-"));
@@ -58,9 +66,53 @@ export function ringQuotaWindow(windows: QuotaWindow[], providerId?: string): Qu
     && (window.scope === "Gemini Models" || window.id.startsWith("Gemini Models:"))) ?? null;
 }
 
+/** A balance's name, marking money the provider gave: "DeepSeek API · 赠送". */
+export function providerBalanceLabel(balance: { label: string; granted?: boolean }, lang?: ResolvedLanguage): string {
+  return balance.granted ? `${balance.label} · ${t("agentUi.balanceGranted", undefined, lang)}` : balance.label;
+}
+
+export function balanceKey(balance: { label: string; currency: string; granted?: boolean }): string {
+  return `${balance.label}:${balance.currency}:${balance.granted ? "granted" : "paid"}`;
+}
+
 export function formatProviderBalance(amount: number, currency: string, lang?: ResolvedLanguage): string {
   if (amount > 0 && amount < 0.000001) return `${currency} <${new Intl.NumberFormat(lang, { maximumFractionDigits: 6 }).format(0.000001)}`;
   return new Intl.NumberFormat(lang, { style: "currency", currency, currencyDisplay: "code", maximumFractionDigits: 6 }).format(amount);
+}
+
+/** Credits are unitless: grouped digits, with cents only for a small balance. */
+export function formatCredits(balance: number, lang?: ResolvedLanguage): string {
+  return new Intl.NumberFormat(lang, { maximumFractionDigits: balance >= 100 ? 0 : 2 }).format(balance);
+}
+
+export type QuotaExtra = { key: "credits" | "resets" | "extraUsage" | "extraBalance"; label: string; value: string; note: string | null };
+
+function formatMoney(amount: number, currency: string, lang?: ResolvedLanguage): string {
+  try { return new Intl.NumberFormat(lang, { style: "currency", currency, minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(amount); }
+  catch { return `${currency} ${amount.toFixed(2)}`; }
+}
+
+/** What a plan has besides its windows, as rows: its credit balance and earned resets still usable. */
+export function quotaExtras(quota: QuotaSnapshot | null | undefined, lang: ResolvedLanguage, nowUnixMs = Date.now()): QuotaExtra[] {
+  const rows: QuotaExtra[] = [];
+  const credits = quota?.credits;
+  if (credits && (credits.unlimited || credits.balance != null)) rows.push({ key: "credits", label: t("agentUi.credits", undefined, lang),
+    value: credits.unlimited ? t("agentUi.creditsUnlimited", undefined, lang) : formatCredits(credits.balance!, lang), note: null });
+  const extra = quota?.extraUsage;
+  if (extra && (extra.used != null || extra.limit != null)) {
+    const used = extra.used != null ? formatMoney(extra.used, extra.currency, lang) : null;
+    const limit = extra.limit != null ? formatMoney(extra.limit, extra.currency, lang) : null;
+    rows.push({ key: "extraUsage", label: t("agentUi.extraUsage", undefined, lang), note: null,
+      value: used && limit ? t("agentUi.extraUsageOfLimit", { used, limit }, lang) : used ?? t("agentUi.extraUsageLimit", { limit: limit! }, lang) });
+  }
+  if (extra?.balance != null) rows.push({ key: "extraBalance", label: t("agentUi.extraUsageBalance", undefined, lang), value: formatMoney(extra.balance, extra.currency, lang), note: null });
+  const resets = quota?.resetCredits;
+  if (resets && resets.available > 0) {
+    const expires = resets.nextExpiresAtUnix && resets.nextExpiresAtUnix * 1_000 > nowUnixMs ? resets.nextExpiresAtUnix : null;
+    rows.push({ key: "resets", label: t("agentUi.resetCredits", undefined, lang), value: t("agentUi.resetCreditsCount", { count: resets.available }, lang),
+      note: expires ? t("agentUi.resetCreditsExpire", { time: formatResetCountdown(expires, nowUnixMs, lang) }, lang) : null });
+  }
+  return rows;
 }
 
 export function formatQuotaPercent(percent: number, lang: ResolvedLanguage): string {
@@ -105,8 +157,14 @@ export function quotaWindowHasReset(window: QuotaWindow, nowUnixMs = Date.now())
 /** A provider-reported account window at 0% stays exhausted until its reset.
  *  Cache TTL only drops a window with no reset time, so a failed refresh cannot
  *  block forever. A known future reset still shows exhausted after the TTL. */
+/** Credits the plan spends once its windows run out, such as Codex's, keep the agent working. */
+function hasCreditsLeft(quota: QuotaSnapshot): boolean {
+  const credits = quota.credits;
+  return Boolean(credits && (credits.unlimited || (credits.balance != null && credits.balance > 0)));
+}
+
 export function quotaIsExhausted(quota: QuotaSnapshot | null | undefined, nowUnixMs = Date.now()): boolean {
-  if (!quota || quota.confidence !== "provider_reported") return false;
+  if (!quota || quota.confidence !== "provider_reported" || hasCreditsLeft(quota)) return false;
   const stale = quotaIsStale(quota.staleAfterUnixMs, nowUnixMs);
   return quota.windows.some((window) => {
     if (window.scope) return false;

@@ -326,7 +326,13 @@ fn classify(line: &str) -> Option<Classified> {
                     resets_at_unix: result
                         .get("resets_at")
                         .or_else(|| result.get("resetsAt"))
-                        .and_then(Value::as_i64),
+                        .and_then(Value::as_i64)
+                        .or_else(|| {
+                            driver_api::quota_reset_unix(
+                                result["error"].as_str()?,
+                                chrono::Utc::now().timestamp(),
+                            )
+                        }),
                 }));
             }
             // Eligibility/auth failures change the account state; the driver
@@ -1271,6 +1277,17 @@ impl AgentDriver for AntigravityDriver {
             return Ok(());
         }
         driver_api::attachments::deliver_to_target(&self.executable.target, items).await
+    }
+    fn supports_orchestrator(&self) -> bool {
+        self.acp
+            .as_ref()
+            .is_some_and(AgentDriver::supports_orchestrator)
+    }
+    fn orchestrator_driver(&self) -> Result<Option<Arc<dyn AgentDriver>>, DriverError> {
+        self.acp
+            .as_ref()
+            .ok_or_else(|| DriverError::CapabilityUnavailable("ACP required".into()))?
+            .orchestrator_driver()
     }
     fn independent_session_driver(&self) -> Result<Option<Arc<dyn AgentDriver>>, DriverError> {
         let mut driver = Self::new(

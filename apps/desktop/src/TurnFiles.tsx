@@ -1,3 +1,4 @@
+import { InlineError } from "./InlineError";
 import { HistoricalTurnDiff } from "./HistoricalTurnDiff";
 import { TurnUndoAction } from "./TurnUndoAction";
 import { TurnCommitAction } from "./TurnCommitAction";
@@ -59,12 +60,7 @@ export function TurnFiles({
   const allRestored = reasons.has("restored") && [...reasons].every(reason => reason === "restored" || reason === "unchanged");
   if (error && !data)
     return (
-      <p role="alert">
-        {error}{" "}
-        <button type="button" onClick={() => setRetry((n) => n + 1)}>
-          {t("common.retry")}
-        </button>
-      </p>
+      <InlineError onRetry={() => setRetry((n) => n + 1)}>{error}</InlineError>
     );
   // Historical artifacts are already captured. Loading them must not insert a
   // temporary row that disappears when the saved change list is empty.

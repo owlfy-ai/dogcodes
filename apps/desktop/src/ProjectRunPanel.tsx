@@ -5,10 +5,10 @@ import { copyText } from "./clipboard";
 import { RunOperationRejected } from "./projectRunOperations";
 import { useEnabledAgents } from "./agentPreferences";
 import { ProjectRunItem, RunAnalysisConfirmation, RunCloseConfirmation } from "./ProjectRunItem";
-import { AgentPickerMenu, agentChoiceKey } from "./AgentPickerMenu";
+import { AuxiliaryModelPicker, type AgentModelChoice } from "./AuxiliaryModelPicker";
+import { sameExecutor } from "./agentOptions";
+import type { TaskId } from "@dogcodes/protocol";
 import { useEffect, useRef, useState } from "react";
-import { providerLabel } from "./agentPresentation";
-import { AgentPickerTrigger } from "./AgentPickerTrigger";
 import { ReviewEmptyState } from "./ReviewEmptyState";
 import { LoadingStatus } from "./LoadingStatus";
 import { InlineError } from "./InlineError";
@@ -26,18 +26,11 @@ export function ProjectRunPanel({ taskId, visible, api = projectRunClient, onEdi
   const [catalog, setCatalog] = useState<ProjectRunCatalog | null>(null);
   const [discoveredAgents, setAgents] = useState<Awaited<ReturnType<ProjectRunApi["executors"]>>>([]);
   const agents = useEnabledAgents(discoveredAgents);
-  const [agent, setAgent] = useState("");
-  const selectedAgent = (agent ? agents.find(value => agentChoiceKey(value) === agentChoiceKey(JSON.parse(agent))) : undefined) ?? agents[0];
+  const [agent, setAgent] = useState<AgentModelChoice>();
+  const selectedAgent = agents.find(executor => sameExecutor(executor, agent?.executor)) ?? agents[0];
+  const choice = sameExecutor(selectedAgent, agent?.executor) ? agent : selectedAgent && { executor: selectedAgent };
   const [agentMenu, setAgentMenu] = useState(false);
-  const agentPicker = useRef<HTMLDivElement>(null);
   const initializedAgentTask = useRef<string | null>(null);
-  useEffect(() => {
-    if (!agentMenu) return;
-    const close = (event: PointerEvent) => { if (!agentPicker.current?.contains(event.target as Node)) setAgentMenu(false); };
-    const escape = (event: KeyboardEvent) => { if (event.key === "Escape") { setAgentMenu(false); agentPicker.current?.querySelector("button")?.focus(); } };
-    document.addEventListener("pointerdown", close); document.addEventListener("keydown", escape);
-    return () => { document.removeEventListener("pointerdown", close); document.removeEventListener("keydown", escape); };
-  }, [agentMenu]);
   useEffect(() => { setAgentMenu(false); }, [taskId, visible]);
   const [confirmGeneration, setConfirmGeneration] = useState<string | null>(null);
   const [confirmClose, setConfirmClose] = useState<string | null>(null);
@@ -94,7 +87,7 @@ export function ProjectRunPanel({ taskId, visible, api = projectRunClient, onEdi
         });
         if (initializedAgentTask.current !== taskId) {
           initializedAgentTask.current = taskId;
-          setAgent(value.executor && value.executor.providerId !== "fake" ? JSON.stringify(value.executor) : "");
+          setAgent(value.executor ? { executor: value.executor, model: value.model, thinking: value.thinking } : undefined);
         }
         delay = value.directories.some(d => d.status === "analyzing") ? 1200 : 10000;
       } catch (cause) { if (valid) { if (token === request.current) { setLoadError(userFacingError(cause, t("projectRun.loadFailed"))); setResourcesLoaded(false); } } }
@@ -110,7 +103,7 @@ export function ProjectRunPanel({ taskId, visible, api = projectRunClient, onEdi
     if (submitting.current || !selectedAgent || !catalog) return;
     submitting.current = true; setBusy(true); setError(""); request.current++;
     try {
-      const value = await api.analyze(taskId, selectedAgent, overwriteGeneration, catalog.generation);
+      const value = await api.analyze(taskId, selectedAgent, overwriteGeneration, catalog.generation, choice?.model ? { model: choice.model, thinking: choice.thinking } : undefined);
       if (mounted.current) { setCatalog(value); }
     } catch (cause) {
       if (cause instanceof RunOperationRejected && cause.code === "confirmation_required") {
@@ -197,13 +190,10 @@ export function ProjectRunPanel({ taskId, visible, api = projectRunClient, onEdi
     {confirmGeneration && <RunAnalysisConfirmation onCancel={() => setConfirmGeneration(null)} onConfirm={() => { const generation = confirmGeneration; setConfirmGeneration(null); void analyze(generation); }} />}
     <div className="project-run-controls workspace-toolbar">
       <span className="project-run-label" data-tooltip={t("projectRun.analyzeLabel")} data-tooltip-overflow="">{t("projectRun.analyzeLabel")}</span>
-      <div className="project-run-agent" ref={agentPicker}>
-        <AgentPickerTrigger providerId={selectedAgent?.providerId} label={t("projectRun.analysisAgent")}
-          tooltip={selectedAgent ? t("projectRun.analysisAgentTooltip", { agent: providerLabel(selectedAgent.providerId) }) : t(agent ? "projectRun.agentUnavailable" : "projectRun.noAgent")}
-          open={agentMenu} disabled={busy} onClick={() => setAgentMenu(open => !open)}/>
-        {agentMenu && <AgentPickerMenu options={agents.map(executor => ({ key: agentChoiceKey(executor), executor }))}
-          selectedKey={agentChoiceKey(selectedAgent)} title={t("projectRun.chooseAgent")} label={t("projectRun.agentList")} placement="bottom"
-          onSelect={option => { setAgent(JSON.stringify(option.executor)); setAgentMenu(false); agentPicker.current?.querySelector("button")?.focus(); }}/>} 
+      <div className="project-run-agent">
+        <AuxiliaryModelPicker taskId={taskId as TaskId} executors={agents} choice={choice}
+          onChoose={next => { initializedAgentTask.current = taskId; setAgent(next); }} cache={api.modelCache}
+          label={t("projectRun.analysisAgent")} open={agentMenu} onOpenChange={setAgentMenu} placement="bottom" disabled={busy || !visible} />
       </div>
       <button type="button" className="turn-action project-run-refresh" aria-label={t("projectRun.reanalyzeCommands")} data-tooltip={t("projectRun.reanalyze")} disabled={!canAnalyze} onClick={requestAnalysis}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5M6.1 6.1A8 8 0 0 1 20 12M4 12a8 8 0 0 0 13.9 5.9" /></svg></button>
     </div>

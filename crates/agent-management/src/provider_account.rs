@@ -20,6 +20,8 @@ const BODY_LIMIT: usize = 1024 * 1024;
 #[serde(rename_all = "snake_case")]
 pub enum Kind {
     Go,
+    /// The prepaid balance of the signed-in `OpenCode` workspace (Zen), by the same sign-in.
+    OpenCodeBalance,
     DeepSeek,
     DeepSeekPlatform,
     MiniMaxCode,
@@ -156,8 +158,11 @@ async fn over_curl(credential: Credential) -> Result<Value, Failure> {
     let organization = credential
         .org_id
         .as_ref()
-        .filter(|_| credential.kind == Kind::Go)
-        .map(|id| format!("x-opencode-org-id: {id}"));
+        .and_then(|id| match credential.kind {
+            Kind::Go => Some(format!("x-opencode-org-id: {id}")),
+            Kind::OpenCodeBalance => Some(format!("x-org-id: {id}")),
+            _ => None,
+        });
     let mut headers = vec![
         authentication.as_str(),
         USER_AGENT,

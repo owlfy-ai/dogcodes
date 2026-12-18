@@ -30,6 +30,7 @@ const ACP_AGENTS: &[&str] = &[
     "kimi",
     "kiro",
     "minimax-code",
+    "muse",
     "opencode",
     "qoder",
     "qoder-cn",

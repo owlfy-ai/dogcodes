@@ -78,6 +78,44 @@ mod file_approval;
 struct ParsedRateLimits {
     windows: Vec<QuotaWindow>,
     plan_type: Option<String>,
+    credits: Option<driver_api::CreditBalance>,
+}
+
+/// `rateLimits.credits`: `{ hasCredits, unlimited, balance: string | null }`. An account
+/// that never had credits reports none, so it shows none.
+fn parse_credits(value: Option<&Value>) -> Option<driver_api::CreditBalance> {
+    let credits = value?;
+    let unlimited = credits.get("unlimited").and_then(Value::as_bool) == Some(true);
+    if credits.get("hasCredits").and_then(Value::as_bool) != Some(true) && !unlimited {
+        return None;
+    }
+    let balance = match credits.get("balance") {
+        Some(Value::String(text)) => text.trim().parse::<f64>().ok(),
+        Some(Value::Number(number)) => number.as_f64(),
+        _ => None,
+    }
+    .filter(|balance| balance.is_finite())
+    .map(|balance| balance.max(0.0));
+    (balance.is_some() || unlimited).then_some(driver_api::CreditBalance { balance, unlimited })
+}
+
+/// `rateLimitResetCredits`: `{ availableCount, credits: [{ status, expiresAt }] | null }`,
+/// with `expiresAt` in Unix seconds. The detail rows may be capped or absent.
+fn parse_reset_credits(value: Option<&Value>) -> Option<driver_api::ResetCredits> {
+    let summary = value?;
+    let available = summary.get("availableCount").and_then(Value::as_u64)?;
+    let next_expires_at_unix = summary
+        .get("credits")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|credit| credit.get("status").and_then(Value::as_str) == Some("available"))
+        .filter_map(|credit| credit.get("expiresAt").and_then(Value::as_i64))
+        .min();
+    Some(driver_api::ResetCredits {
+        available: u32::try_from(available).unwrap_or(u32::MAX),
+        next_expires_at_unix,
+    })
 }
 
 /// Parses the account-level `rateLimits` shape (codex-host verified):
@@ -123,6 +161,7 @@ fn parse_rate_limits(value: Option<&Value>) -> Option<ParsedRateLimits> {
             .get("planType")
             .and_then(Value::as_str)
             .map(str::to_owned),
+        credits: parse_credits(rate_limits.get("credits")),
     })
 }
 
@@ -202,6 +241,7 @@ impl QuotaState {
                             collected_at_unix_ms,
                             stale_after_unix_ms: collected_at_unix_ms,
                             plan_type: parsed.plan_type,
+                            credits: parsed.credits,
                             source: "native_push".into(),
                             confidence: "provider_reported".into(),
                             parser_version: QUOTA_PARSER_VERSION.into(),
@@ -418,6 +458,15 @@ impl CodexDriver {
         model: Option<&str>,
         thinking: Option<&str>,
     ) -> Result<SessionHandle, DriverError> {
+        self.open_thread_inner(request, model, thinking, None).await
+    }
+    async fn open_thread_inner(
+        &self,
+        request: &SessionRequest,
+        model: Option<&str>,
+        thinking: Option<&str>,
+        system: Option<&str>,
+    ) -> Result<SessionHandle, DriverError> {
         let working_directory = Path::new(&request.working_directory);
         // On another machine the agent itself reports a missing directory.
         if self.executable.target.is_local()
@@ -425,12 +474,19 @@ impl CodexDriver {
         {
             return Err(stable_error("working directory is unavailable"));
         }
-        let mut connection = Connection::spawn_for_apps(
-            &self.executable,
-            &request.app_mcps,
-            &request.working_directory,
-        )
-        .await?;
+        let mut connection = if system.is_some() {
+            let mut connection =
+                Connection::create_configured(&self.executable, &[], &[], Some(working_directory))?;
+            connection.initialize().await?;
+            connection
+        } else {
+            Connection::spawn_for_apps(
+                &self.executable,
+                &request.app_mcps,
+                &request.working_directory,
+            )
+            .await?
+        };
         connection.quota = Some(Arc::clone(&self.quota));
         let full_review = request.permission_mode.as_deref() == Some("hub-review");
         let analysis = full_review || request.permission_mode.as_deref() == Some("hub-analysis");
@@ -497,25 +553,26 @@ impl CodexDriver {
                     config[format!("apps.{name}.enabled")] = json!(false);
                 }
             }
-            config["features.shell_tool"] = json!(true);
+            config["features.shell_tool"] = json!(system.is_none());
             config["features.multi_agent"] = json!(false);
             config["apps._default.enabled"] = json!(false);
             config["web_search"] = json!("disabled");
         }
-        let exchange = connection
-            .request(
-                "thread/start",
-                json!({
-                    "cwd": request.working_directory,
-                    "approvalPolicy": if analysis { "never" } else { "on-request" },
-                    "sandbox": if full_review { "danger-full-access" } else if analysis { "read-only" } else { "workspace-write" },
-                    "ephemeral": analysis,
-                    "experimentalRawEvents": true,
-                    "model": model,
-                    "config": config
-                }),
-            )
-            .await;
+        let mut params = json!({
+            "cwd": request.working_directory,
+            "approvalPolicy": if analysis { "never" } else { "on-request" },
+            "sandbox": if full_review { "danger-full-access" } else if analysis { "read-only" } else { "workspace-write" },
+            "ephemeral": analysis,
+            "experimentalRawEvents": true,
+            "model": model,
+            "config": config
+        });
+        if let Some(system) = system {
+            params["baseInstructions"] = json!(system);
+            params["allowProviderModelFallback"] = json!(false);
+            params["config"]["features.default_mode_request_user_input"] = json!(false);
+        }
+        let exchange = connection.request("thread/start", params).await;
         let exchange = match exchange {
             Ok(exchange) => exchange,
             Err(error) => {
@@ -523,6 +580,15 @@ impl CodexDriver {
                 return Err(error);
             }
         };
+        if system.is_some()
+            && (model.is_some_and(|id| exchange.result["model"] != id)
+                || thinking.is_some_and(|effort| exchange.result["reasoningEffort"] != effort))
+        {
+            connection.shutdown().await?;
+            return Err(DriverError::CapabilityUnavailable(
+                "orchestrator selection not applied".into(),
+            ));
+        }
         let native_session_id = exchange
             .result
             .get("thread")
@@ -596,6 +662,34 @@ impl AgentDriver for CodexDriver {
     fn execution_target(&self) -> agent_runtime::SharedTarget {
         self.executable.target.clone()
     }
+    fn supports_orchestrator(&self) -> bool {
+        self.executable.target.is_local()
+    }
+    async fn create_orchestrator_session(
+        &self,
+        directory: &str,
+        model: Option<&str>,
+        thinking: Option<&str>,
+        system: &str,
+    ) -> Result<SessionHandle, DriverError> {
+        if !self.supports_orchestrator() {
+            return Err(DriverError::CapabilityUnavailable(
+                "local orchestrator required".into(),
+            ));
+        }
+        self.open_thread_inner(
+            &SessionRequest {
+                working_directory: directory.into(),
+                permission_mode: Some("hub-analysis".into()),
+                app_mcps: vec![],
+                additional_directories: vec![],
+            },
+            model,
+            thinking,
+            Some(system),
+        )
+        .await
+    }
     fn supports_readonly_analysis(&self) -> bool {
         true
     }
@@ -621,10 +715,31 @@ impl AgentDriver for CodexDriver {
         .await
     }
 
-    async fn create_review_session(
+    async fn create_selected_analysis_session(
+        &self,
+        directory: &str,
+        model: Option<&str>,
+        thinking: Option<&str>,
+    ) -> Result<SessionHandle, DriverError> {
+        self.open_thread(
+            &SessionRequest {
+                working_directory: directory.into(),
+                additional_directories: vec![],
+                app_mcps: vec![],
+                permission_mode: Some("hub-analysis".into()),
+            },
+            model,
+            thinking,
+        )
+        .await
+    }
+
+    async fn create_selected_review_session(
         &self,
         directory: &str,
         additional: &[String],
+        model: Option<&str>,
+        thinking: Option<&str>,
     ) -> Result<SessionHandle, DriverError> {
         self.open_thread(
             &SessionRequest {
@@ -633,8 +748,8 @@ impl AgentDriver for CodexDriver {
                 app_mcps: vec![],
                 permission_mode: Some("hub-review".into()),
             },
-            None,
-            None,
+            model,
+            thinking,
         )
         .await
     }
@@ -1261,6 +1376,9 @@ impl QuotaProvider for CodexDriver {
             collected_at_unix_ms,
             stale_after_unix_ms: collected_at_unix_ms.saturating_add(QUOTA_TTL_MS_I64),
             plan_type: parsed.plan_type,
+            credits: parsed.credits,
+            // Only the read's response carries them; a pushed snapshot does not.
+            reset_credits: parse_reset_credits(exchange.result.get("rateLimitResetCredits")),
             source: "native_pull".into(),
             confidence: "provider_reported".into(),
             parser_version: QUOTA_PARSER_VERSION.into(),
@@ -1788,6 +1906,9 @@ async fn handle_frame(
 ) -> bool {
     match frame {
         IncomingFrame::Notification { method, params } => {
+            if method == "turn/plan/updated" && !connection.live_usage.accepts(&params) {
+                return false;
+            }
             let previous = connection
                 .quota
                 .as_ref()
@@ -2308,7 +2429,7 @@ impl Connection {
     ) -> Result<Self, DriverError> {
         let mut connection = Self::create_for_apps(executable, apps)?;
         connection.initialize().await?;
-        if apps.iter().any(driver_api::AppMcp::is_computer) {
+        if !apps.is_empty() {
             // Some desktop-managed plugins keep their skills enabled even when
             // plugins.<id>.enabled=false. Discover exact skill paths instead of
             // hard-coding marketplace cache versions or changing user settings.
@@ -2323,16 +2444,16 @@ impl Connection {
                 .flatten()
                 .flat_map(|entry| entry["skills"].as_array().into_iter().flatten())
                 .filter(|skill| {
-                    matches!(
-                        skill["pluginId"].as_str(),
-                        Some("computer-use@openai-bundled" | "unified-computer-use@openai-bundled")
-                    ) && skill["enabled"] != false
+                    skill["pluginId"]
+                        .as_str()
+                        .is_some_and(|id| driver_api::AppMcp::CODEX_DESKTOP_PLUGINS.contains(&id))
+                        && skill["enabled"] != false
                 })
                 .filter_map(|skill| skill["path"].as_str().map(str::to_owned))
                 .collect();
             if !disabled.is_empty() {
                 connection.shutdown().await?;
-                connection = Self::create_configured(executable, apps, &disabled)?;
+                connection = Self::create_configured(executable, apps, &disabled, None)?;
                 connection.initialize().await?;
             }
         }
@@ -2347,15 +2468,44 @@ impl Connection {
         executable: &TargetExecutable,
         apps: &[driver_api::AppMcp],
     ) -> Result<Self, DriverError> {
-        Self::create_configured(executable, apps, &[])
+        Self::create_configured(executable, apps, &[], None)
     }
 
     fn create_configured(
         executable: &TargetExecutable,
         apps: &[driver_api::AppMcp],
         disabled_skills: &[String],
+        isolated: Option<&Path>,
     ) -> Result<Self, DriverError> {
         let mut command = executable.command();
+        if isolated.is_some() {
+            // Disable integrations at process start, before thread/start. Keep
+            // the installation's login and native model provider configuration.
+            for feature in [
+                "hooks",
+                "shell_tool",
+                "unified_exec",
+                "shell_snapshot",
+                "apps",
+                "plugins",
+                "multi_agent",
+                "multi_agent_v2",
+                "memories",
+                "image_generation",
+                "js_repl",
+                "code_mode",
+            ] {
+                command.args(["-c", &format!("features.{feature}=false")]);
+            }
+            command.args([
+                "-c",
+                "web_search=\"disabled\"",
+                "-c",
+                "project_doc_max_bytes=0",
+                "-c",
+                "notify=[]",
+            ]);
+        }
         if !disabled_skills.is_empty() {
             let entries = disabled_skills
                 .iter()
@@ -2369,17 +2519,16 @@ impl Connection {
                 .join(",");
             command.args(["-c", &format!("skills.config=[{entries}]")]);
         }
-        if apps.iter().any(driver_api::AppMcp::is_computer) {
-            for plugin in [
-                "unified-computer-use@openai-bundled",
-                "computer-use@openai-bundled",
-            ] {
+        if !apps.is_empty() {
+            for plugin in driver_api::AppMcp::CODEX_DESKTOP_PLUGINS {
                 command.args(["-c", &format!("plugins.\"{plugin}\".enabled=false")]);
             }
         }
         command
             .args(["app-server", "--listen", "stdio://"])
-            .current_dir(executable.target.temp_directory());
+            .current_dir(
+                isolated.map_or_else(|| executable.target.temp_directory(), Path::to_path_buf),
+            );
         // CODEX_HOME is set only for a managed account; the default login keeps ~/.codex.
         for name in [
             "PATH",
@@ -2724,6 +2873,26 @@ fn stable_error(message: &str) -> DriverError {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn browser_only_sessions_keep_bundled_desktop_plugins_disabled() {
+        let browser = driver_api::AppMcp {
+            name: "dogcodes_browser".into(),
+            command: "app".into(),
+            args: vec!["--browser-mcp".into()],
+            directory: "/work".into(),
+        };
+        let config = super::question_session_config(&[browser], None);
+        for plugin in driver_api::AppMcp::CODEX_DESKTOP_PLUGINS {
+            let key = format!("plugins.\"{plugin}\".enabled");
+            assert_eq!(config[&key], false);
+            assert_eq!(super::question_session_config(&[], None)[&key], false);
+        }
+        assert_eq!(
+            config["mcp_servers"]["dogcodes_browser"]["default_tools_approval_mode"],
+            "approve"
+        );
+    }
+
+    #[test]
     fn a_repeated_question_reuses_its_open_card() {
         use serde_json::json;
         let params =
@@ -2842,6 +3011,72 @@ mod tests {
         assert_eq!(parsed.windows[0].window_minutes, 300);
         assert_eq!(parsed.windows[0].used_percent, Some(39.0));
         assert_eq!(parsed.windows[1].window_minutes, 10_080);
+    }
+
+    #[test]
+    fn reads_credit_balance_and_earned_resets_from_the_rate_limit_read() {
+        let response = json!({
+            "rateLimits": {
+                "limitId": "codex",
+                "primary": { "usedPercent": 0, "windowDurationMins": 300 },
+                "credits": { "hasCredits": true, "unlimited": false, "balance": "54518.0" }
+            },
+            "rateLimitResetCredits": {
+                "availableCount": 2,
+                "credits": [
+                    { "id": "a", "status": "available", "grantedAt": 1, "expiresAt": 2_000 },
+                    { "id": "b", "status": "redeemed", "grantedAt": 1, "expiresAt": 500 },
+                    { "id": "c", "status": "available", "grantedAt": 1, "expiresAt": 1_500 }
+                ]
+            }
+        });
+        let parsed = parse_rate_limits(Some(&response)).unwrap();
+        assert_eq!(
+            parsed.credits,
+            Some(driver_api::CreditBalance {
+                balance: Some(54_518.0),
+                unlimited: false
+            })
+        );
+        assert_eq!(
+            parse_reset_credits(response.get("rateLimitResetCredits")),
+            Some(driver_api::ResetCredits {
+                available: 2,
+                next_expires_at_unix: Some(1_500)
+            })
+        );
+        // Only the count is known when the details were skipped.
+        assert_eq!(
+            parse_reset_credits(Some(&json!({ "availableCount": 1, "credits": null }))),
+            Some(driver_api::ResetCredits {
+                available: 1,
+                next_expires_at_unix: None
+            })
+        );
+        assert_eq!(parse_reset_credits(Some(&Value::Null)), None);
+    }
+
+    #[test]
+    fn shows_no_credits_for_an_account_that_never_had_any() {
+        assert_eq!(
+            parse_credits(Some(
+                &json!({ "hasCredits": false, "unlimited": false, "balance": "0" })
+            )),
+            None
+        );
+        assert_eq!(
+            parse_credits(Some(
+                &json!({ "hasCredits": false, "unlimited": true, "balance": null })
+            )),
+            Some(driver_api::CreditBalance {
+                balance: None,
+                unlimited: true
+            })
+        );
+        assert_eq!(
+            parse_credits(Some(&json!({ "hasCredits": true, "balance": "n/a" }))),
+            None
+        );
     }
 
     #[test]

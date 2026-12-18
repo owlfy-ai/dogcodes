@@ -290,7 +290,14 @@ async fn a_project_scoped_subscription_never_carries_other_projects() {
             .await
             .is_err()
     );
+    let reset = || agent_core::workflow::WorkflowCall::Bot {
+        request: agent_core::workflow::BotCall::Reset {
+            request_id: CommandId::new(),
+        },
+    };
+    desktop.workflow(reset()).await.unwrap();
     let mut scoped = phone.subscribe_project(head, &projects[0]).await.unwrap();
+    desktop.workflow(reset()).await.unwrap();
     let mut tasks = vec![];
     for (index, project) in projects.iter().enumerate() {
         let started = desktop
@@ -326,6 +333,10 @@ async fn a_project_scoped_subscription_never_carries_other_projects() {
         .iter()
         .map(|e| (e.stream.stream_type.clone(), e.stream.stream_id.clone()))
         .collect();
+    assert!(
+        seen.iter()
+            .all(|event| !event.event_type.starts_with("bot."))
+    );
     // The task created after subscribing joins the scope; the other project's never appears.
     assert!(streams.iter().any(|(_, id)| id == &tasks[0]), "{streams:?}");
     assert!(

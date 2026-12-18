@@ -3,6 +3,7 @@ use super::{ActorRef, Arc, Core, ServiceControl, Value, failure, json, parse_seq
 use serde::Deserialize;
 
 pub(super) const METHODS: &[&str] = &[
+    "workflow",
     "history_preferences",
     "query_history",
     "subagent_history",
@@ -47,6 +48,12 @@ pub(super) async fn call(
     actor: ActorRef,
 ) -> Result<Value, String> {
     match method {
+        "workflow" => {
+            let call = serde_json::from_value(args).map_err(failure)?;
+            Box::pin(core.workflow_call(actor, call))
+                .await
+                .map_err(failure)
+        }
         "workspace_attachment_info" | "workspace_attachment_import" => {
             attachment(core, control, method, args).await
         }

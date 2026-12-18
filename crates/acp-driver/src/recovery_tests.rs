@@ -118,6 +118,7 @@ async fn malformed_prompt_response_invalidates_residency_and_concurrent_restore_
     let (reply, response) = oneshot::channel();
     commands
         .send(Command::NewSession {
+            require_ask: false,
             cwd: "/work".into(),
             additional_directories: vec![],
             app_mcps: vec![],

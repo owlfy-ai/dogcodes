@@ -1,3 +1,4 @@
+import { InlineError } from "./InlineError";
 import { useMemo, useState, type ReactNode } from "react";
 import { showContextMenu, type ContextMenuEntry } from "./ContextMenu";
 import { DeferredDetails } from "./DeferredDetails";
@@ -62,7 +63,7 @@ export function InlineFileEdit({ path, file: captured, loadFile, status, rawPatc
     {truncated && <p className="inline-edit-notice">{t("inlineEdit.truncated")}</p>}
     <div className="inline-edit-code" role="region" aria-label={t("inlineEdit.changesOf", { name })} tabIndex={0}>
       {loading.pending ? (loading.visible ? <ReviewFileLoading /> : null)
-        : error ? <p role="alert">{error} <button type="button" onClick={load}>{t("common.retry")}</button></p>
+        : error ? <InlineError onRetry={load}>{error}</InlineError>
         : file?.unavailableReason ? <p className="inline-edit-notice">{file.unavailableReason}</p>
         : file?.binary ? <p className="inline-edit-notice">{t("inlineEdit.binary")}</p>
         : file?.hunks.length ? <div className="inline-edit-lines">{file.hunks.map((hunk, index) => <div key={index}>

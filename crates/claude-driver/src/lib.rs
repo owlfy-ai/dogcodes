@@ -645,6 +645,8 @@ impl ClaudeDriver {
             &workspace.additional_directories,
             SessionSelection {
                 analysis_only: false,
+                tool_free: false,
+                bot_system: None,
                 model,
                 thinking,
                 permission: workspace.permission_mode.as_deref(),
@@ -863,6 +865,8 @@ async fn spawn_workspace(
 #[derive(Default)]
 struct SessionSelection<'a> {
     analysis_only: bool,
+    tool_free: bool,
+    bot_system: Option<&'a str>,
     model: Option<&'a str>,
     thinking: Option<&'a str>,
     permission: Option<&'a str>,
@@ -882,13 +886,46 @@ async fn spawn_selected(
         thinking,
         permission,
         analysis_only,
+        tool_free,
+        bot_system,
     } = selection;
     // The app retains the private configuration directory for the live session.
     let mut command = launch.executable.command();
-    if analysis_only {
+    if tool_free {
+        if resume
+            || !additional_directories.is_empty()
+            || !app_mcps.is_empty()
+            || (thinking.is_some() && bot_system.is_none())
+        {
+            return Err(DriverError::Protocol(
+                "unexpected tool-free session configuration".into(),
+            ));
+        }
+        if let Some(system) = bot_system {
+            let dir = working_directory
+                .ok_or_else(|| DriverError::Protocol("missing bot workspace".into()))?;
+            // The auxiliary session owns a private temporary directory. Keep
+            // user-supplied system instructions out of the process arguments.
+            let path = driver_api::orchestrator_instructions(dir, system)?;
+            command
+                .arg("--system-prompt-file")
+                .arg(agent_runtime::external_path(path));
+        }
+        command.args([
+            "--no-session-persistence",
+            "--disable-slash-commands",
+            "--max-turns",
+            "1",
+        ]);
+    }
+    if analysis_only || tool_free {
+        let mut settings = json!({"disableAllHooks":true});
+        if let Some(effort) = thinking {
+            settings["alwaysThinkingEnabled"] = json!(effort != "off");
+        }
         command.args([
             "--tools",
-            "Read,Glob,Grep,Bash",
+            if tool_free { "" } else { "Read,Glob,Grep,Bash" },
             "--strict-mcp-config",
             "--mcp-config",
             "{\"mcpServers\":{}}",
@@ -897,7 +934,7 @@ async fn spawn_selected(
             "--setting-sources",
             "user",
             "--settings",
-            "{\"disableAllHooks\":true}",
+            &settings.to_string(),
         ]);
     }
     if let Some(mcp) = app_mcps.first() {
@@ -931,9 +968,11 @@ async fn spawn_selected(
         command.arg("--model").arg(model);
     }
     if let Some(thinking) = thinking {
-        command
-            .arg("--settings")
-            .arg(json!({"alwaysThinkingEnabled": thinking != "off"}).to_string());
+        if !analysis_only && !tool_free {
+            command
+                .arg("--settings")
+                .arg(json!({"alwaysThinkingEnabled": thinking != "off"}).to_string());
+        }
         if !["off", "auto"].contains(&thinking) {
             command.arg("--effort").arg(thinking);
         }
@@ -962,6 +1001,13 @@ async fn spawn_selected(
     }
     for variable in ENV_ALLOWLIST.iter().chain(environment::AUTH_VARIABLES) {
         command.inherit(variable);
+    }
+    if !analysis_only && !tool_free {
+        // Newer models require an opt-in. Respect explicit target preferences.
+        command
+            .env("CLAUDE_CODE_ENABLE_TODO_TOOLS", "1")
+            .inherit("CLAUDE_CODE_ENABLE_TODO_TOOLS")
+            .inherit("CLAUDE_CODE_ENABLE_TASKS");
     }
     let desktop_auth = desktop_auth::apply(
         &launch.executable,
@@ -1580,6 +1626,97 @@ fn user_message(blocks: Vec<Value>) -> Value {
     })
 }
 
+impl ClaudeDriver {
+    async fn restricted_session(
+        &self,
+        directory: &str,
+        additional: &[String],
+        permission: &str,
+        model: Option<&str>,
+        thinking: Option<&str>,
+    ) -> Result<SessionHandle, DriverError> {
+        let id = uuid::Uuid::new_v4().to_string();
+        let child = spawn_selected(
+            &ClaudeLaunch {
+                executable: self.executable.clone(),
+                native_version: self.native_version.clone(),
+            },
+            &id,
+            false,
+            Some(directory),
+            additional,
+            SessionSelection {
+                analysis_only: true,
+                permission: Some(permission),
+                model,
+                thinking,
+                ..SessionSelection::default()
+            },
+            &[],
+        )
+        .await?;
+        let process = self
+            .install_session(&id, child, directory.into(), Some(permission.into()), &[])
+            .await?;
+        let mut admission = NativeAttempt::new(&process);
+        if (model.is_some() || thinking.is_some())
+            && let Err(error) = process.verify_selection(model, thinking).await
+        {
+            process.request_close();
+            return Err(error);
+        }
+        admission.confirm();
+        Ok(process.handle())
+    }
+
+    async fn isolated_session(
+        &self,
+        directory: &str,
+        model: Option<&str>,
+        thinking: Option<&str>,
+        system: Option<&str>,
+    ) -> Result<SessionHandle, DriverError> {
+        if !self.supports_tool_free_session() {
+            return Err(DriverError::CapabilityUnavailable(
+                "local text session required".into(),
+            ));
+        }
+        let id = uuid::Uuid::new_v4().to_string();
+        let child = spawn_selected(
+            &ClaudeLaunch {
+                executable: self.executable.clone(),
+                native_version: self.native_version.clone(),
+            },
+            &id,
+            false,
+            Some(directory),
+            &[],
+            SessionSelection {
+                tool_free: true,
+                bot_system: system,
+                model,
+                thinking,
+                ..SessionSelection::default()
+            },
+            &[],
+        )
+        .await?;
+        let process = self
+            .install_session(&id, child, directory.into(), None, &[])
+            .await?;
+        let mut admission = NativeAttempt::new(&process);
+        if system.is_some()
+            && (model.is_some() || thinking.is_some())
+            && let Err(error) = process.verify_selection(model, thinking).await
+        {
+            process.request_close();
+            return Err(error);
+        }
+        admission.confirm();
+        Ok(process.handle())
+    }
+}
+
 #[async_trait]
 impl AgentDriver for ClaudeDriver {
     fn execution_target(&self) -> agent_runtime::SharedTarget {
@@ -1587,6 +1724,27 @@ impl AgentDriver for ClaudeDriver {
     }
     fn take_startup_catalogs(&self) -> driver_api::models::StartupCatalogs {
         std::mem::take(&mut *self.startup_catalogs.lock().unwrap())
+    }
+    fn supports_tool_free_session(&self) -> bool {
+        self.executable.target.is_local()
+    }
+    async fn create_tool_free_session(
+        &self,
+        directory: &str,
+        model: Option<&str>,
+        system: Option<&str>,
+    ) -> Result<SessionHandle, DriverError> {
+        self.isolated_session(directory, model, None, system).await
+    }
+    async fn create_orchestrator_session(
+        &self,
+        directory: &str,
+        model: Option<&str>,
+        thinking: Option<&str>,
+        system: &str,
+    ) -> Result<SessionHandle, DriverError> {
+        self.isolated_session(directory, model, thinking, Some(system))
+            .await
     }
     fn supports_readonly_analysis(&self) -> bool {
         true
@@ -1600,34 +1758,26 @@ impl AgentDriver for ClaudeDriver {
         directory: &str,
         additional: &[String],
     ) -> Result<SessionHandle, DriverError> {
-        let id = uuid::Uuid::new_v4().to_string();
-        let child = spawn_selected(
-            &ClaudeLaunch {
-                executable: self.executable.clone(),
-                native_version: self.native_version.clone(),
-            },
-            &id,
-            false,
-            Some(directory),
-            additional,
-            SessionSelection {
-                analysis_only: true,
-                permission: Some("plan"),
-                ..SessionSelection::default()
-            },
-            &[],
-        )
-        .await?;
-        let process = self
-            .install_session(&id, child, directory.into(), Some("plan".into()), &[])
-            .await?;
-        Ok(process.handle())
+        self.restricted_session(directory, additional, "plan", None, None)
+            .await
     }
 
-    async fn create_review_session(
+    async fn create_selected_analysis_session(
+        &self,
+        directory: &str,
+        model: Option<&str>,
+        thinking: Option<&str>,
+    ) -> Result<SessionHandle, DriverError> {
+        self.restricted_session(directory, &[], "plan", model, thinking)
+            .await
+    }
+
+    async fn create_selected_review_session(
         &self,
         directory: &str,
         additional: &[String],
+        model: Option<&str>,
+        thinking: Option<&str>,
     ) -> Result<SessionHandle, DriverError> {
         // Without a usable bypass the review runner answers native approvals.
         let review_permission = if bypass_permissions_available(&self.executable.target) {
@@ -1635,34 +1785,8 @@ impl AgentDriver for ClaudeDriver {
         } else {
             "default"
         };
-        let id = uuid::Uuid::new_v4().to_string();
-        let child = spawn_selected(
-            &ClaudeLaunch {
-                executable: self.executable.clone(),
-                native_version: self.native_version.clone(),
-            },
-            &id,
-            false,
-            Some(directory),
-            additional,
-            SessionSelection {
-                analysis_only: true,
-                permission: Some(review_permission),
-                ..SessionSelection::default()
-            },
-            &[],
-        )
-        .await?;
-        let process = self
-            .install_session(
-                &id,
-                child,
-                directory.into(),
-                Some(review_permission.into()),
-                &[],
-            )
-            .await?;
-        Ok(process.handle())
+        self.restricted_session(directory, additional, review_permission, model, thinking)
+            .await
     }
 
     async fn permission_catalog(
@@ -1783,6 +1907,8 @@ impl AgentDriver for ClaudeDriver {
             &request.additional_directories,
             SessionSelection {
                 analysis_only: false,
+                tool_free: false,
+                bot_system: None,
                 model,
                 thinking,
                 permission: request.permission_mode.as_deref(),
@@ -2645,6 +2771,39 @@ done
         }
     }
 
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn planner_disables_native_tools_commands_hooks_mcp_and_persistence() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let script = dir.path().join("claude-analysis");
+        std::fs::write(&script, "#!/bin/sh\nprintf '%s\\n' \"$@\" > argv.tmp\n/bin/mv argv.tmp argv.txt\nwhile IFS= read -r line; do :; done\n").unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let driver = test_driver(script);
+        assert!(driver.supports_tool_free_session());
+        let session = driver
+            .create_tool_free_session(dir.path().to_str().unwrap(), Some("planner-test"), None)
+            .await
+            .unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(3), async {
+            while !dir.path().join("argv.txt").exists() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        let args = std::fs::read_to_string(dir.path().join("argv.txt")).unwrap();
+        assert!(args.contains("--tools\n\n"));
+        assert!(args.contains("--strict-mcp-config\n--mcp-config\n{\"mcpServers\":{}}"));
+        assert!(args.contains("--setting-sources\nuser\n"));
+        assert!(args.contains("{\"disableAllHooks\":true}"));
+        assert!(args.contains("--model\nplanner-test\n"));
+        assert!(args.contains("--max-turns\n1\n"));
+        assert!(args.contains("--disable-slash-commands"));
+        assert!(args.contains("--no-session-persistence"));
+        assert!(!args.contains("--add-dir"));
+        driver.shutdown(session).await.unwrap();
+    }
     #[cfg(unix)]
     #[tokio::test]
     async fn analysis_allows_read_tools_without_mcp_or_hooks() {

@@ -10,6 +10,7 @@ import "./composerVoiceInput.css";
 type Activity = "idle" | "starting" | "recording" | "recognizing";
 type Dialog = "setup" | "hotwords" | "error";
 type Progress = { received: number; total: number };
+type Partial = { text: string };
 type Download = { percent: number } | { error: string } | null;
 
 const HOTWORDS_KEY = "dogcodes.voiceInput.hotwords";
@@ -78,7 +79,8 @@ async function installModel() {
 export function ComposerVoiceInput({ lang, disabled, onTranscript }: {
   lang?: ResolvedLanguage;
   disabled?: boolean;
-  onTranscript: (text: string) => void;
+  /** Called with the whole transcript so far; it may rewrite earlier words until `done`. */
+  onTranscript: (text: string, done: boolean) => void;
 }) {
   const t = (key: string, params?: Record<string, number>) => translate(`voiceInput.${key}`, params, lang);
   const [activity, setActivity] = useState<Activity>("idle");
@@ -89,6 +91,8 @@ export function ComposerVoiceInput({ lang, disabled, onTranscript }: {
   const [downloadBytes, setDownloadBytes] = useState<number | null>(null);
   const button = useRef<HTMLButtonElement>(null);
   const session = useRef<string | null>(null);
+  // The transcript shown so far, while results may still arrive for it.
+  const live = useRef<{ id: string; text: string } | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const hotwordField = useId();
   const hotwordHelp = useId();
@@ -113,15 +117,22 @@ export function ComposerVoiceInput({ lang, disabled, onTranscript }: {
     timer.current = undefined;
     setActivity("recognizing");
     try {
-      const transcript = await invoke<string>("voice_input_finish", { id, hotwords: parseHotwords(readHotwords()) });
+      const transcript = await invoke<string>("voice_input_finish", { id });
       if (session.current !== id) return;
-      onTranscript(transcript);
+      live.current = null;
+      onTranscript(transcript, true);
       const control = button.current;
       if (control && (document.activeElement === control || document.activeElement === document.body)) {
         focusComposerInput(control);
       }
     } catch (reason) {
-      if (session.current === id) report(reason);
+      if (session.current === id) {
+        // Keep what was already recognized: the user saw it and may want it.
+        const shown = live.current?.id === id ? live.current.text : "";
+        live.current = null;
+        if (shown) onTranscript(shown, true);
+        report(reason);
+      }
     } finally {
       if (session.current === id) {
         session.current = null;
@@ -136,8 +147,15 @@ export function ComposerVoiceInput({ lang, disabled, onTranscript }: {
     session.current = id;
     setActivity("starting");
     let recording = false;
+    live.current = { id, text: "" };
+    // Results can trail the command that ended the recording: drop them once it settled.
+    const partial = new Channel<Partial>(({ text }) => {
+      if (session.current !== id || live.current?.id !== id) return;
+      live.current = { id, text };
+      onTranscript(text, false);
+    });
     try {
-      await invoke("voice_input_start", { id });
+      await invoke("voice_input_start", { id, hotwords: parseHotwords(readHotwords()), partial });
       if (session.current !== id) {
         // Navigation may have happened while the OS asked for microphone access.
         cancelRecording(id);
@@ -189,6 +207,9 @@ export function ComposerVoiceInput({ lang, disabled, onTranscript }: {
 
   function cancel() {
     if (session.current) cancelRecording(session.current);
+    // Discarding takes the live text back out of the draft.
+    if (live.current?.text) onTranscript("", true);
+    live.current = null;
     session.current = null;
     clearTimeout(timer.current);
     timer.current = undefined;

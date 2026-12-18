@@ -15,7 +15,7 @@ import { quotaShowsLastReading } from "./quotaFallback";
 import { localizedAgentMessage } from "./agentI18n";
 import type { HostAgentInstall } from "./executionTargetClient";
 import { visibleQuotaViews } from "./quotaInstallations";
-import { formatProviderBalance, formatQuotaPercent, formatResetCountdown, formatResetTime, latestQuotaCollection, quotaColor, quotaNativeResetLabel, quotaPlanLabel, quotaScopeLabel, quotaWindowHasReset, quotaWindowLabel, remainingPercent } from "./quotaPresentation";
+import { balanceKey, formatProviderBalance, formatQuotaPercent, providerBalanceLabel, quotaExtras, formatResetCountdown, formatResetTime, latestQuotaCollection, quotaColor, quotaNativeResetLabel, quotaPlanLabel, quotaScopeLabel, quotaWindowHasReset, quotaWindowLabel, remainingPercent } from "./quotaPresentation";
 
 export interface HostAgentActions {
   supports: (providerId: string) => boolean;
@@ -123,10 +123,12 @@ export function QuotaSummary({ quota, diagnostic, lang, all = false }: { quota: 
   const groups = [...new Set(quota.windows.map(window => window.scope ?? null))];
   const shown = all ? groups.flatMap(group => quota.windows.filter(window => (window.scope ?? null) === group))
     : quota.windows.filter(window => (window.scope ?? null) === scope).slice(0, 2);
+  // Balances lead a reading that has nothing else; beside windows only the hover card lists them, after the windows.
+  const balances = (quota.balances ?? []).slice(0, all ? undefined : 2).map(balance => <div className="agent-mini-quota" data-balance="" key={balanceKey(balance)}>
+    <span>{providerBalanceLabel(balance, lang)}</span><b>{formatProviderBalance(balance.amount, balance.currency, lang)}</b><small className="agent-mini-reset" />
+  </div>);
   return <div className="agent-quota-summary" data-outdated={outdated || undefined}>
-    {!quota.windows.length && quota.balances!.slice(0, all ? undefined : 2).map(balance => <div className="agent-mini-quota" data-balance="" key={`${balance.label}:${balance.currency}`}>
-      <span>{balance.label}</span><b>{formatProviderBalance(balance.amount, balance.currency, lang)}</b>
-    </div>)}
+    {!quota.windows.length && balances}
     {shown.map(window => {
       const reset = quotaWindowHasReset(window);
       const remaining = reset ? null : remainingPercent(window.usedPercent);
@@ -146,6 +148,10 @@ export function QuotaSummary({ quota, diagnostic, lang, all = false }: { quota: 
         </>}</small>
       </div>;
     })}
+    {all && quota.windows.length > 0 && balances}
+    {all && quotaExtras(quota, lang).map(extra => <div className="agent-mini-quota" data-extra={extra.key} key={extra.key}>
+      <span>{extra.label}</span><span aria-hidden="true" /><b>{extra.value}</b><small className="agent-mini-reset">{extra.note}</small>
+    </div>)}
   </div>;
 }
 
@@ -322,9 +328,13 @@ export function QuotaPanel({
         <div className="agent-row-details" id={detailsId} hidden={!open}>
           <div className="agent-card-content">
             {quota && !!quota.balances?.length && <div className="agent-provider-balances" aria-label={t("agentUi.providerBalance", undefined, lang)}>
-              {quota.balances.map(balance => <div className="agent-quota-label" key={`${balance.label}:${balance.currency}`}><span>{balance.label}</span><strong>{formatProviderBalance(balance.amount, balance.currency, lang)}</strong></div>)}
+              {quota.balances.map(balance => <div className="agent-quota-label" key={balanceKey(balance)}><span>{providerBalanceLabel(balance, lang)}</span><strong>{formatProviderBalance(balance.amount, balance.currency, lang)}</strong></div>)}
             </div>}
             {quota && quota.windows.length > 0 && <QuotaWindows quota={quota} lang={lang} />}
+            {quotaExtras(quota, lang).length > 0 && <div className="agent-provider-balances" data-extras="">
+              {quotaExtras(quota, lang).map(extra => <div className="agent-quota-label" key={extra.key}>
+                <span>{extra.label}{extra.note && <small>{extra.note}</small>}</span><strong>{extra.value}</strong></div>)}
+            </div>}
             {notice && <p className="agent-quota-notice" data-outdated={(quota?.windows.length ?? 0) > 0 || undefined}>{quotaDiagnostic(view.diagnostic, lang)}{(quota?.windows.length ?? 0) > 0 && t("agentUi.previousReading", undefined, lang)}</p>}
             {quota?.context && <div className="agent-context"><span>{t("agentUi.sessionContext", undefined, lang)}</span><b>{quota.context.usedTokens.toLocaleString(lang)} / {quota.context.windowTokens.toLocaleString(lang)}</b>{quota.context.cacheHitRatePercent != null && <small>{t("agentUi.cacheHit", { percent: new Intl.NumberFormat(lang, { minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(quota.context.cacheHitRatePercent) }, lang)}</small>}</div>}
           </div>
@@ -364,7 +374,7 @@ export function QuotaPanel({
               {install?.status === "installing" && <span className="task-running-spinner" aria-hidden="true" />}
               {t(install?.status === "installing" ? "agentUi.installing" : install ? "agentUi.retryInstall" : "agentUi.install", undefined, lang)}
             </button>
-          : <InstallationLink url={agent.installUrl} name={agent.name} cli={agentRequiresCli(agent.id)} className="agent-install-link" errorClassName="agent-install-error" />}
+          : <InstallationLink url={agent.installUrl} name={agent.name} providerId={agent.id} cli={agentRequiresCli(agent.id)} className="agent-install-link" errorClassName="agent-install-error" />}
         {install?.status === "failed" && <span className="agent-install-error" role="alert">{localizedAgentMessage(install.message, "installFailed", lang)}</span>}
       </li>;
       })}</ul>

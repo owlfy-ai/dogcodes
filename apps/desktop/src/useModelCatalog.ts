@@ -9,7 +9,7 @@ export function useModelCatalog(cache: ModelCatalogCache, executor: ExecutorRef 
   const [state, setState] = useState({ owner: "", catalog: empty, loading: false, refreshing: false, error: null as string | null });
   const [revision, setRevision] = useState(0);
   const force = useRef(false);
-  const owner = JSON.stringify([executor?.providerId, executor?.installationId]);
+  const owner = JSON.stringify([executor?.providerId, executor?.installationId, executor?.accountId]);
   const check = useCallback(() => setRevision(n => n + 1), []);
   const refresh = useCallback(() => { force.current = true; check(); }, [check]);
   useEffect(() => cache.subscribe(check), [cache, check]);

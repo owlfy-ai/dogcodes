@@ -98,6 +98,7 @@ export type RunState =
   | "reconnecting";
 
 export interface ActiveRunSummary {
+  permissionMode?: string | null;
   supportsSteering?: boolean;
   runId: RunId;
   turnId: TurnId;
@@ -515,13 +516,20 @@ export interface SessionUsageSnapshot {
 export interface QuotaSnapshot {
   sessionUsage?: SessionUsageSnapshot | null;
   windows: QuotaWindow[];
-  balances?: Array<{ label: string; amount: number; currency: string }>;
+  /** `granted`: money the provider gave, such as a bonus, rather than money paid in. */
+  balances?: Array<{ label: string; amount: number; currency: string; granted?: boolean }>;
   context?: ContextUsageSnapshot | null;
   collectedAtUnixMs: number;
   staleAfterUnixMs: number;
   planType?: string | null;
   /** Who the agent process reported it is signed in as when this was read. Never a credential. */
   account?: { email?: string | null; organization?: string | null } | null;
+  /** Credits the plan can spend past its windows. Unitless: never money. */
+  credits?: { balance: number | null; unlimited?: boolean } | null;
+  /** Earned window resets still usable; the soonest expiry is in Unix seconds. */
+  resetCredits?: { available: number; nextExpiresAtUnix?: number | null } | null;
+  /** Pay-as-you-go spending past the windows, in the vendor's currency, while it is on. */
+  extraUsage?: { currency: string; used?: number | null; limit?: number | null; balance?: number | null } | null;
   /** Date-only vendor reset. Display only; it has no time of day. */
   nativeResetOn?: string | null;
   /** Vendor on-demand billing, when reported. */
@@ -633,6 +641,7 @@ export interface ComputerUseActivity {
   foregroundPossible: boolean;
 }
 export interface CoreClient {
+  workflow?<T>(call: Record<string, unknown>): Promise<T>;
   /** Host-wide preference, enabled by default. MCP bindings refresh on the next turn. */
   computerUse?(call: { type: "status" | "stop" } | { type: "set"; enabled: boolean }): Promise<ComputerUseStatus>;
   taskDeletion?(taskId: string): Promise<TaskDeletion | null>;
@@ -811,6 +820,7 @@ export interface ReviewRepair { turnId: string; findingIndices: number[]; status
 export interface TurnReviewRequest {
   recheckOf?: ReviewRecheck | null;
   taskId: TaskId; turnId: string; runId: string; executor: ExecutorRef; kind: ReviewKind; retryOf: string | null;
+  model?: string | null; thinking?: string | null;
 }
 export interface ProjectReviewRequest extends Omit<TurnReviewRequest, "turnId"> {
   turnId: null; sourceSnapshot: string;

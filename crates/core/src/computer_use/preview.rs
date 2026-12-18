@@ -342,11 +342,15 @@ impl Grounding {
                 .as_array()
                 .into_iter()
                 .flatten()
-                .map(|step| {
-                    step.get("args")
-                        .or_else(|| step.as_object()?.values().find(|v| v.is_object()))
+                .map(|step| match step.get("args") {
+                    Some(args) if !args.is_null() => args.clone(),
+                    // A flat step carries its arguments beside `tool`.
+                    _ if step.get("tool").is_some() => step.clone(),
+                    _ => step
+                        .as_object()
+                        .and_then(|object| object.values().find(|v| v.is_object()))
                         .cloned()
-                        .unwrap_or(Value::Null)
+                        .unwrap_or(Value::Null),
                 })
                 .map(|step| self.resolve(&step))
                 .rfind(|(window, element, point)| {
@@ -506,5 +510,12 @@ mod tests {
             .plan("a".into(), task(), "run_steps", &steps, &json!({}))
             .unwrap();
         assert_eq!(job.capture, Some((7, 9)));
+
+        // Flat steps carry their arguments beside `tool`.
+        let flat = json!({"steps":[{"tool":"click","pid":3,"window_id":4,"x":5,"y":5,"wait_for":{"text":"Saved"}}]});
+        let job = grounding
+            .plan("b".into(), task(), "run_steps", &flat, &json!({}))
+            .unwrap();
+        assert_eq!(job.capture, Some((3, 4)));
     }
 }

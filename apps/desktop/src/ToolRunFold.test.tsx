@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { CoreClient, TimelineItem } from "@dogcodes/protocol";
+import { TranscriptModeContext, type TranscriptMode } from "./AgentPlan";
 import { ConversationContent } from "./ConversationActivity";
 
 vi.mock("./TurnFiles", () => ({ TurnFiles: () => <div data-testid="turn-files" /> }));
@@ -29,23 +30,19 @@ afterEach(async () => {
   host.remove();
   vi.unstubAllGlobals();
 });
-const render = (items: TimelineItem[], activeTurnId: string | null = "trn_one") => act(async () => root.render(
-  <ConversationContent items={items} client={{} as CoreClient} activeTurnId={activeTurnId ?? undefined} onSubagent={() => {}}
-    renderEntry={(i) => <p key={i.itemId} data-kind={i.kind}>{i.text}</p>} />,
+const render = (items: TimelineItem[], activeTurnId: string | null = "trn_one", mode: TranscriptMode = "standard") => act(async () => root.render(
+  <TranscriptModeContext.Provider value={mode}><ConversationContent items={items} client={{} as CoreClient} activeTurnId={activeTurnId ?? undefined} onSubagent={() => {}}
+    renderEntry={(i) => <p key={i.itemId} data-kind={i.kind}>{i.text}</p>} /></TranscriptModeContext.Provider>,
 ));
 const titles = () => [...host.querySelectorAll(".activity-title")]
   .filter((node) => !node.closest(".tool-run-toggle")).map((node) => node.textContent);
 const toggles = () => [...host.querySelectorAll<HTMLButtonElement>(".tool-run-toggle")];
 
-it("folds a run of calls to the latest one and counts the whole run", async () => {
+it("summarizes the full run without leaking the last command into the heading", async () => {
   await render([tool("a", "ls"), tool("b", "npm run build"), tool("c", "npm test")]);
-  // One row: the latest call on the left, the run's size on the right.
-  expect(titles()).toEqual([]);
   const [toggle] = toggles();
   expect(toggle.getAttribute("aria-expanded")).toBe("false");
-  expect(toggle.querySelector(".activity-title")!.textContent).toBe("npm test");
-  expect(toggle.querySelector(".tool-run-count")!.textContent).toBe("3 次工具调用");
-  expect(toggle.querySelector(".tool-run-count")!.getAttribute("data-tooltip")).toBe("终端 3 次");
+  expect(toggle.textContent).toBe("执行了 3 条命令");
   expect(toggle.dataset.hiddenCalls).toBe("2");
   expect(host.querySelector(".tool-run-list")).toBeNull();
 });
@@ -58,8 +55,8 @@ it("folds edit patches and artifact results into the same run", async () => {
   await render([tool("start", "pwd"), edit("first", "old\n", "new\nextra\n"), captured, edit("again", "other\n", "updated\n"), thought("last")]);
   expect(toggles()).toHaveLength(1);
   const [toggle] = toggles();
-  expect(toggle.querySelector(".tool-run-count")?.textContent).toContain("4 次工具调用");
-  expect(toggle.querySelector(".tool-run-edits")?.textContent).toContain("已编辑 1 个文件");
+  expect(toggle.textContent).toContain("执行了 1 条命令");
+  expect(toggle.textContent).toContain("编辑了 main.ts");
   expect(toggle.querySelector(".additions")?.textContent).toBe("+3");
   expect(toggle.querySelector(".deletions")?.textContent).toBe("−2");
   expect(host.querySelector(".inline-file-edit")).toBeNull();
@@ -83,51 +80,39 @@ it("starts a new run only after assistant text", async () => {
     thought("t"),
     tool("e", "git status"),
   ]);
-  // A thought joins the run around it; only text breaks one.
   expect(toggles()).toHaveLength(2);
-  expect(toggles().map((toggle) => toggle.dataset.hiddenCalls)).toEqual(["1", "3"]);
-  expect(toggles().map((toggle) => toggle.querySelector(".activity-title")!.textContent)).toEqual(["pwd", "git status"]);
-  // Thoughts are not counted as tool calls.
-  expect(toggles()[1].querySelector(".tool-run-count")!.textContent).toBe("3 次工具调用");
+  expect(toggles().map(toggle => toggle.dataset.hiddenCalls)).toEqual(["1","2"]);
+  expect(toggles().map(toggle => toggle.textContent)).toEqual(["执行了 2 条命令", "执行了 3 条命令"]);
   expect(titles()).toEqual([]);
   expect(host.textContent).toContain("接下来检查构建。");
 });
 
-it("shows the current thought on the folded row while it runs", async () => {
-  const live = item("t2", "activity", JSON.stringify({ type: "thought", status: "running", startedAt: new Date().toISOString(), liveText: "看看测试" }));
-  await render([thought("t1"), tool("a", "ls"), live]);
-  const [toggle] = toggles();
-  expect(toggle.querySelector(".activity-label")!.textContent).toMatch(/^思考中/);
-  expect(toggle.querySelector(".activity-title")).toBeNull();
-  expect(toggle.classList.contains("activity-running")).toBe(true);
-  expect(toggle.dataset.hiddenCalls).toBe("2");
-  expect(toggle.querySelector(".tool-run-count")!.textContent).toBe("1 次工具调用");
-  // The live preview shares the toggle's flex row instead of creating another row.
+it("only fetches and displays thinking in detailed mode, which lists every step", async () => {
+  const live = item("t2", "activity", JSON.stringify({ type: "thought", status: "running", liveText: "看看测试" }));
+  const steps = [thought("t1"), tool("a", "ls"), live];
+  await render(steps);
+  expect(host.textContent).toBe("执行了 1 条命令");
+  await act(async () => toggles()[0].click());
   expect(host.querySelector(".thought-line")).toBeNull();
-  expect(toggle.querySelector(".thought-marquee")?.textContent).toBe("看看测试");
-  expect(toggle.querySelector("[tabindex]")).toBeNull();
-  await act(async () => toggle.click());
-  expect(toggle.querySelector(".thought-marquee")).toBeNull();
-  expect(host.querySelector(".tool-run-list .thought-line .thought-marquee")?.textContent).toBe("看看测试");
-  await act(async () => toggle.click());
-  expect(toggle.querySelector(".thought-marquee")?.textContent).toBe("看看测试");
+  await render(steps, "trn_one", "detailed");
+  expect(toggles()).toHaveLength(0);
+  expect(titles()).toEqual(["ls"]);
+  expect(host.querySelector(".thought-marquee")?.textContent).toBe("看看测试");
 });
 
 it("folds computer-use actions with the other steps", async () => {
   const action = item("cu", "computer_use", JSON.stringify({ tool: "click", mode: "background" }));
   await render([thought("t"), action, tool("a", "ls")], null);
   const [toggle] = toggles();
-  expect(toggle.dataset.hiddenCalls).toBe("2");
-  expect(toggle.querySelector(".tool-run-count")!.getAttribute("data-tooltip")).toContain("终端 1");
+  expect(toggle.textContent).toContain("电脑操作 1 次");
+  expect(toggle.textContent).toContain("执行了 1 条命令");
   await act(async () => toggle.click());
-  expect(host.querySelectorAll(".tool-run-list > *")).toHaveLength(3);
+  expect(host.querySelectorAll(".tool-run-list > *")).toHaveLength(2);
 });
 
-it("does not fold a single call or runs from different turns", async () => {
-  await render([tool("a", "ls"), tool("b", "pwd", "completed"), { ...tool("c", "npm test"), turnId: "trn_two" }], "trn_two");
-  expect(toggles()).toHaveLength(1);
-  expect(toggles()[0].querySelector(".activity-title")!.textContent).toBe("pwd");
-  expect(titles()).toEqual(["npm test"]);
+it("never combines calls from different turns", async () => {
+  await render([tool("a", "ls"), tool("b", "pwd"), { ...tool("c", "npm test"), turnId: "trn_two" }], "trn_two");
+  expect(toggles().map(toggle => toggle.textContent)).toEqual(["执行了 2 条命令","执行了 1 条命令"]);
 });
 
 it("keeps approval-waiting calls on screen and folds running and failed ones", async () => {
@@ -138,13 +123,11 @@ it("keeps approval-waiting calls on screen and folds running and failed ones", a
     tool("d", "git status"),
     tool("e", "npm test", "running"),
   ]);
-  // The latest (running) call heads the row; the others stay listed under it.
-  const [toggle] = toggles();
-  expect(toggle.querySelector(".activity-title")!.textContent).toBe("npm test");
+  const toggle = toggles()[1];
   expect(toggle.classList.contains("activity-running")).toBe(true);
   expect(titles()).toEqual(["rm -rf build"]);
-  expect(toggle.dataset.hiddenCalls).toBe("3");
-  expect(toggle.querySelector(".activity-status-failed")).toBeNull();
+  expect(toggle.dataset.hiddenCalls).toBe("2");
+  expect(toggle.querySelector(".activity-status-failed")?.textContent).toBe("失败 1 次");
   await act(async () => toggle.click());
   const failedRow = [...host.querySelectorAll(".activity-line")].find((row) => row.textContent?.includes("npm run build"))!;
   expect(failedRow.querySelector(".activity-status-failed")!.textContent).toBe("失败");
@@ -164,14 +147,14 @@ it("folds parallel calls immediately and keeps the same group while results stre
   await render([a, b]);
   expect(toggles()).toHaveLength(1);
   const toggle = toggles()[0];
-  expect(toggle.querySelector(".tool-run-count")?.textContent).toBe("2 次工具调用");
+  expect(toggle.textContent).toBe("终端 1 次 · 读取 1 次");
   expect(titles()).toEqual([]);
   expect(host.querySelector(".tool-run-list")).toBeNull();
   for (const calls of [[a, b, c], [a, complete(b), complete(c)], [complete(a), complete(b), complete(c)]]) {
     await render(calls);
     expect(toggles()).toEqual([toggle]);
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
-    expect(toggle.querySelector(".tool-run-count")?.textContent).toBe("3 次工具调用");
+    expect(toggle.dataset.hiddenCalls).toBe("2");
     expect(titles()).toEqual([]);
     expect(host.querySelector(".tool-run-list")).toBeNull();
     expect(toggle.classList.contains("activity-running")).toBe(calls.some(call => JSON.parse(call.text).status !== "completed"));
@@ -184,7 +167,7 @@ it("folds legacy tool.started entries before they complete", async () => {
   await render([item("a", "tool.started", "read a"), item("b", "tool.started", "read b")]);
   expect(toggles()).toHaveLength(1);
   expect(toggles()[0].classList.contains("activity-running")).toBe(true);
-  expect(toggles()[0].querySelector(".tool-run-count")?.textContent).toBe("2 次工具调用");
+  expect(toggles()[0].textContent).toBe("工具 2 次");
   expect(host.querySelector(".tool-run-list")).toBeNull();
   await act(async () => toggles()[0].click());
   expect(host.querySelectorAll('.tool-run-list [data-kind="tool.started"]')).toHaveLength(2);
@@ -193,9 +176,9 @@ it("folds legacy tool.started entries before they complete", async () => {
 it("keeps the latest approval visible when other calls are folded", async () => {
   await render([tool("a", "pwd", "running"), tool("b", "npm run build", "pending_approval")]);
   expect(toggles()).toHaveLength(1);
-  expect(toggles()[0].querySelector(".activity-title")?.textContent).toBe("pwd");
+  expect(toggles()[0].textContent).toBe("终端 1 次");
   expect(titles()).toEqual(["npm run build"]);
-  expect(host.querySelector(".tool-run-list .conversation-activity")).not.toBeNull();
+  expect(host.querySelector(".conversation-activity")?.closest(".tool-run-list")).toBeNull();
   await render([tool("a", "pwd", "running"), tool("b", "npm run build", "completed")]);
   expect(host.querySelector(".tool-run-list")).toBeNull();
   expect(toggles()[0].classList.contains("activity-running")).toBe(true);
@@ -205,7 +188,7 @@ it("folds a failed call with the rest of its run", async () => {
   await render([tool("a", "cat AGENTS.md", "failed"), tool("b", "cat README.md")], null);
   expect(toggles()).toHaveLength(1);
   expect(titles()).toEqual([]);
-  expect(toggles()[0].querySelector(".tool-run-count")!.textContent).toBe("2 次工具调用");
+  expect(toggles()[0].textContent).toContain("终端 2 次");
 });
 
 it("shows a lone failed call as its own row", async () => {
@@ -216,7 +199,7 @@ it("shows a lone failed call as its own row", async () => {
 
 it("expands to the same rows the unfolded timeline renders", async () => {
   const run = [tool("a", "ls"), tool("b", "npm run build", "failed"), tool("c", "npm test")];
-  await render(run.slice(0, 1));
+  await render(run.slice(0, 1), "trn_one", "detailed");
   const single = host.querySelector(".conversation-activity")!.outerHTML;
   await render(run);
   await act(async () => toggles()[0].click());
@@ -249,4 +232,101 @@ it("folds history the same way once the turn is over", async () => {
   expect(toggles()[0].dataset.hiddenCalls).toBe("2");
   expect(toggles()[0].classList.contains("activity-running")).toBe(false);
   expect(titles()).toEqual([]);
+});
+
+it("keeps all progress messages and groups the intervening calls in standard mode", async () => {
+  const many = Array.from({ length: 50 }, (_, i) => [
+    message("m" + i, "进度 " + i), tool("a" + i, "ls"), thought("t" + i), tool("b" + i, "pwd"),
+  ]).flat();
+  await render(many);
+  expect(host.querySelector(".turn-process")).toBeNull();
+  expect(host.querySelectorAll('[data-kind="assistant_message"]')).toHaveLength(50);
+  expect(toggles()).toHaveLength(50);
+  expect(toggles().every(toggle => toggle.textContent === "执行了 2 条命令")).toBe(true);
+  await render([...many, message("final", "测试通过")]);
+  expect(host.lastElementChild?.textContent).toBe("测试通过");
+});
+
+it("keeps direct replies, approvals, errors and user input visible in standard mode", async () => {
+  await render([message("m", "答案")]);
+  expect(host.querySelector(".turn-process")).toBeNull();
+  await render([item("p","user_message","验证"), message("m","检查中"), tool("a","ls"),
+    tool("b","needs approval","needs_approval"), item("e","system_message","已中断")]);
+  expect(host.textContent).toContain("验证");
+  expect(host.textContent).toContain("已中断");
+  expect(titles()).toEqual(["needs approval"]);
+});
+
+const activity = (id: string, data: object) => item(id, "activity", JSON.stringify(data));
+const checklist = (id: string, name: string, input: object, extra = {}) => activity(id, {
+  type: "tool", name, status: "completed", input, planSessionId: "session", ...extra,
+});
+const card = () => host.querySelector<HTMLElement>(".agent-plan")!;
+const heading = () => card().querySelector<HTMLButtonElement>(".plan-heading")!;
+it("replays successful Claude operations and isolates child tools and session IDs", async () => {
+  const create = checklist("c","TaskCreate",{ subject:"部署", activeForm:"正在部署" },{ planTaskId:"1" });
+  const start = checklist("s","TaskUpdate",{ taskId:"1", status:"in_progress" });
+  const finish = checklist("f","TaskUpdate",{ taskId:"1", status:"completed" });
+  const items = [create, start, checklist("child","TaskUpdate",{taskId:"1",status:"deleted"},{parentId:"other"}),
+    checklist("no","TaskUpdate",{taskId:"1",status:"completed"},{status:"failed"}),
+    checklist("foreign","TaskUpdate",{taskId:"1",status:"completed"},{planSessionId:"other"})];
+  await render(items);
+  expect(card().textContent).toContain("正在部署");
+  expect(card().textContent).toContain("0 / 1");
+  expect(host.textContent).not.toContain("TaskCreate");
+  expect(host.textContent).toContain("失败");
+  await act(async () => heading().click());
+  const original = card();
+  await render([...items, message("m","刚收到更新")]);
+  expect(card()).toBe(original);
+  expect(heading().getAttribute("aria-expanded")).toBe("false");
+  await render([create,start,finish]);
+  expect(heading().textContent).toContain("1 / 1");
+  expect(heading().getAttribute("aria-expanded")).toBe("false");
+  await render([create,start,finish,checklist("delete","TaskUpdate",{taskId:"1",status:"deleted"})]);
+  expect(card()).toBeNull();
+});
+
+it("keeps the current item in a five-item window and replaces TodoWrite snapshots", async () => {
+  const todos = Array.from({length:9}, (_,i) => ({content:"步骤 " + i, status:i === 7 ? "in_progress" : "pending"}));
+  const list = checklist("list","TodoWrite",{todos});
+  await render([list]);
+  expect(card().querySelectorAll("li")).toHaveLength(5);
+  expect(card().querySelector('[data-status="running"]')?.textContent).toBe("步骤 7");
+  await act(async () => card().querySelector<HTMLButtonElement>(".plan-more")!.click());
+  expect(card().querySelectorAll("li")).toHaveLength(9);
+  await render([list,checklist("update","TodoWrite",{todos:[]})]);
+  expect(card()).toBeNull();
+});
+
+it("restores native snapshots once and never marks interrupted work complete", async () => {
+  const list = activity("plan:current",{type:"plan",title:"验证构建",entries:[
+    {title:"安装",status:"completed"},{title:"测试",status:"in_progress"}]});
+  const prompt = item("p","user_message","开始");
+  await render([prompt,list,message("m","继续执行")]);
+  expect(host.lastElementChild).toBe(card());
+  expect(card().textContent).toContain("验证构建");
+  await render([prompt,list,item("e","system_message","已中断")],null);
+  expect(heading().textContent).toContain("1 / 2");
+  await act(async () => heading().click());
+  expect(card().querySelector('[data-status="running"]')).toBeNull();
+  expect(card().querySelector('[data-status="unknown"]')?.textContent).toBe("测试");
+  await render([prompt,activity("plan:current",{type:"plan",entries:[]})]);
+  expect(card()).toBeNull();
+});
+
+it("uses the agent's short description for a single Bash operation", async () => {
+  await render([activity("cmd", {type:"tool", name:"Bash", status:"completed",
+    input:{command:"node scripts/build", description:"构建桌面应用"}})]);
+  expect(toggles()[0].textContent).toBe("构建桌面应用");
+  await act(async () => toggles()[0].click());
+  expect(titles()).toEqual(["node scripts/build"]);
+});
+
+it("restores a task list across turns in the same session without altering the earlier snapshot", async () => {
+  const list = checklist("a","TaskList",{}, {planTasks:[{id:"1",subject:"构建",status:"pending"}]});
+  const update = checklist("b","TaskUpdate",{taskId:"1",status:"completed"});
+  await render([item("p","user_message","开始"),list,{...update,turnId:"trn_two"}], "trn_two");
+  expect([...host.querySelectorAll(".plan-heading")].map(h => h.textContent)).toEqual(["任务清单0 / 1","任务清单1 / 1"]);
+  expect(host.textContent).not.toContain("TaskUpdate");
 });

@@ -6,11 +6,15 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+tar = "0.4.46"
+ignore = "0.4"
+flate2 = "1"
 uuid.workspace = true
 tempfile = "3.27.0"
 async-trait.workspace = true
 chrono.workspace = true
 agent-domain = { path = "../domain" }
+agent-registry = { path = "../agent-registry" }
 agent-runtime = { path = "../runtime" }
 driver-api = { path = "../driver-api" }
 process-scope = { path = "../process-scope" }
@@ -21,6 +25,7 @@ serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 hex.workspace = true
+image = { version = "0.25.9", default-features = false, features = ["jpeg", "png"] }
 base64 = "0.22"
 thiserror.workspace = true
 tokio = { workspace = true, features = ["net", "io-util", "io-std", "process"] }
@@ -33,3 +38,6 @@ tokio-stream.workspace = true
 
 [lints]
 workspace = true
+
+[features]
+live-probes = []

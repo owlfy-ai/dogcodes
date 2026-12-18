@@ -105,7 +105,7 @@ async fn run_turn(
     prompt: String,
     decision: Option<ApprovalSemanticRole>,
 ) -> (usize, usize, String) {
-    tokio::time::timeout(std::time::Duration::from_secs(60), async {
+    tokio::time::timeout(std::time::Duration::from_mins(1), async {
         let mut events = driver
             .prompt(
                 session,

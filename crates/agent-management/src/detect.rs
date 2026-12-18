@@ -109,6 +109,10 @@ async fn run(
         .into_iter()
         .map(str::to_owned)
         .collect();
+    if manifest.id.as_str() == "muse" {
+        spec.env_overrides
+            .insert("MUSE_NO_AUTO_UPDATE".into(), "1".into());
+    }
     run_bounded(&spec).await
 }
 
@@ -330,6 +334,7 @@ mod tests {
         assert!(kimi.iter().all(|path| path.starts_with('/')));
         for (provider, entry) in [
             ("qoder", ".qoder/entry/qoder"),
+            ("muse", ".local/bin/muse"),
             ("qoder-cn", ".qoder-cn/entry/qodercn"),
         ] {
             let (_, paths) = found

@@ -236,6 +236,7 @@ async fn aborting_a_cleanup_waiter_keeps_the_run_lease_and_never_targets_registr
         updated_at: None,
         stream_version: 0,
         active_primary_run: Some(agent_protocol::ActiveRunSummary {
+            permission_mode: None,
             supports_steering: false,
             run_id: run.clone(),
             turn_id: turn.clone(),
@@ -348,6 +349,7 @@ async fn abandoned_run_keeps_ownership_until_workspace_and_terminal_bookkeeping_
             updated_at: None,
             stream_version: 0,
             active_primary_run: Some(agent_protocol::ActiveRunSummary {
+                permission_mode: None,
                 supports_steering: false,
                 run_id: run.clone(),
                 turn_id: turn.clone(),

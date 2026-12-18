@@ -7,38 +7,76 @@ use tokio::sync::oneshot;
 
 pub(super) const MAX_SECONDS: u32 = 60;
 
+/// Microphone samples as they arrive: mono i16 at the device rate.
+#[derive(Clone)]
+pub(super) struct Audio {
+    samples: Arc<Mutex<Vec<i16>>>,
+    pub rate: u32,
+}
+
+impl Audio {
+    #[cfg(test)]
+    pub fn for_test(rate: u32) -> Self {
+        Self {
+            samples: Arc::default(),
+            rate,
+        }
+    }
+
+    #[cfg(test)]
+    pub fn push(&self, samples: &[i16]) {
+        self.samples.lock().unwrap().extend_from_slice(samples);
+    }
+
+    /// A copy of the samples captured so far, starting at `from`.
+    pub fn snapshot(&self, from: usize) -> Vec<i16> {
+        self.samples
+            .lock()
+            .map(|samples| samples.get(from..).unwrap_or_default().to_vec())
+            .unwrap_or_default()
+    }
+}
+
 // Keep the native stream on its own thread. On some platforms CPAL streams
 // cannot be moved between threads or stored directly in Tauri shared state.
 pub(super) struct Recording {
     stop: mpsc::Sender<()>,
-    audio: oneshot::Receiver<Result<Vec<u8>>>,
+    done: oneshot::Receiver<Result<()>>,
+    pub audio: Audio,
 }
 
 impl Recording {
     pub async fn start() -> Result<Self> {
         let (started, startup) = oneshot::channel();
         let (stop, stopped) = mpsc::channel();
-        let (send_audio, audio) = oneshot::channel();
+        let (send_done, done) = oneshot::channel();
         std::thread::Builder::new()
             .name("voice-input".into())
             .spawn(move || {
-                let _ = send_audio.send(capture(started, stopped));
+                let _ = send_done.send(capture(started, stopped));
             })?;
-        if startup.await.is_ok() {
-            Ok(Self { stop, audio })
+        if let Ok(audio) = startup.await {
+            Ok(Self { stop, done, audio })
         } else {
-            audio.await.context("microphone thread ended")??;
+            done.await.context("microphone thread ended")??;
             anyhow::bail!("microphone failed to start")
         }
     }
 
-    pub async fn finish(self) -> Result<Vec<u8>> {
+    /// Stops the microphone. The samples stay readable through `audio`.
+    pub async fn finish(self) -> Result<Audio> {
         let _ = self.stop.send(());
-        self.audio.await.context("microphone thread ended")?
+        self.done.await.context("microphone thread ended")??;
+        Ok(self.audio)
     }
 }
 
-fn capture(started: oneshot::Sender<()>, stopped: mpsc::Receiver<()>) -> Result<Vec<u8>> {
+/// Whether a finished recording holds anything worth recognizing.
+pub(super) fn has_signal(samples: &[i16], rate: u32) -> bool {
+    samples.len() >= (rate / 4) as usize && samples.iter().any(|sample| sample.unsigned_abs() >= 32)
+}
+
+fn capture(started: oneshot::Sender<Audio>, stopped: mpsc::Receiver<()>) -> Result<()> {
     let device = cpal::default_host()
         .default_input_device()
         .context("no default microphone")?;
@@ -70,13 +108,17 @@ fn capture(started: oneshot::Sender<()>, stopped: mpsc::Receiver<()>) -> Result<
         format => anyhow::bail!("unsupported microphone sample format {format}"),
     }?;
     stream.play()?;
-    if started.send(()).is_err()
+    let audio = Audio {
+        samples,
+        rate: config.sample_rate.0,
+    };
+    if started.send(audio).is_err()
         || matches!(
             stopped.recv_timeout(Duration::from_secs(u64::from(MAX_SECONDS))),
             Err(mpsc::RecvTimeoutError::Disconnected)
         )
     {
-        return Ok(Vec::new());
+        return Ok(());
     }
     drop(stream);
     if let Some(error) = error
@@ -86,15 +128,7 @@ fn capture(started: oneshot::Sender<()>, stopped: mpsc::Receiver<()>) -> Result<
     {
         return Err(error.into());
     }
-    let samples = samples
-        .lock()
-        .map_err(|_| anyhow::anyhow!("microphone sample lock"))?;
-    if samples.len() < (config.sample_rate.0 / 4) as usize
-        || samples.iter().all(|sample| sample.unsigned_abs() < 32)
-    {
-        return Ok(Vec::new());
-    }
-    wav(&samples, config.sample_rate.0)
+    Ok(())
 }
 
 fn build_stream<T: SizedSample>(
@@ -131,7 +165,7 @@ where
     Ok(stream)
 }
 
-fn wav(samples: &[i16], sample_rate: u32) -> Result<Vec<u8>> {
+pub(super) fn wav(samples: &[i16], sample_rate: u32) -> Result<Vec<u8>> {
     let bytes = u32::try_from(samples.len() * 2)?;
     let mut wav = Vec::with_capacity(44 + samples.len() * 2);
     wav.extend_from_slice(b"RIFF");

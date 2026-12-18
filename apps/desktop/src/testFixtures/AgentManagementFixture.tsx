@@ -6,7 +6,8 @@ import type { AgentUpdate, CoreClient, InstallationSummary, QuotaSnapshotView, Q
 import { QuotaCenter } from "../App";
 import { AgentWelcome } from "../AgentWelcome";
 import { AgentIcon } from "../agentPresentation";
-import { I18nProvider, resolveLanguage, SUPPORTED_LANGUAGES } from "../i18n";
+import type { UiTheme } from "../ThemeOptionIcon";
+import { I18nProvider, type UiLanguage, SUPPORTED_LANGUAGES } from "../i18n";
 import { Tooltips } from "../Tooltips";
 import type { AgentRefreshProgress } from "../quotaRefresh";
 import "../styles.css";
@@ -36,7 +37,7 @@ const desktopExecutables: Record<string, string> = {
 };
 const installations: InstallationSummary[] = data.map(agent => ({ installationId: `ins_${agent.providerId}`, providerId: agent.providerId, executable: desktopExecutables[agent.providerId] ?? `/fixture/bin/${agent.providerId}`, fingerprint: "fixture", status: "ready", version: agent.version, versionText: agent.version, diagnostic: null, probeElapsedMillis: 0, probedAt: new Date(now).toISOString() }));
 const views: QuotaSnapshotView[] = data.map(agent => ({ installationId: `ins_${agent.providerId}`, providerId: agent.providerId, quota: agent.windows ? { windows: agent.windows, balances: balances[agent.providerId], context: null, planType: agent.plan, source: "native_pull", confidence: "provider_reported", collectedAtUnixMs: now, staleAfterUnixMs: now + 3600000, parserVersion: "fixture" } : null, diagnostic: agent.windows ? null : "claude_quota_login_required" }));
-const welcomeClient = { bootstrap: async () => ({ installations }), scanAgent: async () => ({ installations }), quotaSnapshots: async () => views } as unknown as CoreClient;
+
 const update = (id: string, status: AgentUpdate["status"], latestVersion: string, desktopVersion?: string): AgentUpdate => ({ installationId: `ins_${id}`, status, currentVersion: allData.find(agent => agent.providerId === id)!.version, latestVersion, desktopVersion, message: null, source: "fixture", canUpgrade: status === "available", checkedAt: now });
 document.documentElement.dataset.theme = "light";
 function Fixture() {
@@ -59,6 +60,21 @@ function Fixture() {
 }
 const query = new URLSearchParams(location.search);
 const language = SUPPORTED_LANGUAGES.find(item => item.id === query.get("lang"))?.id ?? "zh-CN";
-createRoot(document.getElementById("root")!).render(<I18nProvider language={resolveLanguage(language)}>
-  {query.has("welcome") ? <><AgentWelcome client={welcomeClient} onContinue={() => {}} renderIcon={id => <AgentIcon providerId={id} />} /><Tooltips /></> : <Fixture />}
-</I18nProvider>);
+const detected = query.has("empty") ? [] : query.has("few") ? installations.slice(-4) : installations;
+const welcomeClient = {
+  bootstrap: async () => ({ installations: detected }),
+  scanAgent: async () => ({ installations: detected }),
+  quotaSnapshots: async () => views,
+} as unknown as CoreClient;
+
+function Preview() {
+  const [lang, setLang] = useState<UiLanguage>(language);
+  const [theme, setTheme] = useState<UiTheme>("light");
+  const [welcome, setWelcome] = useState(query.has("welcome"));
+  return <I18nProvider language={lang}>
+    {welcome ? <><AgentWelcome client={welcomeClient} onContinue={() => setWelcome(false)}
+      theme={theme} onTheme={value => { setTheme(value); document.documentElement.dataset.theme = value === "system" ? "" : value; }}
+      onLanguage={setLang} renderIcon={id => <AgentIcon providerId={id} />} /><Tooltips /></> : <Fixture />}
+  </I18nProvider>;
+}
+createRoot(document.getElementById("root")!).render(<Preview />);

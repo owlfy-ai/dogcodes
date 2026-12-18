@@ -5,15 +5,15 @@ import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-export const version = '0.38.0';
+export const version = '0.76.3';
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 // Fixed official release checksums; do not resolve "latest" at build time.
 const releases = {
-  'win32-x64': ['windows-x86_64-binary.zip', '5edaa74d0afa1b55a9668dbc4f32736507bd2bd4d75b18ca1dc8881bb12402b5'],
-  'win32-arm64': ['windows-arm64-binary.zip', 'd25c8ebfffb34e4c095ea170baf47b87c35dc0d1116f42e46b39df2bcbff8700'],
-  'darwin-universal': ['darwin-universal-binary.tar.gz', '2bb8dc4a7e69185ffd04c4a9c0eab590bd2c54b72c2c1be13ab675be4f487732'],
-  'linux-x64': ['linux-x86_64-binary.tar.gz', '31ab9709dd91ce73677e49b9f3e75c6f0d3e4d9625c286c9e58262bfbea698dd'],
-  'linux-arm64': ['linux-arm64-binary.tar.gz', '80c9ae66bc7322052dd426c6133c96086b33894bf06c972bca8215384400b33d'],
+  'win32-x64': ['windows-x86_64-binary.zip', 'be2aee04a0cb2b9167910f1a34e5a42c7d01d6493dd3123de315cd63ad0899a4'],
+  'win32-arm64': ['windows-arm64-binary.zip', '7c56a0191809dc0ad43db84d7d2d4c77151236d3025cbcd9d549cd47d91e2b44'],
+  'darwin-universal': ['darwin-universal-binary.tar.gz', '8539eea9a9986ae76a897b0ce0c274a922398c9eb0c49039c5c1fdd11b5860ab'],
+  'linux-x64': ['linux-x86_64-binary.tar.gz', '51961012e8789e25049085e0c2190c6d2ebda5eef2b8215e4260cb7a99c020fc'],
+  'linux-arm64': ['linux-arm64-binary.tar.gz', '643bdd302a45a47abc7f9d92376060f39f977ecb6d10c05c50cd0547eb263f18'],
 };
 const targets = {
   'x86_64-pc-windows-msvc': ['win32', 'x64'], 'aarch64-pc-windows-msvc': ['win32', 'arm64'],

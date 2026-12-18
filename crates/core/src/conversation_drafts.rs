@@ -49,7 +49,11 @@ impl Core {
     pub(crate) async fn restore_draft_directory(task: &TaskSummary, local: bool) {
         if let Some(directory) = task.working_directory.as_deref().filter(|_| local) {
             let directory = Path::new(directory);
-            if create(directory).await.is_ok()
+            if directory
+                .parent()
+                .and_then(Path::file_name)
+                .is_some_and(|name| name == "drafts")
+                && create(directory).await.is_ok()
                 && let Some(drafts) = directory.parent()
             {
                 let _ = mark_drafts(drafts).await;

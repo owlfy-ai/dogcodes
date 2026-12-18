@@ -3,6 +3,9 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { BootstrapSnapshot, QuotaSnapshotView, TaskId } from "@dogcodes/protocol";
+import { useAgentAccounts } from "./agentAccounts";
+import { AgentAccountsContext } from "./agentPickerOptions";
+import { quotaBelongsTo } from "./agentOptions";
 import { AgentQuotaContext } from "./AgentQuotaRing";
 import { TargetOfflinePanel } from "./ExecutionTargets";
 import { GitCredentialPrompt } from "./GitCredentialPrompt";
@@ -21,6 +24,7 @@ const ignoreAgentOpen = () => {};
 export function DetachedReview({ taskId }: { taskId: string }) {
   const [running, setRunning] = useState(true);
   const [error, setError] = useState("");
+  const accounts = useAgentAccounts(projectAnalysisClient);
   const [quotas, setQuotas] = useState<QuotaSnapshotView[]>([]);
   const [view] = useState(() => (window as Window & { __REVIEW_VIEW__?: WindowView }).__REVIEW_VIEW__);
   const initialView = view && !("preview" in view) ? view : undefined;
@@ -31,7 +35,7 @@ export function DetachedReview({ taskId }: { taskId: string }) {
   useEffect(() => {
     setQuotas([]);
     const reader = createQuotaRefresh(projectAnalysisClient, taskId as TaskId, view => {
-      setQuotas(previous => [...previous.filter(old => old.installationId !== view.installationId), view]);
+      setQuotas(previous => [...previous.filter(old => !quotaBelongsTo(old, view)), view]);
     });
     const load = () => { void reader.refresh().catch(() => {}); };
     load();
@@ -88,10 +92,12 @@ export function DetachedReview({ taskId }: { taskId: string }) {
   return <main className="detached-review-shell">
     {error && <InlineError>{error}</InlineError>}
     <GitCredentialPrompt taskId={taskId} />
+    <AgentAccountsContext.Provider value={accounts}>
     <AgentQuotaContext.Provider value={quotas}>
       {target === undefined ? null : target
         ? <TargetOfflinePanel targetId={target} visible standalone onClose={close}>{panel}</TargetOfflinePanel>
         : panel}
     </AgentQuotaContext.Provider>
+    </AgentAccountsContext.Provider>
   </main>;
 }

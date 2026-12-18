@@ -6,7 +6,7 @@ use std::{path::Path, process::Stdio, time::Duration};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 
 pub(super) const MAX_FRAME: usize = 24 * 1024 * 1024;
-pub(super) const TOOLS: &[&str] = &[
+pub(crate) const TOOLS: &[&str] = &[
     "list_apps",
     "list_windows",
     "launch_app",
@@ -36,6 +36,7 @@ pub(super) struct Driver {
     output: BufReader<process_scope::ProcessOutput>,
     next_id: u64,
     catalog: Value,
+    revisions: super::revision::Revisions,
 }
 
 impl Driver {
@@ -52,12 +53,17 @@ impl Driver {
             .stderr(Stdio::null())
             .env("DO_NOT_TRACK", "1")
             .env("CUA_DRIVER_RS_TELEMETRY_ENABLED", "0")
+            // `mcp` starts a GitHub release lookup that DO_NOT_TRACK does not
+            // cover and that would carry an inherited GH_TOKEN/GITHUB_TOKEN.
+            // The bundled driver is pinned; updates ship with dog.codes.
+            .env("CUA_DRIVER_RS_UPDATE_CHECK", "0")
             .env("CUA_DRIVER_RS_HOME", home)
             // The global switch authorizes ordinary host-desktop work. Do not inherit
             // a user's unrelated Cua manifest, recording or browser configuration.
             .env("CUA_DRIVER_PERMISSION_MODE", "standard")
             .env_remove("CUA_DRIVER_ALLOW_BRIEF_FOREGROUND")
             .env_remove("CUA_DRIVER_CAPABILITY_MANIFEST_FILE")
+            .env_remove("CUA_DRIVER_CAPABILITY_MANIFEST_APPROVED")
             .env_remove("CUA_DRIVER_SESSION_POLICY_FILE")
             .env_remove("CUA_DRIVER_POLICY_FILE")
             .env_remove("CUA_DRIVER_DANGEROUSLY_BYPASS_APPROVALS");
@@ -83,6 +89,7 @@ impl Driver {
             output,
             next_id: 1,
             catalog: Value::Null,
+            revisions: super::revision::Revisions::default(),
         };
         let initialized = async {
             driver.request("initialize", json!({"protocolVersion":"2025-03-26", "capabilities":{},"clientInfo":{"name":"dogcodes","version":"1"}})).await?;
@@ -121,9 +128,27 @@ impl Driver {
         let mut args = params.get("arguments").cloned().unwrap_or(json!({}));
         validate_call(name, &args)?;
         keep_images_in_result(name, &mut args);
+        let attached = self.revisions.attach(name, &mut args);
         let mut result = self
-            .request(method, json!({"name":name,"arguments":args}))
+            .request(method, json!({"name":name,"arguments":args.clone()}))
             .await?;
+        if let Some(revision) = attached {
+            match super::revision::refusal(&result) {
+                Some("changed") => super::revision::explain(&mut result, revision),
+                // The driver forgot the window or snapshot. That is not evidence
+                // of change, and a revision refusal precedes any input delivery.
+                Some(_) => {
+                    if let Some(object) = args.as_object_mut() {
+                        object.remove(super::revision::ARG);
+                    }
+                    result = self
+                        .request(method, json!({"name":name,"arguments":args}))
+                        .await?;
+                }
+                None => {}
+            }
+        }
+        self.revisions.observe(name, &result);
         describe_images(&mut result);
         describe_recovery(&mut result);
         Ok(result)
@@ -362,7 +387,7 @@ fn compact_schema(value: &mut Value) {
     }
     if value["name"] == "run_steps" {
         value["description"] = json!(
-            "Run 1–32 known actions or wait_for/expect checks, stopping on failure. Steps: {tool,args}, {click:{...}}, {wait_for:{...}}. Use observe:{} for one final read. Wait for observed completion/loading state, not a guessed title. Inspect partial results and truncated reads before recovery; never replay uncertain actions automatically."
+            "Run 1–32 known actions or wait_for/expect checks, stopping on failure. Steps: {tool,args}, {click:{...}}, {wait_for:{...}}. A step can name its target without an earlier read: args may use role/name/nth/app/window instead of element_token; several matches fail and list candidates. For a form, put each set_value before its expect:[{name,value}] check and the submit click after them, so a mismatch stops the batch before anything is submitted. In web content a value read-back only echoes the write, so also expect a receipt after the submit click, and treat a step message saying Commit unproven as unconfirmed until the result shows it. Use observe:{} for one final read. Wait for observed completion/loading state, not a guessed title. Inspect partial results and truncated reads before recovery; never replay uncertain actions automatically."
         );
         value["inputSchema"]["properties"]["steps"]["maxItems"] = json!(32);
     }
@@ -535,6 +560,26 @@ mod tests {
                 .as_str()
                 .unwrap()
                 .contains("{tool,args}")
+        );
+        // The driver's by-name targeting and value read-back must stay
+        // discoverable: the per-field schema text alone does not explain them.
+        let description = schema["description"].as_str().unwrap();
+        for hint in ["role/name/nth/app/window", "expect:[{name,value}]", "Commit unproven"] {
+            assert!(description.contains(hint), "missing {hint}");
+        }
+    }
+    #[test]
+    fn named_form_batch_passes_validation() {
+        assert!(
+            validate_call(
+                "run_steps",
+                &json!({"app":"Notes","steps":[
+                    {"set_value":{"role":"textfield","name":"Title","value":"x"},
+                     "expect":[{"name":"Title","value":"x"}]},
+                    {"click":{"role":"button","name":"Save"},"expect":[{"text":"Saved"}]}],
+                    "observe":{}})
+            )
+            .is_ok()
         );
     }
 }

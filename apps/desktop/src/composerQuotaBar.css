@@ -20,6 +20,14 @@
 .composer-quota-value { color: var(--text); opacity: .78; font-weight: 500; }
 .composer-quota-value small { margin-left: 1px; font-size: .78em; font-weight: 400; opacity: .7; }
 .composer-quota-item[data-low] .composer-quota-value { color: #d93025; opacity: 1; }
+/* Credits and earned resets, set off from the agent's percentage by a hairline. */
+.composer-quota-extra {
+  display: inline-flex; align-items: center; gap: calc(3px * var(--ui-scale, 1));
+  padding-left: calc(5px * var(--ui-scale, 1));
+  border-left: 1px solid color-mix(in srgb, var(--muted) 30%, transparent);
+  color: var(--muted); white-space: nowrap;
+}
+.composer-quota-extra svg { width: calc(11px * var(--ui-scale, 1)); height: calc(11px * var(--ui-scale, 1)); }
 /* While a refresh reads an agent again, its last figure keeps its width under a placeholder. */
 .composer-quota-value[data-pending] {
   position: relative; color: transparent;

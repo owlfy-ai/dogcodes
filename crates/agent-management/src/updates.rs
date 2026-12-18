@@ -106,7 +106,7 @@ pub fn package(provider: &str) -> Option<&'static str> {
     match provider {
         "codex" => Some("@openai/codex"),
         "claude-code" => Some("@anthropic-ai/claude-code"),
-        "codebuddy" => Some("@tencent-ai/codebuddy-code"),
+        "codebuddy" | "workbuddy" => Some("@tencent-ai/codebuddy-code"),
         "kimi" => Some("@moonshot-ai/kimi-code"),
         "pi" => Some("@earendil-works/pi-coding-agent"),
         "opencode" => Some("opencode-ai"),
@@ -193,7 +193,7 @@ pub fn plan(i: &InstallationSummary) -> Plan {
                 "codex" => "codex",
                 "claude-code" => "claude-code",
                 "kimi" => "kimi-code",
-                "codebuddy" => "codebuddy-code",
+                "codebuddy" | "workbuddy" => "codebuddy-code",
                 "opencode" => "opencode",
                 _ => return Plan::Unsupported,
             };

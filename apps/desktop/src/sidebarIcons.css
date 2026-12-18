@@ -35,6 +35,10 @@
   color: var(--sidebar-icon-rest);
   transition: color .12s;
 }
+/* The new-conversation button sits beside the project trigger, so it shares that button's color. */
+:root .app-shell .sidebar .sidebar-new-conversation > .sidebar-nav-icon {
+  color: inherit;
+}
 :root .app-shell .sidebar :is(
   .sidebar-rail button, .sidebar-new-conversation, .sidebar-project-trigger, .project-heading-trigger, .history-section-toggle
 ):is(:hover, :focus-visible):not(:disabled) > svg,

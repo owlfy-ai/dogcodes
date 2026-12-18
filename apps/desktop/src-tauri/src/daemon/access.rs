@@ -61,7 +61,8 @@ pub(crate) fn method_access(method: &str) -> Option<MethodAccess> {
         | "workspace_preview"
         | "workspace_roots"
         | "workspace_snapshots" => Read,
-        "analyze_project_commands"
+        "workflow"
+        | "analyze_project_commands"
         | "attachment_save"
         | "cancel_turn_review"
         | "execute"

@@ -698,7 +698,7 @@ describe("connections page", () => {
         expect(installButton("Grok Build").disabled).toBe(true);
         expect(installButton("Grok Build").textContent).toContain("Installing");
         expect(installButton("Kiro").disabled).toBe(false);
-        for (const [name, providerId] of [["Qoder", "qoder"], ["Qoder CN", "qoder-cn"]]) {
+        for (const [name, providerId] of [["Qoder", "qoder"], ["Qoder CN", "qoder-cn"], ["Muse Code", "muse"]]) {
           await act(async () => { installButton(name).click(); });
           expect(api.installAgent).toHaveBeenCalledWith("tgt_one", providerId);
         }

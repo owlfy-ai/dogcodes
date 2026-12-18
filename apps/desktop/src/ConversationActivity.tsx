@@ -1,7 +1,10 @@
+import { InlineError } from "./InlineError";
 import { LoadingStatus } from "./LoadingStatus";
+import { loadingShowDelayMs } from "./useLoadingVisibility";
 import { TurnProcess } from "./TurnProcess";
 import { TurnActions } from "./TurnActions";
 import { DeferredDetails } from "./DeferredDetails";
+import { AgentPlan, collectPlans, TranscriptModeContext } from "./AgentPlan";
 import { AgentPending, type PendingAgent } from "./AgentPending";
 import { ThinkingTicker } from "./ThinkingTicker";
 import { useToolRunEdits } from "./toolRunEdits";
@@ -28,6 +31,10 @@ import { terminalCommand, terminalOutput, truncateTerminalOutput } from "./termi
 import { activityMcpTool, isComputerUseServer, mcpToolLabel } from "./mcpToolName";
 
 export type Activity = {
+  entries?: unknown;
+  planSessionId?: string;
+  planTaskId?: string;
+  planTasks?: unknown;
   partial?: boolean;
   artifact?: ArtifactMetadata;
   type: string;
@@ -51,11 +58,18 @@ export type Activity = {
   durationMs?: number;
   changes?: { path: string; diff?: string }[];
 };
+// Streaming batches replace changed rows. Reuse the decoded payload across
+// grouping, plan replay and rendering, especially for long command outputs.
+const decoded = new WeakMap<TimelineItem, { text: string; value: Activity | null }>();
 export function activityOf(item: TimelineItem): Activity | null {
   if (item.kind !== "activity") return null;
+  const cached = decoded.get(item);
+  if (cached?.text === item.text) return cached.value;
   try {
     const d = JSON.parse(item.text);
-    return d && typeof d.type === "string" ? d : null;
+    const value = d && typeof d.type === "string" ? d : null;
+    decoded.set(item, { text: item.text, value });
+    return value;
   } catch {
     return null;
   }
@@ -401,75 +415,112 @@ function stepRunning(item: TimelineItem, active: boolean) {
   const a = activityOf(item);
   return a ? isRunning(a, active) : active && item.kind === "tool.started";
 }
-function ToolRun({ calls, render, keepVisible, active, client }: {
+function unsuccessfulStep(item: TimelineItem) {
+  return item.kind === "tool.failed" || ["failed", "interrupted", "cancelled"].includes(activityOf(item)?.status ?? "");
+}
+type LiveStatus = { icon?: string; text: string };
+
+function liveToolStatus(item: TimelineItem, t: ReturnType<typeof useI18n>["t"]): LiveStatus {
+  const a = activityOf(item);
+  if (!a) return { icon: "tool", text: t("transcript.currentTask", { task: item.text }) };
+  const { icon, title, label } = activityHeadline(a, t);
+  const description = (a.input as { description?: unknown })?.description;
+  if (typeof description === "string" && description.trim())
+    return { icon, text: t("transcript.currentTask", { task: description.trim() }) };
+  const command = icon === "terminal" && terminalCommand(a.input).trim();
+  if (command) {
+    // Keep scripts and heredocs in the expandable details, including on hover.
+    const preview = command.slice(0, 240).split(/[\r\n]/, 1)[0];
+    return { icon, text: t("transcript.runningCommand", { command: preview === command ? command : preview + "…" }) };
+  }
+  const target = a.title || title;
+  const task = target && target !== label ? `${label} · ${target}` : label;
+  return { icon, text: t("transcript.currentTask", { task }) };
+}
+
+function StatusText({ status }: { status: LiveStatus }) {
+  return <>
+    {status.icon && <ActivityIcon kind={status.icon} />}
+    <span className="activity-title activity-text" data-tooltip={status.text} data-tooltip-overflow="">{status.text}</span>
+  </>;
+}
+
+// Only a pause in the displayed reply starts the generic indicator. Metadata
+// updates and unrelated renders must not keep postponing it.
+function ConversationStatus({ status, text }: { status?: LiveStatus; text?: string }) {
+  const { t } = useI18n();
+  const [pausedText, setPausedText] = useState<string>();
+  useEffect(() => {
+    if (!text || status) return;
+    const timer = setTimeout(() => setPausedText(text), loadingShowDelayMs);
+    return () => clearTimeout(timer);
+  }, [text, status]);
+  if (!status && (!text || text !== pausedText)) return null;
+  return <div className="conversation-working activity-line activity-running" role="status">
+    <StatusText status={status ?? { text: t("turnProcess.working") }} />
+  </div>;
+}
+
+function ToolRun({ calls, render, active, working, status, client }: {
   calls: TimelineItem[];
   render: (item: TimelineItem) => React.ReactNode;
-  keepVisible: (item: TimelineItem) => boolean;
   active: boolean;
+  working: boolean;
+  status?: LiveStatus;
   client: CoreClient;
 }) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
-  const pinned = calls.filter(keepVisible);
-  const latest = calls.filter(call => !keepVisible(call)).at(-1) ?? calls[calls.length - 1];
-  const { headline, liveThought } = useStepHeadline(latest, active);
-  const running = calls.some(call => stepRunning(call, active));
+  let current: TimelineItem | undefined;
+  const categories = new Map<string, Activity[]>();
   const edits = useToolRunEdits(calls.map(call => {
-    const a = activityOf(call);
-    return { taskId: call.taskId, artifact: a?.artifact,
-      files: a && categoryOf(a) === "edit" && !["failed", "pending", "running", "started", "in_progress", "cancelled", "interrupted"].includes(a.status ?? "") ? activityEdits(a) : [] };
+    const a = activityOf(call) ?? { type: "tool", status: call.kind === "tool.failed" ? "failed" : undefined };
+    if (stepRunning(call, active)) current = call;
+    const category = call.kind === "computer_use" ? "computer" : categoryOf(a);
+    const group = categories.get(category) ?? [];
+    group.push(a);
+    categories.set(category, group);
+    const edited = category === "edit" && states[a.status ?? ""] === "done";
+    return { taskId: call.taskId, artifact: a.artifact, files: edited ? activityEdits(a) : [] };
   }), client);
-  // Nothing to hide: every call is one the user must see anyway.
-  if (pinned.length === calls.length) return <>{calls.map(render)}</>;
-  // Thoughts are not tool calls: the count and its breakdown leave them out.
-  const counts = calls.reduce<Record<string, number>>((all, call) => {
-    const a = activityOf(call);
-    if (a?.type === "thought") return all;
-    const label = call.kind === "computer_use" ? t("computerUse.action") : t(`activity.category.${a ? categoryOf(a) : "tool"}`);
-    all[label] = (all[label] ?? 0) + 1;
-    return all;
-  }, {});
-  const toolCalls = Object.values(counts).reduce((sum, count) => sum + count, 0);
-  const breakdown = Object.entries(counts)
-    .map(([category, count]) => t("activity.categoryCount", { category, count }))
-    .join(" · ");
+  const running = !!current || (working && !unsuccessfulStep(calls[calls.length - 1]));
+  const live = working && running ? (current ? liveToolStatus(current, t) : status) : undefined;
+  const parts = [...categories].map(([category, entries]) => {
+    const count = entries.length;
+    const label = category === "computer" ? t("computerUse.action") : t("activity.category." + category);
+    if (category === "terminal" && count === 1 && calls.length === 1) {
+      const description = (entries[0].input as { description?: unknown })?.description;
+      if (typeof description === "string" && description.trim()) return description.trim();
+    }
+    if (entries.every(a => states[a.status ?? ""] === "done")) {
+      if (category === "terminal") return t("transcript.commands", { count });
+      if (category === "search") return t("transcript.searches", { count });
+      if (category === "read" && entries.every(inputPath))
+        return t("transcript.read", { count: new Set(entries.map(inputPath)).size });
+      if (category === "edit" && edits.files) {
+        const paths = new Set(entries.flatMap(a => a.artifact ? [] : activityEdits(a).map(f => f.path)));
+        const file = paths.size === 1 && edits.files === 1 ? [...paths][0].split(/[\\/]/).pop() : null;
+        return file ? t("transcript.edited", { file }) : t(edits.files === 1 ? "activity.toolRun.fileEdited" : "activity.toolRun.filesEdited", { count: edits.files });
+      }
+    }
+    if (category === "tool" && count === 1 && entries[0].name) return activityHeadline(entries[0], t).title;
+    return t("activity.categoryCount", { category: label, count });
+  });
+  const summary = parts.join(" · ");
+  const failed = calls.filter(call => call.kind === "tool.failed" || activityOf(call)?.status === "failed").length;
   return <>
     <button type="button" className={`activity-line tool-run-toggle${running ? " activity-running" : ""}`} aria-expanded={open}
-      data-hidden-calls={open ? 0 : calls.length - pinned.length - 1} onClick={() => setOpen((value) => !value)}>
-      <span className="activity-label">
-        <ActivityIcon kind={headline.icon} /><span className="activity-text">{headline.label}</span>
-      </span>
-      {headline.title && <span className="activity-title activity-text" data-tooltip={headline.title}>{headline.title}</span>}
+      aria-description={running ? t("turnProcess.working") : undefined}
+      data-hidden-calls={open ? 0 : calls.length - 1} onClick={() => setOpen(value => !value)}>
+      <StatusText status={live ?? { text: summary }} />
+      {!live && edits.files > 0 && edits.hasDiff && <span className="tool-run-edits turn-summary-counts" data-tooltip={edits.partial ? t("turnFiles.partialStats") : undefined}>
+        <span className="additions">+{edits.additions}</span><span className="deletions">−{edits.deletions}</span>{edits.partial && " …"}
+      </span>}
+      {failed > 0 && <span className="activity-status-failed">{t("activity.categoryCount", { category: t("activity.status.failed"), count: failed })}</span>}
       <svg className="tool-run-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>
-      {!open && liveThought !== undefined && <ThinkingTicker key={latest.itemId} itemId={latest.itemId} client={client} text={liveThought} embedded />}
-      {toolCalls > 0 && <small className="tool-run-count" data-tooltip={breakdown}>
-        {t("activity.toolRun.calls", { count: toolCalls })}
-        {edits.files > 0 && <span className="tool-run-edits" data-tooltip={edits.partial ? t("turnFiles.partialStats") : undefined}> · {t(edits.files === 1 ? "activity.toolRun.fileEdited" : "activity.toolRun.filesEdited", { count: edits.files })}
-          {edits.hasDiff && <span className="turn-summary-counts"><span className="additions">+{edits.additions}</span><span className="deletions">−{edits.deletions}</span></span>}
-          {edits.partial && " …"}
-        </span>}
-      </small>}
     </button>
-    {(open || pinned.length > 0) && <div className="tool-run-list">{(open ? calls : pinned).map(render)}</div>}
+    {open && <div className="tool-run-list">{calls.map(render)}</div>}
   </>;
-}
-/** What the folded row says: the step that is current, as its own row would name it. */
-function useStepHeadline(latest: TimelineItem, active: boolean) {
-  const { t } = useI18n();
-  const a = activityOf(latest);
-  const thought = a?.type === "thought" ? a : null;
-  const running = stepRunning(latest, active);
-  // Hooks run on every render; only a thought's label is used.
-  const thoughtLabel = useThoughtLabel(thought ?? { type: "thought" }, !!thought && running);
-  if (thought) return { headline: { icon: "think", label: thoughtLabel, title: "" }, running, liveThought: running ? thought.liveText ?? "" : undefined };
-  if (latest.kind === "computer_use") {
-    let tool = "";
-    try { tool = String(JSON.parse(latest.text)?.tool ?? ""); } catch { /* Shown without a tool name. */ }
-    return { headline: { icon: "computer", label: t("computerUse.action"), title: tool ? t(`computerUse.tools.${tool}`) : "" }, running: false };
-  }
-  if (a && isSubagent(a)) return { headline: { icon: "subagent", label: t("activity.category.subagent"),
-    title: a.title || (a.input as { description?: string })?.description || a.name || t("activity.delegatedTask") }, running };
-  return { headline: a ? activityHeadline(a, t) : { icon: "tool", label: t("activity.category.tool"), title: latest.text }, running };
 }
 
 export function belongsTo(item: TimelineItem, parent: TimelineItem) {
@@ -515,19 +566,28 @@ export function ConversationContent({
     const a = activityOf(i);
     return a && isSubagent(a);
   });
-  const visible = items.filter((i) => {
+  const mode = useContext(TranscriptModeContext);
+  const roots = items.filter((i) => {
     const a = activityOf(i);
     const emptyMessage = i.kind === "assistant_message" ? !i.text.trim() : a?.type === "message" && !a.text?.trim();
     return i.kind !== "review_result" && !emptyMessage && !duplicateComputerUse(a) && !parents.some((p) => belongsTo(i, p));
   });
+  const { plans, consumed } = collectPlans(roots, activityOf);
+  const visible = roots.filter(item => {
+    const a = activityOf(item);
+    if (a?.type === "plan") return false;
+    if (mode === "detailed") return true;
+    if (a?.type === "thought" || consumed.has(item.itemId)) return false;
+    if (a?.name === "TaskGet" && a.status === "completed" && item.turnId && plans.has(item.turnId)) return false;
+    return !(activeTurnId && item.turnId === activeTurnId && a?.type === "tool" && a.status === "running" &&
+      ["TaskCreate", "TaskList", "TaskGet", "TaskUpdate", "TodoWrite"].includes(a.name ?? ""));
+  });
   const groups: TimelineItem[][] = [];
-  // Consecutive one-line steps in one turn (thoughts, tool calls, computer
-  // use, subagents) form a run; text or any other entry starts a new one.
-  // Rows that render nothing ride along.
+  // Hidden thoughts do not split runs. Approvals always get their own row.
   let inRun = false;
   for (const item of visible) {
     const previous = groups.at(-1);
-    const call = foldableStep(item);
+    const call = mode !== "detailed" && foldableStep(item) && !keepCallVisible(item);
     if (previous && inRun && previous[0].turnId === item.turnId && (call || silentActivity(item)))
       previous.push(item);
     else {
@@ -551,7 +611,6 @@ export function ConversationContent({
   if (pendingAgent?.turnId && !turnProviders.has(pendingAgent.turnId)) {
     turnProviders.set(pendingAgent.turnId, pendingAgent.providerId);
   }
-  const { t } = useI18n();
   const render = (item: TimelineItem) => {
     if (item.kind === "computer_use") return <ComputerUseActivity key={item.itemId} item={item} />;
     if (item.kind === "fork_context") return <ForkOrigin key={item.itemId} item={item} alone={items.length === 1} sourceTitle={taskTitle} onOpenTask={onOpenTask} />;
@@ -589,25 +648,74 @@ export function ConversationContent({
       renderEntry(item)
     );
   };
+  const summaryCalls = (group: TimelineItem[], live = false) => {
+    const first = group[0];
+    if (mode === "detailed" || keepCallVisible(first)) return null;
+    const calls = group.filter(foldableStep);
+    if (calls.length > 1) return calls;
+    const single = activityOf(first);
+    if (!calls.length || unsuccessfulStep(first)) return null;
+    if (live && foldableCall(first) && !single?.artifact) return calls;
+    if (!single) return null;
+    return ["read", "terminal", "search", "edit"].includes(categoryOf(single)) ? calls : null;
+  };
+  const pendingId = pendingAgent?.turnId;
+  const awaitingResponse = pendingAgent && (!pendingId || (!plans.get(pendingId)?.steps.length &&
+    !firstResponse.has(pendingId) && !visible.some(item => item.turnId === pendingId && item.kind.startsWith("tool."))));
+  // Reuse the latest tool heading as the status line. Earlier groups keep
+  // their summaries, and opening a group always shows the actual call states.
+  const { t } = useI18n();
+  const tail = groups.at(-1);
+  const working = mode === "standard" && !!pendingId && pendingId === activeTurnId && !pendingAgent.connecting;
+  const liveTail = working && !awaitingResponse && tail?.[0].turnId === pendingId;
+  const tailCalls = tail && summaryCalls(tail, liveTail);
+  const last = roots.at(-1);
+  const thinking = working && last?.turnId === pendingId &&
+    activityOf(last)?.type === "thought" && stepRunning(last, true);
+  const plan = working ? plans.get(pendingId) : undefined;
+  const step = plan?.steps.find(s => s.status === "in_progress");
+  const status: LiveStatus | undefined = thinking ? { text: t("transcript.thinking") }
+    : step ? { icon: "terminal", text: t("transcript.currentTask", { task: step.activeTitle || step.title }) }
+    : undefined;
+  const liveGroup = liveTail && tailCalls ? tail : undefined;
+  let lastOutput: TimelineItem | undefined;
+  if (working && !liveGroup && !awaitingResponse) {
+    for (let i = visible.length - 1; i >= 0 && visible[i].turnId === pendingId; i--) {
+      if (!silentActivity(visible[i])) { lastOutput = visible[i]; break; }
+    }
+  }
+  const output = lastOutput && activityOf(lastOutput);
+  const replyText = lastOutput?.kind === "assistant_message" ? lastOutput.text
+    : output?.type === "message" ? output.text : undefined;
+  const standaloneActivity = lastOutput && (keepCallVisible(lastOutput) ||
+    (foldableStep(lastOutput) && stepRunning(lastOutput, true)));
+  // A plan can arrive before any text. Keep the badge above it when the first
+  // tool takes over the bottom slot instead of inserting it below the plan.
+  const planFirst = !!plan?.steps.length && !!pendingId &&
+    (!firstResponse.has(pendingId) || firstResponse.get(pendingId) === liveGroup?.[0].itemId);
   const renderGroup = (group: TimelineItem[], hideAgent = false) => {
     const first = group[0];
     const provider = first.turnId ? turnProviders.get(first.turnId) : undefined;
-    const showAgent = !hideAgent && first.turnId && firstResponse.get(first.turnId) === first.itemId && provider && renderAgent;
-    const calls = group.filter(foldableStep);
-    const content = calls.length > 1 ? (
+    const showAgent = !hideAgent && !(planFirst && group === liveGroup) &&
+      first.turnId && firstResponse.get(first.turnId) === first.itemId && provider && renderAgent;
+    const calls = group === tail ? tailCalls : summaryCalls(group);
+    const content = calls ? (
       <ToolRun key={first.itemId} calls={calls} render={render}
         client={client}
         active={!!activeTurnId && first.turnId === activeTurnId}
-        keepVisible={keepCallVisible} />
+        working={group === liveGroup}
+        status={group === liveGroup ? status : undefined}
+      />
     ) : group.map(render);
     return (
-      <div className={showAgent ? "response-agent-anchor" : "conversation-entry"} key={first.itemId} data-timeline-item={first.itemId}>
+      <div className={showAgent ? "response-agent-anchor" : "conversation-entry"} key={first.itemId} data-timeline-item={first.itemId}
+        data-live-tools={group === liveGroup || undefined}>
         {showAgent && <span className="response-agent-badge">{renderAgent(provider)}</span>}
         {content}
       </div>
     );
   };
-  const completions = new Map(visible.flatMap(item => item.turnId && item.turnCompletion
+  const completions = new Map(items.flatMap(item => item.turnId && item.turnCompletion
     ? [[item.turnId, item.turnCompletion] as const] : []));
   const renderedTurns = new Set<string>();
   const groupsByTurn = new Map<string, TimelineItem[][]>();
@@ -619,12 +727,22 @@ export function ConversationContent({
   }
   const isAnswer = (item: TimelineItem) => item.kind === "assistant_message"
     ? Boolean(item.text.trim()) : activityOf(item)?.type === "message" && Boolean(activityOf(item)?.text?.trim());
-  const awaitingResponse = pendingAgent && (!pendingAgent.turnId || !visible.some(item =>
-    item.turnId === pendingAgent.turnId && (firstResponse.has(item.turnId) || item.kind.startsWith("tool."))));
+  const planFor = (id: string) => {
+    const plan = plans.get(id);
+    const active = id === activeTurnId;
+    if (!plan?.steps.length) return null;
+    // Preserve manual collapse across updates, reset on completion.
+    const live = active && (plan.partial || plan.steps.some(s => s.status !== "completed"));
+    return <AgentPlan key={id + (live ? "-live" : "-done")} plan={plan} active={active}/>;
+  };
   return <>{groups.map(group => {
     const turnId = group[0].turnId;
     const completion = turnId && completions.get(turnId);
-    if (!turnId || !completion || turnId === activeTurnId) return renderGroup(group);
+    if (!turnId || turnId === activeTurnId) return renderGroup(group);
+    if (!completion) {
+      if (groupsByTurn.get(turnId)?.at(-1) !== group) return renderGroup(group);
+      return <Fragment key={group[0].itemId}>{renderGroup(group)}{planFor(turnId)}</Fragment>;
+    }
     if (renderedTurns.has(turnId)) return null;
     renderedTurns.add(turnId);
     const turnGroups = groupsByTurn.get(turnId)!;
@@ -636,21 +754,29 @@ export function ConversationContent({
     const process = turnGroups.slice(0, Math.max(0, finalIndex)).filter(entry =>
       entry[0].kind !== "user_message" && entry[0].kind !== "turn_files"
       && !(entry.length === 1 && activityOf(entry[0])?.type === "status"));
+    const plan = planFor(turnId);
     const actions = <TurnActions key={`${turnId}-actions`} client={client} items={turnGroups.flat()} turnId={turnId} completedAt={completion.completedAt} startedAt={completion.startedAt} onReviewFile={onReviewFile} onForked={onForked}/>;
     // A turn without a final answer, or one that was steered, stays fully expanded.
-    if (finalIndex < 0 || turnGroups.some(group => group[0].itemId.startsWith("steer-") || group[0].kind.startsWith("followup_"))) return <Fragment key={turnId}>{turnGroups.map(entry => renderGroup(entry))}{actions}</Fragment>;
+    if (finalIndex < 0 || turnGroups.some(group => group[0].itemId.startsWith("steer-") || group[0].kind.startsWith("followup_"))) return <Fragment key={turnId}>{turnGroups.map(entry => renderGroup(entry))}{plan}{actions}</Fragment>;
     const provider = turnProviders.get(turnId);
     // A direct answer still gets the worked-for heading; only steps fold under it.
     return <Fragment key={turnId}>
       {turnGroups.filter(entry => entry[0].kind === "user_message").map(entry => renderGroup(entry))}
       <TurnProcess key={`${turnId}-process`} turnId={turnId} startedAt={completion.startedAt} completedAt={completion.completedAt} agent={provider && renderAgent ? renderAgent(provider) : undefined}>
-        {process.length ? () => process.map(entry => renderGroup(entry, true)) : undefined}
+        {process.length || plan ? () => <>{process.map(entry => renderGroup(entry, true))}{plan}</> : undefined}
       </TurnProcess>
       {turnGroups.slice(finalIndex).filter(entry => entry[0].kind !== "turn_files" && entry[0].kind !== "user_message").map(entry => renderGroup(entry, true))}
       {turnGroups.filter(entry => entry[0].kind === "turn_files").map(entry => renderGroup(entry))}
       {actions}
     </Fragment>;
-  })}{awaitingResponse && <AgentPending providerId={pendingAgent.providerId} connecting={pendingAgent.connecting} renderAgent={renderAgent}/>}</>;
+  })}
+    {planFirst && renderAgent && <span className="response-agent-badge">{renderAgent(pendingAgent.providerId)}</span>}
+    {activeTurnId && planFor(activeTurnId)}
+    {!awaitingResponse && !liveGroup && !standaloneActivity && !lastOutput?.turnCompletion && (status || replyText) && (
+      <ConversationStatus key={lastOutput?.itemId} status={status} text={replyText} />
+    )}
+    {awaitingResponse && <AgentPending providerId={pendingAgent.providerId} connecting={pendingAgent.connecting} thinking={thinking} renderAgent={renderAgent}/>}
+  </>;
 
 }
 export function SubagentPanel({
@@ -722,12 +848,7 @@ export function SubagentPanel({
           {statusText(t, history?.find((entry) => entry.type === "status")?.status ?? a.status)}
         </p>
         {error ? (
-          <p role="alert">
-            {t("activity.subagentLoadFailed")}{" "}
-            <button type="button" onClick={() => setRetry((n) => n + 1)}>
-              {t("common.retry")}
-            </button>
-          </p>
+          <InlineError onRetry={() => setRetry((n) => n + 1)}>{t("activity.subagentLoadFailed")}</InlineError>
         ) : a.details?.startsWith("history") && history === null ? (
           <LoadingStatus layout="panel">{t("activity.loadingRecords")}</LoadingStatus>
         ) : null}

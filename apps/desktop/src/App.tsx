@@ -1,5 +1,7 @@
+import { InlineError } from "./InlineError";
 import { RemoteDevices } from "./RemoteDevices";
 import { ComputerUsePreviewOverlay } from "./ComputerUsePreviewOverlay";
+import { ComputerUseControl } from "./ComputerUseControl";
 import { BrowserPanel } from "./BrowserPanel";
 import { useWorkspaceReceiver } from "./workspaceAttachments";
 import { WorkspaceShell, useWorkspacePage, rememberedPage } from "./WorkspaceShell";
@@ -44,6 +46,12 @@ import { AgentQuotaContext, AgentQuotaRing } from "./AgentQuotaRing";
 import { AgentIcon, providerLabel } from "./agentPresentation";
 import { SidebarWindowControls } from "./SidebarWindowControls";
 import { isWindowsPlatform, WindowsBrand, WindowsCaptionButtons } from "./WindowsTitleBar";
+import { ComposerInput } from "./ComposerInput";
+export { ComposerInput } from "./ComposerInput";
+import { BotSettings } from "./workflow/BotSettings";
+import { BotEntry, botRequest } from "./workflow/BotNavigation";
+import { WorkflowAssistant } from "./workflow/WorkflowAssistant";
+import { assistantCopy } from "./i18n/workflowAssistant";
 import { SidebarNavIcon } from "./SidebarNavIcon";
 import { ActivityIcon } from "./ActivityIcon";
 import { useConversationNavigation } from "./useConversationNavigation";
@@ -53,6 +61,7 @@ import { useAgentUpdates, type AgentUpdateActions } from "./agentUpdates";
 import { useComposerLabels } from "./useComposerLabels";
 import { traceStartup } from "./startupTiming";
 import { FloatingPopover } from "./FloatingPopover";
+import { ThemeOptionIcon, type UiTheme } from "./ThemeOptionIcon";
 import { AgentWelcome } from "./AgentWelcome";
 import { SidebarResizeHandle, useSidebarWidth } from "./SidebarResizeHandle";
 import { ReviewResizeHandle, useReviewWidth } from "./ReviewResizeHandle";
@@ -69,6 +78,7 @@ import { ConversationLoading } from "./ConversationLoading";
 import { StreamingTimeline, isTimelineDelta } from "./streamingTimeline";
 import { ConversationPages } from "./ConversationPages";
 import { StreamingMarkdownMessage } from "./MarkdownMessage";
+import { TranscriptModeContext, transcriptModes, type TranscriptMode } from "./AgentPlan";
 import { ConversationContent, SubagentPanel, activityOf } from "./ConversationActivity";
 import { lazy, memo, Suspense, Fragment, type ReactNode, type RefObject, FormEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -113,15 +123,17 @@ import { QUOTA_CONTINUE_PROMPT, REVIEW_REPAIR_PROMPT, displayBackendText } from 
 import { sendSteering } from "./steering";
 import { timelineItemRole } from "./timelinePresentation";
 import { RequestEpoch, changeSelection } from "./requestEpoch";
-import { formatResetTime, formatProviderBalance, quotaScopeLabel, quotaPlanLabel, quotaNativeResetLabel, nativeResetDisplay, nativeDateEndsPeriod, antigravityQuotaForModel, ringQuotaWindow, quotaColor, quotaIsExhausted, quotaIsStale, quotaWindowHasReset, quotaWindowLabel, remainingPercent } from "./quotaPresentation";
+import { formatResetTime, formatProviderBalance, providerBalanceLabel, balanceKey, quotaScopeLabel, quotaPlanLabel, quotaNativeResetLabel, nativeResetDisplay, nativeDateEndsPeriod, antigravityQuotaForModel, ringQuotaWindow, quotaColor, quotaIsStale, quotaWindowHasReset, quotaWindowLabel, remainingPercent } from "./quotaPresentation";
 import { createQuotaRefresh, type AgentRefreshProgress } from "./quotaRefresh";
 import { useLoadingVisibility } from "./useLoadingVisibility";
 import { accountQuotaReading, quotaShowsLastReading } from "./quotaFallback";
-import { currentAgentExecutor, defaultLoginEmail, readyAgentInstallations, installationsOnTarget, quotaBelongsTo, sameExecutor, executorKey as signInKey, visibleAgentInstallations } from "./agentOptions";
-import { accountName, useAgentAccounts } from "./agentAccounts";
+import { currentAgentExecutor, readyAgentExecutors, readyAgentInstallations, installationsOnTarget, quotaBelongsTo, sameExecutor, executorKey as signInKey } from "./agentOptions";
+import { useAgentAccounts } from "./agentAccounts";
+import { AgentAccountsContext, agentPickerOptions } from "./agentPickerOptions";
 import { ComposerQuotaBar } from "./ComposerQuotaBar";
 import "./appStatusBar.css";
 import { ComposerVoiceInput } from "./ComposerVoiceInput";
+import { useVoiceDraft } from "./voiceDraft";
 import { setQuotaDisplay, shownDetail, shownFigure, shownPercent, useQuotaDisplay, type QuotaDisplay } from "./quotaDisplay";
 
 
@@ -225,7 +237,6 @@ type ExecutorOption = {
   pending?: boolean;
 };
 
-type UiTheme = "system" | "light" | "dark";
 type PreferencesSection = "language" | null;
 
 function readPreference<T extends string>(key: string, fallback: T): T {
@@ -246,9 +257,9 @@ function isMacPlatform(): boolean {
   return typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
 }
 
-function PreferencesIcon({ kind }: { kind: "language" | "theme" | "scale" | "quota" | "notifications" }) {
+function PreferencesIcon({ kind }: { kind: "transcript" | "language" | "theme" | "scale" | "quota" | "notifications" }) {
   return <svg className="preferences-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-    {kind === "language" ? <>
+    {kind === "transcript" ? <path d="M3 5h14M3 10h9M3 15h12" /> : kind === "language" ? <>
       {/* 文 / A: translation glyph pair. */}
       <path d="M2.5 4.5h8M6.5 2.75V4.5M4.25 4.5c.7 2.9 2.6 5 5.25 6M8.75 4.5c-.6 3.2-2.7 5.6-6 6.9" />
       <path d="m10.5 17.25 3.25-7.5 3.25 7.5M11.6 14.75h4.3" />
@@ -271,19 +282,8 @@ function PreferencesIcon({ kind }: { kind: "language" | "theme" | "scale" | "quo
   </svg>;
 }
 
-function ThemeOptionIcon({ kind }: { kind: UiTheme }) {
-  return <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-    {kind === "system" ? <>
-      <rect x="2.75" y="3.5" width="14.5" height="10" rx="1.5" />
-      <path d="M7 16.75h6M10 13.5v3.25" />
-    </> : kind === "light" ? <>
-      <circle cx="10" cy="10" r="3.25" />
-      <path d="M10 2.5v1.5M10 16v1.5M2.5 10H4M16 10h1.5M4.7 4.7l1.06 1.06M14.24 14.24l1.06 1.06M4.7 15.3l1.06-1.06M14.24 5.76l1.06-1.06" />
-    </> : <path d="M16.25 12.1A6.75 6.75 0 0 1 7.9 3.75a6.75 6.75 0 1 0 8.35 8.35Z" />}
-  </svg>;
-}
-
 function PreferencesMenu({
+  client,
   open,
   section,
   language,
@@ -295,11 +295,14 @@ function PreferencesMenu({
   onSection,
   onLanguage,
   onTheme,
+  mode,
+  onMode,
   onQuotaDisplay,
   onScale,
   anchorRef,
   popoverRef,
 }: {
+  client: CoreClient;
   anchorRef: RefObject<HTMLElement | null>;
   popoverRef: RefObject<HTMLDivElement | null>;
   notifications: boolean;
@@ -313,13 +316,15 @@ function PreferencesMenu({
   onSection: (section: PreferencesSection) => void;
   onLanguage: (value: UiLanguage) => void;
   onTheme: (value: UiTheme) => void;
+  mode: TranscriptMode;
+  onMode: (value: TranscriptMode) => void;
   onQuotaDisplay: (value: QuotaDisplay) => void;
   onScale: (value: ScaleAction) => void;
 }) {
   const labels = getPreferenceLabels(language);
   const quotaDisplay = useQuotaDisplay();
   const modifier = isMacPlatform() ? "⌘" : "Ctrl";
-  const [position, setPosition] = useState<{ left: number; bottom: number; width: number; maxHeight: number } | null>(null);
+  const [position, setPosition] = useState<{ left: number; bottom: number; width: number } | null>(null);
   // Float above the rail's gear in the document layer, wide enough for its rows.
   useLayoutEffect(() => {
     if (!open) return;
@@ -333,7 +338,6 @@ function PreferencesMenu({
         left: Math.max(margin, Math.min(anchor.left, window.innerWidth - width - margin)),
         bottom,
         width,
-        maxHeight: Math.max(0, window.innerHeight - bottom - margin),
       });
     };
     place();
@@ -341,6 +345,31 @@ function PreferencesMenu({
     return () => window.removeEventListener("resize", place);
   }, [open, anchorRef, scale]);
   const submenuRef = useRef<HTMLDivElement | null>(null);
+  useLayoutEffect(() => {
+    const menu = popoverRef.current;
+    const submenu = submenuRef.current;
+    const row = menu?.querySelector<HTMLElement>('[data-section][aria-expanded="true"]');
+    if (!open || !menu || !submenu || !row) return;
+    // Align the first option with its trigger. A tall language list can extend
+    // above the parent menu, but must stay inside the window.
+    const place = () => {
+      const margin = 12;
+      const parent = menu.getBoundingClientRect();
+      const { width, height } = submenu.getBoundingClientRect();
+      const inset = submenu.clientTop + (submenu.firstElementChild as HTMLElement).offsetTop;
+      const top = row.getBoundingClientRect().top - inset;
+      const right = parent.right - 1;
+      const left = right + width + margin > window.innerWidth && parent.left >= width + margin
+        ? parent.left - width + 1 : right;
+      submenu.style.left = `${Math.max(margin, Math.min(left, window.innerWidth - width - margin))}px`;
+      submenu.style.top = `${Math.max(margin, Math.min(top, window.innerHeight - height - margin))}px`;
+    };
+    place();
+    const observer = new ResizeObserver(place);
+    observer.observe(menu);
+    observer.observe(submenu);
+    return () => observer.disconnect();
+  }, [open, section, position, popoverRef]);
   const lastPointer = useRef<{ x: number; y: number } | null>(null);
   const pendingSection = useRef<number | undefined>(undefined);
   useEffect(() => () => window.clearTimeout(pendingSection.current), []);
@@ -352,9 +381,10 @@ function PreferencesMenu({
   // away, so wait until the pointer pauses or turns away before switching.
   const headingToSubmenu = (x: number, y: number) => {
     const from = lastPointer.current, rect = submenuRef.current?.getBoundingClientRect();
-    if (!from || !rect || rect.left < from.x) return false;
+    if (!from || !rect || (from.x > rect.left && from.x < rect.right)) return false;
+    const edge = from.x <= rect.left ? rect.left : rect.right;
     const slack = 6;
-    const a = from, b = { x: rect.left, y: rect.top - slack }, c = { x: rect.left, y: rect.bottom + slack };
+    const a = from, b = { x: edge, y: rect.top - slack }, c = { x: edge, y: rect.bottom + slack };
     const side = (p: { x: number; y: number }, q: { x: number; y: number }) => (q.x - p.x) * (y - p.y) - (q.y - p.y) * (x - p.x);
     const d1 = side(a, b), d2 = side(b, c), d3 = side(c, a);
     return !((d1 < 0 || d2 < 0 || d3 < 0) && (d1 > 0 || d2 > 0 || d3 > 0));
@@ -382,6 +412,7 @@ function PreferencesMenu({
     if (event.detail === 0) onToggle(next); else onSection(next);
   };
 
+  const transcriptLabel = (key: string) => t("transcript." + key, undefined, resolveLanguage(language));
   const optionMenu = section === "language" ? (
     <div ref={submenuRef} className="preferences-submenu" role="menu" aria-label={labels.language}>
       {SUPPORTED_LANGUAGES.map((item) => (
@@ -393,10 +424,20 @@ function PreferencesMenu({
   ) : null;
 
   return createPortal(
-    <div ref={popoverRef} className="preferences-popover" role="menu" onPointerMove={trackPointer} style={{ left: position.left, bottom: position.bottom, width: position.width, "--preferences-menu-max-height": `${position.maxHeight}px` } as React.CSSProperties}>
+    <div ref={popoverRef} className="preferences-popover" role="menu" onPointerMove={trackPointer} style={position}>
       <button type="button" role="menuitem" data-section="language" aria-haspopup="menu" aria-expanded={section === "language"} className={section === "language" ? "selected" : ""} onClick={openSection("language")}>
         <PreferencesIcon kind="language" /><span>{labels.language}</span><span aria-hidden="true">›</span>
       </button>
+      <div className="preferences-inline preferences-transcript" role="group" aria-label={transcriptLabel("label")}>
+        <PreferencesIcon kind="transcript" /><span>{transcriptLabel("label")}</span>
+        <span className="preferences-segments">
+          {transcriptModes.map(value => (
+            <button key={value} type="button" role="menuitemradio" aria-checked={mode === value} onClick={() => onMode(value)}>
+              {transcriptLabel(value)}
+            </button>
+          ))}
+        </span>
+      </div>
       <div className="preferences-inline" role="group" aria-label={labels.theme}>
         <PreferencesIcon kind="theme" /><span>{labels.theme}</span>
         <span className="preferences-segments">
@@ -433,6 +474,7 @@ function PreferencesMenu({
       {isTauri() && <button type="button" role="switch" aria-checked={notifications} aria-label={t("attention.notifications")} className="preferences-switch" onClick={() => onNotifications(!notifications)}>
         <PreferencesIcon kind="notifications" /><span>{t("attention.notifications")}</span><span className="preferences-switch-track" aria-hidden="true"><span /></span>
       </button>}
+      <ComputerUseControl client={client} />
       {optionMenu}
     </div>,
     document.body,
@@ -449,7 +491,14 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
     if (client !== defaultClient) return false;
     try { return localStorage.getItem("dogcodes.welcome.completed.v1") !== "true"; } catch { return true; }
   });
-  const closeWelcome = () => {
+  const closeWelcome = (executor?: ExecutorRef) => {
+    // An explicit first conversation must win over a late last-session restore.
+    if (executor && !agentPreferences.disabled.includes(executor.providerId)
+      && snapshot?.installations.some(i => !i.targetId && i.status === "ready" && sameExecutor(i, executor))) {
+      initialSelectionHandled.current = true;
+      createConversation();
+      setDraftExecutor(executor);
+    }
     try { localStorage.setItem("dogcodes.welcome.completed.v1", "true"); } catch { /* Storage can be disabled. */ }
     setWelcomeOpen(false);
     void refresh();
@@ -461,7 +510,15 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
     await refresh();
     refreshQuotas.current();
   };
-  const [activeView, setActiveView] = useState<"conversation" | "quota" | "remote" | "targets">("conversation");
+  const [botId,setBotId] = useState<string | null>(null);
+  const [creatingBot,setCreatingBot] = useState<string | null>(null);
+  const createBotTrigger = useRef<HTMLButtonElement>(null);
+  const createBotRequest = useMemo(() => botRequest(client, creatingBot), [client, creatingBot]);
+  const [botName,setBotName] = useState("DogCodes");
+  const [botTools,setBotTools] = useState<HTMLDivElement | null>(null);
+  const [botPage, setBotPage] = useState(0);
+  const [deliveryFocus, setDeliveryFocus] = useState<{id:string}>();
+  const [activeView, setActiveView] = useState<"conversation" | "quota" | "remote" | "targets" | "workflow">("conversation");
   const targetsOpened = useRef(false);
   if (activeView === "targets") targetsOpened.current = true;
   /** A host chosen in the project picker on the way to a project; `entry` is null for a new one. */
@@ -491,6 +548,7 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
     draftRevision.current++;
     setDraftValue(value);
   }, []);
+  const dictate = useVoiceDraft(draft, setDraft);
   const pendingSends = usePendingSubmissions(client);
   const unconfirmedSends = useUnconfirmedSubmissions();
   const blockingPending = (Array.isArray(pendingSends) ? pendingSends : pendingSends.records).filter(record => selectedTaskId
@@ -584,6 +642,10 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
     } }).catch(() => {});
   }, [native, resolvedLang]);
   const labels = getPreferenceLabels(uiLanguage);
+  const [transcriptMode, setTranscriptMode] = useState<TranscriptMode>(() => {
+    const stored = readPreference<TranscriptMode>("dogcodes.ui.transcript", "standard");
+    return transcriptModes.includes(stored) ? stored : "standard";
+  });
   const [uiTheme, setUiTheme] = useState<UiTheme>(() => readPreference("dogcodes.ui.theme", "system"));
   const [uiScale, setUiScale] = useState(() => parseUiScale(readPreference("dogcodes.ui.scale", "100")));
   const preferencesRef = useRef<HTMLDivElement | null>(null);
@@ -620,11 +682,12 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
     try {
       window.localStorage.setItem("dogcodes.ui.language", uiLanguage);
       window.localStorage.setItem("dogcodes.ui.theme", uiTheme);
+      window.localStorage.setItem("dogcodes.ui.transcript", transcriptMode);
       window.localStorage.setItem("dogcodes.ui.scale", String(uiScale));
     } catch {
       // Preferences still apply for the current session when storage is unavailable.
     }
-  }, [uiLanguage, uiTheme, uiScale, sidebarCollapsed]);
+  }, [uiLanguage, uiTheme, uiScale, sidebarCollapsed, transcriptMode]);
 
   useEffect(() => {
     if (!preferencesOpen) return;
@@ -817,9 +880,14 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
     };
   }, [selectedTaskId, loadConversation]);
 
-  const { attention, onEvent: onAttentionEvent, notifications, setNotifications } = useConversationAttention({ client, tasks: snapshot?.tasks, viewingTaskId: activeView === "conversation" ? selectedTaskId : null, onOpen: taskId => selectHistoryTask(taskId) });
+  const { attention, onEvent: onAttentionEvent, notifications, setNotifications } = useConversationAttention({ client, tasks: snapshot?.tasks, viewingTaskId: activeView === "conversation" ? selectedTaskId : null, onOpen: taskId => selectHistoryTask(taskId), onOpenWorkflow: id => {
+    void client.workflow?.<string | null>({ type: "workflow_owner", id }).then(owner => {
+      setCreatingBot(null); setBotId(owner); setDeliveryFocus({id}); setActiveView("workflow");
+    }).catch(() => setActiveView("workflow"));
+  } });
   const conversationRun = useMemo(() => snapshot?.tasks.find(task => task.taskId === selectedTaskId)?.activePrimaryRun, [snapshot?.tasks, selectedTaskId]);
-  const conversationStatus = `${conversationRun?.turnId ?? ""}:${conversationRun?.state ?? ""}:${pendingSubmission?.taskId === selectedTaskId ? pendingSubmission.providerId : ""}`;
+  const awaitingApproval = pendingApprovals.some(approval => approval.turnId === conversationRun?.turnId);
+  const conversationStatus = `${conversationRun?.turnId ?? ""}:${conversationRun?.state ?? ""}:${awaitingApproval}:${pendingSubmission?.taskId === selectedTaskId ? pendingSubmission.providerId : ""}`;
 
   const subscriptionReady = snapshot !== null;
   useEffect(() => {
@@ -1032,30 +1100,14 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
     ? Object.fromEntries(Object.entries(nextExecutors).map(([taskId, executor]) => [taskId, currentAgentExecutor(executor, installationsOnTarget(snapshot.installations, projectTarget(snapshot, snapshot.tasks.find(task => task.taskId === taskId)?.projectId)))]))
     : {}, [nextExecutors, snapshot]);
   const executorOptions = useMemo(() => {
-    const options: ExecutorOption[] = [];
     const onTarget = installationsOnTarget(snapshot?.installations ?? [], selectedProjectTarget);
-    const ready = new Set(readyAgentInstallations(onTarget).map(installation => installation.installationId));
-    const readyAccounts = (installationId: string, providerId: string) => selectedProjectTarget ? [] : agentAccounts.accounts.filter(account => account.ready && account.providerId === providerId)
-      .map(account => ({ account, executor: { providerId, installationId, accountId: account.accountId } }));
-    // A managed account signs in on its own, so it is offered even when the default login is not.
-    const candidates = enabledAgents(visibleAgentInstallations(onTarget).filter(installation => ready.has(installation.installationId)
-      || readyAccounts(installation.installationId, installation.providerId).length > 0), item => item.providerId, agentPreferences);
-    for (const installation of candidates) {
-      const executors: { executor: ExecutorRef; detail: string | null }[] = [];
-      const accounts = readyAccounts(installation.installationId, installation.providerId);
-      // With more than one account of this agent, every row names its own, the default login included.
-      const defaultExecutor = { providerId: installation.providerId, installationId: installation.installationId };
-      const reportedEmail = quotaViews.find(view => quotaBelongsTo(view, defaultExecutor))?.quota?.account?.email;
-      const defaultDetail = accounts.length ? defaultLoginEmail(installation.providerId, reportedEmail, agentAccounts.defaultLogins)
-        ?? t("agentUi.defaultAccount", undefined, resolvedLang) : null;
-      if (ready.has(installation.installationId)) executors.push({ executor: { providerId: installation.providerId, installationId: installation.installationId }, detail: defaultDetail });
-      for (const { account, executor } of accounts) executors.push({ executor, detail: accountName(account) ?? t("agentUi.unnamedAccount", undefined, resolvedLang) });
-      for (const { executor, detail } of executors) {
-        const quota = quotaViews.find(view => quotaBelongsTo(view, executor))?.quota ?? null;
-        options.push({ key: executorKey(executor), executor, detail, quota, pending: !quota && !quotaSettled.has(installation.installationId) });
-      }
-    }
-    return options;
+    const executors = enabledAgents(readyAgentExecutors(onTarget, agentAccounts.accounts.filter(account => account.ready)),
+      item => item.providerId, agentPreferences);
+    return agentPickerOptions(executors, agentAccounts, quotaViews, t("agentUi.defaultAccount", undefined, resolvedLang),
+      t("agentUi.unnamedAccount", undefined, resolvedLang)).map(option => ({
+        ...option, key: executorKey(option.executor),
+        pending: !option.quota && !quotaSettled.has(option.executor.installationId ?? ""),
+      }));
   }, [snapshot?.installations, selectedProjectTarget, quotaViews, quotaSettled, agentPreferences, agentAccounts, resolvedLang]);
 
 
@@ -1161,7 +1213,7 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
   // A loader that has appeared stays briefly, so it never flashes just before the conversation.
   const showConversation = conversationReady && !conversationLoader.lingering;
   const pendingAgent: PendingAgent | undefined = conversationRun
-    ? (["queued", "starting", "running"].includes(conversationRun.state)
+    ? (!awaitingApproval && ["queued", "starting", "running"].includes(conversationRun.state)
       ? { providerId: conversationRun.executor.providerId, turnId: conversationRun.turnId, connecting: conversationRun.state !== "running" } : undefined)
     : selectedSubmission
       ? { providerId: selectedSubmission.providerId, turnId: submittedMessage?.turnId ?? undefined, connecting: true }
@@ -1171,10 +1223,9 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
     () => latestTurnQuotaExhausted(timeline, selectedTask?.preferredExecutor.providerId),
     [selectedTask?.preferredExecutor.providerId, timeline],
   );
-  const quotaSendingBlocked = quotaIsExhausted(selectedQuota);
   const [quotaClock, setQuotaClock] = useState(0);
   useEffect(() => {
-    // Re-evaluate the gate at reset/TTL boundaries even if native polling hangs.
+    // Re-evaluate the quota notice at reset/TTL boundaries even if native polling hangs.
     const now = Date.now();
     const deadlines = quotaViews.flatMap(view => view.quota ? [
       view.quota.staleAfterUnixMs,
@@ -1289,7 +1340,7 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
       }
       return;
     }
-    if (!selectedTask || submissionPending || (!prompt && !attachments.items.length) || attachments.pending > 0 || modelSelectionBlocked || sending || creatingTask || switchBusy.current || selectedTask.activePrimaryRun || quotaSendingBlocked || agentPreferences.disabled.includes(selectedTask.preferredExecutor.providerId) || (agentPreferences.disabled.length > 0 && !executorOptions.length)) return;
+    if (!selectedTask || submissionPending || (!prompt && !attachments.items.length) || attachments.pending > 0 || modelSelectionBlocked || sending || creatingTask || switchBusy.current || selectedTask.activePrimaryRun || agentPreferences.disabled.includes(selectedTask.preferredExecutor.providerId) || (agentPreferences.disabled.length > 0 && !executorOptions.length)) return;
     const originContext = composerContext.current;
     const scope = selectedTaskId ? `task:${selectedTaskId}` : newDraftScope.current;
     switchBusy.current = true;
@@ -1463,9 +1514,12 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
     <SidebarWindowControls collapsed={sidebarCollapsed} onToggle={toggleSidebar} canBack={navigation.canBack} canForward={navigation.canForward} onBack={() => navigateConversation(-1)} onForward={() => navigateConversation(1)} />
   </>;
 
-  if (welcomeOpen) return <I18nProvider language={uiLanguage}><AgentWelcome client={client}
+  if (welcomeOpen) return <I18nProvider language={uiLanguage}>
+    {customTitleBar && <WindowsCaptionButtons />}
+    <AgentWelcome client={client} resume={!!selectedTaskId}
+    onLanguage={setUiLanguage} theme={uiTheme} onTheme={setUiTheme}
     onDetected={(provider, detected) => setSnapshot(current => current ? { ...current,
-      installations: [...current.installations.filter(i => i.providerId !== provider || i.targetId), ...detected.installations.filter(i => i.providerId === provider)],
+      installations: [...current.installations.filter(i => i.providerId !== provider || i.targetId), ...detected.installations.filter(i => i.providerId === provider && !i.targetId)],
     } : detected)} onContinue={closeWelcome} renderIcon={id => <AgentIcon providerId={id} />} /></I18nProvider>;
   if (!snapshot) return startupError ? <StartupRecovery status="unavailable" onRetry={() => { setStartupError(false); setError(null); void refresh(); }} /> : <StartupShell />;
   if (!selectedTask) {
@@ -1475,13 +1529,14 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
   const runningSendEnabled = Boolean(client.steerTurn && selectedTask.activePrimaryRun?.state === "running");
   const voiceScope = composerContext.current;
   const voiceInput = isTauri() ? <ComposerVoiceInput key={voiceScope} lang={resolvedLang}
-    disabled={sending || attachments.pending > 0} onTranscript={text => {
-      if (composerContext.current !== voiceScope) return;
-      setDraft(previous => previous + (previous && !/\s$/u.test(previous) ? " " : "") + text);
+    disabled={sending || attachments.pending > 0} onTranscript={(text, done) => {
+      if (composerContext.current === voiceScope) dictate(text, done);
     }} /> : undefined;
 
   return (
     <I18nProvider language={uiLanguage}>
+      <AgentAccountsContext.Provider value={agentAccounts}>
+      <AgentQuotaContext.Provider value={quotaViews}>
       <main className={`app-shell${sidebarCollapsed ? " sidebar-collapsed" : ""}${workspaceOpen ? " review-expanded" : ""}`} style={{ "--sidebar-width": `${sidebarWidth.width}px`, "--review-width": `${reviewWidth.width}px` } as React.CSSProperties}>
         <aside id="app-sidebar" className="sidebar" hidden={sidebarCollapsed}>
         <header className="sidebar-titlebar" data-tauri-drag-region="deep">
@@ -1517,6 +1572,7 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
               <svg className="preferences-gear" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z" /><circle cx="12" cy="12" r="3" /></svg>
             </button>
             <PreferencesMenu
+              client={client}
               anchorRef={preferencesRef}
               popoverRef={preferencesPopoverRef}
               open={preferencesOpen}
@@ -1529,6 +1585,8 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
               onToggle={(next) => setPreferencesSection((current) => current === next ? null : next)}
               onSection={setPreferencesSection}
               onLanguage={(next) => { setUiLanguage(next); setPreferencesOpen(false); setPreferencesSection(null); }}
+              mode={transcriptMode}
+              onMode={setTranscriptMode}
               onTheme={setUiTheme}
               onQuotaDisplay={setQuotaDisplay}
               onScale={action => setUiScale(current => adjustUiScale(current, action))}
@@ -1543,6 +1601,9 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
             data-tooltip={`${t("nav.newConversation", undefined, resolvedLang)} ${shortcutLabel("N")}`} disabled={sending || creatingTask || snapshot.projects.length === 0} onClick={startConversation}>
             <SidebarNavIcon kind="compose" />
           </button></>}>
+        {client.workflow && <BotEntry client={client} createRef={createBotTrigger} active={activeView === "workflow"} name={botName} selected={botId} onName={setBotName}
+          create={() => setCreatingBot(crypto.randomUUID())}
+          open={bot => { setCreatingBot(null); setBotId(bot.id); setBotName(bot.name); setBotPage(page => page + 1); setActiveView("workflow"); }} />}
         <MemoConversationHistory onRevealProject={revealLocalProject} onCreateProjectConversation={createProjectConversation} createConversationDisabled={sending || creatingTask}
           onEditProject={client.updateProject ? setEditingProject : undefined} projects={snapshot.projects} tasks={snapshot.tasks} projectFilter={filteredProject?.projectId ?? null} selectedTaskId={selectedTaskId}
           activeReviewTasks={activeReviewTasks} selectionVisible={activeView === "conversation"} onDelete={client.deleteTask ? deleteHistoryTask : undefined}
@@ -1557,7 +1618,9 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
       <div className="conversation-column global-content">
         <header className="task-header" data-tauri-drag-region="deep">
           {sidebarCollapsed && <div className="collapsed-sidebar-controls">{windowControls}</div>}
-          {activeView === "quota"
+          {activeView === "workflow"
+            ? <div className="task-heading"><h1>{botName}</h1><span>{assistantCopy(resolvedLang).assistant}</span></div>
+            : activeView === "quota"
             ? <div className="task-heading"><h1>{t("agentManagement.title", undefined, resolvedLang)}</h1></div>
             : activeView === "remote"
             ? <div className="task-heading"><h1>{t("remoteDevices.title", undefined, resolvedLang)}</h1></div>
@@ -1565,6 +1628,7 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
             ? <div className="task-heading"><h1>{t("executionTargets.title", undefined, resolvedLang)}</h1></div>
             : <div className="task-heading"><h1>{taskDisplayTitle(selectedTask.title)}</h1><span>{selectedProject ? projectDisplayName(selectedProject.displayName) : t("header.temporaryWorkspace", undefined, resolvedLang)}</span></div>}
           <div className="task-tools">
+            {activeView === "workflow" && <div className="bot-tools-slot" ref={setBotTools} />}
             {activeView === "conversation" && <>
             <button className="panel-toggle" type="button" aria-label={t("header.toggleTerminal", undefined, resolvedLang)} aria-expanded={terminalOpen} data-tooltip={terminalOpen ? t("header.collapseTerminal", undefined, resolvedLang) : t("header.toggleTerminal", undefined, resolvedLang)} onClick={() => { setTerminalLoaded(true); setTerminalOpen(open => !open); }}>
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3" /><path d="m7 8 3 3-3 3m6 1h4" /></svg>
@@ -1582,7 +1646,11 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
       {activeView === "conversation" && selectedProjectTarget && <TargetOfflineBanner targetId={selectedProjectTarget} autoConnect />}
       {selectedTaskId && <GitCredentialPrompt taskId={selectedTaskId} />}
       {isTauri() && <AppUpdateNotice running={Boolean(snapshot?.tasks.some(task => task.activePrimaryRun))} />}
-      {activeView === "quota" ? (
+      {activeView === "workflow" && client.workflow ? (
+        <WorkflowAssistant key={botId ?? "default"} botId={botId} client={client} focus={deliveryFocus} onFocused={() => setDeliveryFocus(undefined)} page={botPage} tools={botTools} onName={setBotName} onOpenFolder={openProjectFolder} projects={snapshot.projects.filter(p=>p.displayName!==SCRATCH_PROJECT_NAME)}
+          tasks={snapshot.tasks}
+          onOpenTask={taskId => { void refresh().then(() => selectHistoryTask(taskId as TaskId)); }} />
+      ) : activeView === "quota" ? (
         <QuotaCenter views={quotaViews} installations={installationsOnTarget(snapshot.installations, null)} agentUpdates={agentUpdates} refreshProgress={agentRefreshProgress} onRefresh={() => refreshAgentStatus.current()} onRecheck={(id, provider) => recheckAgent.current(id, provider)} onDetect={detectAgents} lang={resolvedLang} client={client} />
       ) : activeView === "remote" ? <RemoteDevices lang={resolvedLang} /> : activeView === "targets" ? null : <section className={`workspace ${showConversation ? "has-history" : "empty-workspace"}`}
         onDragEnter={event => { if (event.dataTransfer.types.includes("Files")) { event.preventDefault(); dragDepth.current++; setDraggingFiles(true); } }}
@@ -1594,7 +1662,7 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
         {draggingFiles && <div className="attachment-drop-overlay">{t("welcome.dropFiles", undefined, resolvedLang)}</div>}
         <input ref={attachmentInput} type="file" multiple hidden onChange={event => { if (!sending) void attachments.add(Array.from(event.target.files ?? [])); event.target.value = ""; }} />
 
-        <RemoteConversationContext.Provider value={!!selectedProjectTarget}><PendingExecutorContext.Provider value={pendingExecutors}><AgentQuotaContext.Provider value={quotaViews}><ConversationPages transient={!selectedTaskId} taskId={showConversation ? selectedTask.taskId : null} revision={displayedTimeline} status={conversationStatus} latestUserMessageId={latestUserMessageId}>
+        <RemoteConversationContext.Provider value={!!selectedProjectTarget}><PendingExecutorContext.Provider value={pendingExecutors}><TranscriptModeContext.Provider value={transcriptMode}><ConversationPages transient={!selectedTaskId} taskId={showConversation ? selectedTask.taskId : null} revision={displayedTimeline} status={conversationStatus} latestUserMessageId={latestUserMessageId}>
           {<ConversationContent onForked={async taskId => {
             const next = await client.bootstrap();
             if (!next.tasks.some(task => task.taskId === taskId)) throw new Error(t("app.forkOpenFailed"));
@@ -1608,9 +1676,9 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
             selectWorkspace("changes"); setSubagentItemId(null); setReviewOpen(true);
             if (reviewWindow.detached) void reviewWindow.dock();
           }} renderAgent={renderResponseAgent} pendingAgent={pendingAgent} items={visibleTimeline} client={client} activeTurnId={selectedTask.activePrimaryRun?.state === "disconnected" ? undefined : selectedTask.activePrimaryRun?.turnId} onSubagent={openSubagent} renderEntry={item => <TimelineEntry item={item} active={!!selectedTask.activePrimaryRun && selectedTask.activePrimaryRun.state !== "disconnected" && item.turnId === selectedTask.activePrimaryRun.turnId} key={item.itemId} />} />}
-          </ConversationPages></AgentQuotaContext.Provider></PendingExecutorContext.Provider></RemoteConversationContext.Provider>
+          </ConversationPages></TranscriptModeContext.Provider></PendingExecutorContext.Provider></RemoteConversationContext.Provider>
         {!showConversation && selectedTaskId && conversationLoader.pending ? <ConversationLoading visible={conversationLoader.visible} />
-        : !showConversation && timelineError ? <div className="conversation-loading"><p role="alert">{timelineError} <button type="button" onClick={() => { setTimelineLoading(true); void loadConversation(selectedTask.taskId); }}>{t("welcome.retry", undefined, resolvedLang)}</button></p></div>
+        : !showConversation && timelineError ? <div className="conversation-loading"><InlineError onRetry={() => { setTimelineLoading(true); void loadConversation(selectedTask.taskId); }} retryLabel={t("welcome.retry", undefined, resolvedLang)}>{timelineError}</InlineError></div>
         : !showConversation ? <div className="welcome-stage">
           <img className="welcome-logo" src={appLogo} alt="" aria-hidden="true" draggable={false} />
           <h2>{t("welcome.greeting", undefined, resolvedLang)}</h2>
@@ -1655,7 +1723,7 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
         </div> : <>
 
           <div className="composer-dock">
-            {timelineError && <p role="alert">{timelineError} <button type="button" onClick={() => void loadConversation(selectedTask.taskId)}>{t("welcome.retry", undefined, resolvedLang)}</button></p>}
+            {timelineError && <InlineError onRetry={() => void loadConversation(selectedTask.taskId)} retryLabel={t("welcome.retry", undefined, resolvedLang)}>{timelineError}</InlineError>}
             {selectedTask.activePrimaryRun?.state === "disconnected" && <LoadingStatus>{t("app.runDisconnected")}</LoadingStatus>}
             {approvalPanel ?? <form className="composer" onSubmit={submit}>
    <QuotaSwitchNotice current={selectedTask.preferredExecutor} quota={selectedQuota} turnExhausted={selectedTurnQuotaExhausted} options={executorOptions} running={Boolean(selectedTask.activePrimaryRun)} lang={resolvedLang} onSwitch={continueAfterQuota} />
@@ -1711,6 +1779,16 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
         onEditProject={client.updateProject ? () => setEditingProject(selectedProject) : undefined} /></Suspense>}
       </div>
 
+      {creatingBot && <BotSettings key={creatingBot} client={client} request={createBotRequest}
+        returnFocus={createBotTrigger}
+        onClose={saved => {
+          if (saved) {
+            setBotId(creatingBot);
+            setBotName(saved.profile.name);
+            setActiveView("workflow");
+          }
+          setCreatingBot(null);
+        }} />}
       {editingProject && <ProjectDialog key={editingProject.projectId} client={client} project={editingProject}
         onClose={() => setEditingProject(null)} onReady={async () => { await refresh(); setEditingProject(null); }} />}
       {projectDialogOpen && <ProjectDialog
@@ -1732,10 +1810,10 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
         onManageTargets={() => setActiveView("targets")}
         onClose={() => setReviewOpen(false)} onBrowser={openBrowserPanel} onWorkspaceTab={(_, tab) => selectWorkspace(tab)}
         onAttach={sending ? undefined : files => void attachments.add(files)} />}
-      <PendingExecutorContext.Provider value={pendingExecutors}><AgentQuotaContext.Provider value={quotaViews}>
+      <PendingExecutorContext.Provider value={pendingExecutors}>
         <ConversationReviewDocks workspaceNavigation onOpenConversation={taskId => { selectTask(taskId as TaskId); setActiveView("conversation"); setSubagentItemId(null); }} tasks={snapshot.tasks} targetOf={taskId => projectTarget(snapshot, snapshot.tasks.find(task => task.taskId === taskId)?.projectId)} selectedTaskId={selectedTaskId} onDetach={reviewWindow.available && !reviewWindow.opening ? view => void reviewWindow.detach(view) : undefined} open={workspaceOpen && !phoneOpen && !browserOpen} sidePanelOpen={phoneOpen || browserOpen} fileRequest={reviewFileRequest} onClose={() => setReviewOpen(false)}
           onEditProject={selectedProject && client.updateProject ? () => setEditingProject(selectedProject) : undefined} />
-      </AgentQuotaContext.Provider></PendingExecutorContext.Provider>
+      </PendingExecutorContext.Provider>
       {browserTask && <BrowserPanel projectId={selectedTask?.projectId} timeline={timeline} key={browserTask} taskId={browserTask} open={browserOpen} remote={!!selectedProjectTarget}
         compactTabs={reviewWidth.width < 352 * uiScale / 100}
         running={Boolean(selectedTask.activePrimaryRun)} onAgentOpen={openBrowserPanel} onHide={() => setReviewOpen(false)}
@@ -1749,6 +1827,8 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
         disabled={Boolean(selectedTask.activePrimaryRun) || sending || creatingTask} refreshing={Boolean(agentRefreshProgress?.running)} lang={resolvedLang}
         onSelect={(executor) => void switchAgent(executor)} onRefresh={() => refreshAgentStatus.current()} />
     </footer>
+    </AgentQuotaContext.Provider>
+    </AgentAccountsContext.Provider>
     </I18nProvider>
   );
 }
@@ -1764,34 +1844,6 @@ function ComposerProject({ projectName, projectPath }: { projectName?: string; p
   );
 }
 
-export function ComposerInput({ draft, setDraft }: { draft: string; setDraft: (value: string) => void }) {
-  return (
-    <textarea
-      value={draft}
-      onChange={(event) => setDraft(event.target.value)}
-      onKeyDown={(event) => {
-        if (event.key !== "Enter" || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
-        if (event.ctrlKey) {
-          event.preventDefault();
-          const input = event.currentTarget;
-          const start = input.selectionStart;
-          const end = input.selectionEnd;
-          setDraft(input.value.slice(0, start) + "\n" + input.value.slice(end));
-          requestAnimationFrame(() => input.setSelectionRange(start + 1, start + 1));
-        } else if (!event.shiftKey && !event.altKey && !event.metaKey) {
-          event.preventDefault();
-          if (!event.repeat) event.currentTarget.form?.requestSubmit();
-        }
-      }}
-      placeholder={t("composer.placeholder")}
-      rows={4}
-      autoFocus
-    />
-  );
-}
-
-
-
 /// Small radial indicator for the selected agent's most restrictive quota
 /// window; hover reveals every window plus context usage and cache hit rate.
 export function QuotaRing({ quota, providerId, diagnostic, turnQuotaExhausted = false, inline = false }: { quota: QuotaSnapshotView["quota"]; providerId?: string; diagnostic?: string | null; turnQuotaExhausted?: boolean; inline?: boolean }) {
@@ -1805,7 +1857,7 @@ export function QuotaRing({ quota, providerId, diagnostic, turnQuotaExhausted = 
   const primaryReset = primary ? quotaWindowHasReset(primary) : false;
   const remaining = primaryReset ? null : remainingPercent(primary?.usedPercent);
   if (!primary && quota?.balances?.length) {
-    const rows = quota.balances.map(balance => [balance.label, formatProviderBalance(balance.amount, balance.currency)]);
+    const rows = quota.balances.map(balance => [providerBalanceLabel(balance), formatProviderBalance(balance.amount, balance.currency)]);
     const label = rows.map(row => t("quota.labelValue", { label: row[0], value: row[1] })).join(t("quota.listSeparator"));
     return <span className="quota-balance-indicator" data-tooltip={t("agentUi.providerBalance")} data-tooltip-rows={JSON.stringify(rows)} aria-label={label}>
       {rows.length === 1 ? rows[0][1] : t("quota.balanceCount", { count: rows.length })}
@@ -1838,7 +1890,7 @@ export function QuotaRing({ quota, providerId, diagnostic, turnQuotaExhausted = 
     if (exhausted) rows.push([t("quota.status"), providerId === "antigravity" ? t("quota.geminiExhausted") : t("agentUi.exhausted")]);
     if (!quota?.windows.length && !quota?.balances?.length) rows.push([t("quota.status"), quotaDiagnostic(diagnostic)]);
     else if (quotaShowsLastReading(diagnostic)) rows.push([t("quota.status"), `${quotaDiagnostic(diagnostic)}${t("agentUi.previousReading")}`]);
-    for (const balance of quota?.balances ?? []) rows.push([balance.label, formatProviderBalance(balance.amount, balance.currency)]);
+    for (const balance of quota?.balances ?? []) rows.push([providerBalanceLabel(balance), formatProviderBalance(balance.amount, balance.currency)]);
     for (const window of quota?.windows ?? []) {
       const label = [quotaScopeLabel(window.scope), quotaWindowLabel(window.windowMinutes, window.id)].filter(Boolean).join(" · ");
       const balance = remainingPercent(window.usedPercent);
@@ -1866,7 +1918,7 @@ export function QuotaRing({ quota, providerId, diagnostic, turnQuotaExhausted = 
         {exhausted && <p className="quota-exhausted">{t(providerId === "antigravity" ? "quota.geminiExhaustedSentence" : "quota.exhaustedSentence")}</p>}
         {!primary && quota?.windows.some((window) => window.scope) && <p>{t("quota.modelGroupUnknown")}</p>}
         {(!quota || (quota.windows.length === 0 && !quota.balances?.length)) && <p>{diagnostic ? quotaDiagnostic(diagnostic) : t("quota.noSubscriptionReading")}</p>}
-        {quota?.balances?.map(balance => <div className="quota-row" key={`${balance.label}:${balance.currency}`}><span>{balance.label}</span><b>{formatProviderBalance(balance.amount, balance.currency)}</b></div>)}
+        {quota?.balances?.map(balance => <div className="quota-row" key={balanceKey(balance)}><span>{providerBalanceLabel(balance)}</span><b>{formatProviderBalance(balance.amount, balance.currency)}</b></div>)}
         {quota?.windows.map((window) => {
           const remaining = remainingPercent(window.usedPercent);
           return (
@@ -2042,7 +2094,6 @@ export function ComposerFooter({
   onSelect: (executor: ExecutorRef) => void;
   onCancel: () => void;
 }) {
-  const quotaBlocked = quotaIsExhausted(selectedQuota);
   const currentReading = executorOptions.find(option => sameExecutor(option.executor, selectedTask.preferredExecutor));
   const preferences = useAgentPreferences();
   const agentDisabled = preferences.disabled.includes(selectedTask.preferredExecutor.providerId) || (preferences.disabled.length > 0 && !executorOptions.length);
@@ -2084,9 +2135,9 @@ export function ComposerFooter({
         <button
           className="send composer-submit"
           type="submit"
-          aria-label={showRunningSend ? runningSendLabel : quotaBlocked ? t("composer.quotaExhausted", undefined, lang) : t("composer.send", undefined, lang)}
-          data-tooltip={showRunningSend ? runningSendLabel : agentDisabled ? t("composer.enableInManagement", undefined, lang) : quotaBlocked ? t("composer.quotaExhausted", undefined, lang) : t("composer.tooltipShortcuts", undefined, lang)}
-          disabled={!showRunningSend && (!draft.trim() || sending || submissionPending || quotaBlocked || modelSelectionPending || agentDisabled)}
+          aria-label={showRunningSend ? runningSendLabel : t("composer.send", undefined, lang)}
+          data-tooltip={showRunningSend ? runningSendLabel : agentDisabled ? t("composer.enableInManagement", undefined, lang) : t("composer.tooltipShortcuts", undefined, lang)}
+          disabled={!showRunningSend && (!draft.trim() || sending || submissionPending || modelSelectionPending || agentDisabled)}
         >
           {sending ? "…" : <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 16V4m-5 5 5-5 5 5" /></svg>}
         </button>
@@ -2112,6 +2163,7 @@ function AgentPicker({
   antigravityModels?: Record<string, string | null>;
   lang?: ResolvedLanguage;
 }) {
+  const [open, setOpen] = useState(false);
   const detailsRef = useRef<HTMLDetailsElement>(null);
   useEffect(() => {
     const dismissOutside = (event: PointerEvent) => {
@@ -2133,18 +2185,18 @@ function AgentPicker({
     };
   }, []);
   return (
-    <details className="agent-picker" ref={detailsRef}>
+    <details className="agent-picker" ref={detailsRef} onToggle={event => setOpen(event.currentTarget.open)}>
       <summary aria-label={t("composer.selectAgent", undefined, lang)} data-tooltip={t("composer.currentAgent", { name: providerLabel(current.providerId) }, lang)}>
         <AgentIcon providerId={current.providerId} size="small" />
         <b className="composer-control-label">{providerLabel(current.providerId)}</b>
         {currentDetail && <span className="agent-account-detail">{currentDetail}</span>}
         {quotaIndicator}
       </summary>
-      <AgentPickerMenu options={options} selectedKey={executorKey(current)} antigravityModels={antigravityModels} title={t("composer.nextRoundAgent", undefined, lang)} label={t("app.agentList", undefined, lang)} onSelect={option => {
+      {open && <AgentPickerMenu options={options} selectedKey={executorKey(current)} antigravityModels={antigravityModels} title={t("composer.nextRoundAgent", undefined, lang)} label={t("app.agentList", undefined, lang)} onSelect={option => {
         detailsRef.current?.removeAttribute("open");
         if (option.key !== executorKey(current)) onSelect(option.executor);
         focusComposerInput(detailsRef.current);
-      }}/>
+      }}/>}
 
     </details>
   );

@@ -77,6 +77,13 @@ pub struct AppMcp {
     pub directory: String,
 }
 impl AppMcp {
+    // Only the host-managed desktop tool honors the global switch, Stop and audit.
+    // Removing its lease must not reactivate a competing bundled plugin.
+    pub const CODEX_DESKTOP_PLUGINS: [&'static str; 2] = [
+        "unified-computer-use@openai-bundled",
+        "computer-use@openai-bundled",
+    ];
+
     #[must_use]
     pub fn server_config(&self) -> serde_json::Value {
         serde_json::json!({"command":self.command,"args":self.args})
@@ -88,18 +95,15 @@ impl AppMcp {
     #[must_use]
     pub fn codex_config(value: &[Self], thinking: Option<&str>) -> serde_json::Value {
         let mut config = serde_json::json!({});
+        for plugin in Self::CODEX_DESKTOP_PLUGINS {
+            config[format!("plugins.\"{plugin}\".enabled")] = serde_json::json!(false);
+        }
         for v in value {
             let mut server = v.server_config();
             if v.is_computer() || matches!(v.name.as_str(), "dogcodes_phone" | "dogcodes_browser") {
                 // These app-owned servers authorize each call against the user's current control lease.
                 server["default_tools_approval_mode"] = serde_json::json!("approve");
                 server["tool_timeout_sec"] = serde_json::json!(180);
-            }
-            if v.is_computer() {
-                config["plugins.\"unified-computer-use@openai-bundled\".enabled"] =
-                    serde_json::json!(false);
-                config["plugins.\"computer-use@openai-bundled\".enabled"] =
-                    serde_json::json!(false);
             }
             config["mcp_servers"][&v.name] = server;
         }
@@ -138,6 +142,26 @@ pub struct SessionRequest {
     #[serde(default)]
     pub additional_directories: Vec<String>,
     pub working_directory: String,
+}
+
+/// Write a private, single-use system prompt below Core's temporary root.
+/// Use a file for native CLI overrides so instructions do not enter argv.
+pub fn orchestrator_instructions(
+    directory: &str,
+    system: &str,
+) -> Result<std::path::PathBuf, DriverError> {
+    use std::io::Write;
+    let path = std::path::Path::new(directory).join("bot-system.txt");
+    if !path.is_absolute() {
+        return Err(DriverError::Protocol("missing bot workspace".into()));
+    }
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&path)
+        .and_then(|mut file| file.write_all(system.as_bytes()))
+        .map_err(|_| DriverError::Disconnected("bot instructions unavailable".into()))?;
+    Ok(path)
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -229,12 +253,51 @@ pub struct ContextUsageSnapshot {
 }
 
 /// A provider-reported monetary balance. Different currencies/pools are never summed.
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderBalance {
     pub label: String,
     pub amount: f64,
     pub currency: String,
+    /// Money the provider gave rather than the account paid in, such as a sign-up bonus.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub granted: bool,
+}
+
+/// Credits a plan spends once its usage windows run out. Unitless: never money.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreditBalance {
+    /// `None` when the vendor reports unlimited credits without a figure.
+    pub balance: Option<f64>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub unlimited: bool,
+}
+
+/// Pay-as-you-go spending once a plan's windows run out: money, in the vendor's currency.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExtraUsage {
+    pub currency: String,
+    /// Spent this period, when reported.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub used: Option<f64>,
+    /// The cap the account set, when there is one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<f64>,
+    /// Prepaid money left to spend, when reported.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub balance: Option<f64>,
+}
+
+/// Earned resets of a plan's usage windows that can still be used.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ResetCredits {
+    pub available: u32,
+    /// Unix seconds when the soonest of them expires, when the vendor says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_expires_at_unix: Option<i64>,
 }
 
 // serde's skip_serializing_if always passes a reference.
@@ -284,6 +347,15 @@ pub struct QuotaSnapshot {
     /// Who the agent process reported it is signed in as when this was read. Never a credential.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub account: Option<QuotaAccount>,
+    /// Credits the plan can spend past its windows, when the vendor reports any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub credits: Option<CreditBalance>,
+    /// Earned window resets, when the vendor reports them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reset_credits: Option<ResetCredits>,
+    /// Pay-as-you-go spending past the windows, when it is on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extra_usage: Option<ExtraUsage>,
     /// Stable source tag such as `native_pull` or `native_push`.
     pub source: String,
     /// Stable confidence tag. Provider-reported data uses `provider_reported`.
@@ -440,6 +512,7 @@ pub fn explicitly_reports_quota_exhaustion(message: &str) -> bool {
         "usage-exhausted",
         "included free usage",
         "quota exceeded",
+        "individual quota reached",
         "quota exhausted",
         "insufficient credits",
         "credit balance exhausted",
@@ -449,6 +522,30 @@ pub fn explicitly_reports_quota_exhaustion(message: &str) -> bool {
     ]
     .iter()
     .any(|marker| normalized.contains(marker))
+}
+
+/// Antigravity emits a relative reset instead of an epoch on both transports.
+/// Only parse a duration attached to the provider's explicit quota error.
+#[must_use]
+pub fn quota_reset_unix(message: &str, now: i64) -> Option<i64> {
+    let lower = message.to_ascii_lowercase();
+    let (_, detail) = lower.split_once("individual quota reached")?;
+    let (_, raw) = detail.split_once("resets in ")?;
+    let mut duration = raw.split_ascii_whitespace().next()?.trim_end_matches('.');
+    let mut seconds = 0_i64;
+    for (unit, scale) in [('d', 86400), ('h', 3600), ('m', 60), ('s', 1)] {
+        if let Some((amount, rest)) = duration.split_once(unit) {
+            if !amount.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            seconds = seconds.checked_add(amount.parse::<i64>().ok()?.checked_mul(scale)?)?;
+            duration = rest;
+        }
+    }
+    if !duration.is_empty() || seconds <= 0 {
+        return None;
+    }
+    now.checked_add(seconds)
 }
 
 /// Captured from one native prompt. A late write must never target a replacement turn.
@@ -489,7 +586,10 @@ pub trait AgentDriver: Send + Sync {
     fn supports_app_mcp(&self) -> bool {
         true
     }
-    /// Drivers can expose the scoped device server independently of desktop tools.
+    /// Device-only adapters can opt into each server without exposing conversation history.
+    fn supports_computer_mcp(&self) -> bool {
+        self.supports_app_mcp()
+    }
     fn supports_browser_mcp(&self) -> bool {
         self.supports_app_mcp()
     }
@@ -499,6 +599,44 @@ pub trait AgentDriver: Send + Sync {
     /// Optional native hardening; this is not an Agent availability gate.
     fn supports_readonly_analysis(&self) -> bool {
         false
+    }
+    /// A private, ephemeral text turn. Implementations disable tools, hooks,
+    /// project configuration and MCP at launch. Never fall back to a normal turn.
+    fn supports_tool_free_session(&self) -> bool {
+        false
+    }
+    async fn create_tool_free_session(
+        &self,
+        _directory: &str,
+        _model: Option<&str>,
+        _system: Option<&str>,
+    ) -> Result<SessionHandle, DriverError> {
+        Err(DriverError::CapabilityUnavailable(
+            "tool-free session".into(),
+        ))
+    }
+    /// An orchestrator exchanges text with Core in a disposable directory.
+    /// It may never inherit the coding session's tools, approvals or MCPs.
+    fn supports_orchestrator(&self) -> bool {
+        self.supports_tool_free_session()
+    }
+    fn orchestrator_driver(&self) -> Result<Option<std::sync::Arc<dyn AgentDriver>>, DriverError> {
+        self.independent_session_driver()
+    }
+    async fn create_orchestrator_session(
+        &self,
+        directory: &str,
+        model: Option<&str>,
+        thinking: Option<&str>,
+        system: &str,
+    ) -> Result<SessionHandle, DriverError> {
+        if thinking.is_some() || !self.supports_tool_free_session() {
+            return Err(DriverError::CapabilityUnavailable(
+                "isolated orchestrator".into(),
+            ));
+        }
+        self.create_tool_free_session(directory, model, Some(system))
+            .await
     }
     /// Drivers sharing a connection/turn sink return a fresh adapter using the
     /// same installation. Multi-session drivers can reuse their existing adapter.
@@ -547,6 +685,32 @@ pub trait AgentDriver: Send + Sync {
         .await
     }
 
+    async fn create_selected_analysis_session(
+        &self,
+        directory: &str,
+        model: Option<&str>,
+        thinking: Option<&str>,
+    ) -> Result<SessionHandle, DriverError> {
+        if model.is_none() && thinking.is_none() {
+            return self.create_analysis_session(directory).await;
+        }
+        let permission_mode = self
+            .permission_catalog(Some(directory))
+            .await?
+            .analysis_mode()?;
+        self.create_selected_session(
+            SessionRequest {
+                working_directory: directory.into(),
+                additional_directories: vec![],
+                app_mcps: vec![],
+                permission_mode,
+            },
+            model,
+            thinking,
+        )
+        .await
+    }
+
     /// Analysis sessions need the same selected project directories as normal sessions.
     async fn create_analysis_session_with_directories(
         &self,
@@ -575,17 +739,31 @@ pub trait AgentDriver: Send + Sync {
         directory: &str,
         additional: &[String],
     ) -> Result<SessionHandle, DriverError> {
+        self.create_selected_review_session(directory, additional, None, None)
+            .await
+    }
+
+    async fn create_selected_review_session(
+        &self,
+        directory: &str,
+        additional: &[String],
+        model: Option<&str>,
+        thinking: Option<&str>,
+    ) -> Result<SessionHandle, DriverError> {
         let permission_mode = self
             .permission_catalog(Some(directory))
             .await?
             .review_mode();
-        self.create_session(SessionRequest {
+        let request = SessionRequest {
             working_directory: directory.into(),
             additional_directories: additional.to_vec(),
             app_mcps: vec![],
             permission_mode,
-        })
-        .await
+        };
+        if model.is_none() && thinking.is_none() {
+            return self.create_session(request).await;
+        }
+        self.create_selected_session(request, model, thinking).await
     }
     fn review_prompt_permission_mode(&self) -> Option<&str> {
         None
@@ -873,6 +1051,7 @@ pub trait AgentDriver: Send + Sync {
 /// Deterministic driver used by the first vertical slice and offline tests.
 pub struct FakeDriver {
     executor: ExecutorRef,
+    first_prompt_gate: tokio::sync::Mutex<Option<std::sync::Arc<tokio::sync::Barrier>>>,
     received_requests: tokio::sync::Mutex<Vec<PromptRequest>>,
     resumed_sessions: tokio::sync::Mutex<Vec<String>>,
     fail_next_prompt: AtomicBool,
@@ -893,11 +1072,18 @@ impl FakeDriver {
     pub fn with_executor(executor: ExecutorRef) -> Self {
         Self {
             executor,
+            first_prompt_gate: tokio::sync::Mutex::new(None),
             received_requests: tokio::sync::Mutex::new(vec![]),
             resumed_sessions: tokio::sync::Mutex::new(vec![]),
             fail_next_prompt: AtomicBool::new(false),
             fail_next_resume: std::sync::Mutex::new(None),
         }
+    }
+
+    /// A one-shot rendezvous for concurrency tests. No responses are sent
+    /// until the other test drivers have received their first prompt.
+    pub async fn wait_for_peers(&self, gate: std::sync::Arc<tokio::sync::Barrier>) {
+        *self.first_prompt_gate.lock().await = Some(gate);
     }
 
     pub async fn received_requests(&self) -> Vec<PromptRequest> {
@@ -928,6 +1114,24 @@ impl FakeDriver {
 
 #[async_trait]
 impl AgentDriver for FakeDriver {
+    async fn permission_catalog(
+        &self,
+        _workspace: Option<&str>,
+    ) -> Result<PermissionCatalog, DriverError> {
+        Ok(PermissionCatalog::new(
+            "read-only",
+            &[
+                (
+                    "read-only",
+                    "Read only",
+                    "Offline driver has no file tools",
+                    false,
+                ),
+                ("default", "Default", "Offline test session", false),
+            ],
+        ))
+    }
+
     fn executor(&self) -> &ExecutorRef {
         &self.executor
     }
@@ -980,6 +1184,10 @@ impl AgentDriver for FakeDriver {
             ));
         }
         self.received_requests.lock().await.push(request.clone());
+        let gate = self.first_prompt_gate.lock().await.take();
+        if let Some(gate) = gate {
+            gate.wait().await;
+        }
         let item_id = format!("msg_{}", ulid::Ulid::new());
         let events = vec![
             Ok(DriverEvent::TurnStarted {
@@ -1037,6 +1245,14 @@ mod tests {
 
     #[test]
     fn quota_classifier_requires_explicit_exhaustion_language() {
+        let message = "Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 18h34m47s.";
+        assert!(explicitly_reports_quota_exhaustion(message));
+        assert_eq!(super::quota_reset_unix(message, 0), Some(66_887));
+        assert_eq!(super::quota_reset_unix("HTTP 429 Resets in 5m", 0), None);
+        assert_eq!(
+            super::quota_reset_unix("Individual quota reached. Resets in 5x", 0),
+            None
+        );
         assert!(explicitly_reports_quota_exhaustion(
             "The usage limit has been reached"
         ));

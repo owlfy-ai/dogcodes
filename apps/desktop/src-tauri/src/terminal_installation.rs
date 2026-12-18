@@ -55,6 +55,23 @@ fn parse_commands(output: &str, names: &[String]) -> Option<Commands> {
     (commands.len() == names.len()).then_some(commands)
 }
 
+/// Every command the agents run as, each once: agents can share a CLI (WorkBuddy runs
+/// CodeBuddy's), and a repeated name would never match the one answer the shell gives for it.
+fn shell_command_names() -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    for name in super::BUILTIN_AGENT_MANIFESTS
+        .iter()
+        .filter_map(|source| ProviderManifest::parse_toml(source).ok())
+        .flat_map(|manifest| manifest.discovery.candidate_executables)
+        .chain(["node".into(), "npm".into()])
+    {
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    names
+}
+
 fn parse_shell_path(output: &str) -> Option<std::ffi::OsString> {
     let record = output.split("\0DOGCODES_PATH\0").nth(1)?;
     let (path, _) = record.split_once('\0')?;
@@ -161,12 +178,7 @@ async fn probe_shell(context: &DiscoveryContext) -> Option<Commands> {
     if !matches!(family, "zsh" | "bash" | "sh" | "fish") {
         return None;
     }
-    let names: Vec<String> = super::BUILTIN_AGENT_MANIFESTS
-        .iter()
-        .filter_map(|source| ProviderManifest::parse_toml(source).ok())
-        .flat_map(|manifest| manifest.discovery.candidate_executables)
-        .chain(["node".into(), "npm".into()])
-        .collect();
+    let names = shell_command_names();
     // Names come only from validated, built-in manifests; no user text or path
     // is interpolated into shell code. command -v does not launch the agents.
     let mut script = names.iter().map(|name| {
@@ -1279,6 +1291,14 @@ mod tests {
             assert!(select_executable(&manifest, &context, Some(&commands)).is_err());
         }
         assert!(parse_commands("startup failed", &names).is_none());
+        // Agents sharing a CLI still resolve it from the shell's single answer.
+        let shared = shell_command_names();
+        assert_eq!(shared.iter().filter(|name| *name == "codebuddy").count(), 1);
+        let output: String = shared
+            .iter()
+            .map(|name| format!("\0DOGCODES_COMMAND\0{name}\0\0"))
+            .collect();
+        assert!(parse_commands(&output, &shared).is_some());
     }
     #[test]
     #[cfg(unix)]

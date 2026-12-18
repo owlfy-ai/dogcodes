@@ -30,6 +30,7 @@ describe("selected agent runtime source", () => {
     ["codex", "/opt/homebrew/bin/codex"],
     ["kiro", "/Applications/Kiro CLI.app/Contents/MacOS/kiro-cli"],
     ["kimi", "/Users/me/.kimi-code/bin/kimi"],
+    ["muse", "/Users/me/.local/bin/muse"],
     ["antigravity", "/Users/me/.local/bin/agy"],
     ["codebuddy", "/usr/local/bin/codebuddy"],
     ["pi", "/Users/me/.pi/agent/bin/pi"],

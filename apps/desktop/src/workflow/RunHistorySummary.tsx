@@ -1,0 +1,69 @@
+import { useEffect, useRef, useState } from "react";
+import { botCopy } from "../i18n/bot";
+import { useI18n } from "../i18n";
+import type { Workflow, WorkflowRequest } from "./types";
+
+interface Usage {
+  attempts: number; switches: number; priced: number; workerCostUsd: number | null;
+  waitMs: number | null; timed: number; automatic: number;
+}
+interface Storage { bytes: number; archived: boolean; kept: boolean; protected: boolean }
+
+export function RunHistorySummary({ flow, request }: { flow: Workflow; request: WorkflowRequest }) {
+  const c = botCopy(useI18n().resolvedLanguage);
+  const [usage, setUsage] = useState<Usage>();
+  const [storage, setStorage] = useState<Storage>();
+  const [error, setError] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const load = useRef(request);
+  load.current = request;
+  const { id, version } = flow;
+  const workspace = !!flow.delivery?.directory;
+  useEffect(() => {
+    let disposed = false;
+    void load.current<Usage>({ type: "metrics", id }).then(m => {
+      if (!disposed && typeof m?.attempts === "number") setUsage(m);
+    }).catch(() => {});
+    return () => { disposed = true; };
+  }, [id, version]);
+  useEffect(() => {
+    if (!workspace) return;
+    let disposed = false;
+    void load.current<Storage>({ type: "workspace", action: "inspect", id, version }).then(s => {
+      if (!disposed && typeof s?.bytes === "number") setStorage(s);
+    }).catch(() => { if (!disposed) setError(true); });
+    return () => { disposed = true; };
+  }, [id, version, workspace, flow.status]);
+  async function perform(action: "keep" | "release" | "archive" | "restore") {
+    setBusy(true);
+    setError(false);
+    try { setStorage(await request<Storage>({ type: "workspace", action, id, version })); }
+    catch { setError(true); }
+    finally { setBusy(false); }
+  }
+  return <>
+    {usage && <div>
+      <span>{[
+        c.routedSteps(usage.automatic),
+        c.switches(usage.switches),
+        usage.waitMs != null && c.queueTime + " " + (usage.waitMs / 1000).toFixed(1) + " s",
+        usage.workerCostUsd != null && c.workerCost + " $" +
+          usage.workerCostUsd.toFixed(4) + " (" + usage.priced + "/" + usage.attempts + ")",
+      ].filter(Boolean).join(" · ")}</span>
+    </div>}
+    {storage && <div className="br-storage">
+      <span>{storage.archived ? c.archived : c.workspace} · {(storage.bytes / 1048576).toFixed(1)} MB</span>
+      {storage.archived
+        ? <button disabled={busy} onClick={() => perform("restore")}>{c.restoreWorkspace}</button>
+        : <>
+          <button disabled={busy} onClick={() => perform(storage.kept ? "release" : "keep")}>
+            {storage.kept ? c.unpin : c.pin}
+          </button>
+          {!storage.protected && !storage.kept && <button disabled={busy} onClick={() => perform("archive")}>
+            {c.archiveWorkspace}
+          </button>}
+        </>}
+    </div>}
+    {error && <div role="status">{c.workspaceError}</div>}
+  </>;
+}

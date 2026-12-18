@@ -7,6 +7,7 @@ impl Core {
         changes: String,
         language: Option<&str>,
         model: Option<&str>,
+        thinking: Option<&str>,
     ) -> Result<String, String> {
         let admitted = self
             .admit_execution(&executor)
@@ -15,7 +16,15 @@ impl Core {
         let execution = admitted.execution();
         drop(admitted);
         let lifetime = execution.auxiliary_activity.lease(None);
-        summarize_with_driver(execution.driver, &changes, language, model, Some(lifetime)).await
+        summarize_with_driver(
+            execution.driver,
+            &changes,
+            language,
+            model,
+            thinking,
+            Some(lifetime),
+        )
+        .await
     }
 }
 
@@ -38,18 +47,109 @@ pub(super) async fn summarize_with_driver(
     changes: &str,
     language: Option<&str>,
     model: Option<&str>,
+    thinking: Option<&str>,
     lifetime: Option<std::sync::Arc<dyn crate::AnalysisLifetime>>,
 ) -> Result<String, String> {
+    let prompt = summary_prompt(language.unwrap_or("zh-CN"), changes)?;
+    run_text_session(
+        driver,
+        prompt,
+        model,
+        lifetime,
+        TextPurpose::Commit {
+            thinking: thinking.map(str::to_owned),
+        },
+    )
+    .await
+}
+
+pub(super) enum TextPurpose {
+    Commit {
+        thinking: Option<String>,
+    },
+    Workflow,
+    Bot {
+        system: String,
+        thinking: Option<String>,
+    },
+}
+
+/// Both uses have the same bounded text collector and native retirement.
+/// Workflow planning additionally requires tools disabled at process creation.
+pub(super) async fn run_text_session(
+    driver: std::sync::Arc<dyn driver_api::AgentDriver>,
+    prompt: String,
+    model: Option<&str>,
+    lifetime: Option<std::sync::Arc<dyn crate::AnalysisLifetime>>,
+    purpose: TextPurpose,
+) -> Result<String, String> {
+    run_text_session_typed(driver, prompt, model, lifetime, purpose)
+        .await
+        .map_err(|e| match e {
+            TextError::Quota(_) => "backendText.m51c64e3f".into(),
+            TextError::Other(s) => s,
+        })
+}
+
+pub(super) enum TextError {
+    Quota(Option<i64>),
+    Other(String),
+}
+impl From<String> for TextError {
+    fn from(s: String) -> Self {
+        Self::Other(s)
+    }
+}
+impl From<&str> for TextError {
+    fn from(s: &str) -> Self {
+        Self::Other(s.to_owned())
+    }
+}
+impl From<driver_api::DriverError> for TextError {
+    fn from(err: driver_api::DriverError) -> Self {
+        match err {
+            driver_api::DriverError::QuotaExhausted { resets_at_unix } => {
+                Self::Quota(resets_at_unix)
+            }
+            _ => Self::Other(err.to_string()),
+        }
+    }
+}
+
+pub(super) async fn run_text_session_typed(
+    driver: std::sync::Arc<dyn driver_api::AgentDriver>,
+    prompt: String,
+    model: Option<&str>,
+    lifetime: Option<std::sync::Arc<dyn crate::AnalysisLifetime>>,
+    purpose: TextPurpose,
+) -> Result<String, TextError> {
     let requested = model.map(str::to_owned);
-    let driver = driver
-        .independent_session_driver()
-        .map_err(|e| e.to_string())?
-        .unwrap_or(driver);
+    let driver = if matches!(purpose, TextPurpose::Bot { .. }) {
+        driver.orchestrator_driver()
+    } else {
+        driver.independent_session_driver()
+    }
+    .map_err(|e| e.to_string())?
+    .unwrap_or(driver);
     let mut session = crate::auxiliary_session::Session::start(
         driver.clone(),
         lifetime,
         crate::auxiliary_session::Purpose::Summary,
-        |driver, cwd, start| async move {
+        move |driver, cwd, start| async move {
+            if let TextPurpose::Bot { system, thinking } = &purpose {
+                start.check()?;
+                // The runtime validated the exact installation's model catalog.
+                // A fresh ACP process must start in its isolated profile first.
+                return driver
+                    .create_orchestrator_session(
+                        &cwd,
+                        requested.as_deref(),
+                        thinking.as_deref(),
+                        system,
+                    )
+                    .await
+                    .map_err(|e| e.to_string());
+            }
             // Catalog and creation stay owned after their observer stops waiting.
             // Only select thinking values advertised for the native default.
             let catalog = driver
@@ -57,14 +157,36 @@ pub(super) async fn summarize_with_driver(
                 .await
                 .map_err(|e| e.to_string())?;
             start.check()?;
+            let TextPurpose::Commit { thinking } = purpose else {
+                if !driver.supports_tool_free_session()
+                    || requested.as_ref().is_some_and(|id| {
+                        !catalog
+                            .models
+                            .iter()
+                            .any(|m| &m.id == id && m.unavailable_reason.is_none())
+                    })
+                {
+                    return Err("tool-free planner or model unavailable".into());
+                }
+                return driver
+                    .create_tool_free_session(&cwd, requested.as_deref(), None)
+                    .await
+                    .map_err(|e| e.to_string());
+            };
             // A chosen model no longer offered falls back to the native default.
             let model = requested
-                .filter(|id| catalog.models.iter().any(|model| &model.id == id))
+                .as_ref()
+                .filter(|id| catalog.models.iter().any(|model| &model.id == *id))
+                .cloned()
                 .or_else(|| catalog.default_model.clone());
-            let thinking = model
+            let lowest = model
                 .as_ref()
                 .and_then(|id| catalog.models.iter().find(|option| &option.id == id))
                 .and_then(|option| lowest_thinking(&option.thinking_options));
+            let thinking = thinking
+                .as_deref()
+                .filter(|_| model == requested)
+                .or(lowest);
             driver
                 .create_selected_session(
                     SessionRequest {
@@ -93,14 +215,13 @@ pub(super) async fn summarize_with_driver(
                     additional_directories: vec![],
                     working_directory: cwd,
                     context: vec![],
-                    prompt: summary_prompt(language.unwrap_or("zh-CN"), changes)?,
+                    prompt,
                 },
             )
-            .await
-            .map_err(|e| e.to_string())?;
+            .await?;
         let mut text = SummaryText::default();
         while let Some(event) = stream.next().await {
-            match event.map_err(|e| e.to_string())? {
+            match event? {
                 DriverEvent::TextDelta { text: delta, .. } => {
                     text.push_legacy(&delta)?;
                 }
@@ -122,13 +243,15 @@ pub(super) async fn summarize_with_driver(
                         _ => {}
                     }
                 }
-                DriverEvent::TurnCompleted { .. } => return text.finish(),
-                DriverEvent::TurnFailed { reason } => return Err(reason),
+                DriverEvent::TurnCompleted { .. } => {
+                    return text.finish().map_err(TextError::Other);
+                }
+                DriverEvent::TurnFailed { reason } => return Err(TextError::Other(reason)),
                 DriverEvent::ApprovalRequested { .. } | DriverEvent::ToolStarted { .. } => {
                     return Err("backendText.m8d6fff46".into());
                 }
-                DriverEvent::TurnQuotaExhausted { .. } => {
-                    return Err("backendText.m51c64e3f".into());
+                DriverEvent::TurnQuotaExhausted { resets_at_unix } => {
+                    return Err(TextError::Quota(resets_at_unix));
                 }
                 DriverEvent::TurnInterrupted { .. } => return Err("backendText.m3a5af778".into()),
                 _ => {}
@@ -392,7 +515,7 @@ mod tests {
             events: std::sync::Mutex::new(None),
             prompts: std::sync::Mutex::new(vec![]),
         });
-        let summary = summarize_with_driver(driver.clone(), "diff data", None, None, None)
+        let summary = summarize_with_driver(driver.clone(), "diff data", None, None, None, None)
             .await
             .unwrap();
         assert!(!summary.is_empty());
@@ -406,11 +529,21 @@ mod tests {
         assert!(driver.stopped.load(std::sync::atomic::Ordering::SeqCst));
     }
     #[tokio::test]
-    async fn chosen_model_uses_its_lowest_thinking_and_unknown_falls_back() {
-        for (requested, expected) in [
-            (Some("fast"), (Some("fast".into()), Some("low".into()))),
+    async fn chosen_model_uses_explicit_or_lowest_thinking_and_unknown_falls_back() {
+        for (requested, thinking, expected) in [
+            (
+                Some("fast"),
+                None,
+                (Some("fast".into()), Some("low".into())),
+            ),
+            (
+                Some("fast"),
+                Some("medium"),
+                (Some("fast".into()), Some("medium".into())),
+            ),
             (
                 Some("gone"),
+                Some("medium"),
                 (Some("native-default".into()), Some("none".into())),
             ),
         ] {
@@ -421,7 +554,7 @@ mod tests {
                 events: std::sync::Mutex::new(None),
                 prompts: std::sync::Mutex::new(vec![]),
             });
-            summarize_with_driver(driver.clone(), "diff", None, requested, None)
+            summarize_with_driver(driver.clone(), "diff", None, requested, thinking, None)
                 .await
                 .unwrap();
             assert_eq!(*driver.selection.lock().unwrap(), Some(expected));
@@ -437,7 +570,7 @@ mod tests {
                 events: std::sync::Mutex::new(None),
                 prompts: std::sync::Mutex::new(vec![]),
             });
-            summarize_with_driver(driver.clone(), "diff", language, None, None)
+            summarize_with_driver(driver.clone(), "diff", language, None, None, None)
                 .await
                 .unwrap();
             driver
@@ -483,7 +616,7 @@ mod tests {
             prompts: std::sync::Mutex::new(vec![]),
         });
         assert_eq!(
-            summarize_with_driver(driver.clone(), "diff", None, None, None)
+            summarize_with_driver(driver.clone(), "diff", None, None, None, None)
                 .await
                 .unwrap(),
             "提高重试次数"
@@ -503,7 +636,7 @@ mod tests {
             prompts: std::sync::Mutex::new(vec![]),
         });
         assert!(
-            summarize_with_driver(driver.clone(), "diff", None, None, None)
+            summarize_with_driver(driver.clone(), "diff", None, None, None, None)
                 .await
                 .unwrap_err()
                 .contains("backendText.m8d6fff46")
