@@ -81,7 +81,9 @@ export function BotEntry({ client, active, name, onName, selected, open, create,
     <section className="history-section bot-section" aria-label={c.bots}>
       <header className="history-section-header">
         <h2 className="history-section-label">{c.bots}</h2>
-        <button ref={createRef} type="button" className="bot-plain" data-tooltip={c.addBot} aria-label={c.addBot} onClick={create}>＋</button>
+        <button ref={createRef} type="button" className="history-section-action bot-section-add" data-tooltip={c.addBot} aria-label={c.addBot} onClick={create}>
+          <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true"><path d="M10 4.5v11M4.5 10h11" /></svg>
+        </button>
       </header>
       {bots.map((bot) => <BotRow key={bot.id ?? "default"} client={client} botId={bot.id} avatar={bot.avatar ?? undefined}
         active={active && selected === bot.id} name={selected === bot.id ? name : bot.name}

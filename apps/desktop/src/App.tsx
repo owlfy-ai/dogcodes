@@ -1601,13 +1601,17 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
           </div>
         </nav>
         <div className="sidebar-panel">
+        {/* The one global "create" stands alone and says what it does; adding a project
+            or a bot belongs to its own list below. */}
+        <button ref={newConversationButton} aria-keyshortcuts={`${shortcutKey}+N`} className="sidebar-new-conversation" type="button" aria-label={t("nav.newConversation", undefined, resolvedLang)}
+          disabled={sending || creatingTask || snapshot.projects.length === 0} onClick={startConversation}>
+          <SidebarNavIcon kind="compose" />
+          <span>{t("nav.newConversation", undefined, resolvedLang)}</span>
+          <kbd aria-hidden="true">{shortcutLabel("N")}</kbd>
+        </button>
         <ConversationSearch client={client} tasks={listedTasks} projects={snapshot.projects} shortcutKey={shortcutKey} onOpen={openSearchResult} onReveal={() => { if (sidebarCollapsed) toggleSidebar(); }}
-          action={<><SidebarProjectMenu projects={snapshot.projects} filter={filteredProject?.projectId ?? null} onFilter={setProjectFilter} onOpenFolder={openProjectFolder}
-            onChooseHost={isTauri() ? entry => setHostFlow({ entry }) : undefined} onNewHost={isTauri() ? () => setHostFlow({ entry: null }) : undefined} />
-          <button ref={newConversationButton} aria-keyshortcuts={`${shortcutKey}+N`} className="sidebar-new-conversation" type="button" aria-label={t("nav.newConversation", undefined, resolvedLang)}
-            data-tooltip={`${t("nav.newConversation", undefined, resolvedLang)} ${shortcutLabel("N")}`} disabled={sending || creatingTask || snapshot.projects.length === 0} onClick={startConversation}>
-            <SidebarNavIcon kind="compose" />
-          </button></>}>
+          action={<SidebarProjectMenu projects={snapshot.projects} filter={filteredProject?.projectId ?? null} onFilter={setProjectFilter} onOpenFolder={openProjectFolder}
+            onChooseHost={isTauri() ? entry => setHostFlow({ entry }) : undefined} onNewHost={isTauri() ? () => setHostFlow({ entry: null }) : undefined} />}>
         {client.workflow && <BotEntry client={client} createRef={createBotTrigger} active={activeView === "workflow"} name={botName} selected={botId} onName={setBotName}
           create={() => setCreatingBot(crypto.randomUUID())}
           open={bot => { setCreatingBot(null); setBotId(bot.id); setBotName(bot.name); setBotPage(page => page + 1); setActiveView("workflow"); }} />}

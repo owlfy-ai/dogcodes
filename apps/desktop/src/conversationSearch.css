@@ -1,9 +1,15 @@
 .conversation-search { flex: none; display: flex; align-items: center; gap: 7px; height: calc(30px * var(--ui-scale, 1)); margin: 0 0 10px; padding: 0 8px; border: 1px solid #8883; border-radius: 8px; color: var(--muted); }
 .conversation-search-row { flex: none; display: flex; align-items: center; gap: 6px; margin: 0 0 10px; }
 .conversation-search-row > .conversation-search { flex: 1; min-width: 0; margin: 0; }
-.sidebar-new-conversation, .sidebar-project-trigger { flex: none; display: grid; place-items: center; box-sizing: border-box; width: calc(30px * var(--ui-scale, 1)); height: calc(30px * var(--ui-scale, 1)); padding: 0; border: 1px solid #8883; border-radius: 8px; color: inherit; background: transparent; cursor: pointer; }
-.sidebar-new-conversation:hover:not(:disabled), .sidebar-project-trigger:hover { background: #8882; }
+.sidebar-project-trigger { flex: none; display: grid; place-items: center; box-sizing: border-box; width: calc(30px * var(--ui-scale, 1)); height: calc(30px * var(--ui-scale, 1)); padding: 0; border: 1px solid #8883; border-radius: 8px; color: inherit; background: transparent; cursor: pointer; }
+.sidebar-project-trigger:hover { background: #8882; }
+/* The sidebar's one global "create": a labelled row above the search, filled where the search is outlined. */
+.sidebar-new-conversation { flex: none; display: flex; align-items: center; gap: 8px; box-sizing: border-box; width: 100%; height: calc(32px * var(--ui-scale, 1)); margin: 0 0 8px; padding: 0 9px; border: 0; border-radius: 8px; color: var(--text, inherit); background: #8881; font: inherit; font-size: calc(13px * var(--ui-scale, 1)); font-weight: 500; text-align: start; cursor: pointer; }
+.sidebar-new-conversation:hover:not(:disabled) { background: #8882; }
 .sidebar-new-conversation:disabled { cursor: default; opacity: .5; }
+.sidebar-new-conversation > .sidebar-nav-icon { flex: none; width: calc(16px * var(--ui-scale, 1)); height: calc(16px * var(--ui-scale, 1)); }
+.sidebar-new-conversation > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sidebar-new-conversation > kbd { flex: none; color: var(--muted); font: inherit; font-size: calc(11px * var(--ui-scale, 1)); font-weight: 400; opacity: .75; }
 .conversation-search:focus-within { border-color: #8887; }
 .conversation-search > svg { flex: none; width: calc(14px * var(--ui-scale, 1)); height: calc(14px * var(--ui-scale, 1)); }
 .conversation-search input { flex: 1; min-width: 0; padding: 0; border: 0; outline: 0; color: var(--text, inherit); background: transparent; font: inherit; font-size: calc(13px * var(--ui-scale, 1)); }

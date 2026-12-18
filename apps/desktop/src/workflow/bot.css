@@ -89,9 +89,14 @@
   padding: 0;
   border: 0;
 }
-.bot-section .bot-plain {
-  width: 22px;
-  height: 22px;
+/* Adding a bot is this list's own action: shown with the list, like the other sections' actions. */
+.bot-section:hover .bot-section-add,
+.bot-section:focus-within .bot-section-add {
+  opacity: 1;
+}
+.bot-section-add svg {
+  width: calc(16px * var(--ui-scale));
+  height: calc(16px * var(--ui-scale));
 }
 .bot-toolbar .bot-plain:hover {
   color: inherit;

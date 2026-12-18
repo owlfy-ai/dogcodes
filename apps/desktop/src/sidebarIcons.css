@@ -35,7 +35,7 @@
   color: var(--sidebar-icon-rest);
   transition: color .12s;
 }
-/* The new-conversation button sits beside the project trigger, so it shares that button's color. */
+/* The new-conversation row keeps its icon in its own text color. */
 :root .app-shell .sidebar .sidebar-new-conversation > .sidebar-nav-icon {
   color: inherit;
 }
