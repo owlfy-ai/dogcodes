@@ -4,8 +4,10 @@ import QRCode from "qrcode";
 import { LoadingStatus } from "./LoadingStatus";
 import { SidebarNavIcon } from "./SidebarNavIcon";
 import { displayBackendText } from "./backendText";
+import { ConfirmDialog } from "./AppDialog";
 import { t, useI18n, type ResolvedLanguage } from "./i18n";
 import "./remoteDevices.css";
+import "./pageKit.css";
 
 type Status = {
   service?: string;
@@ -44,6 +46,8 @@ export function RemoteDevices({ lang }: { lang?: ResolvedLanguage }) {
   const [qr, setQr] = useState("");
   const [copied, setCopied] = useState(false);
   const [time, setTime] = useState(Date.now());
+  const [revoking, setRevoking] = useState<string | null>(null);
+  const revokeTrigger = useRef<HTMLElement | null>(null);
 
   async function call(request: Record<string, unknown>) {
     if (requestBusy.current) return;
@@ -149,6 +153,7 @@ export function RemoteDevices({ lang }: { lang?: ResolvedLanguage }) {
   const active = !generating && !serviceUpdateRequired && status?.invitation && status.invitation.expiresAt * 1000 > time;
   const expiredInvitation = !serviceUpdateRequired && status?.invitation && !active;
   const devices = status?.devices.filter(device => !device.revoked) ?? [];
+  const revokingDevice = devices.find(device => device.deviceId === revoking);
   const backendFailure = error || statusError || status?.error || "";
   const failure = serviceUpdateRequired ? tr("serviceUpdateRequired") : backendFailure ? displayBackendText(backendFailure, language) : "";
   const connection = failure ? "disconnected" : status?.connected ? "connected" : "connecting";
@@ -186,15 +191,22 @@ export function RemoteDevices({ lang }: { lang?: ResolvedLanguage }) {
         </div>
       </div>
       {(failure || localError) && <div className="remote-error" role="alert"><strong>{tr(localError ?? "requestFailed")}</strong>{failure && <p>{failure}</p>}</div>}
-      <section className="remote-devices" aria-label={tr("pairedDevices")}>
-        <header><h2>{tr("pairedDevices")}</h2>{status && <span className="remote-device-count">{devices.length}</span>}</header>
-        {devices.length ? <ul>{devices.map(device => <li className="remote-device" key={device.deviceId}>
-          <span className="remote-device-icon"><SidebarNavIcon kind="phone" /></span>
-          <div className="remote-device-identity"><strong>{tr("phone")}</strong><span>{device.publicKey.slice(0, 12)}</span></div>
-          <button className="remote-revoke" type="button" disabled={busy || generating} aria-label={tr("revokeDevice", { id: device.publicKey.slice(0, 12) })}
-            onClick={() => void call({ type: "revoke", deviceId: device.deviceId })}>{tr("revoke")}</button>
-        </li>)}</ul> : <p className="remote-empty">{tr(status ? "emptyDevices" : "loading")}</p>}
+      <section className="page-section remote-devices" aria-label={tr("pairedDevices")}>
+        <header className="page-section-header"><h2>{tr("pairedDevices")}</h2>{status && <span className="page-count remote-device-count">{devices.length}</span>}</header>
+        {devices.length ? <ul className="page-list">{devices.map(device => <li className="page-row remote-device" key={device.deviceId}>
+          <span className="page-row-icon"><SidebarNavIcon kind="phone" /></span>
+          <div className="page-row-main remote-device-identity"><span className="page-row-title">{tr("phone")}</span><span className="page-row-meta"><code>{device.publicKey.slice(0, 12)}</code></span></div>
+          <div className="page-row-actions">
+            <button className="page-button remote-revoke" data-tone="danger" type="button" disabled={busy || generating} aria-label={tr("revokeDevice", { id: device.publicKey.slice(0, 12) })}
+              onClick={event => { revokeTrigger.current = event.currentTarget; setRevoking(device.deviceId); }}>{tr("revoke")}</button>
+          </div>
+        </li>)}</ul> : <div className="page-empty remote-empty">
+          {status ? <><span className="page-empty-icon"><SidebarNavIcon kind="phone" /></span><p>{tr("emptyDevices")}</p></> : <LoadingStatus>{tr("loading")}</LoadingStatus>}
+        </div>}
       </section>
+      {revokingDevice && <ConfirmDialog tone="danger" icon="trash" title={tr("revokeDevice", { id: revokingDevice.publicKey.slice(0, 12) })}
+        confirmLabel={tr("revoke")} busy={busy} returnFocus={revokeTrigger}
+        onCancel={() => setRevoking(null)} onConfirm={() => { setRevoking(null); void call({ type: "revoke", deviceId: revokingDevice.deviceId }); }} />}
     </div>
   </section>;
 }

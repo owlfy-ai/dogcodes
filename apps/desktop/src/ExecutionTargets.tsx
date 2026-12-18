@@ -20,6 +20,7 @@ import {
 } from "./executionTargetClient";
 import { needsPerson, useTargetConnection } from "./targetConnection";
 import { hostTerminalClient, hostTerminalScope, terminalEnded, type TerminalApi, type TerminalStatus } from "./terminalClient";
+import "./pageKit.css";
 import "./executionTargets.css";
 
 const POLL_MILLISECONDS = 400;
@@ -687,14 +688,18 @@ export function ExecutionTargets({ api = tauriTargetApi, terminals = hostTermina
     ]} />}
     <div className="target-host-list" role="tabpanel" hidden={selected !== HOST_LIST}>
       <div className="remote-page-content">
-        <header className="remote-header">
-          <span className="remote-heading-icon"><SidebarNavIcon kind="server" /></span>
-          <p>{text("subtitle")}<small>{text("hostsHint")}</small></p>
-          <button className="send target-new" type="button" onClick={() => setDialog({ entry: null })}>{text("newHost")}</button>
+        <header className="page-intro">
+          <p>{text("subtitle")}{!!entries?.length && <small>{text("hostsHint")}</small>}</p>
+          <div className="page-intro-actions">
+            <button className="send target-new" type="button" onClick={() => setDialog({ entry: null })}>{text("newHost")}</button>
+          </div>
         </header>
-        {failure && <div className="remote-error" role="alert">{failure}</div>}
-        {!entries && !failure && <LoadingStatus>{text("loading")}</LoadingStatus>}
-        {entries?.length === 0 && <p className="remote-empty">{text("empty")}</p>}
+        {failure && <div className="remote-error page-alert" role="alert">{failure}</div>}
+        {!entries && !failure && <LoadingStatus layout="panel">{text("loading")}</LoadingStatus>}
+        {entries?.length === 0 && <div className="page-empty">
+          <span className="page-empty-icon"><SidebarNavIcon kind="server" /></span>
+          <strong>{text("empty")}</strong>
+        </div>}
         {!!entries?.length && <ul className="target-cards">
           {entries.map(entry => {
             const { target } = entry;
