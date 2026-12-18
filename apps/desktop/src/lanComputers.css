@@ -27,8 +27,8 @@
 .lan-request code { font-weight: 600; letter-spacing: .05em; }
 .lan-shared-list { margin-top: 10px; }
 .lan-shared-list button { text-align: left; min-width: 0; }
-.lan-picker-row .sidebar-nav-icon, .lan-history-row .sidebar-nav-icon { width: 16px; height: 16px; flex: none; }
-.lan-history-row { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 32px; padding: 5px 7px; border: 0; border-radius: 7px; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
-.lan-history-row:hover, .lan-history-row[aria-pressed=true] { background: #8882; }
-.lan-history-row .project-picker-copy { font-size: calc(14px * var(--ui-scale)); }
-.lan-history-row bdi, .lan-picker-row bdi { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lan-picker-row .sidebar-nav-icon { width: 16px; height: 16px; flex: none; }
+.lan-picker-row bdi { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.project-heading-trigger .sidebar-project-host { max-width: 50%; }
+.project-heading-trigger .sidebar-project-host bdi, .mode-chip bdi { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mode-chip:has(bdi) { max-width: 35%; min-width: 0; }

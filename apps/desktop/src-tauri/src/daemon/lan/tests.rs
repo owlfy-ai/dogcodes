@@ -469,6 +469,8 @@ async fn remote_chat_is_opt_in_idempotent_and_limited_to_the_clients_own_tasks()
     );
     b.call(json!({"type":"decide","id":pending["requests"][0]["id"],"allow":true}))
         .await;
+    b.call(json!({"type":"sharedChats","key":a.key,"revision":revision,"enabled":false}))
+        .await;
     let page = a.read(&b, &project, None).await.unwrap();
     assert_eq!(page["Project"]["agents"], json!(["test-agent"]));
     assert_eq!(
@@ -504,7 +506,10 @@ async fn remote_chat_is_opt_in_idempotent_and_limited_to_the_clients_own_tasks()
         first["Conversation"]["messages"][0]["text"],
         "hello Windows"
     );
-    assert_eq!(first["Conversation"]["messages"][1]["user"], false);
+    assert_eq!(
+        first["Conversation"]["messages"][1]["kind"],
+        "assistant_message"
+    );
     send["turn"]["operation"] = json!(uuid::Uuid::new_v4().to_string());
     send["turn"]["task"] = json!(local);
     send["turn"]["expected"] = first["Conversation"]["version"].clone();
@@ -653,5 +658,128 @@ async fn expired_project_request_cannot_grant_access() {
     assert_eq!(
         a.read(&b, &project, None).await.unwrap()["Project"]["chat"],
         false
+    );
+}
+
+#[tokio::test]
+async fn project_history_and_followups_include_existing_host_chats_only_after_consent() {
+    let a = Computer::boot("Mac").await;
+    let b = Computer::boot("Windows").await;
+    let driver = Arc::new(driver_api::FakeDriver::with_executor(
+        ready(&b.core, "test-agent").await,
+    ));
+    b.core.register_driver(driver.clone()).await;
+    let (project, local) = b.project("shared").await;
+    let (other, private) = b.project("private").await;
+    a.connect_with(&b, "perProject").await;
+    let list = json!({"type":"history","key":b.key,"offset":0});
+    assert_eq!(a.call(list.clone()).await["History"]["tasks"], json!([]));
+    a.call(json!({"type":"ask","key":b.key,"project":project,"version":1}))
+        .await;
+    let status = b.status().await;
+    b.call(json!({"type":"decide","id":status["requests"][0]["id"],"allow":true}))
+        .await;
+    let models =
+        |id: &ProjectId| json!({"type":"models","key":b.key,"project":id,"provider":"test-agent"});
+    assert_eq!(
+        a.lan.call(&a.core, models(&other)).await.unwrap_err(),
+        "Denied"
+    );
+    assert!(a.call(models(&project)).await["Models"]["models"].is_array());
+    let history = a.call(list.clone()).await;
+    let tasks = history["History"]["tasks"].as_array().unwrap();
+    assert_eq!(tasks.len(), 1);
+    assert_eq!(tasks[0]["id"], json!(local));
+    assert_eq!(tasks[0]["accessible"], true);
+    let session = |project: &ProjectId, task: &TaskId| json!({"type":"conversation","key":b.key,"project":project,"task":task});
+    for wrong in [
+        session(&project, &private),
+        session(&other, &private),
+        session(&other, &local),
+    ] {
+        assert_eq!(a.lan.call(&a.core, wrong).await.unwrap_err(), "Denied");
+    }
+    let state = a.call(session(&project, &local)).await;
+    let send = json!({"type":"send","key":b.key,"turn":{"operation":uuid::Uuid::new_v4().to_string(),"project":project,"version":1,"provider":"test-agent","task":local,"expected":state["Conversation"]["version"],"prompt":"continue the host conversation"}});
+    assert_eq!(a.call(send.clone()).await["Sent"]["task"], json!(local));
+    timeout(Duration::from_secs(5), async {
+        while a.call(session(&project, &local)).await["Conversation"]["running"] == true {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(b.core.bootstrap().await.unwrap().tasks.len(), 2);
+    assert!(a.core.bootstrap().await.unwrap().tasks.is_empty());
+    let reply = a.call(session(&project, &local)).await;
+    let items = &reply["Conversation"]["messages"];
+    assert_eq!(items[0]["kind"], "user_message");
+    assert_eq!(items[0]["text"], "continue the host conversation");
+    assert_eq!(items[1]["attachments"], json!([]));
+    assert!(!reply.to_string().contains("no-disclosure"));
+    b.call(json!({"type":"sharedChats","key":a.key,"revision":status["grants"][0]["revision"],"enabled":false})).await;
+    assert_eq!(
+        a.call(list).await["History"]["tasks"][0]["accessible"],
+        false
+    );
+    assert_eq!(
+        a.lan
+            .call(&a.core, session(&project, &local))
+            .await
+            .unwrap_err(),
+        "Denied"
+    );
+    assert_eq!(a.lan.call(&a.core, send).await.unwrap_err(), "Denied");
+    b.call(json!({"type":"setMode","key":a.key,"revision":status["grants"][0]["revision"],"mode":"all"})).await;
+    assert_eq!(
+        a.lan
+            .call(&a.core, session(&project, &local))
+            .await
+            .unwrap_err(),
+        "Denied"
+    );
+    b.call(json!({"type":"sharedChats","key":a.key,"revision":status["grants"][0]["revision"],"enabled":true})).await;
+    assert_eq!(
+        a.call(session(&project, &local)).await["Conversation"]["task"],
+        json!(local)
+    );
+}
+
+#[tokio::test]
+async fn long_conversations_cross_noise_frames_without_shortening_messages() {
+    let a = Computer::boot("Mac").await;
+    let b = Computer::boot("Windows").await;
+    let driver = Arc::new(driver_api::FakeDriver::with_executor(
+        ready(&b.core, "test-agent").await,
+    ));
+    b.core.register_driver(driver).await;
+    let (project, task) = b.project("shared").await;
+    a.connect(&b).await;
+    let read = json!({"type":"conversation","key":b.key,"project":project,"task":task});
+    let mut state = a.call(read.clone()).await;
+    let prompt = "a".repeat(11000);
+    for _ in 0..6 {
+        a.call(json!({"type":"send","key":b.key,"turn":{"operation":uuid::Uuid::new_v4().to_string(),"project":project,"version":1,"provider":"test-agent","task":task,"expected":state["Conversation"]["version"],"prompt":prompt}})).await;
+        state = timeout(Duration::from_secs(5), async {
+            loop {
+                let state = a.call(read.clone()).await;
+                if state["Conversation"]["running"] == false {
+                    return state;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        })
+        .await
+        .unwrap();
+    }
+    assert_eq!(state["Conversation"]["truncated"], false);
+    assert_eq!(
+        state["Conversation"]["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|m| m["text"] == prompt)
+            .count(),
+        6
     );
 }

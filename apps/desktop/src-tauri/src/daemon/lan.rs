@@ -82,6 +82,9 @@ struct Grant {
     // Existing device-wide chat grants already cover every visible project.
     #[serde(default, rename = "chat")]
     all_projects: bool,
+    // Older grants promised that only the peer's own chats could be continued.
+    #[serde(default)]
+    shared_chats: bool,
     // Absent in older title-only grants. Never infer permission to run an agent.
     #[serde(default)]
     approved: Option<BTreeMap<String, Project>>,
@@ -262,6 +265,8 @@ impl Shared {
 
     async fn read(&self, peer: &str, request: Request) -> Result<Reply> {
         let (Request::Catalog { link, .. }
+        | Request::Models { link, .. }
+        | Request::History { link, .. }
         | Request::Read { link, .. }
         | Request::Conversation { link, .. }) = &request
         else {
@@ -287,6 +292,10 @@ impl Shared {
             .map(|r| r.project.version);
         drop(state);
         let response = match request {
+            Request::Models {
+                project, provider, ..
+            } => chat::models(&self.core, &grant, &project, &provider).await?,
+            Request::History { offset, .. } => catalog::history(&self.core, &grant, offset).await?,
             Request::Catalog { offset, .. } => {
                 catalog::list(&self.core, &grant, &self.name, offset).await?
             }
@@ -311,6 +320,7 @@ impl Shared {
                     || current.scope != grant.scope
                     || current.all_projects != grant.all_projects
                     || current.approved != grant.approved
+                    || current.shared_chats != grant.shared_chats
                     || current.messages != grant.messages
             })
         {
@@ -391,6 +401,7 @@ impl Shared {
                         name: p.name.clone(),
                         scope: Scope::All,
                         all_projects: mode == Mode::All,
+                        shared_chats: true,
                         approved: Some(BTreeMap::new()),
                         owned: BTreeMap::new(),
                         messages: false,
@@ -412,6 +423,7 @@ impl Shared {
                     .ok_or(Error::Denied)?;
                 grant.scope = Scope::All;
                 grant.all_projects = mode == Mode::All;
+                // A scope change must respect an earlier opt-out of existing chats.
                 grant.messages = false;
                 grant.approved = Some(BTreeMap::new());
                 clear_requests = Some(key);
@@ -431,6 +443,19 @@ impl Shared {
                     .as_mut()
                     .and_then(|m| m.remove(&project))
                     .ok_or(Error::Denied)?;
+            }
+            Call::SharedChats {
+                key,
+                revision,
+                enabled,
+            } => {
+                let grant = config
+                    .grants
+                    .get_mut(&key)
+                    .filter(|g| g.id == revision)
+                    .ok_or(Error::Denied)?;
+                grant.shared_chats = enabled;
+                grant.messages = false;
             }
             Call::Messages { key, enabled } => {
                 config.grants.get_mut(&key).ok_or(Error::Denied)?.messages = enabled;
@@ -590,7 +615,7 @@ impl Runtime {
                     .collect::<Vec<_>>();
                 json!({
                     "key": key, "name": g.name, "project": project, "messages": g.messages,
-                    "mode": mode, "revision": g.id, "approved": approved
+                    "mode": mode, "revision": g.id, "approved": approved, "sharedChats": g.shared_chats
                 })
             })
             .collect::<Vec<_>>();
@@ -637,6 +662,26 @@ enum Call {
         key: String,
         project: String,
         version: u64,
+    },
+    SharedChats {
+        key: String,
+        revision: String,
+        enabled: bool,
+    },
+    Models {
+        key: String,
+        project: String,
+        provider: String,
+    },
+    History {
+        key: String,
+        offset: usize,
+    },
+    Cancel {
+        key: String,
+        project: String,
+        task: String,
+        run: String,
     },
     Send {
         key: String,
@@ -794,6 +839,9 @@ impl Lan {
                     }
                     Call::Read { ref key, .. }
                     | Call::Catalog { ref key, .. }
+                    | Call::Models { ref key, .. }
+                    | Call::History { ref key, .. }
+                    | Call::Cancel { ref key, .. }
                     | Call::Send { ref key, .. }
                     | Call::Conversation { ref key, .. }
                     | Call::Ask { ref key, .. } => {
@@ -830,6 +878,25 @@ impl Lan {
                                 project,
                                 task,
                             },
+                            Call::Models {
+                                project, provider, ..
+                            } => Request::Models {
+                                link: link.id.clone(),
+                                project,
+                                provider,
+                            },
+                            Call::History { offset, .. } => Request::History {
+                                link: link.id.clone(),
+                                offset,
+                            },
+                            Call::Cancel {
+                                project, task, run, ..
+                            } => Request::Cancel {
+                                link: link.id.clone(),
+                                project,
+                                task,
+                                run,
+                            },
                             Call::Send { turn, .. } => Request::Send {
                                 link: link.id.clone(),
                                 turn,
@@ -845,7 +912,7 @@ impl Lan {
                             },
                             _ => return Err(Error::Invalid),
                         };
-                        if matches!(request, Request::Send { .. }) {
+                        if matches!(request, Request::Send { .. } | Request::Cancel { .. }) {
                             // Prefer the last route authenticated by browsing this project.
                             routes.rotate_right(1);
                         }
@@ -859,6 +926,9 @@ impl Lan {
                                     _,
                                     reply @ (Reply::Requested
                                     | Reply::Conversation { .. }
+                                    | Reply::Models(_)
+                                    | Reply::History { .. }
+                                    | Reply::Cancelled
                                     | Reply::Sent { .. }
                                     | Reply::Catalog { .. }
                                     | Reply::Project { .. }
@@ -887,7 +957,14 @@ impl Lan {
                                 }
                                 Ok(_) => return Err(Error::Denied),
                                 // Only an explicit retry carrying the same operation id can resubmit.
-                                Err(e) if matches!(request, Request::Send { .. }) => return Err(e),
+                                Err(e)
+                                    if matches!(
+                                        request,
+                                        Request::Send { .. } | Request::Cancel { .. }
+                                    ) =>
+                                {
+                                    return Err(e);
+                                }
                                 Err(e) => error = e,
                             }
                         }

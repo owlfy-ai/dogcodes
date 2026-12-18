@@ -25,7 +25,7 @@ function PairDialog({ lang, pending }: { lang: string; pending: Pending }) {
         <span>{copy[choice]}<small>{choice === "all" ? copy.allHint : copy.individualHint}</small></span>
       </label>)}
     </fieldset>
-    <p>{copy.chatScope}</p>
+    <p>{copy.chatScope} {copy.agentNotice}</p>
     {error && <p role="alert">{lanError(copy, error)}</p>}
   </AppDialog>;
 }
@@ -46,7 +46,7 @@ export function LanRequests({ lang }: { lang: string }) {
     confirmLabel={copy.allowChat} cancelLabel={copy.reject} busy={lan.busy}
     onConfirm={() => decide(true)} onCancel={() => decide(false)}>
     <p><strong><bdi>{next.project.name}</bdi></strong> · {copy.onlyProject}</p>
-    <p>{copy.chatScope}</p>
+    <p>{status?.enabled && status.grants.find(g => g.key === next.key)?.sharedChats === false ? copy.ownScope : copy.chatScope} {copy.agentNotice}</p>
     {lan.error && <p role="alert">{lanError(copy, lan.error)}</p>}
   </ConfirmDialog>;
 }
@@ -115,7 +115,7 @@ export function LanComputers({ lang }: { lang: string }) {
           </section>
           {status.grants.length > 0 && <section className="lan-card">
             <h2>{copy.grants}</h2>
-            <p>{copy.chatScope}</p>
+            <p>{copy.agentNotice}</p>
             {status.grants.map(g => <div key={g.key} className="lan-grant">
               <div className="lan-row">
                 <span className="lan-grow"><bdi>{g.name}</bdi><small>{g.key.slice(0, 12)}</small></span>
@@ -130,7 +130,8 @@ export function LanComputers({ lang }: { lang: string }) {
                 <span className="lan-grow"><bdi>{p.name}</bdi></span>
                 <button onClick={() => run({ type: "revokeProject", key: g.key, revision: g.revision, project: p.id })}>{copy.revokeProject}</button>
               </div>)}
-              <label><input type="checkbox" checked={g.messages} onChange={e => run({ type: "messages", key: g.key, enabled: e.target.checked })} />{copy.messages}</label>
+              <label><input type="checkbox" checked={g.sharedChats} onChange={e => run({ type: "sharedChats", key: g.key, revision: g.revision, enabled: e.target.checked })} />{copy.sharedChats}</label>
+              {!g.sharedChats && g.messages && <label><input type="checkbox" checked={g.messages} onChange={e => run({ type: "messages", key: g.key, enabled: e.target.checked })} />{copy.messages}</label>}
             </div>)}
           </section>}
         </>}

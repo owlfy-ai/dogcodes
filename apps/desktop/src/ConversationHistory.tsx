@@ -1,4 +1,4 @@
-import { LanHistory } from "./LanProjects";
+import { useLanHistory } from "./LanProjects";
 import { InlineError } from "./InlineError";
 import { useSharedHistoryPreferences, retrySharedHistoryPreferences } from "./sharedHistoryPreferences";
 import { useEffect, useId, useMemo, useRef, useState, type DragEvent, type HTMLAttributes, type ReactElement } from "react";
@@ -32,9 +32,9 @@ function HistoryAgent({ task }: { task: TaskSummary }) {
 }
 
 /** Sits in the row's leading gutter, so a row's title never moves when its state changes. */
-function HistoryStatus({ task, kind }: { task: TaskSummary; kind?: AttentionKind }) {
+function HistoryStatus({ task, kind, remoteRunning }: { task: TaskSummary; kind?: AttentionKind; remoteRunning?: boolean }) {
   // Waiting on the user isn't "running": the spinner would say the agent is busy.
-  const running = task.activePrimaryRun && kind !== "approval" && kind !== "question";
+  const running = (remoteRunning || task.activePrimaryRun) && kind !== "approval" && kind !== "question";
   const label = running ? translate(task.activePrimaryRun?.state === "disconnected" ? "history.disconnected" : "history.running") : undefined;
   return <span className="history-status">
     {running
@@ -43,7 +43,7 @@ function HistoryStatus({ task, kind }: { task: TaskSummary; kind?: AttentionKind
   </span>;
 }
 
-export function ConversationHistory({ attention = NO_ATTENTION, projects, tasks: allTasks, projectFilter = null, selectedTaskId, onSelect, onRename, onDelete, onEditProject, onRevealProject, onCreateProjectConversation, createConversationDisabled, activeReviewTasks = [], selectionVisible = true }: {
+export function ConversationHistory({ attention = NO_ATTENTION, projects: localProjects, tasks: localTasks, projectFilter = null, selectedTaskId: localSelection, onSelect, onRename, onDelete, onEditProject, onRevealProject, onCreateProjectConversation, createConversationDisabled, activeReviewTasks = [], selectionVisible = true }: {
   projects: ProjectSummary[];
   tasks: TaskSummary[];
   /** Only this project's conversations, listed flat without its heading. */
@@ -60,7 +60,14 @@ export function ConversationHistory({ attention = NO_ATTENTION, projects, tasks:
   selectionVisible?: boolean;
   attention?: ConversationAttention;
 }) {
-  const tasks = useMemo(() => projectFilter ? tasksInProject(allTasks, projectFilter) : allTasks, [allTasks, projectFilter]);
+  const lan = useLanHistory();
+  const projects = projectFilter ? localProjects : [...localProjects, ...lan.summaries];
+  const tasks = projectFilter ? tasksInProject(localTasks, projectFilter) : [...localTasks, ...lan.tasks];
+  const selectedTaskId = lan.selected ?? (selectionVisible ? localSelection : null);
+  const select = (id: TaskId) => {
+    const remote = lan.chats.get(id);
+    if (remote) lan.open?.(remote); else onSelect(id);
+  };
   const [localPreferences, setPreferences] = useState<HistoryPreferences>(() => {
     try { return loadHistoryPreferences(); } catch { return {}; }
   });
@@ -237,7 +244,7 @@ export function ConversationHistory({ attention = NO_ATTENTION, projects, tasks:
   const { t } = useI18n();
   const [deleting, setDeleting] = useState<TaskSummary | null>(null);
   const taskMenu = (task: TaskSummary, isPinned: boolean): ContextMenuEntry[] => [
-    onRename && { label: t("nav.rename"), disabled: saving, onSelect: () => beginRename(task) },
+    onRename && !lan.chats.has(task.taskId) && { label: t("nav.rename"), disabled: saving, onSelect: () => beginRename(task) },
     { label: isPinned ? t("nav.unpin") : t("nav.pin"), disabled: preferencesBusy, onSelect: () => update(task, isPinned ? null : "pinned") },
     "separator",
     { label: t("nav.archive"), disabled: preferencesBusy, onSelect: () => update(task, "archived") },
@@ -245,20 +252,20 @@ export function ConversationHistory({ attention = NO_ATTENTION, projects, tasks:
   // Only an archived conversation can be deleted, as with its button.
   const archivedMenu = (task: TaskSummary): ContextMenuEntry[] => [
     { label: t("history.restoreTooltip"), disabled: preferencesBusy, onSelect: () => update(task, null) },
-    onRename && { label: t("nav.rename"), disabled: saving, onSelect: () => beginRename(task) },
-    onDelete && "separator",
-    onDelete && { label: `${t("nav.deleteTask")}…`, disabled: deletionBlocked(task), tooltip: deletionBlocked(task) ? t("deleteTask.blockedTooltip") : undefined, onSelect: () => setDeleting(task) },
+    onRename && !lan.chats.has(task.taskId) && { label: t("nav.rename"), disabled: saving, onSelect: () => beginRename(task) },
+    onDelete && !lan.chats.has(task.taskId) && "separator",
+    onDelete && !lan.chats.has(task.taskId) && { label: `${t("nav.deleteTask")}…`, disabled: deletionBlocked(task), tooltip: deletionBlocked(task) ? t("deleteTask.blockedTooltip") : undefined, onSelect: () => setDeleting(task) },
   ];
-  const row = (task: TaskSummary, isPinned = false, scope = "pinned", ids = pinned.map(item => item.taskId), fork = false) => renaming === task.taskId ? renameForm(task) : <div className={`history-row${fork ? " history-fork-row" : ""}${selectionVisible && task.taskId === selectedTaskId ? " active" : ""}`} key={task.taskId} data-drop-edge={fork ? undefined : dropEdge(scope, task.taskId)} {...(fork ? {} : dragProps(scope, task.taskId, ids, isPinned ? "pinned" : "projects"))} onContextMenu={event => showContextMenu(event, taskMenu(task, isPinned))}>
+  const row = (task: TaskSummary, isPinned = false, scope = "pinned", ids = pinned.map(item => item.taskId), fork = false) => renaming === task.taskId ? renameForm(task) : <div className={`history-row${fork ? " history-fork-row" : ""}${task.taskId === selectedTaskId ? " active" : ""}`} key={task.taskId} data-drop-edge={fork ? undefined : dropEdge(scope, task.taskId)} {...(fork ? {} : dragProps(scope, task.taskId, ids, isPinned ? "pinned" : "projects"))} onContextMenu={event => showContextMenu(event, taskMenu(task, isPinned))}>
     <button type="button" className="task" data-tooltip={taskDisplayTitle(task.title)} data-tooltip-overflow=".task-title"
-      aria-current={selectionVisible && task.taskId === selectedTaskId ? "page" : undefined} onClick={() => onSelect(task.taskId)}>
-      <HistoryStatus task={task} kind={attention[task.taskId]} />
+      aria-current={task.taskId === selectedTaskId ? "page" : undefined} onClick={() => select(task.taskId)}>
+      <HistoryStatus remoteRunning={lan.chats.get(task.taskId)?.task?.running} task={task} kind={attention[task.taskId]} />
       <HistoryAgent task={task} />
       <span className="task-title">{taskDisplayTitle(fork ? task.title.replace(/ · Fork$/, "") : task.title)}</span>
       {fork && <span className="history-fork-badge">{t("history.forkBadge")}</span>}
     </button>
     <div className="history-row-actions">
-      {onRename && <button ref={renameButtonRef(task.taskId)} type="button" data-tooltip={t("nav.rename")} aria-label={t("nav.rename")} disabled={saving} onClick={() => beginRename(task)}>
+      {onRename && !lan.chats.has(task.taskId) && <button ref={renameButtonRef(task.taskId)} type="button" data-tooltip={t("nav.rename")} aria-label={t("nav.rename")} disabled={saving} onClick={() => beginRename(task)}>
         <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m12 3 5 5M3 17l4-1L17 6l-3-3L4 13l-1 4Z" /></svg>
       </button>}
       <button type="button" data-tooltip={isPinned ? t("nav.unpin") : t("nav.pin")} aria-label={isPinned ? t("nav.unpin") : t("nav.pin")}
@@ -305,8 +312,10 @@ export function ConversationHistory({ attention = NO_ATTENTION, projects, tasks:
       const visible = isExpanded ? group.tasks : group.tasks.filter((task, index) => index < PREVIEW_COUNT || branchNeedsView(task));
       const hiddenCount = group.tasks.length - visible.length;
       const label = projectDisplayName(group.displayName);
-      return <section className="project-group" key={group.key} aria-label={label} data-drop-edge={dropEdge("projects", group.key)} {...dragProps("projects", group.key, groups.map(item => item.key), "projects")} draggable={false}>
-        <ProjectHoverCard project={projects.find(project => project.projectId === group.key)!} onEdit={onEditProject}
+      const remote = lan.projects.get(group.key);
+      const projectDrag = dragProps("projects", group.key, groups.map(g => g.key), "projects");
+      return <section className="project-group" key={group.key} aria-label={label} data-drop-edge={dropEdge("projects", group.key)} {...projectDrag} draggable={false}>
+        <ProjectHoverCard project={projects.find(project => project.projectId === group.key)!} machine={remote?.machine} onEdit={remote ? undefined : onEditProject}
           attention={collapsed ? strongestAttention(group.tasks.flatMap(task => [task, ...forks.descendants(task.taskId)]).map(task => attention[task.taskId])) : undefined}
           conversationList={{ id: listId, expanded: !collapsed, onToggle: () => setCollapsedProjects(current => {
             const next = new Set(current);
@@ -314,11 +323,12 @@ export function ConversationHistory({ attention = NO_ATTENTION, projects, tasks:
             return next;
           }) }}
           preferencesDisabled={preferencesBusy} pinned={projectPreferences[group.key] === "pinned"} onPin={() => updateProjectPreference(group.key, projectPreferences[group.key] === "pinned" ? null : "pinned")}
-          onRemove={() => updateProjectPreference(group.key, "removed")} onReveal={onRevealProject}
-          onCreateConversation={onCreateProjectConversation} createDisabled={createConversationDisabled} dragProps={dragProps("projects", group.key, groups.map(item => item.key), "projects")} />
+          onRemove={() => updateProjectPreference(group.key, "removed")} onReveal={remote ? undefined : onRevealProject}
+          onCreateConversation={remote ? () => lan.open?.(remote) : onCreateProjectConversation} createDisabled={createConversationDisabled} dragProps={projectDrag} />
         <div id={listId} className="project-conversations" hidden={collapsed}>
+        {remote && !group.tasks.length && <button className="history-show-more" type="button" onClick={() => lan.open?.(remote)}>{t("nav.newConversation")}</button>}
         {visible.flatMap(task => withForks(task, item => row(item, false, `project:${group.key}`, group.tasks.map(entry => entry.taskId))))}
-        {group.tasks.length === 0 && <p className="history-empty">{t("history.empty")}</p>}
+        {group.tasks.length === 0 && !remote && <p className="history-empty">{t("history.empty")}</p>}
         {!projectFilter && (hiddenCount > 0 || isExpanded && group.tasks.length > PREVIEW_COUNT) && <button type="button"
           className="history-show-more" aria-expanded={isExpanded}
           onClick={() => setExpanded(current => {
@@ -329,7 +339,6 @@ export function ConversationHistory({ attention = NO_ATTENTION, projects, tasks:
         </div>
       </section>;
     })}
-    {!projectFilter && <LanHistory />}
     </HistorySection>
     {removedProjects.length > 0 && <details className="removed-projects"><summary>{t("history.removedProjects", { count: removedProjects.length })}</summary>
       {removedProjects.map(project => <button key={project.projectId} type="button" disabled={preferencesBusy} onClick={() => updateProjectPreference(project.projectId, null)}>{t("history.restoreProject", { name: project.displayName })}</button>)}
@@ -339,8 +348,8 @@ export function ConversationHistory({ attention = NO_ATTENTION, projects, tasks:
         <HistoryAgent task={task} />
         <span className="task-title" data-tooltip={taskDisplayTitle(task.title)} data-tooltip-overflow="">{taskDisplayTitle(task.title)}</span>
         <div className="history-row-actions">
-          {onDelete && <DeleteConversation task={task} blocked={deletionBlocked(task)} onDelete={onDelete} />}
-          {onRename && <button ref={renameButtonRef(task.taskId)} type="button" data-tooltip={t("nav.rename")} aria-label={t("nav.rename")} disabled={saving} onClick={() => beginRename(task)}>
+          {onDelete && !lan.chats.has(task.taskId) && <DeleteConversation task={task} blocked={deletionBlocked(task)} onDelete={onDelete} />}
+          {onRename && !lan.chats.has(task.taskId) && <button ref={renameButtonRef(task.taskId)} type="button" data-tooltip={t("nav.rename")} aria-label={t("nav.rename")} disabled={saving} onClick={() => beginRename(task)}>
             <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m12 3 5 5M3 17l4-1L17 6l-3-3L4 13l-1 4Z" /></svg>
           </button>}
           <button type="button" data-tooltip={t("history.restoreTooltip")} aria-label={t("history.restoreTask", { title: taskDisplayTitle(task.title) })} disabled={preferencesBusy} onClick={() => update(task, null)}>

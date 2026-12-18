@@ -22,6 +22,21 @@ pub(super) enum Request {
         project: String,
         version: u64,
     },
+    Models {
+        link: String,
+        project: String,
+        provider: String,
+    },
+    History {
+        link: String,
+        offset: usize,
+    },
+    Cancel {
+        link: String,
+        project: String,
+        task: String,
+        run: String,
+    },
     Send {
         link: String,
         turn: super::chat::Turn,
@@ -47,6 +62,12 @@ pub(super) enum Request {
 #[derive(Serialize, Deserialize, Debug)]
 pub(super) enum Reply {
     Requested,
+    Cancelled,
+    Models(driver_api::ModelCatalog),
+    History {
+        tasks: Vec<HistoryTask>,
+        next: Option<usize>,
+    },
     Sent {
         task: String,
     },
@@ -58,7 +79,9 @@ pub(super) enum Reply {
         waiting: bool,
         failed: bool,
         truncated: bool,
-        messages: Vec<Message>,
+        messages: Vec<agent_protocol::TimelineItem>,
+        active: Option<Active>,
+        title: String,
     },
     Conflict,
     AgentUnavailable,
@@ -86,6 +109,26 @@ pub(super) enum Reply {
     },
     Messages(Vec<Message>),
     Denied,
+}
+#[derive(Serialize, Deserialize, Debug)]
+pub(super) struct Active {
+    pub run: String,
+    pub turn: String,
+    pub started: String,
+    pub provider: String,
+}
+#[derive(Serialize, Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct HistoryTask {
+    pub project: String,
+    pub id: String,
+    pub title: String,
+    pub provider: String,
+    pub version: u64,
+    pub updated: Option<String>,
+    pub running: bool,
+    pub accessible: bool,
+    pub forked_from: Option<String>,
 }
 #[derive(Serialize, Deserialize, Debug)]
 pub(super) struct Task {
@@ -186,6 +229,15 @@ pub(super) async fn serve(shared: Arc<Shared>, mut stream: TcpStream) -> Result<
             .ask(&peer, &link, &project, version)
             .await
             .unwrap_or(Reply::Denied),
+        Request::Cancel {
+            link,
+            project,
+            task,
+            run,
+        } => shared
+            .cancel(&peer, &link, &project, &task, &run)
+            .await
+            .unwrap_or(Reply::Denied),
         Request::Send { link, turn } => match shared.send_turn(&peer, &link, turn).await {
             Ok(reply) => reply,
             Err(Error::AgentUnavailable) => Reply::AgentUnavailable,
@@ -193,14 +245,35 @@ pub(super) async fn serve(shared: Arc<Shared>, mut stream: TcpStream) -> Result<
             Err(_) => Reply::Denied,
         },
         request @ (Request::Read { .. }
+        | Request::Models { .. }
+        | Request::History { .. }
         | Request::Catalog { .. }
         | Request::Conversation { .. }) => {
             shared.read(&peer, request).await.unwrap_or(Reply::Denied)
         }
     };
     let bytes = serde_json::to_vec(&response).map_err(|_| Error::Invalid)?;
-    send(&mut stream, &noise.seal(&bytes)?).await
+    if bytes.len() > FRAME {
+        if bytes.len() > MAX_REPLY {
+            return Err(Error::Invalid);
+        }
+        // A leading NUL cannot begin JSON. Authenticate both the length and
+        // each ordered chunk, retaining single-frame replies for small payloads.
+        let mut header = vec![0];
+        let size = u32::try_from(bytes.len()).map_err(|_| Error::Invalid)?;
+        header.extend_from_slice(&size.to_be_bytes());
+        send(&mut stream, &noise.seal(&header)?).await?;
+        for chunk in bytes.chunks(FRAME) {
+            send(&mut stream, &noise.seal(chunk)?).await?;
+        }
+        Ok(())
+    } else {
+        send(&mut stream, &noise.seal(&bytes)?).await
+    }
 }
+
+const FRAME: usize = 60_000;
+pub(super) const MAX_REPLY: usize = 8 * 1024 * 1024;
 
 pub(super) async fn exchange(
     me: &Identity,
@@ -219,7 +292,27 @@ pub(super) async fn exchange(
             return Err(Error::Invalid);
         }
         send(&mut stream, &noise.seal(&bytes)?).await?;
-        let raw = noise.open(&receive(&mut stream, u16::MAX as usize).await?)?;
+        let mut raw = noise.open(&receive(&mut stream, u16::MAX as usize).await?)?;
+        if raw.first() == Some(&0) {
+            let size =
+                u32::from_be_bytes(raw[1..].try_into().map_err(|_| Error::Invalid)?) as usize;
+            if !(FRAME + 1..=MAX_REPLY).contains(&size)
+                || !matches!(
+                    request,
+                    Request::Conversation { .. } | Request::History { .. } | Request::Models { .. }
+                )
+            {
+                return Err(Error::Invalid);
+            }
+            raw.clear();
+            while raw.len() < size {
+                let chunk = noise.open(&receive(&mut stream, FRAME + 16).await?)?;
+                if chunk.len() != FRAME.min(size - raw.len()) {
+                    return Err(Error::Invalid);
+                }
+                raw.extend_from_slice(&chunk);
+            }
+        }
         let reply = serde_json::from_slice(&raw).map_err(|_| Error::Invalid)?;
         Ok((
             hex::encode(noise.binding()?),

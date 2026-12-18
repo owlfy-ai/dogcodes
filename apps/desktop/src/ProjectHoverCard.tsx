@@ -23,7 +23,8 @@ export function ProjectIcon({ project, open = true }: { project: ProjectSummary 
   return icon ? <img className="workspace-folder project-icon" src={icon} alt="" aria-hidden="true" draggable={false} /> : <FolderIcon open={open} />;
 }
 
-export function ProjectHoverCard({ project, onEdit, dragProps, conversationList, attention, ...actions }: ProjectActionsProps & {
+export function ProjectHoverCard({ machine, project, onEdit, dragProps, conversationList, attention, ...actions }: ProjectActionsProps & {
+  machine?: string;
   attention?: AttentionKind;
   dragProps?: HTMLAttributes<HTMLElement>;
   conversationList?: { id: string; expanded: boolean; onToggle: () => void };
@@ -53,7 +54,7 @@ export function ProjectHoverCard({ project, onEdit, dragProps, conversationList,
     }}>
     <button {...dragProps} onDragStart={event => { close(); dragProps?.onDragStart?.(event); }} ref={trigger} className="project-heading-trigger" type="button" aria-expanded={conversationList?.expanded ?? open} aria-controls={conversationList?.id ?? (open ? id : undefined)} onFocus={show}
       onClick={() => { if (conversationList) { close(); conversationList.onToggle(); } else show(); }}>
-      <ProjectIcon project={project} open={conversationList?.expanded ?? true} /><span className="workspace-copy"><b>{label}</b></span>{attention && <AttentionMark kind={attention} />}{actions.pinned && <svg className="project-pin-mark" viewBox="0 0 20 20" fill="none" role="img" aria-label={t("projectCard.pinned")}><path d="M7 3h6M8 3v4l-4 4v2h12v-2l-4-4V3M10 13v5" /></svg>}
+      <ProjectIcon project={project} open={conversationList?.expanded ?? true} /><span className="workspace-copy"><b>{label}</b></span>{machine && <small className="sidebar-project-host"><bdi>{machine}</bdi></small>}{attention && <AttentionMark kind={attention} />}{actions.pinned && <svg className="project-pin-mark" viewBox="0 0 20 20" fill="none" role="img" aria-label={t("projectCard.pinned")}><path d="M7 3h6M8 3v4l-4 4v2h12v-2l-4-4V3M10 13v5" /></svg>}
       {conversationList && <svg className="project-list-chevron" viewBox="0 0 16 16" aria-hidden="true" style={{ transform: conversationList.expanded ? undefined : "rotate(-90deg)" }}><path d="m4 6 4 4 4-4" /></svg>}
     </button>
     <div className="project-actions-anchor" onMouseEnter={close} onFocus={close}><ProjectActions project={project} onEdit={editable} {...actions} /></div>

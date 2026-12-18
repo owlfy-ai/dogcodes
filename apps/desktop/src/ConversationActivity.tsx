@@ -550,7 +550,7 @@ export function ConversationContent({
 }: {
   items: TimelineItem[];
   pendingAgent?: PendingAgent;
-  client: CoreClient;
+  client?: CoreClient;
   activeTurnId?: string;
   onSubagent: (id: string) => void;
   renderEntry: (i: TimelineItem) => React.ReactNode;
@@ -616,6 +616,7 @@ export function ConversationContent({
     if (item.kind === "fork_context") return <ForkOrigin key={item.itemId} item={item} alone={items.length === 1} sourceTitle={taskTitle} onOpenTask={onOpenTask} />;
 
     if (item.kind === "turn_files") {
+      if (!client) return null;
       // A saved change list is still the turn summary when no write tool reported a path.
       // Confirmed paths only narrow that list; they do not decide whether it loads.
       const paths = item.turnId ? turnPaths.get(item.turnId) : undefined;
@@ -699,7 +700,7 @@ export function ConversationContent({
     const showAgent = !hideAgent && !(planFirst && group === liveGroup) &&
       first.turnId && firstResponse.get(first.turnId) === first.itemId && provider && renderAgent;
     const calls = group === tail ? tailCalls : summaryCalls(group);
-    const content = calls ? (
+    const content = calls && client ? (
       <ToolRun key={first.itemId} calls={calls} render={render}
         client={client}
         active={!!activeTurnId && first.turnId === activeTurnId}
@@ -755,7 +756,7 @@ export function ConversationContent({
       entry[0].kind !== "user_message" && entry[0].kind !== "turn_files"
       && !(entry.length === 1 && activityOf(entry[0])?.type === "status"));
     const plan = planFor(turnId);
-    const actions = <TurnActions key={`${turnId}-actions`} client={client} items={turnGroups.flat()} turnId={turnId} completedAt={completion.completedAt} startedAt={completion.startedAt} onReviewFile={onReviewFile} onForked={onForked}/>;
+    const actions = client && <TurnActions key={`${turnId}-actions`} client={client} items={turnGroups.flat()} turnId={turnId} completedAt={completion.completedAt} startedAt={completion.startedAt} onReviewFile={onReviewFile} onForked={onForked}/>;
     // A turn without a final answer, or one that was steered, stays fully expanded.
     if (finalIndex < 0 || turnGroups.some(group => group[0].itemId.startsWith("steer-") || group[0].kind.startsWith("followup_"))) return <Fragment key={turnId}>{turnGroups.map(entry => renderGroup(entry))}{plan}{actions}</Fragment>;
     const provider = turnProviders.get(turnId);

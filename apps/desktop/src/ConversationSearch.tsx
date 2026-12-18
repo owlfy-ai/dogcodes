@@ -1,3 +1,4 @@
+import { useLanHistory } from "./LanProjects";
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import type { ConversationMatch, CoreClient, ProjectSummary, TaskId, TaskSummary } from "@dogcodes/protocol";
 import { AgentIcon } from "./agentPresentation";
@@ -65,7 +66,8 @@ export function revealTimelineItem(itemId: string, turnId: string | null, done: 
   return () => clearTimeout(timer);
 }
 
-export function ConversationSearch({ client, tasks, projects, shortcutKey, onOpen, onReveal, action, children }: {
+export function ConversationSearch({ includeLan = true, client, tasks, projects, shortcutKey, onOpen, onReveal, action, children }: {
+  includeLan?: boolean;
   client: CoreClient; tasks: TaskSummary[]; projects: ProjectSummary[]; shortcutKey: string;
   onOpen: (taskId: TaskId, message?: { itemId: string; turnId: string | null }) => void;
   /** The field is about to be needed, so a collapsed sidebar has to open. */
@@ -112,17 +114,24 @@ export function ConversationSearch({ client, tasks, projects, shortcutKey, onOpe
     return () => window.removeEventListener("keydown", focus, true);
   }, []);
 
+  const lan = useLanHistory();
   const messages = found?.query === trimmed ? found.messages : [];
-  const results = useMemo(() => mergeSearchResults(tasks, trimmed, messages), [tasks, trimmed, messages]);
+  const results = useMemo(() => mergeSearchResults(includeLan && searching ? [...tasks, ...lan.tasks] : tasks, trimmed, messages), [tasks, trimmed, messages, includeLan, searching, lan.tasks]);
   const loading = searching && Boolean(client.searchConversations) && found?.query !== trimmed;
   useEffect(() => { setActive(0); }, [trimmed]);
   const highlighted = Math.min(active, Math.max(0, results.length - 1));
   const optionId = (index: number) => `${listId}-${index}`;
   const projectName = (task: TaskSummary) => {
+    const remote = lan.chats.get(task.taskId);
+    if (remote) return remote.name + " · " + remote.machine;
     const project = projects.find(item => item.projectId === task.projectId);
     return project ? projectDisplayName(project.displayName) : "";
   };
-  const open = (result: ConversationSearchResult) => onOpen(result.task.taskId, result.message && { itemId: result.message.itemId, turnId: result.message.turnId });
+  const open = (result: ConversationSearchResult) => {
+    const remote = lan.chats.get(result.task.taskId);
+    if (remote) { lan.open?.(remote); setQuery(""); return; }
+    onOpen(result.task.taskId, result.message && { itemId: result.message.itemId, turnId: result.message.turnId });
+  };
 
   const field = <div className="conversation-search" role="search">
       <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true"><circle cx="9" cy="9" r="5.5" /><path d="m13.2 13.2 3.8 3.8" /></svg>

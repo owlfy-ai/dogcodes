@@ -1,7 +1,7 @@
 //! Local projections only. Never forward daemon RPCs or return raw Core records.
 use super::{
     Core, Error, Grant, Result, Scope, chat,
-    wire::{Message, Reply, Task},
+    wire::{HistoryTask, Message, Reply, Task},
 };
 use agent_protocol::{BootstrapSnapshot, ProjectSummary};
 use serde::{Deserialize, Serialize};
@@ -137,11 +137,69 @@ pub(super) async fn read(
     })
 }
 
-fn excerpt(text: &str, limit: usize) -> String {
+pub(super) fn excerpt(text: &str, limit: usize) -> String {
     let mut chars = text.chars();
     let mut s = chars.by_ref().take(limit).collect::<String>();
     if chars.next().is_some() {
         s.push('…');
     }
     s
+}
+
+// One bounded page across the host, not one poll for each visible project.
+// Strip paths, account/installation IDs and any tasks outside the grant.
+pub(super) async fn history(core: &Core, grant: &Grant, offset: usize) -> Result<Reply> {
+    const PAGE: usize = 128;
+    let snapshot = snapshot(core).await?;
+    let visible = projects(&snapshot)
+        .filter(|p| permits(grant, p) && (grant.can_operate(p) || grant.approved.is_none()))
+        .map(|p| (p.id.clone(), p))
+        .collect::<std::collections::BTreeMap<_, _>>();
+    let mut tasks = snapshot
+        .tasks
+        .iter()
+        .filter_map(|t| {
+            let p = visible.get(t.project_id.as_str())?;
+            if t.working_directory.is_some() {
+                return None;
+            }
+            Some((t, p))
+        })
+        .skip(offset);
+    let page = tasks
+        .by_ref()
+        .take(PAGE)
+        .map(|(t, p)| HistoryTask {
+            project: p.id.clone(),
+            id: t.task_id.to_string(),
+            title: excerpt(&t.title, 120),
+            provider: t
+                .active_primary_run
+                .as_ref()
+                .map(|r| &r.executor)
+                .or(t.last_turn_executor.as_ref())
+                .unwrap_or(&t.preferred_executor)
+                .provider_id
+                .to_string(),
+            version: t.stream_version,
+            updated: t.updated_at.map(|v| v.to_rfc3339()),
+            running: t.active_primary_run.is_some(),
+            accessible: chat::accessible(grant, p, t.task_id.as_str()),
+            forked_from: t
+                .forked_from
+                .as_ref()
+                .filter(|id| {
+                    snapshot.tasks.iter().any(|parent| {
+                        parent.task_id == **id
+                            && parent.project_id == t.project_id
+                            && parent.working_directory.is_none()
+                    })
+                })
+                .map(ToString::to_string),
+        })
+        .collect();
+    Ok(Reply::History {
+        tasks: page,
+        next: tasks.next().map(|_| offset + PAGE),
+    })
 }
