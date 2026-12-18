@@ -277,6 +277,44 @@ describe("LAN computers", () => {
     expect(node.textContent).toContain("已有会话");
   });
 
+  it("asks before revoking a computer or forgetting a connection", async () => {
+    invoke.mockResolvedValue({ ...linked, grants: [{ name: "Mac", key: "mac", revision: "link", mode: "all", approved: [] }] });
+    await mount();
+    await act(async () => button("撤销授权").click());
+    expect(invoke.mock.calls.some(([, { call }]) => call.type === "revoke")).toBe(false);
+    const dialog = document.querySelector("dialog[open]")!;
+    expect(dialog.textContent).toContain("Mac");
+    await act(async () => [...dialog.querySelectorAll("button")].find(b => b.textContent?.includes("撤销授权"))!.click());
+    expect(invoke).toHaveBeenCalledWith("core_lan_control", { call: { type: "revoke", key: "mac" } });
+    await act(async () => button("移除连接").click());
+    await act(async () => [...document.querySelectorAll("dialog[open] button")].find(b => b.textContent?.includes("取消"))!.dispatchEvent(new MouseEvent("click", { bubbles: true })));
+    expect(invoke.mock.calls.some(([, { call }]) => call.type === "forget")).toBe(false);
+  });
+
+  it("checks a typed address before connecting to it", async () => {
+    invoke.mockResolvedValue(base);
+    await mount();
+    const input = node.querySelector<HTMLInputElement>(".lan-address-input")!;
+    const type = (value: string) => act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await type("192.168.1");
+    expect(input.getAttribute("aria-invalid")).toBe("true");
+    expect(input.form!.querySelector("button")!.disabled).toBe(true);
+    await type(" 192.168.1.20:45454 ");
+    expect(input.getAttribute("aria-invalid")).toBe("false");
+    await act(async () => { input.form!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); });
+    expect(invoke).toHaveBeenCalledWith("core_lan_control", { call: { type: "pair", address: "192.168.1.20:45454" } });
+  });
+
+  it("speaks Traditional Chinese when the app does", async () => {
+    invoke.mockResolvedValue(base);
+    await act(async () => root.render(<LanProvider enabled open={vi.fn()}><LanComputers lang="zh-TW" /></LanProvider>));
+    expect(node.textContent).toContain("附近的電腦");
+    expect(node.textContent).not.toContain("附近电脑");
+  });
+
   it("uses the local project group, task rows and transcript for host and peer chats and clears them on revocation", async () => {
     vi.useFakeTimers();
     let denied = false;

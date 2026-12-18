@@ -7,7 +7,6 @@
 .target-tab-state.disconnected { background: #c35b4a; }
 .target-host-list { flex: 1; min-height: 0; overflow: auto; padding: var(--page-padding); }
 .target-host-list[hidden] { display: none; }
-.target-page .remote-header p small { display: block; margin-top: 2px; font-size: .6875rem; }
 .target-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr)); gap: 12px; margin: 0; padding: 0; list-style: none; }
 .target-card { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; padding: 14px 14px 6px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); user-select: none; -webkit-user-select: none; transition: border-color .15s; }
 .target-card:hover, .target-card:focus-within { border-color: var(--muted); }
