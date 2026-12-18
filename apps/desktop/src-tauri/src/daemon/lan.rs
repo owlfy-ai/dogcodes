@@ -596,6 +596,13 @@ enum Call {
         key: String,
         offset: usize,
     },
+    Rename {
+        key: String,
+        project: String,
+        task: String,
+        expected: u64,
+        title: String,
+    },
     Cancel {
         key: String,
         project: String,
@@ -755,6 +762,7 @@ impl Lan {
                     | Call::Catalog { ref key, .. }
                     | Call::Models { ref key, .. }
                     | Call::History { ref key, .. }
+                    | Call::Rename { ref key, .. }
                     | Call::Cancel { ref key, .. }
                     | Call::Send { ref key, .. }
                     | Call::Conversation { ref key, .. }
@@ -803,6 +811,19 @@ impl Lan {
                                 link: link.id.clone(),
                                 offset,
                             },
+                            Call::Rename {
+                                project,
+                                task,
+                                expected,
+                                title,
+                                ..
+                            } => Request::Rename {
+                                link: link.id.clone(),
+                                project,
+                                task,
+                                expected,
+                                title,
+                            },
                             Call::Cancel {
                                 project, task, run, ..
                             } => Request::Cancel {
@@ -825,7 +846,11 @@ impl Lan {
                             },
                             _ => return Err(Error::Invalid),
                         };
-                        if matches!(request, Request::Send { .. } | Request::Cancel { .. }) {
+                        let mutating = matches!(
+                            request,
+                            Request::Send { .. } | Request::Cancel { .. } | Request::Rename { .. }
+                        );
+                        if mutating {
                             // Prefer the last route authenticated by browsing this project.
                             routes.rotate_right(1);
                         }
@@ -841,6 +866,7 @@ impl Lan {
                                     | Reply::Conversation { .. }
                                     | Reply::Models(_)
                                     | Reply::History { .. }
+                                    | Reply::Renamed
                                     | Reply::Cancelled
                                     | Reply::Sent { .. }
                                     | Reply::Catalog { .. }
@@ -868,15 +894,8 @@ impl Lan {
                                     return Err(Error::AgentUnavailable);
                                 }
                                 Ok(_) => return Err(Error::Denied),
-                                // Only an explicit retry carrying the same operation id can resubmit.
-                                Err(e)
-                                    if matches!(
-                                        request,
-                                        Request::Send { .. } | Request::Cancel { .. }
-                                    ) =>
-                                {
-                                    return Err(e);
-                                }
+                                // A lost reply may follow a successful write. Never replay it on another route.
+                                Err(e) if mutating => return Err(e),
                                 Err(e) => error = e,
                             }
                         }

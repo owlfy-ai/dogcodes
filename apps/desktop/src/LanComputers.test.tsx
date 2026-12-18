@@ -3,7 +3,8 @@ import { act, StrictMode, useRef, useState, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { beforeEach, afterEach, describe, it, expect, vi } from "vitest";
 import { LanComputers, LanRequests } from "./LanComputers";
-import { LanConversation } from "./App";
+import { LanConversation, LanTaskHeading } from "./App";
+import { ContextMenuHost } from "./ContextMenu";
 import type { CoreClient } from "@dogcodes/protocol";
 import { ConversationSearch } from "./ConversationSearch";
 import { ConversationHistory } from "./ConversationHistory";
@@ -54,7 +55,7 @@ function Harness({ children }: { children?: ReactNode }) {
   return <LanProvider enabled open={open} selected={selected}>
     <LanRequests lang="zh-CN" />
     {children ?? <LanComputers lang="zh-CN" />}
-    {selected && <><button className="sidebar-start-test" onClick={() => start.current?.()}>New</button><LanConversation newConversation={start} selected={selected} mode="standard" projects={[]} onSelect={vi.fn()} /></>}
+    {selected && <><LanTaskHeading project={selected} /><button className="sidebar-start-test" onClick={() => start.current?.()}>New</button><LanConversation newConversation={start} selected={selected} mode="standard" projects={[]} onSelect={vi.fn()} /></>}
   </LanProvider>;
 }
 async function mount(children?: ReactNode) {
@@ -185,6 +186,87 @@ describe("LAN computers", () => {
     expect(invoke).toHaveBeenCalledWith("core_lan_control", { call: { type: "conversation", task: "one", key: "pin2", project: project.id } });
     await act(async () => rows[0].click());
     expect(node.querySelector("textarea")?.value).toBe("Windows only");
+  });
+
+  it("uses the shared menu and inline rename, updates the open host chat and preserves personal pin/archive on remount", async () => {
+    let row = { ...firstRow };
+    const localRename = vi.fn();
+    invoke.mockImplementation(async (_, { call }) => {
+      if (call.type === "startup" || call.type === "status") return linked;
+      if (call.type === "catalog") return catalog;
+      if (call.type === "history") return { History: { tasks: [row], next: null } };
+      if (call.type === "read") return { Project: { chat: true, agents: ["codex"] } };
+      if (call.type === "conversation") return { Conversation: { ...row, task: row.id, messages } };
+      if (call.type === "models") return { Models: { models: [], defaultModel: null } };
+      if (call.type === "rename") {
+        row = { ...row, title: call.title, version: row.version + 1 };
+        return "Renamed";
+      }
+    });
+    const show = () => mount(<><ContextMenuHost /><ConversationHistory projects={[]} tasks={[]} selectedTaskId={null}
+      onSelect={vi.fn()} onRename={localRename} /></>);
+    const submit = async (title: string) => {
+      const input = node.querySelector<HTMLInputElement>(".history-rename input")!;
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, title);
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      await act(async () => { input.form!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); });
+    };
+    await show();
+    await click(".history-row .task");
+    await act(async () => {
+      node.querySelector(".history-row")!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+    });
+    const entries = [...document.querySelectorAll<HTMLButtonElement>('.context-menu [role="menuitem"]')];
+    expect(entries.map(entry => entry.textContent)).toEqual(["重命名会话", "置顶会话", "归档会话"]);
+    await act(async () => entries[0].click());
+    await submit("  新标题  ");
+    expect(invoke).toHaveBeenCalledWith("core_lan_control", { call: { type: "rename", key: "pin", project: project.id, task: "one", expected: 7, title: "新标题" } });
+    expect(node.querySelector(".task-heading h1")?.textContent).toBe("新标题");
+    expect(node.querySelector(".history-row.active .task-title")?.textContent).toBe("新标题");
+    await click('[aria-label="置顶会话"]');
+    expect(node.querySelector(".history-pinned .task-title")?.textContent).toBe("新标题");
+    await click('.history-pinned [aria-label="取消置顶"]');
+    await click('.project-group [aria-label="置顶会话"]');
+    await click('.history-pinned [aria-label="归档会话"]');
+    await act(async () => root.render(null));
+    await show();
+    expect(node.querySelector(".history-archived .task-title")?.textContent).toBe("新标题");
+    await click('.history-archived [aria-label="重命名会话"]');
+    await submit("归档后改名");
+    await click('[aria-label="恢复会话：归档后改名"]');
+    expect(node.querySelector(".project-group .task-title")?.textContent).toBe("归档后改名");
+    expect(localRename).not.toHaveBeenCalled();
+  });
+
+  it("keeps a draft rename when a peer changes the same title during editing", async () => {
+    vi.useFakeTimers();
+    let row = { ...firstRow };
+    invoke.mockImplementation(async (_, { call }) => {
+      if (call.type === "startup" || call.type === "status") return linked;
+      if (call.type === "catalog") return catalog;
+      if (call.type === "history") return { History: { tasks: [row], next: null } };
+      if (call.type === "rename") throw "Conflict";
+    });
+    await mount(<LanHistory />);
+    await click('[aria-label="重命名会话"]');
+    const input = node.querySelector<HTMLInputElement>(".history-rename input")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "我的修改");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    row = { ...row, version: 8, title: "对方修改" };
+    await act(async () => vi.advanceTimersByTimeAsync(6100));
+    const submit = () => act(async () => { input.form!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); });
+    await submit();
+    expect(invoke.mock.calls.some(([, args]) => args.call.type === "rename")).toBe(false);
+    expect(node.querySelector(".history-rename [role=alert]")?.textContent).toContain("对方修改");
+    expect(input.disabled).toBe(false);
+    await submit();
+    expect(invoke).toHaveBeenCalledWith("core_lan_control", { call: expect.objectContaining({ type: "rename", expected: 8 }) });
+    expect(input.value).toBe("我的修改");
+    expect(node.querySelector(".history-rename [role=alert]")).not.toBeNull();
   });
 
   it("has one access setting for all conversations in an authorized project", async () => {

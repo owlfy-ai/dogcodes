@@ -1,4 +1,5 @@
 import { useLanHistory } from "./LanProjects";
+import { lanCopy } from "./i18n/lan";
 import { InlineError } from "./InlineError";
 import { useSharedHistoryPreferences, retrySharedHistoryPreferences } from "./sharedHistoryPreferences";
 import { useEffect, useId, useMemo, useRef, useState, type DragEvent, type HTMLAttributes, type ReactElement } from "react";
@@ -61,6 +62,7 @@ export function ConversationHistory({ attention = NO_ATTENTION, projects: localP
   attention?: ConversationAttention;
 }) {
   const lan = useLanHistory();
+  const { t, resolvedLanguage } = useI18n();
   const projects = projectFilter ? localProjects : [...localProjects, ...lan.summaries];
   const tasks = projectFilter ? tasksInProject(localTasks, projectFilter) : [...localTasks, ...lan.tasks];
   const selectedTaskId = lan.selected ?? (selectionVisible ? localSelection : null);
@@ -92,7 +94,8 @@ export function ConversationHistory({ attention = NO_ATTENTION, projects: localP
   }, []);
   const deletionBlocked = (task: TaskSummary) => !!task.activePrimaryRun || activeReviewTasks.includes(task.taskId);
   const [error, setError] = useState<string | null>(null);
-  const [renaming, setRenaming] = useState<TaskId | null>(null);
+  const renameFor = (task: TaskSummary) => lan.chats.has(task.taskId) ? lan.rename : onRename;
+  const [renaming, setRenaming] = useState<TaskSummary | null>(null);
   const [title, setTitle] = useState("");
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
@@ -123,16 +126,23 @@ export function ConversationHistory({ attention = NO_ATTENTION, projects: localP
   const beginRename = (task: TaskSummary) => {
     if (savingRef.current) return;
     returnFocusTo.current = task.taskId; composing.current = false;
-    setRenaming(task.taskId); setTitle(task.title); setError(null); setRenameError(null);
+    setRenaming(task); setTitle(task.title); setError(null); setRenameError(null);
   };
   const saveRename = async (task: TaskSummary) => {
-    if (!onRename || savingRef.current || composing.current) return;
+    const rename = renameFor(task);
+    if (!rename || savingRef.current || composing.current) return;
     if (!title.trim() || Array.from(title.trim()).length > 120 || /[\u0000-\u001f\u007f-\u009f]/u.test(title)) {
       setRenameError(translate("history.renameInvalid")); return;
     }
     if (title.trim() === task.title) { finishRename(false); return; }
+    // A history refresh can bring in another user's rename while the form is open.
+    if (lan.chats.has(task.taskId) && renaming?.title !== task.title) {
+      setRenaming(task);
+      setRenameError(lanCopy(resolvedLanguage).renameConflict.replace("{title}", () => task.title));
+      return;
+    }
     savingRef.current = true; setSaving(true); setRenameError(null);
-    try { await onRename(task, title.trim()); finishRename(false); }
+    try { await rename(task, title.trim()); finishRename(false); }
     catch { setRenameError(translate("history.renameFailed")); }
     finally { savingRef.current = false; setSaving(false); }
   };
@@ -241,10 +251,9 @@ export function ConversationHistory({ attention = NO_ATTENTION, projects: localP
       setError(translate("history.listSettingsFailed"));
     }
   };
-  const { t } = useI18n();
   const [deleting, setDeleting] = useState<TaskSummary | null>(null);
   const taskMenu = (task: TaskSummary, isPinned: boolean): ContextMenuEntry[] => [
-    onRename && !lan.chats.has(task.taskId) && { label: t("nav.rename"), disabled: saving, onSelect: () => beginRename(task) },
+    renameFor(task) && { label: t("nav.rename"), disabled: saving, onSelect: () => beginRename(task) },
     { label: isPinned ? t("nav.unpin") : t("nav.pin"), disabled: preferencesBusy, onSelect: () => update(task, isPinned ? null : "pinned") },
     "separator",
     { label: t("nav.archive"), disabled: preferencesBusy, onSelect: () => update(task, "archived") },
@@ -252,11 +261,11 @@ export function ConversationHistory({ attention = NO_ATTENTION, projects: localP
   // Only an archived conversation can be deleted, as with its button.
   const archivedMenu = (task: TaskSummary): ContextMenuEntry[] => [
     { label: t("history.restoreTooltip"), disabled: preferencesBusy, onSelect: () => update(task, null) },
-    onRename && !lan.chats.has(task.taskId) && { label: t("nav.rename"), disabled: saving, onSelect: () => beginRename(task) },
+    renameFor(task) && { label: t("nav.rename"), disabled: saving, onSelect: () => beginRename(task) },
     onDelete && !lan.chats.has(task.taskId) && "separator",
     onDelete && !lan.chats.has(task.taskId) && { label: `${t("nav.deleteTask")}…`, disabled: deletionBlocked(task), tooltip: deletionBlocked(task) ? t("deleteTask.blockedTooltip") : undefined, onSelect: () => setDeleting(task) },
   ];
-  const row = (task: TaskSummary, isPinned = false, scope = "pinned", ids = pinned.map(item => item.taskId), fork = false) => renaming === task.taskId ? renameForm(task) : <div className={`history-row${fork ? " history-fork-row" : ""}${task.taskId === selectedTaskId ? " active" : ""}`} key={task.taskId} data-drop-edge={fork ? undefined : dropEdge(scope, task.taskId)} {...(fork ? {} : dragProps(scope, task.taskId, ids, isPinned ? "pinned" : "projects"))} onContextMenu={event => showContextMenu(event, taskMenu(task, isPinned))}>
+  const row = (task: TaskSummary, isPinned = false, scope = "pinned", ids = pinned.map(item => item.taskId), fork = false) => renaming?.taskId === task.taskId ? renameForm(task) : <div className={`history-row${fork ? " history-fork-row" : ""}${task.taskId === selectedTaskId ? " active" : ""}`} key={task.taskId} data-drop-edge={fork ? undefined : dropEdge(scope, task.taskId)} {...(fork ? {} : dragProps(scope, task.taskId, ids, isPinned ? "pinned" : "projects"))} onContextMenu={event => showContextMenu(event, taskMenu(task, isPinned))}>
     <button type="button" className="task" data-tooltip={taskDisplayTitle(task.title)} data-tooltip-overflow=".task-title"
       aria-current={task.taskId === selectedTaskId ? "page" : undefined} onClick={() => select(task.taskId)}>
       <HistoryStatus remoteRunning={lan.chats.get(task.taskId)?.task?.running} task={task} kind={attention[task.taskId]} />
@@ -265,7 +274,7 @@ export function ConversationHistory({ attention = NO_ATTENTION, projects: localP
       {fork && <span className="history-fork-badge">{t("history.forkBadge")}</span>}
     </button>
     <div className="history-row-actions">
-      {onRename && !lan.chats.has(task.taskId) && <button ref={renameButtonRef(task.taskId)} type="button" data-tooltip={t("nav.rename")} aria-label={t("nav.rename")} disabled={saving} onClick={() => beginRename(task)}>
+      {renameFor(task) && <button ref={renameButtonRef(task.taskId)} type="button" data-tooltip={t("nav.rename")} aria-label={t("nav.rename")} disabled={saving} onClick={() => beginRename(task)}>
         <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m12 3 5 5M3 17l4-1L17 6l-3-3L4 13l-1 4Z" /></svg>
       </button>}
       <button type="button" data-tooltip={isPinned ? t("nav.unpin") : t("nav.pin")} aria-label={isPinned ? t("nav.unpin") : t("nav.pin")}
@@ -344,12 +353,12 @@ export function ConversationHistory({ attention = NO_ATTENTION, projects: localP
       {removedProjects.map(project => <button key={project.projectId} type="button" disabled={preferencesBusy} onClick={() => updateProjectPreference(project.projectId, null)}>{t("history.restoreProject", { name: project.displayName })}</button>)}
     </details>}
     {archived.length > 0 && <HistorySection className="history-archived" label={t("nav.archivedSection")} {...sectionProps("archived")}>
-      {archived.map(task => renaming === task.taskId ? renameForm(task) : <div className="history-archived-row" key={task.taskId} data-drop-edge={dropEdge("archived", task.taskId)} {...dragProps("archived", task.taskId, archived.map(item => item.taskId), "archived")} onContextMenu={event => showContextMenu(event, archivedMenu(task))}>
+      {archived.map(task => renaming?.taskId === task.taskId ? renameForm(task) : <div className="history-archived-row" key={task.taskId} data-drop-edge={dropEdge("archived", task.taskId)} {...dragProps("archived", task.taskId, archived.map(item => item.taskId), "archived")} onContextMenu={event => showContextMenu(event, archivedMenu(task))}>
         <HistoryAgent task={task} />
         <span className="task-title" data-tooltip={taskDisplayTitle(task.title)} data-tooltip-overflow="">{taskDisplayTitle(task.title)}</span>
         <div className="history-row-actions">
           {onDelete && !lan.chats.has(task.taskId) && <DeleteConversation task={task} blocked={deletionBlocked(task)} onDelete={onDelete} />}
-          {onRename && !lan.chats.has(task.taskId) && <button ref={renameButtonRef(task.taskId)} type="button" data-tooltip={t("nav.rename")} aria-label={t("nav.rename")} disabled={saving} onClick={() => beginRename(task)}>
+          {renameFor(task) && <button ref={renameButtonRef(task.taskId)} type="button" data-tooltip={t("nav.rename")} aria-label={t("nav.rename")} disabled={saving} onClick={() => beginRename(task)}>
             <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m12 3 5 5M3 17l4-1L17 6l-3-3L4 13l-1 4Z" /></svg>
           </button>}
           <button type="button" data-tooltip={t("history.restoreTooltip")} aria-label={t("history.restoreTask", { title: taskDisplayTitle(task.title) })} disabled={preferencesBusy} onClick={() => update(task, null)}>

@@ -17,6 +17,7 @@ export type Action =
 export function lanCall<T>(call: Action | { type: "startup" | "status" } | { type: "catalog"; key: string; offset: number }
   | { type: "models"; key: string; project: string; provider: string }
   | { type: "history"; key: string; offset: number }
+  | { type: "rename"; key: string; project: string; task: string; expected: number; title: string }
   | { type: "cancel"; key: string; project: string; task: string; run: string }
   | { type: "ask"; key: string; project: string; version: number }
   | { type: "send"; key: string; turn: LanTurn }

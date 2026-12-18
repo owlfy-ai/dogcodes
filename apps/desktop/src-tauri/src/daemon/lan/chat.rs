@@ -7,7 +7,7 @@ use super::{
 };
 use agent_domain::{ExecutorRef, RunState, TaskId};
 use agent_protocol::{
-    BootstrapSnapshot, CancelTurn, CommandEnvelope, CoreCommand, CreateTask, SubmitTurn,
+    BootstrapSnapshot, CancelTurn, CommandEnvelope, CoreCommand, CreateTask, RenameTask, SubmitTurn,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -76,14 +76,19 @@ pub(super) async fn models(
     Ok(Reply::Models(catalog))
 }
 
+pub(super) enum TaskEdit {
+    Cancel { run: String },
+    Rename { expected: u64, title: String },
+}
+
 impl Shared {
-    pub(super) async fn cancel(
+    pub(super) async fn edit_task(
         &self,
         peer: &str,
         link: &str,
         project: &str,
         task: &str,
-        run: &str,
+        edit: TaskEdit,
     ) -> Result<Reply> {
         let _gate = self.project_gate.lock().await;
         let state = self.state.lock().await;
@@ -95,16 +100,36 @@ impl Shared {
             .ok_or(Error::Denied)?;
         let snapshot = catalog::snapshot(&self.core).await?;
         let task = checked_task(&snapshot, grant, project, task)?;
-        let active = task
-            .active_primary_run
-            .as_ref()
-            .filter(|r| r.run_id.as_str() == run)
-            .ok_or(Error::Conflict)?;
-        let mut command = CommandEnvelope::local(CoreCommand::CancelTurn(CancelTurn {
-            task_id: task.task_id.clone(),
-            turn_id: active.turn_id.clone(),
-            run_id: active.run_id.clone(),
-        }));
+        let (payload, reply) = match edit {
+            TaskEdit::Cancel { run } => {
+                let active = task
+                    .active_primary_run
+                    .as_ref()
+                    .filter(|r| r.run_id.as_str() == run)
+                    .ok_or(Error::Conflict)?;
+                (
+                    CoreCommand::CancelTurn(CancelTurn {
+                        task_id: task.task_id.clone(),
+                        turn_id: active.turn_id.clone(),
+                        run_id: active.run_id.clone(),
+                    }),
+                    Reply::Cancelled,
+                )
+            }
+            TaskEdit::Rename { expected, title } => {
+                if task.stream_version != expected {
+                    return Err(Error::Conflict);
+                }
+                (
+                    CoreCommand::RenameTask(RenameTask {
+                        task_id: task.task_id.clone(),
+                        title,
+                    }),
+                    Reply::Renamed,
+                )
+            }
+        };
+        let mut command = CommandEnvelope::local(payload);
         command.actor =
             super::super::remote::device_actor(&decode_key(peer)?).map_err(|_| Error::Denied)?;
         command.expected_stream_version = Some(task.stream_version);
@@ -112,7 +137,7 @@ impl Shared {
             .execute(command)
             .await
             .map_err(|_| Error::Conflict)?;
-        Ok(Reply::Cancelled)
+        Ok(reply)
     }
 
     pub(super) async fn send_turn(&self, peer: &str, link: &str, turn: Turn) -> Result<Reply> {

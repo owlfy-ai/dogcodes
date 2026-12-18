@@ -1642,7 +1642,7 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
             : activeView === "remote"
             ? <div className="task-heading"><h1>{t("remoteDevices.title", undefined, resolvedLang)}</h1></div>
             : activeView === "lanProject" && lanProject
-            ? <div className="task-heading"><h1><bdi>{lanProject.task ? taskDisplayTitle(lanProject.task.title) : t("nav.newConversation", undefined, resolvedLang)}</bdi></h1><span><bdi>{lanProject.name}</bdi> · <bdi>{lanProject.machine}</bdi></span></div>
+            ? <LanTaskHeading project={lanProject} />
             : activeView === "lan"
             ? <div className="task-heading"><h1>{lanCopy(resolvedLang).title}</h1></div>
             : activeView === "targets"
@@ -2061,6 +2061,17 @@ type LanProps = {
   selected: LanProject; projects: ProjectSummary[]; onSelect: (id: ProjectId) => void; onOpenFolder?: () => void;
   mode: TranscriptMode; newConversation: RefObject<(() => void) | null>;
 };
+
+export function LanTaskHeading({ project }: { project: LanProject }) {
+  const { t } = useI18n();
+  const lan = useLan()!;
+  const task = project.task;
+  const current = task && lan.histories.get(project.key)?.find(row => row.id === task.id && row.project === project.id);
+  return <div className="task-heading">
+    <h1><bdi>{task ? taskDisplayTitle(current?.title ?? task.title) : t("nav.newConversation")}</bdi></h1>
+    <span><bdi>{project.name}</bdi> · <bdi>{project.machine}</bdi></span>
+  </div>;
+}
 
 export function LanConversation(props: LanProps) {
   const { selected } = props;

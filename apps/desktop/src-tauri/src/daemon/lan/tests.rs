@@ -609,6 +609,73 @@ async fn expired_project_request_cannot_grant_access() {
 }
 
 #[tokio::test]
+async fn rename_updates_the_host_and_checks_project_grant_task_and_version() {
+    let a = Computer::boot("Mac").await;
+    let b = Computer::boot("Windows").await;
+    let (project, task) = b.project("shared").await;
+    let (other, private) = b.project("private").await;
+    a.connect_with(&b, "perProject").await;
+    let rename = |project: &ProjectId, task: &TaskId, expected: u64, title: &str| json!({"type":"rename","key":b.key,"project":project,"task":task,"expected":expected,"title":title});
+    let request = rename(&project, &task, 1, "跨机重命名");
+    assert_eq!(
+        a.lan.call(&a.core, request.clone()).await.unwrap_err(),
+        "Denied"
+    );
+    a.call(json!({"type":"ask","key":b.key,"project":project,"version":1}))
+        .await;
+    let status = b.status().await;
+    b.call(json!({"type":"decide","id":status["requests"][0]["id"],"allow":true}))
+        .await;
+    for wrong in [
+        rename(&other, &private, 1, "wrong"),
+        rename(&project, &private, 1, "wrong"),
+    ] {
+        assert_eq!(a.lan.call(&a.core, wrong).await.unwrap_err(), "Denied");
+    }
+    assert_eq!(a.call(request).await, "Renamed");
+    let list = json!({"type":"history","key":b.key,"offset":0});
+    let row = &a.call(list).await["History"]["tasks"][0];
+    assert_eq!(row["title"], "跨机重命名");
+    let version = row["version"].as_u64().unwrap();
+    assert!(version > 1);
+    assert_eq!(
+        a.lan
+            .call(&a.core, rename(&project, &task, 1, "stale"))
+            .await
+            .unwrap_err(),
+        "Conflict"
+    );
+    assert!(
+        a.lan
+            .call(&a.core, rename(&project, &task, version, &"a".repeat(121)))
+            .await
+            .is_err()
+    );
+    b.call(json!({"type":"revokeProject","key":a.key,"revision":status["grants"][0]["revision"],"project":project})).await;
+    assert_eq!(
+        a.lan
+            .call(&a.core, rename(&project, &task, version, "revoked"))
+            .await
+            .unwrap_err(),
+        "Denied"
+    );
+    let host = b.core.bootstrap().await.unwrap();
+    assert_eq!(
+        host.tasks.iter().find(|t| t.task_id == task).unwrap().title,
+        "跨机重命名"
+    );
+    assert_eq!(
+        host.tasks
+            .iter()
+            .find(|t| t.task_id == private)
+            .unwrap()
+            .title,
+        "task private"
+    );
+    assert!(a.core.bootstrap().await.unwrap().tasks.is_empty());
+}
+
+#[tokio::test]
 async fn project_history_and_followups_include_existing_host_chats_only_after_consent() {
     let a = Computer::boot("Mac").await;
     let b = Computer::boot("Windows").await;

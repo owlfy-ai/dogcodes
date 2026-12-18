@@ -245,6 +245,18 @@ export function useLanHistory() {
     }
     return { summaries, projects, chats, tasks };
   }, [lan?.status, lan?.catalogs, lan?.histories]);
-  return { ...history, open: lan?.open,
+  async function rename(task: TaskSummary, title: string) {
+    const remote = history.chats.get(task.taskId);
+    if (!lan || !remote?.task) throw new Error("Denied");
+    try {
+      const reply = await lanCall<string>({ type: "rename", key: remote.key, project: remote.id,
+        task: remote.task.id, expected: remote.task.version, title });
+      if (reply !== "Renamed") throw new Error("Invalid");
+    } finally {
+      // Fetch the host's title and version even after a conflict or lost reply.
+      lan.refreshHistory();
+    }
+  }
+  return { ...history, open: lan?.open, rename,
     selected: selected?.task ? lanTaskId(selected.key, selected.task.id) : undefined };
 }

@@ -1,7 +1,7 @@
 //! One bounded request per Noise connection. The discovery record and the
 //! hello are untrusted. Pairing requires comparing the transcript on screen.
 //! Subsequent reads are always pinned to the key saved at confirmation.
-use super::{Error, Identity, Result, Shared, decode_key, discovery};
+use super::{Error, Identity, Result, Shared, chat::TaskEdit, decode_key, discovery};
 use dogcodes_endpoint::Session;
 use serde::{Deserialize, Serialize};
 use std::{net::SocketAddrV4, sync::Arc, time::Duration};
@@ -30,6 +30,13 @@ pub(super) enum Request {
     History {
         link: String,
         offset: usize,
+    },
+    Rename {
+        link: String,
+        project: String,
+        task: String,
+        expected: u64,
+        title: String,
     },
     Cancel {
         link: String,
@@ -61,6 +68,7 @@ pub(super) enum Request {
 #[derive(Serialize, Deserialize, Debug)]
 pub(super) enum Reply {
     Requested,
+    Renamed,
     Cancelled,
     Models(driver_api::ModelCatalog),
     History {
@@ -208,13 +216,33 @@ pub(super) async fn serve(shared: Arc<Shared>, mut stream: TcpStream) -> Result<
             .ask(&peer, &link, &project, version)
             .await
             .unwrap_or(Reply::Denied),
+        Request::Rename {
+            link,
+            project,
+            task,
+            expected,
+            title,
+        } => match shared
+            .edit_task(
+                &peer,
+                &link,
+                &project,
+                &task,
+                TaskEdit::Rename { expected, title },
+            )
+            .await
+        {
+            Ok(reply) => reply,
+            Err(Error::Conflict) => Reply::Conflict,
+            Err(_) => Reply::Denied,
+        },
         Request::Cancel {
             link,
             project,
             task,
             run,
         } => shared
-            .cancel(&peer, &link, &project, &task, &run)
+            .edit_task(&peer, &link, &project, &task, TaskEdit::Cancel { run })
             .await
             .unwrap_or(Reply::Denied),
         Request::Send { link, turn } => match shared.send_turn(&peer, &link, turn).await {
