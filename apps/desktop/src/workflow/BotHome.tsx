@@ -57,6 +57,7 @@ export type Item = {
       readProjectId?: string;
       decision?: { id: string; version: number; control: Decision["control"] };
       orchestrator?: string;
+      takenOverFrom?: string;
       agent?: string;
       model?: string;
       error?: string;
@@ -329,8 +330,7 @@ export function BotHome({
       setError(runtimes.enabled.length ? c.chooseHint : c.noAgent);
       return;
     }
-    const selected = [primary, settings.profile.backupExecutor].filter((e) => e != null);
-    if (enabledAgents(selected, (e) => e.providerId, readAgentPreferences()).length !== selected.length) {
+    if (!enabledAgents([primary], e => e.providerId, readAgentPreferences()).length) {
       setError(c.runtimeUnavailable);
       return;
     }
@@ -568,7 +568,9 @@ export function BotHome({
         <article key={sequence} className={event === "bot.user" ? "bot-user" : "bot-reply"}>
           <small>
             {event === "bot.user" ? c.you : data.name}
-            {reply?.orchestrator && " · " + providerLabel(reply.orchestrator)} ·{" "}
+            {reply?.orchestrator && " · " + (reply.takenOverFrom
+              ? c.handoff(providerLabel(reply.takenOverFrom), providerLabel(reply.orchestrator))
+              : providerLabel(reply.orchestrator))} ·{" "}
             {[...sources].join(" + ") || c.noProject} · {time}
           </small>
           {data.text && <p>{data.text}</p>}

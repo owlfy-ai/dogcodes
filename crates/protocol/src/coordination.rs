@@ -14,7 +14,9 @@ fn zero(n: &u16) -> bool {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Supervision {
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub backup_executor: Option<ExecutorRef>,
+    pub backup_executor: Option<ExecutorRef>, // Only for replaying pre-takeover plans.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub takeover_executors: Vec<ExecutorRef>,
     pub executor: ExecutorRef,
     pub model: Option<String>,
     pub thinking: Option<String>,

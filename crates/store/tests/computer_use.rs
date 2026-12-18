@@ -625,3 +625,113 @@ async fn global_preference_survives_reopen_without_any_task() {
         agent_core::computer_use::SETTINGS_STREAM
     );
 }
+
+/// A form batch written the way the instructions teach: named targets, a
+/// read-back before the submit click. The audit event keeps the call's shape
+/// (counts and key names) and never a value.
+#[tokio::test]
+async fn form_batches_stop_before_submit_and_audit_only_their_shape() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Arc::new(SqliteStore::open(dir.path().join("form.db")).unwrap());
+    let core = Arc::new(Core::new(store.clone()).with_computer_use(
+        std::env::current_exe().unwrap(),
+        env!("CARGO_BIN_EXE_computer-use-mcp-fixture").into(),
+        dir.path().join("driver"),
+    ));
+    let driver = Arc::new(Waiting {
+        executor: installations::executor("codex"),
+        servers: Mutex::new(vec![]),
+        sink: Mutex::new(None),
+    });
+    installations::register(&core, store.as_ref(), driver.clone()).await;
+    let (project, task) = (ProjectId::new(), TaskId::new());
+    core.execute(CommandEnvelope::local(CoreCommand::RegisterProject(
+        RegisterProject {
+            target_id: None,
+            project_id: project.clone(),
+            display_name: "form".into(),
+            path: dir.path().to_string_lossy().into_owned(),
+            additional_directories: vec![],
+        },
+    )))
+    .await
+    .unwrap();
+    core.execute(CommandEnvelope::local(CoreCommand::CreateTask(
+        CreateTask {
+            task_id: task.clone(),
+            project_id: project,
+            title: "form".into(),
+            preferred_executor: driver.executor.clone(),
+        },
+    )))
+    .await
+    .unwrap();
+    let mut command = CommandEnvelope::local(CoreCommand::SubmitTurn(SubmitTurn {
+        review_fix: None,
+        attachments: vec![],
+        permission_mode: None,
+        thinking: None,
+        model: None,
+        task_id: task.clone(),
+        prompt: "fill".into(),
+        executor_override: None,
+    }));
+    command.expected_stream_version = Some(core.bootstrap().await.unwrap().tasks[0].stream_version);
+    core.execute(command).await.unwrap();
+    wait(|| driver.sink.lock().unwrap().is_some()).await;
+    let computer = driver
+        .servers
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|server| server.is_computer())
+        .unwrap()
+        .clone();
+    let batch = |title: &str, name: &str| {
+        json!({"app":"Form","observe":{},"steps":[
+            {"set_value":{"role":"textfield","name":name,"value":title},
+             "expect":[{"name":name,"value":title}]},
+            {"click":{"role":"button","name":"Save"},"expect":[{"text":"Saved"}]}]})
+    };
+    // 1. Exact names win over substrings; the read-back holds; Save shows its receipt.
+    let done = query(&computer, 1, "run_steps", batch("Quarterly plan", "Title")).await;
+    let content = &done["result"]["structuredContent"];
+    assert_eq!(content["ok"], true, "{done}");
+    assert_eq!(content["steps"][0]["committed"], "committed");
+    // 2. An app that ignores the write: the read-back fails and Save never runs.
+    let dropped = query(&computer, 2, "run_steps", batch("!drop:Other", "Title")).await;
+    let content = &dropped["result"]["structuredContent"];
+    assert_eq!(dropped["result"]["isError"], true);
+    assert_eq!(content["failed_step"], 0);
+    assert_eq!(content["steps"].as_array().unwrap().len(), 1);
+    assert_eq!(content["steps"][0]["phase"], "expect");
+    // 3. A name matching several fields fails and lists candidates instead of guessing.
+    let vague = query(&computer, 3, "run_steps", batch("x", "itle")).await;
+    assert_eq!(
+        vague["result"]["structuredContent"]["steps"][0]["code"],
+        "ambiguous"
+    );
+    let timeline = core.timeline(&task).await.unwrap();
+    let audits: Vec<(String, Value)> = timeline
+        .iter()
+        .filter(|item| item.kind == "computer_use")
+        .map(|item| (item.text.clone(), serde_json::from_str(&item.text).unwrap()))
+        .filter(|(_, details): &(String, Value)| details["tool"] == "run_steps")
+        .collect();
+    assert_eq!(audits.len(), 3);
+    for (text, details) in &audits {
+        let shape = &details["batch"];
+        assert_eq!(shape["steps"], 2);
+        assert_eq!(shape["named"], 2);
+        assert_eq!(shape["tokened"], 0);
+        assert_eq!(shape["expects"], 2);
+        assert_eq!(shape["observe"], true);
+        for secret in ["Quarterly plan", "!drop:Other", "Save"] {
+            assert!(!text.contains(secret), "audit leaked {secret}");
+        }
+    }
+    assert!(audits[0].1["batch"]["failedStep"].is_null());
+    assert_eq!(audits[1].1["batch"]["failedStep"], 0);
+    assert_eq!(audits[1].1["batch"]["failedPhase"], "expect");
+    assert_eq!(audits[2].1["batch"]["failedCode"], "ambiguous");
+}

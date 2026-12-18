@@ -93,11 +93,7 @@ export function BotModelPicker({
     );
   const placeholder = !match ? c.chooseAccount : !profile.executor ? c.auto : undefined;
   const save = (executor: ExecutorRef | null, model: string | null, thinking: string | null) =>
-    choose({
-      ...profile, executor, model, thinking,
-      ...(profile.backupExecutor && executorKey(profile.backupExecutor) === executorKey(executor ?? automatic)
-        ? { backupExecutor: null } : {}),
-    });
+    choose({ ...profile, executor, model, thinking });
   return (
     <ComposerModelPicker
       options={options}

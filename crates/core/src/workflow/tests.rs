@@ -428,6 +428,7 @@ fn supervised() -> Plan {
     });
     p.supervision = Some(Box::new(Supervision {
         backup_executor: None,
+        takeover_executors: vec![],
         executor: p.nodes[0].executor.clone(),
         model: None,
         thinking: None,
@@ -1169,7 +1170,70 @@ fn coordinator_quota_handoff_waits_for_first_reset_and_fences_stale_callbacks() 
 }
 
 #[test]
-fn coordinator_quota_without_backup_obeys_deadline_and_never_blindly_retries() {
+fn automatic_takeover_only_leases_authorized_accounts_and_preserves_the_ticket_while_waiting() {
+    use agent_protocol::workflow::Signal;
+    use coordinator::Event;
+    let mut p = supervised();
+    let primary = p.nodes[0].executor.clone();
+    let other = p.nodes[1].executor.clone();
+    let mut same = primary.clone();
+    same.account_id = Some("second".into());
+    let mut unknown = other.clone();
+    unknown.account_id = Some("not-approved".into());
+    p.supervision.as_mut().unwrap().takeover_executors = vec![same.clone(), other.clone()];
+    let mut w = start(p);
+    let event = |event| Change::Coordination { event };
+    let pending = |w: &Workflow| w.desk.as_ref().unwrap().pending.as_ref().unwrap().clone();
+    let takeover = |executor| event(Event::Takeover { executor });
+    step(
+        &mut w,
+        event(Event::Wake {
+            signal: Signal::Reports {
+                tasks: Default::default(),
+            },
+        }),
+    );
+    assert!(apply(Some(w.clone()), w.id.clone(), takeover(same.clone()), 1).is_err());
+    step(&mut w, event(Event::Lease));
+    let first = pending(&w);
+    step(
+        &mut w,
+        event(Event::CoordinatorQuota {
+            ticket: first.ticket,
+            resets_at_unix: Some(90),
+        }),
+    );
+    assert!(apply(Some(w.clone()), w.id.clone(), takeover(unknown), 1).is_err());
+    step(&mut w, takeover(same.clone()));
+    let second = pending(&w);
+    assert_eq!(second.coordinator, Some(same.clone()));
+    step(
+        &mut w,
+        event(Event::CoordinatorQuota {
+            ticket: second.ticket,
+            resets_at_unix: Some(60),
+        }),
+    );
+    assert!(apply(Some(w.clone()), w.id.clone(), takeover(same.clone()), 1).is_err());
+    step(&mut w, event(Event::AwaitQuota { until: 65_000 }));
+    assert_eq!(pending(&w).ticket, second.ticket);
+    let restored: Workflow = serde_json::from_slice(&serde_json::to_vec(&w).unwrap()).unwrap();
+    assert!(
+        apply(
+            Some(restored.clone()),
+            w.id.clone(),
+            takeover(other),
+            64_999
+        )
+        .is_err()
+    );
+    let resumed = apply(Some(restored), w.id, takeover(same.clone()), 65_000).unwrap();
+    assert_eq!(pending(&resumed).coordinator, Some(same));
+    assert_eq!(pending(&resumed).signal, first.signal);
+}
+
+#[test]
+fn coordinator_quota_without_takeover_obeys_deadline_and_never_blindly_retries() {
     use agent_protocol::workflow::Signal;
     use coordinator::Event;
     let event = |event| Change::Coordination { event };

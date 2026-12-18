@@ -302,7 +302,10 @@ impl Core {
             return Ok(vec![]);
         };
         let input = json!({"query":text,"notes":context(&candidates)}).to_string();
-        let Ok(reply) = runtime.invoke_with_backup(self, input, RECALL.into()).await else {
+        let Ok(reply) = runtime
+            .invoke_with_takeover(self, input, RECALL.into())
+            .await
+        else {
             return Ok(vec![]);
         };
         let mut selected = select(&reply, &candidates);

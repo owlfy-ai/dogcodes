@@ -273,6 +273,7 @@ async fn plan(
         }),
         supervision: Some(Box::new(Supervision {
             backup_executor: None,
+            takeover_executors: vec![],
             executor: codex.clone(),
             model: None,
             thinking: None,

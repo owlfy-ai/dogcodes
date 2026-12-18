@@ -135,6 +135,93 @@ impl Drop for ActivityGuard {
     }
 }
 
+/// The tool and arguments of one `run_steps` step, in any of the driver's
+/// three spellings: `{tool,args}`, `{tool,<args beside it>}` or `{<tool>:args}`.
+fn step_parts(step: &Value) -> (Option<&str>, Value) {
+    const TOOLS: &[&str] = &[
+        "click",
+        "double_click",
+        "right_click",
+        "set_value",
+        "type_text",
+        "press_key",
+        "hotkey",
+        "scroll",
+        "drag",
+        "move_cursor",
+    ];
+    if let Some(tool) = step["tool"].as_str() {
+        let args = match step.get("args") {
+            Some(args) if !args.is_null() => args.clone(),
+            _ => step.clone(),
+        };
+        return (Some(tool), args);
+    }
+    step.as_object()
+        .and_then(|object| object.iter().find(|(key, _)| TOOLS.contains(&key.as_str())))
+        .map_or((None, Value::Null), |(key, args)| {
+            (Some(key.as_str()), args.clone())
+        })
+}
+
+/// How a `run_steps` call was written, for comparing agent behaviour across
+/// releases. Only tool names, argument key names and counts are kept: never a
+/// value, label, title or typed text.
+pub(super) fn batch_shape(args: &Value, result: Option<&Value>) -> Value {
+    const NAMED: &[&str] = &["role", "name", "nth", "app", "window"];
+    let steps = args["steps"].as_array().map_or(&[][..], Vec::as_slice);
+    let mut tools = std::collections::BTreeMap::<String, u64>::new();
+    let (mut named, mut tokened, mut pointed, mut expects, mut waits, mut checks) =
+        (0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
+    for step in steps {
+        let (tool, step_args) = step_parts(step);
+        match tool {
+            Some(tool) => {
+                *tools.entry(tool.into()).or_default() += 1;
+                let has = |key: &str| step_args.get(key).is_some_and(|value| !value.is_null());
+                named += u64::from(NAMED.iter().any(|key| has(key)));
+                tokened += u64::from(has("element_token") || has("element_index"));
+                pointed += u64::from(has("x") && has("y"));
+            }
+            None => checks += 1,
+        }
+        expects += u64::from(step.get("expect").is_some());
+        waits += u64::from(step.get("wait_for").is_some());
+    }
+    let structured = result.map(|result| &result["structuredContent"]);
+    let failed = structured
+        .and_then(|content| content["failed_step"].as_u64())
+        .map(|index| {
+            (
+                index,
+                usize::try_from(index)
+                    .ok()
+                    .and_then(|index| structured.map(|content| &content["steps"][index])),
+            )
+        });
+    let short = |value: Option<&Value>| {
+        value
+            .and_then(Value::as_str)
+            .filter(|text| text.len() <= 40)
+            .map(str::to_owned)
+    };
+    serde_json::json!({
+        "steps": steps.len(),
+        "tools": tools,
+        "named": named,
+        "tokened": tokened,
+        "pointed": pointed,
+        "expects": expects,
+        "waits": waits,
+        "checkOnly": checks,
+        "observe": args["observe"].is_object(),
+        "foregroundFallback": args["foreground_fallback"] == true,
+        "failedStep": failed.map(|(index, _)| index),
+        "failedPhase": failed.and_then(|(_, step)| short(step.map(|step| &step["phase"]))),
+        "failedCode": failed.and_then(|(_, step)| short(step.map(|step| &step["code"]))),
+    })
+}
+
 fn foreground(args: &Value) -> bool {
     args["delivery_mode"] == "foreground"
         || args["scope"] == "desktop"
@@ -225,6 +312,37 @@ mod tests {
             classify("launch_app", &json!({"start_minimized":true})),
             (ActivityMode::Foreground, true)
         );
+    }
+    #[test]
+    fn batch_shape_counts_spellings_and_never_keeps_values() {
+        let args = json!({"observe":{},"steps":[
+            {"set_value":{"role":"textfield","name":"Title","value":"secret-title"},
+             "expect":[{"name":"Title","value":"secret-title"}]},
+            {"tool":"click","args":{"element_token":"t1"}},
+            {"tool":"click","x":1,"y":2},
+            {"wait_for":{"text":"private text"}},
+            {"expect":[{"text":"Saved"}]}]});
+        let result = json!({"structuredContent":{"failed_step":1,"steps":[
+            {"ok":true,"tool":"set_value"},
+            {"ok":false,"phase":"find","code":"ambiguous"}]}});
+        let shape = batch_shape(&args, Some(&result));
+        assert_eq!(shape["steps"], 5);
+        assert_eq!(shape["tools"], json!({"click":2,"set_value":1}));
+        assert_eq!(shape["named"], 1);
+        assert_eq!(shape["tokened"], 1);
+        assert_eq!(shape["pointed"], 1);
+        assert_eq!(shape["expects"], 2);
+        assert_eq!(shape["waits"], 1);
+        assert_eq!(shape["checkOnly"], 2);
+        assert_eq!(shape["observe"], true);
+        assert_eq!(shape["failedStep"], 1);
+        assert_eq!(shape["failedPhase"], "find");
+        assert_eq!(shape["failedCode"], "ambiguous");
+        let text = shape.to_string();
+        for secret in ["secret-title", "private text", "Title"] {
+            assert!(!text.contains(secret), "leaked {secret}");
+        }
+        assert_eq!(batch_shape(&json!({}), None)["steps"], 0);
     }
     #[tokio::test(start_paused = true)]
     async fn foreground_waits_for_matching_painted_notice_and_lead_time() {

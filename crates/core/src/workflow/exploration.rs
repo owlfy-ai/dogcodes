@@ -127,7 +127,7 @@ pub(crate) async fn choose(
         .runtime
         .lock()
         .await
-        .invoke_with_backup(&session.core, input.to_string(), SYSTEM.to_owned())
+        .invoke_with_takeover(&session.core, input.to_string(), SYSTEM.to_owned())
         .await
         .map_err(|_| "unavailable: explorer invocation failed")?;
     let reply = text.trim();

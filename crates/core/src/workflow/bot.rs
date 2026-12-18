@@ -41,8 +41,8 @@ pub struct BotProfile {
     /// Only a local user can opt into unrestricted native worker modes.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub full_access: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub backup_executor: Option<ExecutorRef>,
+    #[serde(default, skip_serializing_if = "super::Takeover::is_default")]
+    pub takeover: super::Takeover,
     /// Index into the bundled portraits. Older profiles use the application logo.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub avatar: Option<u8>,
@@ -71,7 +71,7 @@ impl Default for BotProfile {
             name: "DogCodes".into(),
             persona: String::new(),
             system_prompt: String::new(),
-            backup_executor: None,
+            takeover: Default::default(),
             executor: None,
             model: None,
             thinking: None,
@@ -307,9 +307,15 @@ impl Core {
                 },
             ));
         };
+        // A legacy selection never grants blanket access to other providers.
+        // Already approved jobs keep their original policy in the plan.
+        let mut payload = e.payload;
+        if let Some(row) = payload.as_object_mut() {
+            row.remove("backupExecutor");
+        }
         Ok((
             e.stream_version,
-            serde_json::from_value(e.payload).map_err(|_| invalid("invalid bot configuration"))?,
+            serde_json::from_value(payload).map_err(|_| invalid("invalid bot configuration"))?,
         ))
     }
 
@@ -472,19 +478,6 @@ impl Core {
                     .is_some_and(|v| v.is_empty() || v.len() > 128 || profile.model.is_none())
                 {
                     return Err(invalid("invalid Bot reasoning effort"));
-                }
-                if let Some(backup) = &profile.backup_executor {
-                    if Some(backup) == profile.executor.as_ref() {
-                        return Err(invalid("duplicate coordinator"));
-                    }
-                    super::runtime::OrchestratorRuntime::resolve(
-                        self,
-                        &BotProfile {
-                            executor: Some(backup.clone()),
-                            ..Default::default()
-                        },
-                    )
-                    .await?;
                 }
                 if profile.executor.is_some() {
                     super::runtime::OrchestratorRuntime::resolve(self, &profile).await?;

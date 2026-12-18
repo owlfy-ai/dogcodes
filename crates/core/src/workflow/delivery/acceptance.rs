@@ -317,7 +317,14 @@ async fn ui(
     let outcome = super::super::exploration::scope(
         core,
         crate::workflow::BotProfile {
-            backup_executor: policy.backup_executor.clone(),
+            takeover: crate::workflow::runtime::Takeover::Approved(
+                policy
+                    .backup_executor
+                    .iter()
+                    .chain(&policy.takeover_executors)
+                    .cloned()
+                    .collect(),
+            ),
             executor: Some(policy.executor.clone()),
             model: policy.model.clone(),
             thinking: policy.thinking.clone(),

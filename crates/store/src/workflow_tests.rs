@@ -1136,6 +1136,94 @@ async fn bot_scopes_automatic_learning_to_explicit_user_preferences() {
 }
 
 #[tokio::test]
+async fn obsolete_bot_selection_does_not_block_editing_or_grant_cross_provider_access() {
+    use agent_core::{AppendRequest, CoreRepository};
+    use agent_protocol::{NewEvent, StreamRef, StreamType};
+    use serde_json::json;
+    let store = Arc::new(SqliteStore::open_in_memory().unwrap());
+    let core = Arc::new(Core::new(store.clone()));
+    store
+        .append(AppendRequest {
+            command_id: agent_domain::CommandId::new(),
+            idempotency_key: "old-profile".into(),
+            request_fingerprint: None,
+            expected_stream_version: Some(0),
+            artifacts: vec![],
+            events: vec![NewEvent::hub(
+                StreamRef {
+                    stream_type: StreamType::System,
+                    stream_id: "global-bot-profile".into(),
+                },
+                "bot.profile",
+                json!({"name":"old","persona":"","systemPrompt":"","learn":true,"recall":true,
+            "executor":null,"model":null,"backupExecutor":executor("removed")}),
+            )],
+        })
+        .await
+        .unwrap();
+    let mut saved = bot(&core, json!({"action":"profile"})).await.unwrap();
+    let profile: agent_core::workflow::BotProfile =
+        serde_json::from_value(saved["profile"].clone()).unwrap();
+    assert!(matches!(
+        profile.takeover,
+        agent_core::workflow::Takeover::SameProvider
+    ));
+    assert!(saved["profile"].get("backupExecutor").is_none());
+    saved["profile"]["name"] = json!("edited");
+    saved["action"] = json!("save");
+    let result = bot(&core, saved).await.unwrap();
+    assert_eq!(result["profile"]["name"], "edited");
+}
+
+#[tokio::test]
+async fn bot_takeover_respects_account_scope_and_only_retries_quota() {
+    use serde_json::json;
+    let store = Arc::new(SqliteStore::open_in_memory().unwrap());
+    let core = Arc::new(Core::new(store.clone()));
+    let primary = executor("fake");
+    for ex in [primary.clone(), executor("fake-alt")] {
+        register(&core, store.as_ref(), Arc::new(delivery::Worker(ex))).await;
+    }
+    for (version, mode, text, expected) in [
+        (0, None, "trigger quota", "quota_exhausted"),
+        (1, Some("enabled"), "trigger failure", "unavailable"),
+        (2, Some("enabled"), "trigger quota", "fake-alt"),
+        (3, Some("same_provider"), "trigger quota", "fake"),
+        (4, Some("enabled"), "trigger quota", "fake"),
+        (5, Some("off"), "trigger quota", "quota_exhausted"),
+    ] {
+        if version == 3 {
+            let mut other = primary.clone();
+            other.account_id = Some("acc_second".into());
+            register(&core, store.as_ref(), Arc::new(delivery::Worker(other))).await;
+        }
+        let mut profile = json!({"name":"Milo","persona":"","systemPrompt":"","learn":false,"recall":false,"model":null,"executor":primary});
+        if let Some(mode) = mode {
+            profile["takeover"] = json!(mode);
+        }
+        let saved = bot(
+            &core,
+            json!({"action":"save","version":version,"profile":profile}),
+        )
+        .await
+        .unwrap();
+        assert!(saved["profile"].get("backupExecutor").is_none());
+        bot(&core,json!({"action":"send","version":version+1,"text":text,"requestId":agent_domain::CommandId::new()})).await.unwrap();
+        let inbox = wait_bot(&core).await;
+        let reply = &inbox["items"][0]["data"]["response"];
+        if expected.starts_with("fake") {
+            assert_eq!(reply["orchestrator"], expected, "{reply}");
+            assert_eq!(reply["takenOverFrom"], "fake");
+            assert_eq!(reply["text"], format!("{expected} took over"));
+        } else {
+            assert_eq!(reply["error"], expected, "{reply}");
+            assert!(reply.get("takenOverFrom").is_none());
+        }
+    }
+    assert!(core.bootstrap().await.unwrap().tasks.is_empty());
+}
+
+#[tokio::test]
 async fn bot_semantic_memory_updates_are_scoped_and_grounded() {
     use serde_json::json;
     let store = Arc::new(SqliteStore::open_in_memory().unwrap());

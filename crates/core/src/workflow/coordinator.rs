@@ -26,6 +26,13 @@ pub enum Event {
         task: agent_domain::TaskId,
     },
     Lease,
+    // Live selection is recorded so replay never re-reads the quota catalog.
+    Takeover {
+        executor: agent_domain::ExecutorRef,
+    },
+    AwaitQuota {
+        until: i64,
+    },
     Import {
         result: agent_protocol::workflow::Imported,
     },
@@ -63,7 +70,8 @@ impl Event {
     pub(super) fn name(&self) -> &'static str {
         match self {
             Self::Interrupt { .. } => "workflow.interrupting",
-            Self::Lease => "workflow.consulting",
+            Self::Lease | Self::Takeover { .. } => "workflow.consulting",
+            Self::AwaitQuota { .. } => "workflow.retry_consult",
             Self::Import { .. } => "workflow.imported",
             Self::Observed {
                 observation: Some(o),
@@ -149,6 +157,7 @@ pub(super) fn validate(p: &Plan) -> Result<()> {
         || !(1..=64).contains(&s.max_starts)
         || p.nodes.len() > usize::from(s.max_starts)
         || s.executor.installation_id.is_none()
+        || !super::runtime::valid_takeovers(s)
         || s.backup_executor
             .as_ref()
             .is_some_and(|e| e.installation_id.is_none() || e == &s.executor)
@@ -177,6 +186,7 @@ pub(super) fn validate(p: &Plan) -> Result<()> {
             || child.plan.supervision.as_ref().is_none_or(|c| {
                 c.parent.is_none()
                     || c.backup_executor != s.backup_executor
+                    || c.takeover_executors != s.takeover_executors
                     || c.executor != s.executor
                     || c.model != s.model
                     || c.thinking != s.thinking
@@ -552,6 +562,7 @@ fn next_coordinator<'a>(
 ) -> (&'a agent_domain::ExecutorRef, i64) {
     std::iter::once(&policy.executor)
         .chain(policy.backup_executor.iter())
+        .chain(&policy.takeover_executors)
         .map(|e| {
             let available = desk
                 .quota_blocks
@@ -747,11 +758,37 @@ pub(super) fn apply(w: &mut Workflow, event: Event, at: i64) -> Result<()> {
         {
             desk.interrupted.insert(task);
         }
-        Event::Lease if desk.attention.is_none() && at < desk.deadline => {
+        Event::AwaitQuota { until }
+            if desk.attention.is_none()
+                && desk.pending.is_some()
+                && at < until
+                && until < desk.deadline
+                && desk
+                    .quota_blocks
+                    .iter()
+                    .any(|q| q.executor == policy.executor && q.until > at) =>
+        {
+            desk.retry_consult_at = Some(until);
+        }
+        Event::Lease | Event::Takeover { .. } if desk.attention.is_none() && at < desk.deadline => {
             if desk.retry_consult_at.is_some_and(|t| at < t) {
                 return Err(bad());
             }
-            let (executor, ready) = next_coordinator(policy, desk, at);
+            let (default, ready) = next_coordinator(policy, desk, at);
+            let executor = if let Event::Takeover { ref executor } = event {
+                if default == &policy.executor
+                    || !policy.takeover_executors.contains(executor)
+                    || desk
+                        .quota_blocks
+                        .iter()
+                        .any(|q| &q.executor == executor && q.until > at)
+                {
+                    return Err(bad());
+                }
+                executor
+            } else {
+                default
+            };
             if ready > at {
                 return Err(bad());
             }

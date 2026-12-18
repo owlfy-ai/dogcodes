@@ -27,7 +27,7 @@ pub(super) struct Pool<'a>(Vec<Candidate<'a>>);
 
 // Callers clamp to a finite non-negative range before rounding.
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-fn remaining(q: &QuotaSnapshot, model: Option<&str>, now: i64) -> Option<u8> {
+pub(super) fn remaining(q: &QuotaSnapshot, model: Option<&str>, now: i64) -> Option<u8> {
     if q.stale_after_unix_ms <= now {
         return None;
     }

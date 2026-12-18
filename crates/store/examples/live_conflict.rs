@@ -326,7 +326,8 @@ async fn main() -> Result<(), Error> {
             checks: vec![Check::Node, Check::Acceptance],
         }),
         supervision: Some(Box::new(Supervision {
-            backup_executor:coordinator.then(||codex.clone()),
+            backup_executor:None,
+            takeover_executors:coordinator.then(||codex.clone()).into_iter().collect(),
             executor: lead,
             model: None,
             thinking: None,

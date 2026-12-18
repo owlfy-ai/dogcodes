@@ -89,7 +89,7 @@
 }
 .be-portraits button[aria-pressed=true] { outline: 2px solid var(--green); outline-offset: 3px; }
 .be-portraits button:hover { transform: translateY(-2px); }
-.bot-settings textarea, .bot-settings input[name="bot-name"], .be-choice, .be-field .composer-model-trigger {
+.bot-settings textarea, .bot-settings input[name="bot-name"], .be-field .composer-model-trigger {
   width: 100%;
   min-width: 0;
   border-radius: 10px;
@@ -127,7 +127,7 @@
   min-height: 47px;
   border-radius: 10px;
 }
-.be-summary:hover, .be-choice:hover, .be-field .composer-model-trigger:hover { background: color-mix(in srgb,currentColor 5%,var(--panel)); }
+.be-summary:hover, .be-field .composer-model-trigger:hover { background: color-mix(in srgb,currentColor 5%,var(--panel)); }
 .be-symbol { width: 1.36em; height: 1.36em; color: var(--be-subtle); flex: none; }
 .be-value {
   margin-inline-start: auto;
@@ -140,16 +140,14 @@
   font-weight: 400;
   font-size: .97em;
 }
-.be-value > span, .be-choice > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.be-value .agent-icon.small, .be-choice .agent-icon.small { width: 17px; height: 17px; margin: 0; flex: none; }
-.be-summary .dropdown-chevron, .be-choice .dropdown-chevron { flex: none; color: var(--muted); }
+.be-value > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.be-value .agent-icon.small { width: 17px; height: 17px; margin: 0; flex: none; }
+.be-summary .dropdown-chevron { flex: none; color: var(--muted); }
 .be-summary[aria-expanded=true] .dropdown-chevron { transform: rotate(180deg); }
 .be-warn { color: color-mix(in srgb, #eb9227 72%,currentColor); }
 .be-detail { padding: 0 14px 15px; display: grid; gap: 12px; grid-template-columns: minmax(0,1fr); }
 .bot-settings .be-field { position: relative; display: grid; gap: 12px; grid-template-columns: 1fr minmax(0, 64%); align-items: center; }
-.be-choice { display: flex; align-items: center; gap: 6px; text-align: start; }
-.be-choice .dropdown-chevron { margin-inline-start: auto; }
-.be-choice, .be-field .composer-model-trigger { padding: 6px 10px; font-size: 1em; border-radius: 8px; }
+.be-field .composer-model-trigger { padding: 6px 10px; font-size: 1em; border-radius: 8px; }
 .be-field .composer-model-trigger { height: auto; min-height: 34px; }
 .be-field .composer-model-trigger .composer-model-name { font-weight: 400; }
 .bot-settings .be-access, .bot-settings .be-switch { display: flex; align-items: center; gap: 10px; cursor: pointer; font-weight: 450; }

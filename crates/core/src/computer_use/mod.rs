@@ -654,6 +654,7 @@ impl Endpoint {
                     started.elapsed().as_millis(),
                     planned_activity.as_ref(),
                     turn.as_ref(),
+                    request["params"].get("arguments").unwrap_or(&Value::Null),
                 )
                 .await;
             if let (Some(item), Ok(value)) = (item, &result) {
@@ -722,6 +723,7 @@ impl Endpoint {
         elapsed: u128,
         activity: Option<&ComputerActivity>,
         turn: Option<&(TurnId, ProviderId)>,
+        arguments: &Value,
     ) -> Option<String> {
         let id = CommandId::new();
         let images = result
@@ -740,6 +742,9 @@ impl Endpoint {
             "computer_use.action",
             json!({"taskId":self.task,"tool":tool,"elapsedMs":elapsed,"imageCount":images,"transportOk":result.is_some(),"isError":result.and_then(|result| result["isError"].as_bool()),"effect":result.and_then(|result| result.pointer("/structuredContent/effect")).filter(|value| value.is_string()),"mode":activity.map(|activity|activity.mode),"foregroundPossible":activity.map(|activity|activity.foreground_possible)}),
         );
+        if tool == "run_steps" {
+            event.payload["batch"] = activity::batch_shape(arguments, result);
+        }
         if let Some((turn, provider)) = turn {
             event.payload["turnId"] = json!(turn);
             event.payload["providerId"] = json!(provider);

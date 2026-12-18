@@ -462,7 +462,7 @@ impl Core {
                 break json!({"error":"tool_limit"});
             }
             let reply = match runtime
-                .invoke_with_backup(self, prompt, turn.system.clone())
+                .invoke_with_takeover(self, prompt, turn.system.clone())
                 .await
             {
                 Ok(reply) => reply,
@@ -498,7 +498,7 @@ impl Core {
                         "You are {}. Persona: {}\n{}\n{}",
                         profile.name, profile.persona, profile.system_prompt, SOURCE_ANSWER
                     );
-                    let final_reply = runtime.invoke_with_backup(self, prompt, system).await?;
+                    let final_reply = runtime.invoke_with_takeover(self, prompt, system).await?;
                     // This inference is terminal. Even a valid tool call cannot
                     // re-enter the loop, dispatch work or change a workflow.
                     break match parse(&final_reply) {
@@ -602,10 +602,8 @@ impl Core {
                                     || !d.criteria.is_empty())
                         })
                         .map(|d| agent_protocol::workflow::Supervision {
-                            backup_executor: profile
-                                .backup_executor
-                                .clone()
-                                .filter(|e| e != &primary),
+                            backup_executor: None,
+                            takeover_executors: vec![],
                             executor: primary.clone(),
                             model: profile.model.clone(),
                             thinking: profile.thinking.clone(),
@@ -636,6 +634,10 @@ impl Core {
                             continue;
                         }
                         break fault.error();
+                    }
+                    if let Some(policy) = &mut supervision {
+                        policy.takeover_executors =
+                            self.takeover_pool(&primary, &profile.takeover).await;
                     }
                     if !partners.is_empty() {
                         let Some(s) = supervision.as_mut() else {
@@ -1113,6 +1115,9 @@ impl Core {
         }
         if let Some(fault) = corrected {
             answer["correctionReason"] = json!(fault);
+        }
+        if runtime.executor != primary {
+            answer["takenOverFrom"] = json!(primary.provider_id);
         }
         answer["orchestrator"] = json!(runtime.executor.provider_id);
         Ok(answer)

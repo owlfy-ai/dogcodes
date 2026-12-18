@@ -296,7 +296,7 @@ export function BotRun({
       : !coordinating ? null
       : primaryActive
       ? providerLabel(primary.providerId, lang) + " · " + (restored ? b.switchedBack : b.coordinatingAgain)
-      : b.coordinatorLabel + " · " + providerLabel(primary.providerId, lang) + " → " + providerLabel(coordinating.providerId, lang)
+      : b.coordinatorLabel + " · " + b.handoff(providerLabel(primary.providerId, lang), providerLabel(coordinating.providerId, lang))
     : null;
   const hubProvider = coordinatorLabel ? (coordinating ?? latestBlock?.executor)?.providerId : planner;
   const needsInput = infos.some((info) => pendingAction(info.latest, tasks));
@@ -391,7 +391,7 @@ export function BotRun({
       if (switched || resumed) {
         const note = executorKey(current) === executorKey(primary)
           ? b.switchedBack + " · " + providerLabel(current.providerId, lang)
-          : b.coordinatorLabel + " · " + providerLabel(previous.providerId, lang) + " → " + providerLabel(current.providerId, lang);
+          : b.coordinatorLabel + " · " + b.handoff(providerLabel(previous.providerId, lang), providerLabel(current.providerId, lang));
         log.push({ key: "coordinator-" + wake.ticket, at, note });
       }
       previous = current;

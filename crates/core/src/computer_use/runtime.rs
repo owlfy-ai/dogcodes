@@ -387,7 +387,7 @@ fn compact_schema(value: &mut Value) {
     }
     if value["name"] == "run_steps" {
         value["description"] = json!(
-            "Run 1–32 known actions or wait_for/expect checks, stopping on failure. Steps: {tool,args}, {click:{...}}, {wait_for:{...}}. Use observe:{} for one final read. Wait for observed completion/loading state, not a guessed title. Inspect partial results and truncated reads before recovery; never replay uncertain actions automatically."
+            "Run 1–32 known actions or wait_for/expect checks, stopping on failure. Steps: {tool,args}, {click:{...}}, {wait_for:{...}}. A step can name its target without an earlier read: args may use role/name/nth/app/window instead of element_token; several matches fail and list candidates. For a form, put each set_value before its expect:[{name,value}] check and the submit click after them, so a mismatch stops the batch before anything is submitted; a set_value result of not_committed or unproven needs a separate read. Use observe:{} for one final read. Wait for observed completion/loading state, not a guessed title. Inspect partial results and truncated reads before recovery; never replay uncertain actions automatically."
         );
         value["inputSchema"]["properties"]["steps"]["maxItems"] = json!(32);
     }
@@ -560,6 +560,26 @@ mod tests {
                 .as_str()
                 .unwrap()
                 .contains("{tool,args}")
+        );
+        // The driver's by-name targeting and value read-back must stay
+        // discoverable: the per-field schema text alone does not explain them.
+        let description = schema["description"].as_str().unwrap();
+        for hint in ["role/name/nth/app/window", "expect:[{name,value}]", "not_committed"] {
+            assert!(description.contains(hint), "missing {hint}");
+        }
+    }
+    #[test]
+    fn named_form_batch_passes_validation() {
+        assert!(
+            validate_call(
+                "run_steps",
+                &json!({"app":"Notes","steps":[
+                    {"set_value":{"role":"textfield","name":"Title","value":"x"},
+                     "expect":[{"name":"Title","value":"x"}]},
+                    {"click":{"role":"button","name":"Save"},"expect":[{"text":"Saved"}]}],
+                    "observe":{}})
+            )
+            .is_ok()
         );
     }
 }

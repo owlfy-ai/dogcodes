@@ -212,13 +212,61 @@ impl Core {
         Ok(Some(decision))
     }
 
+    async fn consultation_lease(&self, w: &Workflow) -> Result<Event> {
+        let policy = w
+            .plan
+            .supervision
+            .as_ref()
+            .ok_or_else(|| invalid("no coordinator"))?;
+        let desk = w.desk.as_ref().ok_or_else(|| invalid("no desk"))?;
+        let now = Utc::now().timestamp_millis();
+        let blocked = |ex: &agent_domain::ExecutorRef| {
+            desk.quota_blocks
+                .iter()
+                .filter(|q| q.executor == *ex && q.until > now)
+                .map(|q| q.until)
+                .max()
+        };
+        if policy.takeover_executors.is_empty() || blocked(&policy.executor).is_none() {
+            return Ok(Event::Lease);
+        }
+        let eligible = policy
+            .takeover_executors
+            .iter()
+            .filter(|e| blocked(e).is_none())
+            .cloned()
+            .collect();
+        let (choices, reset) = self
+            .takeover_choices(&policy.executor, &workflow::Takeover::Approved(eligible))
+            .await;
+        if let Some(executor) = choices.into_iter().next() {
+            return Ok(Event::Takeover { executor });
+        }
+        let retry = std::iter::once(&policy.executor)
+            .chain(&policy.takeover_executors)
+            .filter_map(blocked)
+            .chain(reset)
+            .min();
+        Ok(match retry {
+            Some(until) if until < desk.deadline => Event::AwaitQuota { until },
+            _ => attention("coordinator_quota_exhausted"),
+        })
+    }
+
     async fn start_consultation(self: &Arc<Self>, w: &Workflow) -> Result<()> {
+        if self.coordinating.lock().await.contains(&w.id) {
+            return Ok(());
+        }
+        let lease = self.consultation_lease(w).await?;
+        if !matches!(lease, Event::Lease | Event::Takeover { .. }) {
+            return self.record_coordination(w, lease).await;
+        }
         let mut live = self.coordinating.lock().await;
         if !live.insert(w.id.clone()) {
             return Ok(());
         }
         let core = self.clone();
-        if let Err(e) = self.record_coordination(w, Event::Lease).await {
+        if let Err(e) = self.record_coordination(w, lease).await {
             live.remove(&w.id);
             return Err(e);
         }

@@ -21,7 +21,7 @@ export interface Plan {
   schedule?: {firstAt:string;everyMinutes:number;count:number};
   fullAccess?: boolean;
   supervision?: {
-    backupExecutor?: ExecutorRef; executor: ExecutorRef; model: string | null; maxTurns:number; maxMinutes:number; stallMinutes:number; maxStarts:number;
+    takeoverExecutors?: ExecutorRef[]; executor: ExecutorRef; model: string | null; maxTurns:number; maxMinutes:number; stallMinutes:number; maxStarts:number;
     criteria:{label:string;kind:"behavior"|"explore"|"ui"|"contract"|"regression"}[];
     watchPr?:{repository:string; number:number; trigger:"feedback"|"green"|"settled"} | null;
     patrolMinutes?: number; patrolCount?: number;

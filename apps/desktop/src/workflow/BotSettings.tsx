@@ -8,7 +8,6 @@ import { executorKey } from "../agentOptions";
 import { LoadingStatus } from "../LoadingStatus";
 import { useModelCatalog } from "../useModelCatalog";
 import { AgentIcon, providerLabel } from "../agentPresentation";
-import { AgentField } from "./AgentField";
 import type { WorkflowRequest } from "./types";
 
 import { AppDialog, ConfirmDialog, DialogButton } from "../AppDialog";
@@ -25,7 +24,7 @@ export interface Settings {
     persona: string;
     systemPrompt: string;
     executor: ExecutorRef | null;
-    backupExecutor?: ExecutorRef | null;
+    takeover?: "same_provider" | "enabled" | "off";
     model: string | null;
     thinking?: string | null;
     fullAccess?: boolean;
@@ -100,15 +99,12 @@ export function BotSettings({ initial, client, request, onClose, section = "main
   const needsChoice = !loading && !key && enabled.length > 0 && !automatic;
   const noAgents = !loading && !enabled.length;
   const detail = options.find(o => o.key === executorKey(primary))?.detail;
-  const backups = options.filter(o => o.key !== executorKey(primary));
-  const backupKey = profile.backupExecutor ? executorKey(profile.backupExecutor) : "";
-  const backup = backups.find(o => o.key === backupKey);
   const catalog = useModelCatalog(runtimes.cache, executor, null, undefined, profile.model, !!profile.model, busy);
   const models = catalog.loading || !executor ? undefined : catalog.catalog.models.filter(m => !m.unavailableReason);
   const selected = models?.find(m => m.id === profile.model);
   const efforts = selected?.thinkingOptions ?? [];
   const legacy = profile.autonomy === "suggest" || profile.autonomy === "collaborate";
-  const invalidAgent = !loading && ((!!key && !executor) || (!!backupKey && !backup) ||
+  const invalidAgent = !loading && ((!!key && !executor) ||
     (!!models && ((!!profile.model && !selected) || (!!profile.thinking && !efforts.some(e => e.id === profile.thinking)))));
   const tooLong = {
     name: bytes(profile.name.trim()) > 120,
@@ -119,7 +115,7 @@ export function BotSettings({ initial, client, request, onClose, section = "main
   const dirty = (Object.keys(profile) as (keyof Profile)[]).some(field =>
     JSON.stringify(profile[field] ?? null) !== JSON.stringify(base.profile[field] ?? null));
   const canSave = !busy && !!profile.name.trim() && !overflow && !invalidAgent && !(needsChoice && !initial) &&
-    !(loading && (!initial || key || backupKey)) && !(profile.model && !models);
+    !(loading && (!initial || key)) && !(profile.model && !models);
 
   const update = (patch: Partial<Profile>) => {
     setError("");
@@ -212,9 +208,16 @@ export function BotSettings({ initial, client, request, onClose, section = "main
                 <span>{c.mainAgent}</span>
                 <BotModelPicker runtimes={runtimes} profile={profile} disabled={busy} choose={update} />
               </div>
-              {(!!backups.length || !!backupKey) && <AgentField options={backups} label={c.secondaryAgent}
-                fallback={c.off} value={profile.backupExecutor} onChange={backupExecutor => update({ backupExecutor })} />}
-              {backupKey && <small>{c.backupHint}</small>}
+              <label className="be-switch">
+                <span>{c.takeover}<small>{c.takeoverHint}</small></span>
+                <input role="switch" type="checkbox" name="bot-takeover" checked={profile.takeover !== "off"}
+                  onChange={e => update({ takeover: e.target.checked ? "same_provider" : "off" })} />
+              </label>
+              {profile.takeover !== "off" && <label className="be-switch">
+                <span>{c.crossProvider}<small>{c.crossProviderHint}</small></span>
+                <input role="switch" type="checkbox" name="bot-cross-provider" checked={profile.takeover === "enabled"}
+                  onChange={e => update({ takeover: e.target.checked ? "enabled" : "same_provider" })} />
+              </label>}
             </>}
           </SettingRow>
           <SettingRow {...row("permission")} title={c.executionPermission} alert={!legacy && profile.fullAccess}

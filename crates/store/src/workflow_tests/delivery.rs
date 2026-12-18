@@ -404,7 +404,7 @@ impl AgentDriver for Worker {
         "fixture"
     }
     fn supports_tool_free_session(&self) -> bool {
-        self.0.provider_id.as_str() == "fake"
+        matches!(self.0.provider_id.as_str(), "fake" | "fake-alt")
     }
     async fn create_tool_free_session(
         &self,
@@ -438,9 +438,24 @@ impl AgentDriver for Worker {
         r: PromptRequest,
     ) -> Result<DriverEventStream, DriverError> {
         let provider = self.0.provider_id.as_str();
-        let text = if provider == "fake" {
+        let text = if matches!(provider, "fake" | "fake-alt") {
             let input: Value = serde_json::from_str(&r.prompt).unwrap();
-            if input["notes"].is_array() && input["query"].is_string() {
+            if input["user"] == "trigger quota" || input["user"] == "trigger failure" {
+                if provider == "fake" && self.0.account_id.is_none() {
+                    if input["user"] == "trigger failure" {
+                        return Err(DriverError::CapabilityUnavailable("session failed".into()));
+                    }
+                    return Ok(Box::pin(futures::stream::iter([
+                        Ok(DriverEvent::TurnStarted {
+                            native_turn_id: None,
+                        }),
+                        Ok(DriverEvent::TurnQuotaExhausted {
+                            resets_at_unix: None,
+                        }),
+                    ])));
+                }
+                format!("<answer>{provider} took over</answer>")
+            } else if input["notes"].is_array() && input["query"].is_string() {
                 if input["query"] == "我偏好分两次提交" || input["query"] == "检索约定"
                 {
                     "[]".into()
@@ -1761,6 +1776,7 @@ require('http').createServer((req,res)=>{
     plan.supervision = Some(Box::new(Supervision {
         executor: executor("fake"),
         backup_executor: None,
+        takeover_executors: vec![],
         model: None,
         thinking: None,
         criteria: vec![Criterion {

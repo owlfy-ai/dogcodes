@@ -574,7 +574,7 @@ it("asks for a primary account if automatic routing is ambiguous", async () => {
   }});
 });
 
-it("shows the backup agent's live quota and does not submit a picker search", async () => {
+it("keeps one primary model picker and does not submit a picker search", async () => {
   const { client, workflow } = homeClient();
   const views = [{ providerId: "codex", installationId: "second", diagnostic: null, quota: {
     windows: [{ id: "five-hour", windowMinutes: 300, usedPercent: 25, resetsAtUnix: null, scope: null }],
@@ -594,45 +594,35 @@ it("shows the backup agent's live quota and does not submit a picker search", as
   await act(async () => { document.dispatchEvent(escape); });
   expect(escape.defaultPrevented).toBe(true);
   expect(document.querySelector("dialog .composer-model-menu")).toBeNull();
-  await click(document.querySelector(".be-choice")!);
-  expect(document.querySelector(".composer-model-menu[data-agent-only] .model-quota-value")?.textContent).toBe("75%");
-  expect(document.querySelector(".composer-model-menu[data-agent-only]")?.textContent).not.toContain("Antigravity");
-  await click(document.querySelector('.composer-model-menu[data-agent-only] [aria-label="Codex"]')!);
+  expect(document.querySelectorAll(".bot-settings .composer-model-trigger")).toHaveLength(1);
+  expect(document.querySelector("dialog")?.textContent).not.toContain("备用助手");
+  const takeover = document.querySelector<HTMLInputElement>("[name=bot-takeover]")!;
+  const cross = document.querySelector<HTMLInputElement>("[name=bot-cross-provider]")!;
+  expect(takeover.checked).toBe(true);
+  expect(cross.checked).toBe(false);
+  await click(cross);
   expect(workflow).toHaveBeenCalledTimes(1);
   await click(document.querySelector("dialog button[type=submit]")!);
   expect(workflow).toHaveBeenLastCalledWith({type: "bot", request: {
-    action: "save", version: 0, profile: expect.objectContaining({ backupExecutor: {providerId:"codex",installationId:"second"} }),
+    action: "save", version: 0, profile: expect.objectContaining({ takeover: "enabled" }),
   }});
 });
 
-it("searches the backup rail by account, excludes only the primary login and can clear the choice", async () => {
+it("clears cross-provider consent when automatic takeover is disabled", async () => {
   const { client, workflow } = homeClient();
-  const work = { ...executor, accountId: "acc_backup" };
-  const accounts = { revision: 1, accounts: [{ ...work, label: "工作账号", signedIn: true,
-    ready: true, email: "team@example.org", plan: null, organization: null }] };
-  workflow.mockResolvedValueOnce({ automatic: executor, choices: [executor, work, { providerId: "codex", installationId: "second" }] });
-  await act(async () => root.render(<AgentAccountsContext.Provider value={accounts}>
-    <BotSettings client={client} request={client.workflow!} onClose={vi.fn()} section="agent" />
-  </AgentAccountsContext.Provider>));
-  await enterText("Atlas", "[name=bot-name]");
-  const trigger = document.querySelector<HTMLButtonElement>(".be-choice")!;
-  await click(trigger);
-  const search = ".composer-model-menu[data-agent-only] .composer-model-search input";
-  expect(document.querySelector(".agent-picker-menu")).toBeNull();
-  expect(document.querySelectorAll(".composer-model-rail .agent-picker-option")).toHaveLength(2);
-  await enterText("工作", search);
-  expect(document.querySelectorAll(".composer-model-rail .agent-picker-option")).toHaveLength(1);
-  expect(document.querySelector(".composer-model-rail .agent-picker-option")?.getAttribute("aria-label")).toBe("Antigravity · 工作账号");
-  await act(async () => { document.querySelector(search)!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
-  expect(workflow).toHaveBeenCalledTimes(1);
-  expect(trigger.textContent).toContain("工作账号");
-  expect(document.querySelector(search)).toBeNull();
-  await click(trigger);
-  await click(buttonNamed("不启用"));
-  expect(trigger.textContent).toBe("不启用");
+  const initial = { ...mockProfile, profile: { ...mockProfile.profile, takeover: "enabled" as const } };
+  await act(async () => root.render(
+    <BotSettings initial={initial} client={client} request={client.workflow!} onClose={vi.fn()} section="agent" />
+  ));
+  const toggle = document.querySelector<HTMLInputElement>("[name=bot-takeover]")!;
+  await click(toggle);
+  expect(document.querySelector("[name=bot-cross-provider]")).toBeNull();
+  await click(toggle);
+  expect(document.querySelector<HTMLInputElement>("[name=bot-cross-provider]")?.checked).toBe(false);
+  await click(toggle);
   await click(document.querySelector("dialog button[type=submit]")!);
   expect(workflow).toHaveBeenLastCalledWith({ type: "bot", request: {
-    action: "save", version: 0, profile: expect.objectContaining({ backupExecutor: null }),
+    action: "save", version: 0, profile: expect.objectContaining({ takeover: "off" }),
   }});
 });
 
@@ -916,12 +906,20 @@ it("shows the exhausted executor and its replacement on the task card", async ()
   expect(host.querySelector('[data-node="n2"] .br-error')).toBeNull();
 });
 
+it("shows an account change in chat without repeating the provider", async () => {
+  const { add, render } = inlineRun(false);
+  add("bot.reply", { name: "Milo", response: { orchestrator: "codex", takenOverFrom: "codex", text: "完成" } });
+  await render();
+  expect(host.textContent).toContain("Codex · 已切换账号");
+  expect(host.textContent).not.toContain("Codex → Codex");
+});
+
 it.each([false, true])("keeps quota wait and recovery in the graph (restored=%s)", async (restored) => {
   const { flow, add, step, render } = inlineRun(true);
   const primary = flow.plan.nodes[0].executor;
   const backup = flow.plan.nodes[2].executor;
   const retryAt = Date.now() + 60_000;
-  flow.plan.supervision = { executor: primary, backupExecutor: backup } as Plan["supervision"];
+  flow.plan.supervision = { executor: primary, takeoverExecutors: [backup] } as Plan["supervision"];
   flow.desk = {
     quotaBlocks: [{ at: 1, ticket: 1, executor: primary, until: retryAt }],
     history: (restored ? [backup, primary] : [backup]).map((coordinator, i) => ({
