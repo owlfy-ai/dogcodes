@@ -2,7 +2,7 @@
 
 This is an opt-in isolated macOS acceptance record, not a test that should run against a user's application data. Product code was unchanged. Service endpoint tokens are read locally by `client.py` and are never saved in evidence.
 
-The workflow below records the historical soft-delete/restore contract. It is not the current permanent-deletion acceptance procedure. Raw captures stay local; see the [source evidence policy](../../../docs/implementation/source-evidence.md). Revalidate the current protocol and use fresh isolated data before adapting these scripts.
+The workflow below records the historical soft-delete/restore contract. It is not the current permanent-deletion acceptance procedure. Raw captures stay local. Revalidate the current protocol and use fresh isolated data before adapting these scripts.
 
 ## Recorded workflow
 

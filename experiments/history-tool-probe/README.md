@@ -11,4 +11,4 @@ before reuse. `HISTORY_PROBE_RESUME_ROOT`, when explicitly set, must refer only 
 the operator's prior isolated probe output, never production application data.
 
 Generated JSON, traces and fixture text remain local and are excluded from source
-release. See the [evidence policy](../../docs/implementation/source-evidence.md).
+release.

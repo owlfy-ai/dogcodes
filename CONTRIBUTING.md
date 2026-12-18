@@ -83,9 +83,8 @@ for the planned mobile client, which will talk to the same service.
 - Match the style of the surrounding code; keep `unsafe` out of the workspace.
 - Frontend UI conventions (loading states, tooltips, agent pickers) are in
   [`apps/desktop/src/AGENTS.md`](apps/desktop/src/AGENTS.md).
-- Project status lives in [`docs/CURRENT_WORK.md`](docs/CURRENT_WORK.md); design notes and
-  verification records are under `docs/implementation/`. Most internal notes are in
-  Chinese; English contributions are welcome.
+- Keep internal project notes and verification records in the ignored root `docs/` directory.
+  Public README translations and images live in `.github/i18n/` and `.github/images/readme/`.
 - Signing and notarization settings are local only; see [`release/README.md`](release/README.md).
   Do not commit filled-in signing files.
 

@@ -45,7 +45,7 @@ Safety boundaries:
 
 The report includes both a raw SHA and a canonical SHA computed after recursively sorting JSON object keys. Compatibility gates use the canonical SHA because some Codex versions emit semantically identical objects in nondeterministic key order.
 
-Committed facts belong in `fixtures/` and `docs/compatibility/codex.md`. Do not commit a user's raw stderr, paths, account fields, thread identifiers, prompts, or complete generated bundles.
+Committed facts belong in `fixtures/`. Do not commit a user's raw stderr, paths, account fields, thread identifiers, prompts, or complete generated bundles.
 
 ## Offline sanitized diagnostic copies
 
@@ -77,6 +77,3 @@ cargo run -p codex-app-server-probe -- \
 - Existing summary-report fixtures are a different format and remain unchanged. This boundary does
   not retrofit the older probe report paths. There is no production recorder, rotation/retention,
   compression, or repository-wide CI scan yet.
-
-Implementation, budgets, synthetic CLI tests and handoff:
-[`m1-s5-raw-diagnostics.md`](../../docs/implementation/m1-s5-raw-diagnostics.md).
