@@ -8,7 +8,7 @@ const base = 'a'.repeat(40);
 const head = 'b'.repeat(40);
 
 test('documentation skips builds, including documentation next to Rust code', () => {
-  assert.deepEqual(classifyChanges(['README.md', 'docs/images/example.png', 'crates/core/README.md', 'LICENSE']), none);
+  assert.deepEqual(classifyChanges(['README.md', '.github/images/readme/en/example.png', '.github/i18n/README.zh-CN.md', 'crates/core/README.md', 'LICENSE']), none);
 });
 
 test('frontend changes avoid all native jobs; mixed changes keep both', () => {

@@ -8,4 +8,4 @@ Tauri embeds a cached copy of the icon in the development executable. `build.rs`
 
 ## Design provenance
 
-The original side-profile artwork was simplified with the imagegen tool at the user's request. `icon-master.png` is the checked-in square source for Tauri icon generation. Exploratory variants remain local and are excluded from the source release under the [source evidence policy](../../../../docs/implementation/source-evidence.md).
+The original side-profile artwork was simplified with the imagegen tool at the user's request. `icon-master.png` is the checked-in square source for Tauri icon generation. Exploratory variants remain local and are excluded from the source release.

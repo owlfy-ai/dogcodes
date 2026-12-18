@@ -7,7 +7,7 @@ export const publicExperimentFixtures = new Set([
 ]);
 export function localArtifactPath(path) {
   const lower = path.toLowerCase();
-  if (lower.startsWith('output/') || lower.startsWith('artifacts/')) return true;
+  if (lower.startsWith('docs/') || lower.startsWith('output/') || lower.startsWith('artifacts/')) return true;
   return lower.startsWith('experiments/') && /\.(jsonl?|log|txt|png|jpe?g|webp|svg|html|zip)$/.test(lower)
     && !publicExperimentFixtures.has(path);
 }

@@ -13,7 +13,7 @@ function option(name, fallback) {
 }
 const base = new URL(option('--base-url', 'http://localhost:1420/'));
 if (!['127.0.0.1', 'localhost', '[::1]'].includes(base.hostname)) throw new Error('Use a local Vite server for documentation screenshots.');
-const output = path.resolve(option('--output', path.join(root, 'docs/images/readme')));
+const output = path.resolve(option('--output', path.join(root, 'artifacts/readme')));
 const modulePath = option('--playwright-module', null);
 const { chromium } = await import(modulePath ? pathToFileURL(path.resolve(modulePath)).href : 'playwright');
 const browser = await chromium.launch({ headless: true, channel: option('--browser', 'chrome') });
