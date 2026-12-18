@@ -1,4 +1,4 @@
-//! Pass comparison metadata to the Agent; Diff blobs belong to preview/undo only.
+//! Workspace reviews use metadata. Tool-free consultations use bounded frozen diff excerpts.
 use super::ReviewSnapshot;
 use super::service::ReviewContext;
 use agent_domain::{RunId, TaskId, TurnId};
@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 #[serde(rename_all = "camelCase")]
 pub struct ProjectReviewRequest {
     pub task_id: TaskId,
+    pub consultation: Option<Value>,
     pub turn_id: Option<TurnId>,
     #[serde(default)]
     pub source_snapshot: Option<String>,
@@ -31,19 +32,112 @@ pub async fn project_review_packet(
         request
             .source_snapshot
             .as_ref()
-            .and_then(|id| cache.get(id))
+            .and_then(|id| cache.get(id.strip_prefix("consult:").unwrap_or(id)))
             .filter(|snapshot| snapshot.task_id == request.task_id.as_str())
             .cloned()
             .ok_or("backendText.m463dcdc7")?
     };
+    if let Some(c) = &request.consultation {
+        let mode = c["mode"].as_str().ok_or("backendText.ma7d39297")?;
+        let mut packet = metadata(&snapshot, mode != "review")?;
+        packet["snapshotId"] = json!(request.source_snapshot);
+        packet["excerpt"] = if matches!(mode, "compare" | "review") {
+            let store = super::ReviewStore::open(state.review.directory.clone())?;
+            json!(excerpt(&snapshot, &store)?)
+        } else {
+            json!("")
+        };
+        return Ok(packet);
+    }
     assemble(&snapshot)
 }
 
+// Only changed hunks and a few context lines. Read the same immutable objects
+// for every participant, never the live checkout, including on SSH targets.
+fn excerpt(snapshot: &ReviewSnapshot, store: &super::ReviewStore) -> Result<String, String> {
+    use agent_workspace::review::text::BlockKind;
+    use redaction::{DeterministicRedactor, SecretRedactor};
+    use std::fmt::Write;
+    let mut text = String::new();
+    let mut budget = 16 * 1024 * 1024;
+    'roots: for (i, root) in snapshot.roots.iter().enumerate() {
+        for file in &root.files {
+            if text.len() > 48000 || budget == 0 {
+                text.push_str("[remaining files omitted]");
+                break 'roots;
+            }
+            let _ = writeln!(text, "#{} /{} {:?}", i + 1, file.path, file.kind);
+            let name = file
+                .path
+                .rsplit('/')
+                .next()
+                .unwrap_or_default()
+                .to_lowercase();
+            let versions = file.before.iter().chain(&file.after);
+            let size: u64 = versions.clone().map(|v| v.bytes).sum();
+            if versions.clone().any(|v| v.binary)
+                || size > budget
+                || size > 2_000_000
+                || name.starts_with(".env")
+                || name.ends_with(".pem")
+                || name.ends_with(".key")
+                || name.contains("credentials")
+            {
+                text.push_str("[omitted]\n");
+                continue;
+            }
+            budget -= size;
+            let Some(plan) = root.text_plans.get(&file.path) else {
+                text.push_str("[diff unavailable]\n");
+                continue;
+            };
+            let (before, after) = super::read_text(store, file)?;
+            let a = before.lines().collect::<Vec<_>>();
+            let b = after.lines().collect::<Vec<_>>();
+            for block in &plan.blocks {
+                if block.kind == BlockKind::Equal {
+                    continue;
+                }
+                let _ = writeln!(
+                    text,
+                    "@@ -{},{} +{},{} @@",
+                    block.old_start + 1,
+                    block.old_end - block.old_start,
+                    block.new_start + 1,
+                    block.new_end - block.new_start
+                );
+                for (lines, prefix, start, end) in [
+                    (&b, " ", block.new_start.saturating_sub(3), block.new_start),
+                    (&a, "-", block.old_start, block.old_end),
+                    (&b, "+", block.new_start, block.new_end),
+                    (&b, " ", block.new_end, block.new_end + 3),
+                ] {
+                    for line in lines.iter().take(end).skip(start) {
+                        if text.len() > 48000 {
+                            text.push_str("[remaining changes omitted]");
+                            break 'roots;
+                        }
+                        if line.len() > 1600 {
+                            text.push_str("[long line omitted]\n");
+                            continue;
+                        }
+                        let _ = writeln!(text, "{prefix}{line}");
+                    }
+                }
+            }
+        }
+    }
+    Ok(DeterministicRedactor.redact(&text).text)
+}
+
 fn assemble(snapshot: &ReviewSnapshot) -> Result<Value, String> {
+    metadata(snapshot, false)
+}
+fn metadata(snapshot: &ReviewSnapshot, allow_empty: bool) -> Result<Value, String> {
     if snapshot.roots.iter().any(|root| root.error.is_some()) {
         return Err("backendText.m78f6d7b6".into());
     }
-    if snapshot.roots.iter().all(|root| root.files.is_empty()) {
+    if !allow_empty && snapshot.roots.iter().all(|root| root.files.is_empty()) {
         return Err("backendText.mfcb49e5a".into());
     }
     let roots: Vec<_> = snapshot.roots.iter().map(|root| {
@@ -151,5 +245,19 @@ mod tests {
         let mut binary = original;
         binary.roots[0].files[0].after.as_mut().unwrap().binary = true;
         assert!(assemble(&binary).is_ok());
+    }
+    #[test]
+    fn consultation_reads_only_frozen_changes_and_omits_sensitive_files() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = ReviewStore::open(temp.path().into()).unwrap();
+        let mut snap = snapshot(&store);
+        super::super::prepare_statistics(&mut snap.roots[0], &store);
+        let text = excerpt(&snap, &store).unwrap();
+        assert!(text.contains("+frozen content"), "{text}");
+        snap.roots[0].files[0].path = ".env.local".into();
+        assert!(!excerpt(&snap, &store).unwrap().contains("frozen content"));
+        snap.roots[0].files.clear();
+        assert!(metadata(&snap, true).is_ok());
+        assert!(assemble(&snap).is_err());
     }
 }

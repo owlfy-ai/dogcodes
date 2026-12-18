@@ -9,6 +9,9 @@ use std::{path::PathBuf, sync::Arc, time::Duration};
 use tokio::{io::AsyncReadExt, net::TcpStream};
 
 impl CoreClient {
+    pub async fn composer_context(&self, query: Value) -> Result<Value, String> {
+        self.call("composer_context", query).await
+    }
     pub async fn workspace_roots(&self, task_id: String) -> Result<Vec<PathBuf>, String> {
         self.call("workspace_roots", json!(task_id)).await
     }

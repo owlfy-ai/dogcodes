@@ -82,6 +82,16 @@ async fn core_remote_control(
     state.core.remote_control(call).await
 }
 
+#[tauri::command]
+async fn core_composer_context(
+    window: tauri::WebviewWindow,
+    state: tauri::State<'_, DesktopState>,
+    query: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    require_main_artifact_window(window.label())?;
+    state.core.composer_context(query).await
+}
+
 /// Controls project sharing, so only the main window may use it.
 #[tauri::command]
 async fn core_lan_control(
@@ -1625,6 +1635,7 @@ pub fn run() {
             voice_input::voice_input_finish,
             core_remote_control,
             core_lan_control,
+            core_composer_context,
             core_execution_target,
             external_links::open_website,
             agent_login::open_agent_login,

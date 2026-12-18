@@ -525,6 +525,72 @@ async fn remote_chat_is_idempotent_and_bound_to_project_approval() {
 }
 
 #[tokio::test]
+async fn composer_checks_scope_and_only_creates_an_idle_consultation_once() {
+    let a = Computer::boot("Mac").await;
+    let b = Computer::boot("Windows").await;
+    let driver = Arc::new(driver_api::FakeDriver::with_executor(
+        ready(&b.core, "test-agent").await,
+    ));
+    b.core.register_driver(driver).await;
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("remote.txt"), "Windows").unwrap();
+    let (project, task) = b
+        .project_at("Composer", root.path().to_string_lossy().into_owned())
+        .await;
+    let (_, foreign) = b.project("other").await;
+    a.connect_with(&b, "perProject").await;
+    let list = |task: Option<&TaskId>, version: u64| json!({"type":"composer","key":b.key,"query":{"project":project,"version":version,"task":task,"action":{"kind":"files","query":"remote"}}});
+    let consult = json!({"type":"consultTask","key":b.key,"project":project,"version":1,"provider":"test-agent"});
+    assert_eq!(
+        a.lan.call(&a.core, list(None, 1)).await.unwrap_err(),
+        "Denied"
+    );
+    assert_eq!(
+        a.lan.call(&a.core, consult.clone()).await.unwrap_err(),
+        "Denied"
+    );
+    a.call(json!({"type":"ask","key":b.key,"project":project,"version":1}))
+        .await;
+    let status = b.status().await;
+    b.call(json!({"type":"decide","allow":true,"id":status["requests"][0]["id"]}))
+        .await;
+    for id in [None, Some(&task)] {
+        assert_eq!(
+            a.call(list(id, 1)).await["Composer"]["files"][0]["path"],
+            "remote.txt"
+        );
+    }
+    assert_eq!(
+        a.lan.call(&a.core, list(Some(&task), 2)).await.unwrap_err(),
+        "Denied"
+    );
+    assert_eq!(
+        a.lan
+            .call(&a.core, list(Some(&foreign), 1))
+            .await
+            .unwrap_err(),
+        "Denied"
+    );
+    let first = a.call(consult.clone()).await;
+    assert!(first["Composer"]["task"].is_string());
+    assert_eq!(a.call(consult.clone()).await, first);
+    let snapshot = b.core.bootstrap().await.unwrap();
+    assert_eq!(snapshot.tasks.len(), 3);
+    assert!(
+        snapshot
+            .tasks
+            .iter()
+            .all(|t| t.active_primary_run.is_none())
+    );
+    b.call(json!({"type":"revokeProject","key":a.key,"revision":status["grants"][0]["revision"],"project":project})).await;
+    assert_eq!(
+        a.lan.call(&a.core, list(None, 1)).await.unwrap_err(),
+        "Denied"
+    );
+    assert_eq!(a.lan.call(&a.core, consult).await.unwrap_err(), "Denied");
+}
+
+#[tokio::test]
 async fn individual_approval_is_bound_to_one_project_and_link() {
     let a = Computer::boot("Mac").await;
     let b = Computer::boot("Windows").await;
@@ -1188,6 +1254,50 @@ async fn git_snapshot_stage_and_run_catalog_belong_to_the_host() {
         data["roots"][0]["files"][0]["path"], "file.txt",
         "{response}"
     );
+    let executor = interactions::analyst(&b).await;
+    let id = agent_domain::RunId::new();
+    let start = review(
+        "start_project_review",
+        json!({
+            "taskId":task,"turnId":null,"sourceSnapshot":format!("consult:{}",data["id"].as_str().unwrap()),
+            "executor":executor,"kind":"code","retryOf":null,"runId":id,
+            "consultation":{"mode":"review","question":"Review the edit","projectVersion":1}
+        }),
+    );
+    let started = a.call(start.clone()).await;
+    assert_eq!(
+        started["Runtime"]["data"]["request"]["runId"],
+        json!(id),
+        "{started}"
+    );
+    timeout(Duration::from_secs(8), async {
+        loop {
+            let reply = a.call(operation(json!({"kind":"reviews"}))).await;
+            let rows = reply["Runtime"]["data"].as_array().unwrap();
+            assert_eq!(rows.len(), 1);
+            if !rows[0]["finishedAt"].is_null() {
+                assert_eq!(rows[0]["result"], "isolated result", "{reply}");
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(30)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let replay = a.call(start).await;
+    assert_eq!(
+        replay["Runtime"]["data"]["result"], "isolated result",
+        "{replay}"
+    );
+    assert!(
+        b.core
+            .bootstrap()
+            .await
+            .unwrap()
+            .tasks
+            .iter()
+            .all(|t| t.active_primary_run.is_none())
+    );
     let op = uuid::Uuid::new_v4();
     let staged=a.call(review("index",json!({"taskId":task,"operationId":op,"snapshotId":data["id"],"rootId":data["roots"][0]["root"]["id"],"paths":["file.txt"],"action":"stage"}))).await;
     assert!(staged["Runtime"]["error"].is_null(), "{staged}");
@@ -1407,6 +1517,10 @@ async fn paired_viewer_reads_and_runs_a_terminal_through_the_owners_ssh_connecti
     a.connect(&b).await;
     let revision = b.status().await["grants"][0]["revision"].clone();
     b.call(json!({"type":"shareSsh","key":a.key,"revision":revision,"project":project,"version":1,"target":target})).await;
+    for id in [None, Some(&task)] {
+        let result=a.call(json!({"type":"composer","key":b.key,"query":{"project":project,"version":1,"task":id,"action":{"kind":"inspect","root":0,"path":"remote.txt","directory":false}}})).await;
+        assert_eq!(result["Composer"]["text"], "SSH via LAN");
+    }
     let request = |kind: &str, args: Value| json!({"type":"runtime","key":b.key,"project":project,"task":task,"operation":{"kind":kind,"args":args}});
     let read = request(
         "preview",
@@ -1450,6 +1564,17 @@ mod interactions {
         decided: Arc<Notify>,
         answered: Arc<Notify>,
     }
+    pub(super) async fn analyst(b: &Computer) -> ExecutorRef {
+        let executor = super::ready(&b.core, "test-agent").await;
+        b.core
+            .register_driver(Arc::new(Interactive {
+                executor: executor.clone(),
+                decided: Arc::default(),
+                answered: Arc::default(),
+            }))
+            .await;
+        executor
+    }
     #[async_trait::async_trait]
     impl AgentDriver for Interactive {
         fn executor(&self) -> &ExecutorRef {
@@ -1464,11 +1589,42 @@ mod interactions {
         async fn create_session(&self, _: SessionRequest) -> Result<SessionHandle, DriverError> {
             Ok(SessionHandle::new("session".into()))
         }
+        fn supports_orchestrator(&self) -> bool {
+            true
+        }
+        async fn create_orchestrator_session(
+            &self,
+            _: &str,
+            _: Option<&str>,
+            _: Option<&str>,
+            _: &str,
+        ) -> Result<SessionHandle, DriverError> {
+            Ok(SessionHandle::scoped("consult".into()))
+        }
         async fn prompt(
             &self,
-            _: &SessionHandle,
-            _: PromptRequest,
+            handle: &SessionHandle,
+            prompt: PromptRequest,
         ) -> Result<DriverEventStream, DriverError> {
+            if handle.native_session_id == "consult" {
+                assert!(
+                    prompt.prompt.contains("Review the edit")
+                        && prompt.prompt.contains("+after")
+                        && prompt.prompt.contains("-before")
+                );
+                assert!(
+                    prompt.permission_mode.is_none() && prompt.additional_directories.is_empty()
+                );
+                return Ok(Box::pin(futures_util::stream::iter([
+                    Ok(DriverEvent::TextDelta {
+                        item_id: "answer".into(),
+                        text: "isolated result".into(),
+                    }),
+                    Ok(DriverEvent::TurnCompleted {
+                        summary: "isolated result".into(),
+                    }),
+                ])));
+            }
             let decided = self.decided.clone();
             let answered = self.answered.clone();
             let (tx, rx) = tokio::sync::mpsc::unbounded_channel();

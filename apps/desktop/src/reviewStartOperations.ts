@@ -10,7 +10,7 @@ function identity(request: TurnReviewRun["request"]) {
   return JSON.stringify([request.taskId, request.turnId, request.runId, request.kind, request.executor.providerId,
     request.executor.installationId ?? null, request.executor.accountId ?? null,
     request.model ?? null, request.thinking ?? null, request.retryOf ?? null, request.sourceSnapshot ?? null,
-    request.recheckOf?.runId ?? null, request.recheckOf?.repairTurnId ?? null]);
+    request.recheckOf?.runId ?? null, request.recheckOf?.repairTurnId ?? null, request.consultation?.projectVersion, request.consultation?.mode, request.consultation?.question]);
 }
 /** A review request kept for recovery: its start reply was lost or it failed. */
 export class ReviewStartPending extends Error {}

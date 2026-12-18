@@ -67,7 +67,7 @@ export function ProjectReviewActions({ taskId, snapshot, disabled, onReviewFindi
       try {
         const all = await client.turnReviews?.(taskId as TaskId) ?? [];
         if (!valid) return;
-        const projectRuns = all.filter(run => run.request.turnId === null && run.request.sourceSnapshot);
+        const projectRuns = all.filter(run => !run.request.consultation && run.request.turnId === null && run.request.sourceSnapshot);
         setRuns(projectRuns); setReadError("");
         setSelectedRunId(previous => projectRuns.some(run => run.request.runId === previous) ? previous : newestReviews(projectRuns)[0]?.request.runId ?? null);
         if (projectRuns.some(active)) interval = 1500;

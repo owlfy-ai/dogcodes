@@ -196,6 +196,57 @@ impl Shared {
         Ok(reply)
     }
 
+    // A project with no chat needs an owner-side task for immutable review
+    // receipts. Never send a primary prompt or let a peer choose a task ID.
+    pub(super) async fn consult_task(
+        &self,
+        peer: &str,
+        link: &str,
+        project: &str,
+        version: u64,
+        provider: &str,
+    ) -> Result<TaskId> {
+        let _gate = self.project_gate.read().await;
+        let state = self.state.lock().await;
+        let grant = state
+            .config
+            .grants
+            .get(peer)
+            .filter(|g| g.id == link)
+            .ok_or(Error::Denied)?;
+        let snapshot = catalog::snapshot(&self.core).await?;
+        let route = catalog::projects(&snapshot)
+            .find(|p| p.id == project && p.version == version && grant.can_operate(p))
+            .ok_or(Error::Denied)?;
+        let executor = executors(&self.core, &snapshot, &route.id)
+            .await?
+            .into_iter()
+            .find(|e| e.provider_id.as_str() == provider)
+            .ok_or(Error::AgentUnavailable)?;
+        let digest = Sha256::digest(format!("lan/consult/v1/{peer}/{link}/{project}/{version}"));
+        let task_id = TaskId::parse(format!(
+            "tsk_{}",
+            ulid::Ulid::from_bytes(digest[..16].try_into().map_err(|_| Error::Invalid)?)
+        ))
+        .map_err(|_| Error::Invalid)?;
+        if checked_task(&snapshot, grant, project, task_id.as_str()).is_ok() {
+            return Ok(task_id);
+        }
+        let mut create = CommandEnvelope::local(CoreCommand::CreateTask(CreateTask {
+            project_id: project.parse().map_err(|_| Error::Invalid)?,
+            task_id: task_id.clone(),
+            title: format!("{} · /review", route.name),
+            preferred_executor: executor,
+        }));
+        create.actor =
+            super::super::remote::device_actor(&decode_key(peer)?).map_err(|_| Error::Denied)?;
+        create.idempotency_key = format!("lan:consult:{}", hex::encode(digest));
+        self.core
+            .execute(create)
+            .await
+            .map_err(|_| Error::Conflict)?;
+        Ok(task_id)
+    }
     pub(super) async fn send_turn(
         &self,
         peer: &str,

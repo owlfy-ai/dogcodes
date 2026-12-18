@@ -199,7 +199,7 @@ export function WorkflowAssistant({
         </button>
       </BotTools>
       {home ? (
-        <BotHome
+        <BotHome botId={botId}
           tools={tools}
           onName={onName}
           onOpenFolder={onOpenFolder}

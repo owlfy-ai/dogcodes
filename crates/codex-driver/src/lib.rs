@@ -690,6 +690,18 @@ impl AgentDriver for CodexDriver {
         )
         .await
     }
+    fn supports_consultation(&self) -> bool {
+        true
+    }
+    async fn create_consultation_session(
+        &self,
+        directory: &str,
+        model: Option<&str>,
+        thinking: Option<&str>,
+    ) -> Result<SessionHandle, DriverError> {
+        self.create_selected_analysis_session(directory, model, thinking)
+            .await
+    }
     fn supports_readonly_analysis(&self) -> bool {
         true
     }

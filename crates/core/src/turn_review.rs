@@ -62,7 +62,17 @@ impl ReviewStatus {
 }
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
+pub struct Consultation {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_version: Option<u64>,
+    pub mode: String,
+    pub question: String,
+}
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
 pub struct ReviewRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub consultation: Option<Consultation>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recheck_of: Option<ReviewRecheck>,
     pub task_id: TaskId,
@@ -110,6 +120,14 @@ pub(crate) type ActiveReviews = BTreeMap<(TaskId, RunId), watch::Sender<bool>>;
 impl Core {
     pub async fn has_active_reviews(&self) -> bool {
         !self.active_reviews.lock().await.is_empty()
+    }
+    pub async fn consultation_executors(&self) -> Result<Vec<ExecutorRef>, CoreError> {
+        let candidates = self.review_executors().await?;
+        let drivers = self.drivers.read().await;
+        Ok(candidates
+            .into_iter()
+            .filter(|e| drivers.get(e).is_some_and(|d| d.supports_consultation()))
+            .collect())
     }
     pub async fn review_executors(&self) -> Result<Vec<ExecutorRef>, CoreError> {
         let _admission = self.agent_admission.read().await;
@@ -234,6 +252,7 @@ impl Core {
             if previous.status.active()
                 || previous.request.turn_id != request.turn_id
                 || previous.request.kind != request.kind
+                || previous.request.consultation != request.consultation
                 || previous.request.source_snapshot != request.source_snapshot
                 || previous.request.recheck_of != request.recheck_of
             {
@@ -382,8 +401,39 @@ impl Core {
                 Err(CoreError::Conflict("backendText.m029f2446".into()))
             };
         }
-        if request.kind.instruction().is_none() {
+        // A distinct snapshot namespace makes older workspace services reject these
+        // requests instead of ever downgrading them to full workspace reviews.
+        if request.consultation.is_some()
+            != request
+                .source_snapshot
+                .as_deref()
+                .is_some_and(|s| s.starts_with("consult:"))
+            || request.consultation.as_ref().is_some_and(|c| {
+                request.turn_id.is_some()
+                    || request.recheck_of.is_some()
+                    || c.question.len() > 32768
+                    || !matches!(c.mode.as_str(), "review" | "compare" | "side" | "compact")
+            })
+            || request.kind.instruction().is_none()
+        {
             return Err(CoreError::InvalidArgument("backendText.m6d77242b".into()));
+        }
+        let mut remote_consultation = false;
+        if let Some(c) = &request.consultation {
+            let snapshot = self.bootstrap().await?;
+            let project = snapshot
+                .tasks
+                .iter()
+                .find(|t| t.task_id == request.task_id)
+                .and_then(|t| {
+                    snapshot
+                        .projects
+                        .iter()
+                        .find(|p| p.project_id == t.project_id)
+                })
+                .filter(|p| c.project_version.is_none_or(|v| v == p.stream_version))
+                .ok_or_else(|| CoreError::Conflict("backendText.m029f2446".into()))?;
+            remote_consultation = project.target_id.is_some();
         }
         if active.len() >= 8 {
             return Err(CoreError::ResourceExhausted("backendText.m5fab3908".into()));
@@ -399,7 +449,21 @@ impl Core {
             .get(&request.executor)
             .cloned()
             .ok_or_else(|| CoreError::CapabilityUnavailable("backendText.m1f1725c6".into()))?;
-        let driver = driver.independent_session_driver()?.unwrap_or(driver);
+        let driver = if request.consultation.is_some() {
+            if !driver.supports_consultation() {
+                return Err(CoreError::CapabilityUnavailable(
+                    "backendText.m1f1725c6".into(),
+                ));
+            }
+            driver.orchestrator_driver()?.unwrap_or(driver)
+        } else {
+            driver.independent_session_driver()?.unwrap_or(driver)
+        };
+        if request.consultation.is_some()
+            && remote_consultation == driver.execution_target().is_local()
+        {
+            return Err(CoreError::InvalidArgument("backendText.m029f2446".into()));
+        }
         let (mut packet, source_sequence, source_artifact, coverage) = if request
             .source_snapshot
             .is_some()
@@ -420,7 +484,22 @@ impl Core {
             );
             input["coverage"] = json!(coverage);
             // Keep paths and Git object IDs intact; no source text is accepted here.
-            let packet = workspace::project_scope(&input)?.to_string();
+            let mut scope = workspace::project_scope(&input)?;
+            let coverage = if let Some(c) = &request.consultation {
+                let material = input["excerpt"]
+                    .as_str()
+                    .filter(|s| s.len() <= 65536)
+                    .ok_or_else(|| CoreError::InvalidArgument("backendText.ma7d39297".into()))?;
+                scope["excerpt"] = json!(self.redactor.redact(material).text);
+                scope["question"] = json!(self.redactor.redact(&c.question).text);
+                scope["mode"] = json!(c.mode);
+                "Isolated analysis of frozen excerpts only. No tools or workspace access."
+                    .to_owned()
+            } else {
+                coverage
+            };
+            scope["coverage"] = json!(coverage);
+            let packet = scope.to_string();
             (packet, self.repository.event_head().await?, None, coverage)
         } else {
             self.review_packet(&request).await?
@@ -430,10 +509,16 @@ impl Core {
         }
         let mut value: Value = serde_json::from_str(&packet)
             .map_err(|_| CoreError::Internal("backendText.mf0de62b1".into()))?;
-        workspace::bind_directories(
-            &mut value,
-            &self.review_directories(&request.task_id).await?,
-        )?;
+        // SSH snapshot roots were checked by the target's ReviewHost. An isolated
+        // turn receives no workspace paths, and must never resolve them on the hub.
+        if remote_consultation {
+            value["directories"] = json!([]);
+        } else {
+            workspace::bind_directories(
+                &mut value,
+                &self.review_directories(&request.task_id).await?,
+            )?;
+        }
         packet = value.to_string();
         let run = ReviewRun {
             activities: vec![],
@@ -535,7 +620,8 @@ impl Core {
         for run in project_review_runs(&events)?
             .into_iter()
             .filter(|r| {
-                !r.status.active()
+                r.request.consultation.is_none()
+                    && !r.status.active()
                     && (!r.result.is_empty()
                         || r.report
                             .as_ref()

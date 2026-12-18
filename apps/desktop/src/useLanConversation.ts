@@ -259,15 +259,16 @@ export function useLanConversation(project: LanProject, copy: LanCopy) {
     return () => { stopped = true; clearTimeout(timer); };
   }, [retry, sending, offline, allowed, scope]);
 
-  async function send() {
+  async function send(composed?: string, handoff?: string) {
+    if (handoff && (!agents.includes(handoff) || retry || active)) { setFailure("Denied"); return; }
     if (blocked || (!draft.trim() && !files.items.length) || files.pending || flight.current) return;
     flight.current = true;
     setSending(true);
     setFailure("");
     const turn: LanTurn = retry ?? {
       operation: crypto.randomUUID(), project: project.id, version: project.version, task: id,
-      expected: conversation?.version, provider, prompt: draft.trim() || t("app.attachment"),
-      ...(choice?.provider === provider && choice.model ? { model: choice.model, thinking: choice.thinking } : {}),
+      expected: conversation?.version, provider: handoff ?? provider, prompt: composed ?? (draft.trim() || t("app.attachment")),
+      ...(!handoff && choice?.provider === provider && choice.model ? { model: choice.model, thinking: choice.thinking } : {}),
     };
     try {
       if (files.items.length && !turn.attachments) turn.attachments = await uploadFiles(project, files.items, attachmentMime);
@@ -308,7 +309,7 @@ export function useLanConversation(project: LanProject, copy: LanCopy) {
   return { ...quota, files, responding, answer, paging, loadOlder,
     addFiles: (items: File[]) => { if (!sending && items.length) { setRetry(undefined); void files.add(items); } },
     removeFile: (file: string) => { setRetry(undefined); files.remove(file); },
-    missing, offline, preview, allowed, conversation, task, agents, provider, models, draft, error,
+    scope, missing, offline, preview, allowed, conversation, task, agents, provider, models, draft, error,
     blocked, sending, syncing, cancelling, asked, asking, request, send, cancel, choice, retry,
     refresh: () => { setFailure(""); setReadError(""); refresh(); },
     select: (next: ExecutorRef, model?: string, thinking?: string | null) => {

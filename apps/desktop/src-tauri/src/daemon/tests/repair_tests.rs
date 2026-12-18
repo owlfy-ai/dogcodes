@@ -195,6 +195,7 @@ async fn setup() -> Setup {
     let run = f
         .client
         .start_project_review(ReviewRequest {
+            consultation: None,
             model: None,
             thinking: None,
             task_id: task.clone(),

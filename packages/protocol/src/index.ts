@@ -818,6 +818,7 @@ export type ReviewRepairCall =
 export interface ReviewRecheck { runId: string; repairTurnId: string }
 export interface ReviewRepair { turnId: string; findingIndices: number[]; status: string; recheckRuns: string[] }
 export interface TurnReviewRequest {
+  consultation?: { projectVersion?: number; mode: "review" | "side" | "compact" | "compare"; question: string };
   recheckOf?: ReviewRecheck | null;
   taskId: TaskId; turnId: string; runId: string; executor: ExecutorRef; kind: ReviewKind; retryOf: string | null;
   model?: string | null; thinking?: string | null;

@@ -1,3 +1,5 @@
+import {filterTests,isTest,useTestsOnly} from "./composer/runFilter";
+import {phrase} from "./i18n/composer";
 import { useWorkspaceStatus } from "./WorkspaceShell";
 import { RunOutputResize, RunServer } from "./RunOutputTools";
 import { TabBar } from "./TabBar";
@@ -23,6 +25,7 @@ import { translate as t } from "./i18n";
 type Execution = { key: string; directoryIndex: number; path: string; command: ProjectRunCommand; process: RunProcess; projectId: string; exited: boolean; uncertain?: boolean; /** Closed by the person: kept so polling cannot bring it back while it ends. */ closed?: boolean };
 const directoryName = (path: string) => path.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || path;
 export function ProjectRunPanel({ taskId, visible, api = projectRunClient, onEditProject }: { taskId: string; visible: boolean; api?: ProjectRunApi; onEditProject?: () => void }) {
+  const testsOnly = useTestsOnly(taskId);
   const [catalog, setCatalog] = useState<ProjectRunCatalog | null>(null);
   const [discoveredAgents, setAgents] = useState<Awaited<ReturnType<ProjectRunApi["executors"]>>>([]);
   const agents = useEnabledAgents(discoveredAgents);
@@ -200,6 +203,11 @@ export function ProjectRunPanel({ taskId, visible, api = projectRunClient, onEdi
     {error && <InlineError>{error}</InlineError>}
     {loadError && <InlineError onRetry={() => setRevision(n => n + 1)}>{loadError}</InlineError>}
     {!catalog && !error && !loadError && <LoadingStatus layout="panel">{t("projectRun.loading")}</LoadingStatus>}
+    {testsOnly && <div className="composer-test-filter">
+      <span>{catalog?.directories.some(d=>d.commands.some(isTest)) ? phrase.testsOnly() :
+        phrase.noTestsFoundReanalyzeProjectCommands()}</span>
+      <button type="button" onClick={()=>filterTests(null)}>{phrase.showAll()}</button>
+    </div>}
     <div className={`project-run-directories${emptyCatalog ? " project-run-directories--empty" : ""}`}>
       {emptyCatalog ? <ReviewEmptyState kind="run" title={t(hasDirectories ? "projectRun.emptyTitle" : "projectRun.noDirectoriesTitle")}
         description={emptyDescription} compact={executions.length > 0}
@@ -209,7 +217,7 @@ export function ProjectRunPanel({ taskId, visible, api = projectRunClient, onEdi
         {directory.error && <p role="alert">{displayBackendText(directory.error)}</p>}
         {directory.status === "ready" && !directory.error && directory.commands.length === 0 && <ReviewEmptyState kind="run" compact
           description={t(directory.userModified ? "projectRun.directoryEmpty" : "projectRun.directoryNoCommands")} />}
-        {[...directory.commands].sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned))).map(command => <ProjectRunItem visible={visible} key={command.id} command={command} path={directory.path}
+        {directory.commands.filter(command=>!testsOnly||isTest(command)).sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned))).map(command => <ProjectRunItem visible={visible} key={command.id} command={command} path={directory.path}
           disabled={Boolean(analyzing) || !resourcesLoaded} running={executions.some(item => item.command.id === command.id && !item.exited && !item.uncertain && !item.closed)}
           uncertain={executions.some(item => item.command.id === command.id && item.uncertain && !item.exited && !item.closed)}
           onRun={() => run(command, index)} onEdit={change => edit(index, command.id, change)} />)}

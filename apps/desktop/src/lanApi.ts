@@ -24,7 +24,7 @@ export type Action =
   | { type: "setMode"; key: string; revision: string; mode: Mode }
   | { type: "revokeProject"; key: string; revision: string; project: string };
 
-export function lanCall<T>(call: Action | { type: "startup" | "status" } | { type: "catalog"; key: string; offset: number }
+export function lanCall<T>(call: Action | {type:"consultTask";key:string;project:string;version:number;provider:string} | { type: "composer"; key:string; query: Record<string,unknown> } | { type: "startup" | "status" } | { type: "catalog"; key: string; offset: number }
   | { type: "provide"; key: string; project: string; task: string; session: string; device: "browser" | "phone"; action: unknown }
   | { type: "runtime"; key: string; project: string; task: string; operation: { kind: string; args?: unknown } }
   | { type: "transfer"; key: string; project: string; version: number; transfer: { file: AttachmentUploadRequest; step: UploadStep } }

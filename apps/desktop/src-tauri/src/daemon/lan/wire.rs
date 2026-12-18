@@ -39,6 +39,16 @@ pub(super) enum Request {
         version: u64,
         transfer: super::attachments::Transfer,
     },
+    ConsultTask {
+        link: String,
+        project: String,
+        version: u64,
+        provider: String,
+    },
+    Composer {
+        link: String,
+        query: crate::workspace_service::composer::Query,
+    },
     Quota {
         link: String,
         project: String,
@@ -101,6 +111,7 @@ pub(super) enum Reply {
         offset: u64,
         completed: bool,
     },
+    Composer(serde_json::Value),
     Quota(Option<Box<driver_api::QuotaSnapshot>>),
     Models(driver_api::ModelCatalog),
     History {
@@ -292,6 +303,21 @@ async fn handle(
             .edit_task(&peer, &link, &project, &task, TaskEdit::Cancel { run })
             .await
             .unwrap_or(Reply::Denied),
+        Request::ConsultTask {
+            link,
+            project,
+            version,
+            provider,
+        } => {
+            match shared
+                .consult_task(&peer, &link, &project, version, &provider)
+                .await
+            {
+                Ok(task) => Reply::Composer(serde_json::json!({"task":task})),
+                Err(Error::AgentUnavailable) => Reply::AgentUnavailable,
+                Err(_) => Reply::Denied,
+            }
+        }
         Request::Send { link, turn, check } => {
             match shared.send_turn(&peer, &link, turn, check).await {
                 Ok(reply) => reply,
@@ -302,6 +328,7 @@ async fn handle(
         }
         request @ (Request::Read { .. }
         | Request::Transfer { .. }
+        | Request::Composer { .. }
         | Request::Quota { .. }
         | Request::Models { .. }
         | Request::History { .. }

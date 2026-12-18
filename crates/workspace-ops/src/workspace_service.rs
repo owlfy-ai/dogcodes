@@ -1,3 +1,4 @@
+pub mod composer;
 use crate::ReviewFacts;
 use agent_domain::TaskId;
 use serde::{Deserialize, Serialize};
@@ -417,6 +418,10 @@ pub async fn dispatch(
 ) -> Result<serde_json::Value, String> {
     use serde_json::{from_value, json};
     match method {
+        "workspace_composer" => {
+            let (query, personal) = from_value(args).map_err(|e| e.to_string())?;
+            composer::dispatch(core, query, personal).await
+        }
         "workspace_roots" => {
             let task: String = from_value(args).map_err(|e| e.to_string())?;
             Ok(json!(project_paths(core, &task).await?))

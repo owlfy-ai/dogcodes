@@ -1,0 +1,200 @@
+.composer-suggestions {
+  position: fixed;
+  z-index: 1400;
+  padding: 5px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: var(--panel, Canvas);
+  color: var(--text, CanvasText);
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  box-shadow: 0 10px 32px #0002, 0 1px 4px #0001;
+  text-align: start;
+}
+.composer-suggestions .cs-group,
+.composer-suggestions p {
+  font-size: 0.75rem;
+  color: var(--muted);
+  font-weight: 550;
+  padding: 7px 10px;
+  margin: 0;
+}
+.composer-suggestions button {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  background: transparent;
+  border: 0;
+  border-radius: 8px;
+  font: inherit;
+  font-size: 0.875rem;
+  color: inherit;
+  text-align: start;
+  min-height: 33px;
+  padding: 6px 10px;
+}
+.composer-suggestions button[aria-selected="true"] {
+  background: color-mix(in srgb, var(--green) 13%, transparent);
+}
+.composer-suggestions bdi,
+.composer-suggestions small,
+.composer-ref-row button:first-child {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.composer-suggestions bdi {
+  max-width: 60%;
+  flex-shrink: 0;
+}
+.composer-suggestions small {
+  color: var(--muted);
+}
+.composer-ref-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding: 6px 10px 0;
+  max-height: 110px;
+  overflow: auto;
+}
+.composer-ref-row > span {
+  display: inline-flex;
+  align-items: center;
+  background: color-mix(in srgb, var(--green) 9%, transparent);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  max-width: 100%;
+}
+.composer-ref-row button {
+  background: transparent;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  font-size: 0.8125rem;
+  padding: 4px 6px;
+}
+.composer-ref-row button:hover {
+  color: var(--green);
+}
+.composer-review-data {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 32vh;
+  overflow: auto;
+  font: inherit;
+  font-size: 0.8125rem;
+  background: color-mix(in srgb, currentColor 5%, transparent);
+  border-radius: 8px;
+  padding: 10px;
+}
+.composer-action-error {
+  color: var(--danger, #bf4343);
+  font-size: 0.8125rem;
+  padding: 4px 10px;
+  overflow-wrap: anywhere;
+}
+.composer-tool {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.composer-tool input:not([type="checkbox"], [type="radio"]),
+.composer-tool textarea,
+.composer-tool select {
+  width: 100%;
+  box-sizing: border-box;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}
+.composer-tool fieldset {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.composer-tool small,
+.composer-results small {
+  display: block;
+  color: var(--muted);
+}
+.composer-choice-list,
+.composer-results {
+  display: grid;
+  gap: 4px;
+  overflow: auto;
+  max-height: 27vh;
+  min-width: 0;
+}
+.composer-choice-list > div,
+.composer-test-filter,
+.composer-agent-choice {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.composer-test-filter {
+  padding: 6px 12px;
+  justify-content: space-between;
+}
+.composer-choice-list button,
+.composer-results > button,
+.composer-test-filter button {
+  color: inherit;
+  cursor: pointer;
+  background: transparent;
+  border: 0;
+  border-radius: 8px;
+  flex: 1;
+  text-align: start;
+  overflow-wrap: anywhere;
+  padding: 6px 9px;
+  font: inherit;
+}
+.composer-choice-list button:hover,
+.composer-choice-list button[aria-pressed="true"],
+.composer-results > button:hover,
+.composer-test-filter button:hover {
+  background: color-mix(in srgb, var(--green) 10%, transparent);
+}
+.composer-results {
+  max-height: 98px;
+  padding: 4px 6px;
+  font-size: 0.8rem;
+}
+.composer-results > button {
+  display: flex;
+  gap: 8px;
+  justify-content: space-between;
+  align-items: center;
+  min-width: 0;
+}
+.composer-results bdi {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.composer-results small {
+  flex-shrink: 0;
+  max-width: 45%;
+}
+.composer-tool [role="alert"] {
+  color: var(--danger, #bf4343);
+}
+.composer-comparison {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr));
+  gap: 12px;
+}
+.composer-comparison section {
+  min-width: 0;
+}

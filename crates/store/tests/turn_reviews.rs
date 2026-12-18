@@ -73,6 +73,19 @@ impl AgentDriver for Reviewer {
             .insert(handle.native_session_id.clone(), handle.clone());
         Ok(handle)
     }
+    fn supports_orchestrator(&self) -> bool {
+        true
+    }
+    async fn create_orchestrator_session(
+        &self,
+        directory: &str,
+        _model: Option<&str>,
+        _thinking: Option<&str>,
+        system: &str,
+    ) -> Result<SessionHandle, DriverError> {
+        assert!(system.contains("No tools"));
+        self.create_analysis_session(directory).await
+    }
     async fn create_review_session(
         &self,
         directory: &str,
@@ -408,6 +421,7 @@ async fn fixture_with_capture(capture: bool) -> Fixture {
         .find_map(|i| i.turn_id)
         .unwrap();
     let request = ReviewRequest {
+        consultation: None,
         model: None,
         thinking: None,
         recheck_of: None,
@@ -1061,6 +1075,7 @@ async fn existing_agents_reuse_session_apis_without_a_readonly_capability_gate()
         f.core.register_driver(driver).await;
         assert!(f.core.review_executors().await.unwrap().contains(&executor));
         let request = ReviewRequest {
+            consultation: None,
             model: None,
             thinking: None,
             recheck_of: None,
@@ -1361,6 +1376,7 @@ async fn selected_findings_repair_and_recheck_current_code_survive_rebuild() {
     assert!(fix_prompt.contains("返回错误"));
     let repair_turn = parent.repairs[0].turn_id.clone();
     let mut request = ReviewRequest {
+        consultation: None,
         model: None,
         thinking: None,
         run_id: RunId::new(),
@@ -1697,4 +1713,65 @@ async fn review_admission_replays_and_cancels_after_installation_removal() {
         settled(&f, &f.request.run_id).await.status,
         ReviewStatus::Cancelled
     );
+}
+
+#[tokio::test]
+async fn consultations_use_frozen_material_no_permissions_and_durable_ids() {
+    let f = fixture().await;
+    let mut request = f.request.clone();
+    request.turn_id = None;
+    request.source_snapshot = Some("consult:snapshot-project".into());
+    let input = json!({"taskId":request.task_id,"snapshotId":request.source_snapshot,"scope":"staged","excerpt":"frozen patch","roots":[{"path":f.dir.path(),"mode":"staged","files":[{"path":"a.rs"}]}]});
+    assert!(
+        f.core
+            .start_project_review(request.clone(), Some(input.clone()))
+            .await
+            .is_err()
+    );
+    request.consultation = Some(agent_core::turn_review::Consultation {
+        project_version: None,
+        mode: "review".into(),
+        question: "Check races".into(),
+    });
+    let before = f.core.bootstrap().await.unwrap().session_maps;
+    f.core
+        .start_project_review(request.clone(), Some(input.clone()))
+        .await
+        .unwrap();
+    let done = settled(&f, &request.run_id).await;
+    assert_eq!(done.status, ReviewStatus::Completed, "{done:?}");
+    assert_eq!(
+        done.request,
+        f.core
+            .start_project_review(request.clone(), None)
+            .await
+            .unwrap()
+            .request
+    );
+    assert_eq!(before, f.core.bootstrap().await.unwrap().session_maps);
+    {
+        let calls = f.driver.calls.lock().unwrap();
+        let call = &calls.last().unwrap().1;
+        assert!(call.prompt.contains("frozen patch") && call.prompt.contains("Check races"));
+        assert!(call.additional_directories.is_empty() && call.permission_mode.is_none());
+        assert_ne!(std::path::Path::new(&call.working_directory), f.dir.path());
+    }
+    request.consultation.as_mut().unwrap().mode = "side".into();
+    assert!(
+        f.core
+            .start_project_review(request.clone(), Some(input.clone()))
+            .await
+            .is_err()
+    );
+    request.run_id = RunId::new();
+    f.driver.mode.store(12, Ordering::SeqCst);
+    f.core
+        .start_project_review(request.clone(), Some(input))
+        .await
+        .unwrap();
+    assert_eq!(
+        settled(&f, &request.run_id).await.status,
+        ReviewStatus::Failed
+    );
+    assert_ne!(f.driver.mode.load(Ordering::SeqCst), 13);
 }

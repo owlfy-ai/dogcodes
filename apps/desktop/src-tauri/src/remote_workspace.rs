@@ -222,6 +222,57 @@ pub(crate) async fn review(
     service::dispatch(core, host, request).await
 }
 
+pub(crate) async fn composer(
+    core: &Arc<Core>,
+    targets: &TargetHost,
+    query: crate::workspace_service::composer::Query,
+    personal: bool,
+) -> Result<Value, String> {
+    let snapshot = ReviewFacts::bootstrap(core).await?;
+    let project = snapshot
+        .projects
+        .iter()
+        .find(|p| p.project_id.as_str() == query.project && p.stream_version == query.version)
+        .ok_or("backendText.projectMissing")?;
+    if matches!(
+        query.action,
+        crate::workspace_service::composer::Action::Analysts
+    ) {
+        let agents = core
+            .consultation_executors()
+            .await
+            .map_err(|e| e.to_string())?;
+        return Ok(serde_json::json!(
+            agents
+                .into_iter()
+                .filter(|e| {
+                    (personal || e.account_id.is_none())
+                        && snapshot.installations.iter().any(|i| {
+                            i.target_id == project.target_id
+                                && Some(i.installation_id.as_str()) == e.installation_id.as_deref()
+                        })
+                })
+                .collect::<Vec<_>>()
+        ));
+    }
+    if let Some(id) = project.target_id.clone() {
+        let target = targets.target(&id)?;
+        // This read needs the project list only. Never grant a task callback here.
+        let facts = TargetFacts {
+            core: core.clone(),
+            target: id,
+            task: TaskId::new(),
+            prompts: None,
+        };
+        let op = Operation::Workspace {
+            method: "workspace_composer".into(),
+            args: serde_json::json!([query, personal]),
+        };
+        return operation::call(&target, &facts, &op).await;
+    }
+    crate::workspace_service::composer::dispatch(core, query, personal).await
+}
+
 pub(crate) async fn workspace(
     core: &Arc<Core>,
     targets: &TargetHost,

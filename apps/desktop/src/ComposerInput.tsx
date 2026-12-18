@@ -1,16 +1,43 @@
-import type { Ref } from "react";
+import type { Ref, TextareaHTMLAttributes } from "react";
 import { translate as t } from "./i18n";
 
-export function ComposerInput({ draft, setDraft, placeholder, label, disabled, inputRef }: { placeholder?: string; label?: string; disabled?: boolean; inputRef?: Ref<HTMLTextAreaElement>; draft: string; setDraft: (value: string) => void }) {
+export function ComposerInput({
+  draft,
+  setDraft,
+  placeholder,
+  label,
+  disabled,
+  inputRef,
+  events,
+}: {
+  events?: TextareaHTMLAttributes<HTMLTextAreaElement>;
+  placeholder?: string;
+  label?: string;
+  disabled?: boolean;
+  inputRef?: Ref<HTMLTextAreaElement>;
+  draft: string;
+  setDraft: (value: string) => void;
+}) {
   return (
     <textarea
+      {...events}
       ref={inputRef}
       aria-label={label}
       disabled={disabled}
       value={draft}
-      onChange={(event) => setDraft(event.target.value)}
+      onChange={(event) => {
+        setDraft(event.target.value);
+        events?.onChange?.(event);
+      }}
       onKeyDown={(event) => {
-        if (event.key !== "Enter" || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+        events?.onKeyDown?.(event);
+        if (
+          event.defaultPrevented ||
+          event.key !== "Enter" ||
+          event.nativeEvent.isComposing ||
+          event.nativeEvent.keyCode === 229
+        )
+          return;
         if (event.ctrlKey) {
           event.preventDefault();
           const input = event.currentTarget;

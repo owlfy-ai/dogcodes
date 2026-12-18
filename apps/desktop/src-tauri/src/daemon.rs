@@ -1728,6 +1728,10 @@ async fn dispatch_service(
             scope_guard = Some(control.review.gate.lock().await);
         }
     }
+    if method == "composer_context" {
+        let query = serde_json::from_value(args).map_err(|e| e.to_string())?;
+        return crate::remote_workspace::composer(core, &control.targets, query, true).await;
+    }
     if matches!(
         method,
         "workspace_roots" | "workspace_directory" | "workspace_preview" | "workspace_find_files"

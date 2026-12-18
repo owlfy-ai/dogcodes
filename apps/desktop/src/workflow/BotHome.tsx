@@ -5,7 +5,7 @@ import { BotAvatar } from "./BotAvatar";
 import { BotTools, BotIcon } from "./BotNavigation";
 import { enabledAgents, readAgentPreferences } from "../agentPreferences";
 import { ProjectPicker } from "../ProjectPicker";
-import { ComposerInput } from "../ComposerInput";
+import { ComposerForm } from "../composer/ComposerForm";
 import { ComposerVoiceInput } from "../ComposerVoiceInput";
 import { ConfirmDialog } from "../AppDialog";
 import { LoadingStatus } from "../LoadingStatus";
@@ -75,6 +75,7 @@ type Decision = {
 const commandId = () => "cmd_" + ulid();
 
 export function BotHome({
+  botId,
   request,
   client,
   workflows,
@@ -97,6 +98,7 @@ export function BotHome({
   text,
   setText,
 }: {
+  botId?: string | null;
   tools?: HTMLElement | null;
   onName?: (name: string) => void;
   onOpenFolder?: () => void;
@@ -322,8 +324,8 @@ export function BotHome({
       setBusy(false);
     }
   }
-  async function send() {
-    const message = text.trim();
+  async function send(composed?: string) {
+    const message = composed ?? text.trim();
     if (!message || busy || pending || !settings || runtimes.loading) return;
     const primary = settings.profile.executor ?? runtimes.automatic;
     if (!primary) {
@@ -777,21 +779,15 @@ export function BotHome({
               </button>
             )}
           </div>
-          <form
-            className="bot-composer composer"
-            onSubmit={(e) => {
-              e.preventDefault();
-              void send();
+          <ComposerForm context={{
+              scope: "bot:" + (botId ?? "default") + ":" + projectId, bot: true, project: shownProject, projects, tasks, timeline: [], client,
+              botMessages: items.filter(item=>item.event==="bot.user" || item.event==="bot.reply")
+                .map(item=>({id:String(item.sequence),text:item.data.response?.text ?? item.data.text ?? ""})),
+              agents: runtimes.options, current: profile?.executor ?? runtimes.automatic, start: () => setReset(true),
+              memory: () => setEditing("memory"),
             }}
-          >
-            <ComposerInput
-              inputRef={input}
-              draft={text}
-              setDraft={setText}
-              label={c.chat}
-              placeholder={c.placeholder}
-              disabled={busy}
-            />
+            submit={(event, message) => { event.preventDefault(); void send(message); }}
+            inputRef={input} draft={text} edit={setText} label={c.chat} placeholder={c.placeholder} disabled={busy}>
             <footer className="composer-controls">
               {profile && (
                 <BotModelPicker
@@ -830,7 +826,7 @@ export function BotHome({
                 </svg>
               </button>
             </footer>
-          </form>
+          </ComposerForm>
         </div>
       </div>
       {memoryDialog && (

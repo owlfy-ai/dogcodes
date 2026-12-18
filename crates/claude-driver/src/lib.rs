@@ -1676,7 +1676,9 @@ impl ClaudeDriver {
         thinking: Option<&str>,
         system: Option<&str>,
     ) -> Result<SessionHandle, DriverError> {
-        if !self.supports_tool_free_session() {
+        // System instructions require a local file. A consultation has no
+        // system file and still launches with tools, hooks, MCP and persistence off.
+        if system.is_some() && !self.supports_tool_free_session() {
             return Err(DriverError::CapabilityUnavailable(
                 "local text session required".into(),
             ));
@@ -1744,6 +1746,18 @@ impl AgentDriver for ClaudeDriver {
         system: &str,
     ) -> Result<SessionHandle, DriverError> {
         self.isolated_session(directory, model, thinking, Some(system))
+            .await
+    }
+    fn supports_consultation(&self) -> bool {
+        true
+    }
+    async fn create_consultation_session(
+        &self,
+        directory: &str,
+        model: Option<&str>,
+        thinking: Option<&str>,
+    ) -> Result<SessionHandle, DriverError> {
+        self.isolated_session(directory, model, thinking, None)
             .await
     }
     fn supports_readonly_analysis(&self) -> bool {

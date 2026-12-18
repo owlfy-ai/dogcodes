@@ -267,6 +267,7 @@ impl Shared {
     async fn read(&self, peer: &str, request: Request) -> Result<Reply> {
         let (Request::Catalog { link, .. }
         | Request::Transfer { link, .. }
+        | Request::Composer { link, .. }
         | Request::Quota { link, .. }
         | Request::Models { link, .. }
         | Request::History { link, .. }
@@ -295,6 +296,24 @@ impl Shared {
             .map(|r| r.project.version);
         drop(state);
         let response = match request {
+            Request::Composer { query, .. } => {
+                let _gate = self.project_gate.read().await;
+                let snapshot = catalog::snapshot(&self.core).await?;
+                if !catalog::projects(&snapshot).any(|p| {
+                    p.id == query.project && p.version == query.version && grant.can_operate(&p)
+                }) {
+                    return Err(Error::Denied);
+                }
+                if let Some(task) = &query.task {
+                    chat::checked_task(&snapshot, &grant, &query.project, task)?;
+                }
+                let c = self.control.upgrade().ok_or(Error::Disabled)?;
+                Reply::Composer(
+                    crate::remote_workspace::composer(&self.core, &c.targets, query, false)
+                        .await
+                        .map_err(|_| Error::Denied)?,
+                )
+            }
             Request::Transfer {
                 project,
                 version,
@@ -784,6 +803,16 @@ enum Call {
         version: u64,
         transfer: attachments::Transfer,
     },
+    ConsultTask {
+        key: String,
+        project: String,
+        version: u64,
+        provider: String,
+    },
+    Composer {
+        key: String,
+        query: crate::workspace_service::composer::Query,
+    },
     Quota {
         key: String,
         project: String,
@@ -998,6 +1027,8 @@ impl Lan {
                     Call::Read { ref key, .. }
                     | Call::Catalog { ref key, .. }
                     | Call::Transfer { ref key, .. }
+                    | Call::ConsultTask { ref key, .. }
+                    | Call::Composer { ref key, .. }
                     | Call::Quota { ref key, .. }
                     | Call::Models { ref key, .. }
                     | Call::History { ref key, .. }
@@ -1056,6 +1087,21 @@ impl Lan {
                                 project,
                                 version,
                                 transfer,
+                            },
+                            Call::ConsultTask {
+                                project,
+                                version,
+                                provider,
+                                ..
+                            } => Request::ConsultTask {
+                                link: link.id.clone(),
+                                project,
+                                version,
+                                provider,
+                            },
+                            Call::Composer { query, .. } => Request::Composer {
+                                link: link.id.clone(),
+                                query,
                             },
                             Call::Quota {
                                 project,
@@ -1129,6 +1175,7 @@ impl Lan {
                         let mutating = matches!(
                             request,
                             Request::Send { .. }
+                                | Request::ConsultTask { .. }
                                 | Request::Transfer { .. }
                                 | Request::Cancel { .. }
                                 | Request::Rename { .. }
@@ -1150,6 +1197,7 @@ impl Lan {
                                     | Reply::Requested
                                     | Reply::Conversation { .. }
                                     | Reply::Transfer { .. }
+                                    | Reply::Composer(_)
                                     | Reply::Quota(_)
                                     | Reply::Models(_)
                                     | Reply::History { .. }

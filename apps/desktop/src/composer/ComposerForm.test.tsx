@@ -1,0 +1,259 @@
+// @vitest-environment jsdom
+import { act, useState } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { beforeEach, afterEach, expect, it, vi } from "vitest";
+import { invoke } from "@tauri-apps/api/core";
+import { ComposerForm } from "./ComposerForm";
+import { type Context } from "./context";
+import { setGlobalResolvedLanguage } from "../i18n";
+vi.mock("@tauri-apps/api/core", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@tauri-apps/api/core")>()),
+  invoke: vi.fn(),
+}));
+let root: Root, container: HTMLDivElement, ctx: Context;
+const submit = vi.fn(),
+  open = vi.fn(),
+  picker = vi.fn();
+const input = () => container.querySelector("textarea")!;
+const type = async (text: string) =>
+  act(async () => {
+    const el = input();
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(el, text);
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+const press = async (key: string, options: KeyboardEventInit = {}) =>
+  act(async () => {
+    input().dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...options }));
+  });
+const click = async (selector: string) =>
+  act(async () => {
+    document.querySelector<HTMLButtonElement>(selector)!.click();
+  });
+const flush = () =>
+  act(async () => {
+    await vi.advanceTimersByTimeAsync(150);
+  });
+function Fixture({ context }: { context: Context }) {
+  const [draft, edit] = useState("");
+  return (
+    <ComposerForm draft={draft} edit={edit} context={context} submit={submit}>
+      <button type="button" className="composer-model-trigger" onClick={picker}>
+        model
+      </button>
+      <button type="submit" className="send">
+        send
+      </button>
+    </ComposerForm>
+  );
+}
+beforeEach(async () => {
+  vi.useFakeTimers();
+  vi.clearAllMocks();
+  localStorage.clear();
+  sessionStorage.clear();
+  setGlobalResolvedLanguage("en");
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("requestAnimationFrame", (cb: () => void) => setTimeout(cb, 0));
+  HTMLDialogElement.prototype.showModal = function () {
+    this.open = true;
+  };
+  HTMLDialogElement.prototype.close = function () {
+    this.open = false;
+  };
+  const executor = { providerId: "codex", installationId: null };
+  ctx = {
+    scope: "a",
+    task: "tsk_chat",
+    agents: [{ executor }],
+    current: executor,
+    timeline: [],
+    projects: [],
+    open,
+    project: {
+      projectId: "prj_1",
+      displayName: "Repo",
+      path: "/first",
+      additionalDirectories: ["/second"],
+      taskCount: 1,
+      streamVersion: 1,
+    },
+  };
+  container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
+  await act(async () => root.render(<Fixture context={ctx} />));
+});
+afterEach(async () => {
+  await act(async () => root.unmount());
+  container.remove();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  vi.resetAllMocks();
+});
+it("keeps input mounted when changing scope, closes during IME and routes shortcuts without a turn", async () => {
+  await type("/dif");
+  expect(document.querySelector('[role="option"]')?.textContent).toContain("/diff");
+  await press("Enter", { isComposing: true });
+  await press("Enter", { keyCode: 229 });
+  expect(open).not.toHaveBeenCalled();
+  await press("Tab");
+  expect(open).toHaveBeenCalledWith("changes");
+  const textarea = input();
+  await act(async () => root.render(<Fixture context={{ ...ctx, scope: "b", task: null, bot: true }} />));
+  expect(input()).toBe(textarea);
+  for (const name of ["model", "usage", "agent"]) {
+    await type("/" + name);
+    await press("Enter");
+  }
+  expect(picker).toHaveBeenCalledTimes(3);
+  expect(submit).not.toHaveBeenCalled();
+});
+it("recognizes only a selected root, supports undo/remount and checks the version again at send", async () => {
+  let version = "1";
+  vi.mocked(invoke).mockImplementation(async (_name, args: any) =>
+    args.query.action.kind === "files"
+      ? { files: [0, 1].map((root) => ({ root, path: "src/index.ts", directory: false })) }
+      : ({ version, text: "token=secret" } as any)
+  );
+  await type("看看@index");
+  await flush();
+  await press("ArrowDown");
+  await press("Enter");
+  await flush();
+  expect(input().value).toContain("#2/src/index.ts");
+  await press("z", { ctrlKey: true });
+  expect(input().value).toBe("看看@index");
+  await press("z", { ctrlKey: true, shiftKey: true });
+  expect(input().value).toContain("#2/src/index.ts");
+  await act(async () => root.render(<Fixture key="restore" context={ctx} />));
+  expect(input().value).toContain("#2/src/index.ts");
+  await click(".send");
+  expect(document.querySelector("dialog")?.textContent).toContain("/second");
+  version = "2";
+  await click("dialog .app-dialog-button--primary");
+  expect(submit).not.toHaveBeenCalled();
+  await click("dialog .app-dialog-button--primary");
+  expect(submit.mock.calls[0][1]).toContain("#2/src/index.ts (/second)");
+  expect(submit.mock.calls[0][1]).not.toContain("secret");
+});
+it("cancels stale searches and never silently routes pasted display names or unknown commands", async () => {
+  let finish!: (data: unknown) => void;
+  vi.mocked(invoke).mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      })
+  );
+  await type("@stale");
+  await flush();
+  await type("/run");
+  await act(async () => finish({ files: [{ root: 0, path: "stale.ts", directory: false }] }));
+  expect(document.querySelector('[role="listbox"]')?.textContent).not.toContain("stale.ts");
+  await press("Escape");
+  expect(document.querySelector('[role="listbox"]')).toBeNull();
+  await type("@【#1/private】");
+  await click(".send");
+  expect(container.querySelector('[role="alert"]')).toBeTruthy();
+  await type("/nonesuch");
+  await click(".send");
+  expect(submit).not.toHaveBeenCalled();
+  await click("dialog .app-dialog-button--primary");
+  expect(submit.mock.calls[0][1]).toBe("/nonesuch");
+});
+it("inserts skills from a partial slash selection and preserves their source", async () => {
+  const skill = {
+    root: 0,
+    name: "review",
+    path: "review/SKILL.md",
+    source: "#1/.agents/skills",
+    description: "",
+    version: "sha",
+  };
+  vi.mocked(invoke).mockResolvedValue([skill]);
+  await type("/ski");
+  await press("Enter");
+  await act(async () => {
+    await Promise.resolve();
+  });
+  vi.mocked(invoke)
+    .mockResolvedValueOnce([skill])
+    .mockResolvedValueOnce({ version: "sha", text: "inspect the selected change" });
+  await click(".composer-choice-list button");
+  await click("dialog .app-dialog-button--primary");
+  expect(input().value).toContain("@【review · #1/.agents/skills】");
+  expect(input().value).not.toContain("/ski ");
+  expect(submit).not.toHaveBeenCalled();
+});
+it("never interprets a typed machine label as permission to dispatch locally", async () => {
+  await type("/review @Windows·Claude");
+  await click(".send");
+  expect(container.querySelector('[role="alert"]')).toBeTruthy();
+  expect(invoke).not.toHaveBeenCalled();
+  expect(submit).not.toHaveBeenCalled();
+});
+it("requires explicit confirmation for handoff and uses the selected destination without a separate switch", async () => {
+  const executor = { providerId: "claude-code", installationId: "B" };
+  const context = { ...ctx, client: {} as any, agents: [...ctx.agents, { executor }], switchAgent: vi.fn() };
+  await act(async () => root.render(<Fixture context={context} />));
+  await type("/handoff check this");
+  await click(".send");
+  expect(document.querySelector("dialog textarea")).toBeTruthy();
+  expect(submit).not.toHaveBeenCalled();
+  await click("dialog .app-dialog-button--primary");
+  expect(submit).toHaveBeenCalledWith(expect.anything(), expect.stringContaining("check this"), executor);
+  expect(context.switchAgent).not.toHaveBeenCalled();
+});
+it("stores project notes with explicit project scope and never turns a memory action into a chat request", async () => {
+  const workflow = vi.fn(async () => []);
+  await act(async () => root.render(<Fixture context={{ ...ctx, client: { workflow } as any }} />));
+  await type("/memory Keep the API stable");
+  await click(".send");
+  await click("dialog .app-dialog-button--primary");
+  expect(workflow).toHaveBeenCalledWith(
+    expect.objectContaining({ type: "save_memory", projectId: "prj_1", version: 0, text: "Keep the API stable" })
+  );
+  expect(submit).not.toHaveBeenCalled();
+});
+it("does not allow a pass with no verification method, no evidence or a missing baseline", async () => {
+  vi.mocked(invoke).mockRejectedValue(new Error("unavailable"));
+  await type("/verify login");
+  await click(".send");
+  expect(document.querySelector<HTMLOptionElement>("dialog select option[value='1']")?.disabled).toBe(true);
+  await click("dialog .app-dialog-button--primary");
+  expect(input().value).toContain("Unverified");
+  expect(submit).not.toHaveBeenCalled();
+});
+it("only notifies an explicitly requested Bot and correlates the reply to the same request", async () => {
+  const sent: string[] = [];
+  const workflow = vi.fn(async (input: any) => {
+    const call = input.call ?? input;
+    if (call.type === "bots") return [{ id: "bot_1", name: "Auditor" }];
+    if (call.type === "memories") return [];
+    expect(input.botId).toBe("bot_1");
+    if (call.request.action === "profile") return { version: 7 };
+    if (call.request.action === "send") {
+      expect(call.request.projectId).toBe("prj_1");
+      expect(call.request.version).toBe(7);
+      sent.push(call.request.requestId);
+      return {};
+    }
+    return {
+      cursor: 1,
+      items: sent.map((requestId) => ({ event: "bot.reply", data: { requestId, response: { text: "Verified reply" } } })),
+    };
+  });
+  vi.mocked(invoke).mockResolvedValue({ files: [] });
+  await act(async () => root.render(<Fixture context={{ ...ctx, client: { workflow } as any }} />));
+  await type("please check @Auditor");
+  await flush();
+  await press("Enter");
+  await flush();
+  await click(".send");
+  expect(sent).toEqual([]);
+  await click("dialog .app-dialog-body button");
+  expect(sent).toHaveLength(1);
+  await flush();
+  await click(".composer-results button");
+  expect(document.querySelector("dialog")?.textContent).toContain("Verified reply");
+  expect(submit).not.toHaveBeenCalled();
+});
