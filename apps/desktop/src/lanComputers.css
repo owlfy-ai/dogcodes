@@ -16,9 +16,14 @@
 .lan-task { margin-top: 0; }
 .lan-preview, .lan-card code, .lan-card small, .lan-code { user-select: text; -webkit-user-select: text; }
 .lan-task blockquote { margin: 12px 0 0; padding: 0 12px; border-left: 2px solid var(--line); white-space: pre-wrap; line-height: 1.6; }
-.lan-pending, .lan-shared-list, .lan-grant, .lan-incoming { display: grid; gap: 9px; min-width: 0; }
-.lan-incoming { flex: none; max-height: 38%; overflow: auto; padding: 10px var(--page-padding); font-size: .8125rem; }
-.lan-incoming .lan-card { padding: 12px; gap: 8px; }
+.lan-shared-list, .lan-grant { display: grid; gap: 9px; min-width: 0; }
+.lan-scope { display: grid; gap: 8px; min-width: 0; padding: 0; margin: 16px 0; border: 0; }
+.lan-scope legend { margin-bottom: 6px; }
+.lan-scope label { grid-template-columns: auto 1fr; padding: 10px; border: 1px solid var(--line); border-radius: 9px; cursor: pointer; }
+.lan-scope label:has(:checked) { border-color: var(--green); }
+.lan-scope input[type=radio] { width: auto; margin: 4px 0 0; padding: 0; align-self: start; accent-color: var(--green); }
+.lan-scope input:focus-visible { outline: 2px solid var(--green); }
+.lan-scope small { display: block; color: var(--muted); }
 .lan-request code { font-weight: 600; letter-spacing: .05em; }
 .lan-shared-list { margin-top: 10px; }
 .lan-shared-list button { text-align: left; min-width: 0; }

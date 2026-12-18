@@ -1548,6 +1548,7 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
       <AgentQuotaContext.Provider value={quotaViews}>
       <LanProvider enabled={isTauri()} selected={activeView === "lanProject" ? lanProject : undefined}
         open={project => { setProjectFilter(null); setLanProject(project); setActiveView("lanProject"); }}>
+      <LanRequests lang={resolvedLang} />
       <main className={`app-shell${sidebarCollapsed ? " sidebar-collapsed" : ""}${workspaceOpen ? " review-expanded" : ""}`} style={{ "--sidebar-width": `${sidebarWidth.width}px`, "--review-width": `${reviewWidth.width}px` } as React.CSSProperties}>
         <aside id="app-sidebar" className="sidebar" hidden={sidebarCollapsed}>
         <header className="sidebar-titlebar" data-tauri-drag-region="deep">
@@ -1663,7 +1664,6 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
             </>}
           </div>
         </header>
-      {activeView !== "lan" && <LanRequests lang={resolvedLang} inline />}
       {activeView === "conversation" && selectedProjectTarget && <TargetOfflineBanner targetId={selectedProjectTarget} autoConnect />}
       {selectedTaskId && <GitCredentialPrompt taskId={selectedTaskId} />}
       {isTauri() && <AppUpdateNotice running={Boolean(snapshot?.tasks.some(task => task.activePrimaryRun))} />}

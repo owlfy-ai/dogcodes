@@ -1,42 +1,54 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { LoadingStatus } from "./LoadingStatus";
 import { SidebarNavIcon } from "./SidebarNavIcon";
 import { lanCopy } from "./i18n/lan";
-import { lanError } from "./lanApi";
-import { LanProjectRows, useLan, useLanItems } from "./LanProjects";
+import { AppDialog, ConfirmDialog, DialogButton } from "./AppDialog";
+import { lanError, type Mode } from "./lanApi";
+import { LanProjectRows, useLan, useLanItems, type Pending } from "./LanProjects";
 import "./remoteDevices.css";
 import "./lanComputers.css";
 
-export function LanRequests({ lang, inline = false }: { lang: string; inline?: boolean }) {
-  const lan = useLan();
-  if (!lan?.status?.enabled) return null;
+function PairDialog({ lang, pending }: { lang: string; pending: Pending }) {
+  const { run, busy, error } = useLan()!;
   const copy = lanCopy(lang);
-  const pending = lan.status.pending.filter(p => !inline || p.inbound);
-  const requests = lan.status.grants.filter(g => g.asking && !g.chat);
-  if (!pending.length && !requests.length) return null;
-  return <div className={inline ? "remote-page lan-page lan-incoming" : "lan-pending"}>
-    {requests.map(g => <section key={g.key} className="lan-card lan-request">
-      <strong><bdi>{g.name}</bdi> · {copy.wantsChat}</strong>
-      <p>{copy.chatScope}</p>
-      <div className="lan-row">
-        <button className="lan-primary" disabled={lan.busy} onClick={() => lan.run({ type: "chatAccess", key: g.key, revision: g.revision, enabled: true })}>{copy.allowChat}</button>
-        <button disabled={lan.busy} onClick={() => lan.run({ type: "chatAccess", key: g.key, revision: g.revision, enabled: false })}>{copy.reject}</button>
-      </div>
-    </section>)}
-    {pending.map(p => <section key={p.id} className="lan-card lan-request">
-      <div className="lan-row">
-        <strong className="lan-grow">{p.inbound ? <><bdi>{p.name}</bdi> · {copy.incoming}</> : <>{copy.outgoing} <bdi>{p.name}</bdi></>}</strong>
-        <small>{p.seconds} {copy.seconds}</small>
-      </div>
-      {p.inbound && <p>{copy.scope}</p>}
-      <div className="lan-row">
-        <span className="lan-grow">{copy.verify} <code>{p.code.match(/.{4}/g)?.join(" ")}</code></span>
-        {p.inbound && <button className="lan-primary" disabled={lan.busy} onClick={() => lan.run({ type: "approve", id: p.id })}>{copy.allow}</button>}
-        <button disabled={lan.busy} onClick={() => lan.run({ type: "reject", id: p.id })}>{p.inbound ? copy.reject : copy.cancel}</button>
-      </div>
-    </section>)}
-    {inline && lan.error && <p role="alert">{lanError(copy, lan.error)}</p>}
-  </div>;
+  const [mode, setMode] = useState<Mode>("perProject");
+  const reject = () => { if (!busy) run({ type: "reject", id: pending.id }); };
+  return <AppDialog title={<><bdi>{pending.name}</bdi> · {copy.incoming}</>} onCancel={reject} actions={<>
+    <DialogButton icon="cancel" disabled={busy} onClick={reject}>{copy.reject}</DialogButton>
+    <DialogButton tone="primary" icon="check" disabled={busy} onClick={() => run({ type: "approve", id: pending.id, mode })}>{copy.allow}</DialogButton>
+  </>}>
+    <p>{copy.verify} <code className="lan-code">{pending.code.match(/.{4}/g)?.join(" ")}</code></p>
+    <fieldset className="lan-scope" disabled={busy}>
+      <legend>{copy.scope}</legend>
+      {(["all", "perProject"] as const).map(choice => <label key={choice}>
+        <input type="radio" name="lan-mode" value={choice} checked={choice === mode} onChange={() => setMode(choice)} />
+        <span>{copy[choice]}<small>{choice === "all" ? copy.allHint : copy.individualHint}</small></span>
+      </label>)}
+    </fieldset>
+    <p>{copy.chatScope}</p>
+    {error && <p role="alert">{lanError(copy, error)}</p>}
+  </AppDialog>;
+}
+
+export function LanRequests({ lang }: { lang: string }) {
+  const lan = useLan();
+  const status = lan?.status;
+  // Keep the current prompt stable when another computer requests access.
+  const [active, setActive] = useState("");
+  const queue = status?.enabled ? [...status.pending.filter(p => p.inbound), ...status.requests] : [];
+  const next = queue.find(r => r.id === active) ?? queue[0];
+  useEffect(() => setActive(next?.id ?? ""), [next?.id]);
+  if (!lan || !next) return null;
+  if ("inbound" in next) return <PairDialog key={next.id} lang={lang} pending={next} />;
+  const copy = lanCopy(lang);
+  const decide = (allow: boolean) => lan.run({ type: "decide", id: next.id, allow });
+  return <ConfirmDialog key={next.id} title={<><bdi>{next.name}</bdi> · {copy.wantsChat}</>}
+    confirmLabel={copy.allowChat} cancelLabel={copy.reject} busy={lan.busy}
+    onConfirm={() => decide(true)} onCancel={() => decide(false)}>
+    <p><strong><bdi>{next.project.name}</bdi></strong> · {copy.onlyProject}</p>
+    <p>{copy.chatScope}</p>
+    {lan.error && <p role="alert">{lanError(copy, lan.error)}</p>}
+  </ConfirmDialog>;
 }
 
 export function LanComputers({ lang }: { lang: string }) {
@@ -60,7 +72,14 @@ export function LanComputers({ lang }: { lang: string }) {
           <p>{copy.notice}</p>
         </form>}
         {status?.enabled && <>
-          <LanRequests lang={lang} />
+          {status.pending.filter(p => !p.inbound).map(p => <section key={p.id} className="lan-card lan-request">
+            <div className="lan-row">
+              <strong className="lan-grow">{copy.outgoing} <bdi>{p.name}</bdi></strong>
+              <small>{p.seconds} {copy.seconds}</small>
+              <button onClick={() => run({ type: "reject", id: p.id })}>{copy.cancel}</button>
+            </div>
+            <span>{copy.verify} <code>{p.code.match(/.{4}/g)?.join(" ")}</code></span>
+          </section>)}
           <section className="lan-card">
             <div className="lan-row"><h2 className="lan-grow">{copy.local} · {status.name}</h2>
               <button onClick={() => { setAlias(status.name); run({ type: "disable" }); }}>{copy.disable}</button></div>
@@ -96,13 +115,21 @@ export function LanComputers({ lang }: { lang: string }) {
           </section>
           {status.grants.length > 0 && <section className="lan-card">
             <h2>{copy.grants}</h2>
+            <p>{copy.chatScope}</p>
             {status.grants.map(g => <div key={g.key} className="lan-grant">
               <div className="lan-row">
-                <span className="lan-grow"><bdi>{g.name}</bdi> · {g.project ?? copy.all}<small>{g.key.slice(0, 12)}</small></span>
-                {g.project != null && <button onClick={() => run({ type: "shareAll", key: g.key })}>{copy.shareAll}</button>}
+                <span className="lan-grow"><bdi>{g.name}</bdi><small>{g.key.slice(0, 12)}</small></span>
+                <select aria-label={g.name + " · " + copy.scope} value={g.project != null ? "legacy" : g.mode}
+                  onChange={e => run({ type: "setMode", key: g.key, revision: g.revision, mode: e.target.value as Mode })}>
+                  {g.project != null && <option disabled value="legacy">{g.project}</option>}
+                  <option value="all">{copy.all}</option><option value="perProject">{copy.perProject}</option>
+                </select>
                 <button onClick={() => run({ type: "revoke", key: g.key })}>{copy.revoke}</button>
               </div>
-              <label><input type="checkbox" checked={!!g.chat} onChange={e => run({ type: "chatAccess", key: g.key, revision: g.revision, enabled: e.target.checked })} />{copy.chatScope}</label>
+              {g.approved.map(p => <div className="lan-row" key={p.id}>
+                <span className="lan-grow"><bdi>{p.name}</bdi></span>
+                <button onClick={() => run({ type: "revokeProject", key: g.key, revision: g.revision, project: p.id })}>{copy.revokeProject}</button>
+              </div>)}
               <label><input type="checkbox" checked={g.messages} onChange={e => run({ type: "messages", key: g.key, enabled: e.target.checked })} />{copy.messages}</label>
             </div>)}
           </section>}

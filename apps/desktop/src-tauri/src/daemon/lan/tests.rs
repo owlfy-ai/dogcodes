@@ -94,7 +94,10 @@ impl Computer {
         assert_eq!(self.status().await["links"], json!([]));
         assert_eq!(
             self.lan
-                .call(&self.core, json!({"type":"approve","id":local["id"]}))
+                .call(
+                    &self.core,
+                    json!({"type":"approve","mode":"all","id":local["id"]})
+                )
                 .await
                 .unwrap_err(),
             "Invalid"
@@ -102,12 +105,17 @@ impl Computer {
         remote["id"].clone()
     }
     async fn connect(&self, other: &Self) {
+        self.connect_with(other, "all").await;
+    }
+    async fn connect_with(&self, other: &Self, mode: &str) {
         let id = self.pair(other).await;
-        other.call(json!({"type":"approve","id":id})).await;
+        other
+            .call(json!({"type":"approve","mode":mode,"id":id}))
+            .await;
         assert_eq!(
             other
                 .lan
-                .call(&other.core, json!({"type":"approve","id":id}))
+                .call(&other.core, json!({"type":"approve","mode":"all","id":id}))
                 .await
                 .unwrap_err(),
             "Expired"
@@ -182,7 +190,14 @@ async fn host_consent_alone_connects_and_lists_local_projects() {
             .contains_key(&a.key)
     );
     assert!(!saved.contains("private"));
-    b.project("added later").await;
+    let (later, _) = b.project("added later").await;
+    for project in [&first, &second, &later] {
+        assert_eq!(
+            a.read(&b, project, None).await.unwrap()["Project"]["chat"],
+            true
+        );
+    }
+    assert_eq!(b.status().await["requests"], json!([]));
     assert_eq!(
         a.list(&b).await.unwrap()["Catalog"]["projects"]
             .as_array()
@@ -237,7 +252,7 @@ async fn expiry_wrong_key_and_disable_fail_closed() {
         .expires = Instant::now();
     assert_eq!(
         b.lan
-            .call(&b.core, json!({"type":"approve","id":id}))
+            .call(&b.core, json!({"type":"approve","mode":"all","id":id}))
             .await
             .unwrap_err(),
         "Expired"
@@ -257,6 +272,16 @@ async fn expiry_wrong_key_and_disable_fail_closed() {
     );
     b.call(json!({"type":"disable"})).await;
     assert_eq!(b.status().await, json!({"enabled":false,"name":"B"}));
+    let fresh = Lan::new(b.lan.directory.clone());
+    assert_eq!(
+        fresh
+            .call(&b.core, json!({"type":"startup"}))
+            .await
+            .unwrap(),
+        json!({"enabled":false,"name":"B"})
+    );
+    let empty = tempfile::tempdir().unwrap();
+    assert!(!Lan::new(empty.path().into()).preferences().unwrap().1);
     assert!(a.list(&b).await.is_err());
 }
 
@@ -264,6 +289,8 @@ async fn expiry_wrong_key_and_disable_fail_closed() {
 fn only_the_desktop_can_manage_lan_and_no_general_rpc_is_accepted() {
     use super::super::access::{MethodAccess, method_access};
     assert_eq!(method_access("lan_control"), Some(MethodAccess::HostOnly));
+    assert!(serde_json::from_value::<Call>(json!({"type":"approve","id":"missing-mode"})).is_err());
+    assert!(serde_json::from_value::<Request>(json!({"Ask":{"link":"unscoped"}})).is_err());
     assert!(serde_json::from_value::<Request>(json!({"method":"terminal_start"})).is_err());
     assert!(serde_json::from_value::<Request>(json!({"Read":{"link":"x","path":"/"}})).is_err());
     assert!(!discovery::local("203.0.113.3:43210".parse().unwrap()));
@@ -356,7 +383,9 @@ async fn legacy_grants_stay_narrow_until_explicitly_upgraded() {
     );
     assert_eq!(a.read(&b, &second, None).await, Err(Error::Denied));
     assert!(a.read(&b, &first, Some(&task)).await.is_ok());
-    b.call(json!({"type":"shareAll","key":a.key})).await;
+    let revision = b.status().await["grants"][0]["revision"].clone();
+    b.call(json!({"type":"setMode","mode":"all","revision":revision,"key":a.key}))
+        .await;
     assert!(a.read(&b, &second, None).await.is_ok());
     assert_eq!(a.read(&b, &first, Some(&task)).await, Err(Error::Denied));
 }
@@ -400,7 +429,7 @@ async fn remote_chat_is_opt_in_idempotent_and_limited_to_the_clients_own_tasks()
     ));
     b.core.register_driver(driver.clone()).await;
     let (project, local) = b.project("demo").await;
-    a.connect(&b).await;
+    a.connect_with(&b, "perProject").await;
     let session =
         |task: &str| json!({"type":"conversation","key":b.key,"project":project,"task":task});
     let mut send = json!({"type":"send","key":b.key,"turn":{
@@ -410,20 +439,36 @@ async fn remote_chat_is_opt_in_idempotent_and_limited_to_the_clients_own_tasks()
         a.lan.call(&a.core, send.clone()).await.unwrap_err(),
         "Denied"
     );
-    a.call(json!({"type":"ask","key":b.key})).await;
-    let grant = &b.status().await["grants"][0];
-    assert_eq!(grant["asking"], true);
-    let access = |enabled: bool| json!({"type":"chatAccess","key":a.key,"enabled":enabled,"revision":grant["revision"]});
+    let ask = json!({"type":"ask","key":b.key,"project":project,"version":1});
+    a.call(ask.clone()).await;
+    let status = b.status().await;
+    let request = &status["requests"][0];
+    assert_eq!(request["project"]["name"], "demo");
+    let revision = &status["grants"][0]["revision"];
     assert_eq!(
         a.read(&b, &project, None).await.unwrap()["Project"]["asking"],
         true
     );
-    b.call(access(false)).await;
+    b.call(json!({"type":"decide","id":request["id"],"allow":false}))
+        .await;
     assert_eq!(
         a.read(&b, &project, None).await.unwrap()["Project"]["asking"],
         false
     );
-    b.call(access(true)).await;
+    a.call(ask).await;
+    let pending = b.status().await;
+    assert_eq!(
+        b.lan
+            .call(
+                &b.core,
+                json!({"type":"decide","id":request["id"],"allow":true})
+            )
+            .await
+            .unwrap_err(),
+        "Expired"
+    );
+    b.call(json!({"type":"decide","id":pending["requests"][0]["id"],"allow":true}))
+        .await;
     let page = a.read(&b, &project, None).await.unwrap();
     assert_eq!(page["Project"]["agents"], json!(["test-agent"]));
     assert_eq!(
@@ -477,11 +522,136 @@ async fn remote_chat_is_opt_in_idempotent_and_limited_to_the_clients_own_tasks()
     assert_eq!(page["Project"]["tasks"][0]["id"], id);
     assert_eq!(page["Project"]["tasks"][1]["owned"], false);
     assert_eq!(second["Conversation"]["messages"][2]["text"], "follow up");
-    b.call(access(false)).await;
+    b.call(json!({"type":"revokeProject","key":a.key,"revision":revision,"project":project}))
+        .await;
     assert_eq!(
         a.lan.call(&a.core, session(id)).await.unwrap_err(),
         "Denied"
     );
     assert_eq!(a.lan.call(&a.core, send).await.unwrap_err(), "Denied");
     assert_eq!(b.core.bootstrap().await.unwrap().tasks.len(), 2);
+}
+
+#[tokio::test]
+async fn individual_approval_is_bound_to_one_project_and_link() {
+    let a = Computer::boot("Mac").await;
+    let b = Computer::boot("Windows").await;
+    let (first, _) = b.project("one").await;
+    let (second, task) = b.project("two").await;
+    a.connect_with(&b, "perProject").await;
+    let ask = |id: &ProjectId, version: u64| json!({"type":"ask","key":b.key,"project":id,"version":version});
+    assert_eq!(
+        a.lan.call(&a.core, ask(&first, 2)).await.unwrap_err(),
+        "Denied"
+    );
+    a.call(ask(&first, 1)).await;
+    a.call(ask(&first, 1)).await;
+    assert_eq!(
+        a.read(&b, &second, None).await.unwrap()["Project"]["asking"],
+        false
+    );
+    a.call(ask(&second, 1)).await;
+    let status = b.status().await;
+    let requests = status["requests"].as_array().unwrap();
+    assert_eq!(requests.len(), 2);
+    let decide = |name: &str| json!({"type":"decide","allow":true,"id":requests.iter().find(|r|r["project"]["name"]==name).unwrap()["id"]});
+    b.call(decide("one")).await;
+    b.call(json!({"type":"messages","key":a.key,"enabled":true}))
+        .await;
+    assert_eq!(
+        a.read(&b, &first, None).await.unwrap()["Project"]["chat"],
+        true
+    );
+    assert_eq!(
+        a.list(&b).await.unwrap()["Catalog"]["approved"],
+        json!([first])
+    );
+    let page = a.read(&b, &second, None).await.unwrap();
+    assert_eq!(page["Project"]["chat"], false);
+    assert_eq!(page["Project"]["tasks"], json!([]));
+    assert_eq!(a.read(&b, &second, Some(&task)).await, Err(Error::Denied));
+    assert_eq!(a.lan.call(&a.core,json!({"type":"send","key":b.key,"turn":{"operation":uuid::Uuid::new_v4().to_string(),"project":second,"version":1,"provider":"fake","prompt":"test"}})).await.unwrap_err(),"Denied");
+    let saved: Config =
+        serde_json::from_slice(&std::fs::read(b.lan.directory.join("peers.json")).unwrap())
+            .unwrap();
+    let grant = &saved.grants[&a.key];
+    let mut project = grant.approved.as_ref().unwrap()[first.as_str()].clone();
+    assert!(grant.can_operate(&project));
+    project.version += 1;
+    assert!(!grant.can_operate(&project));
+    let switch = |mode: &str| json!({"type":"setMode","key":a.key,"revision":grant.id,"mode":mode});
+    b.call(switch("all")).await;
+    assert_eq!(b.status().await["requests"], json!([]));
+    assert_eq!(
+        a.read(&b, &second, None).await.unwrap()["Project"]["chat"],
+        true
+    );
+    b.call(switch("perProject")).await;
+    assert_eq!(
+        b.lan.call(&b.core, decide("two")).await.unwrap_err(),
+        "Expired"
+    );
+    assert_eq!(
+        a.read(&b, &first, None).await.unwrap()["Project"]["chat"],
+        false
+    );
+}
+
+#[tokio::test]
+async fn all_projects_can_start_chats_without_requesting_even_on_new_projects() {
+    let a = Computer::boot("Mac").await;
+    let b = Computer::boot("Windows").await;
+    let driver = Arc::new(driver_api::FakeDriver::with_executor(
+        ready(&b.core, "test-agent").await,
+    ));
+    b.core.register_driver(driver).await;
+    let (before, _) = b.project("existing").await;
+    a.connect(&b).await;
+    let (after, _) = b.project("added later").await;
+    for project in [before, after] {
+        let reply = a
+            .call(json!({"type":"send","key":b.key,"turn":{
+                "operation":uuid::Uuid::new_v4().to_string(),"project":project,"version":1,
+                "provider":"test-agent","prompt":"direct chat"
+            }}))
+            .await;
+        assert!(reply["Sent"]["task"].is_string());
+    }
+    assert_eq!(b.status().await["requests"], json!([]));
+    assert_eq!(b.status().await["grants"][0]["mode"], "all");
+    assert_eq!(b.core.bootstrap().await.unwrap().tasks.len(), 4);
+}
+
+#[tokio::test]
+async fn expired_project_request_cannot_grant_access() {
+    let a = Computer::boot("Mac").await;
+    let b = Computer::boot("Windows").await;
+    let (project, _) = b.project("scope").await;
+    a.connect_with(&b, "perProject").await;
+    a.call(json!({"type":"ask","key":b.key,"project":project,"version":1}))
+        .await;
+    let id = b.status().await["requests"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let host = b.lan.running.lock().await.as_ref().unwrap().shared.clone();
+    host.state
+        .lock()
+        .await
+        .chat_requests
+        .get_mut(&id)
+        .unwrap()
+        .expires = Instant::now();
+    assert_eq!(
+        b.lan
+            .call(&b.core, json!({"type":"decide","id":id,"allow":true}))
+            .await
+            .unwrap_err(),
+        "Expired"
+    );
+    assert_eq!(b.status().await["requests"], json!([]));
+    assert_eq!(
+        a.read(&b, &project, None).await.unwrap()["Project"]["chat"],
+        false
+    );
 }

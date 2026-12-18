@@ -44,17 +44,22 @@ pub(super) async fn list(core: &Core, grant: &Grant, name: &str, offset: usize) 
     let mut visible = projects(&snapshot)
         .filter(|p| permits(grant, p))
         .skip(offset);
+    let mut approved = vec![];
     let page = visible
         .by_ref()
         .take(PAGE)
         .map(|mut p| {
+            if !grant.all_projects && grant.can_operate(&p) {
+                approved.push(p.id.clone());
+            }
             p.name = excerpt(&p.name, 120);
             p
         })
         .collect();
     let next = visible.next().map(|_| offset + PAGE);
     Ok(Reply::Catalog {
-        chat: grant.chat,
+        approved,
+        chat: grant.all_projects,
         messages: grant.messages,
         name: name.to_owned(),
         projects: page,
@@ -67,18 +72,21 @@ pub(super) async fn read(
     grant: &Grant,
     project: &str,
     task: Option<String>,
-    asking: bool,
+    asking: Option<u64>,
 ) -> Result<Reply> {
     let snapshot = snapshot(core).await?;
     let selected = projects(&snapshot)
         .find(|p| p.id == project && permits(grant, p))
         .ok_or(Error::Denied)?;
+    let chat = grant.can_operate(&selected);
+    // New per-project grants expose the catalog only until approval.
+    let visible = chat || grant.approved.is_none();
     let mut tasks = snapshot
         .tasks
         .iter()
-        .filter(|t| t.project_id.as_str() == project && t.working_directory.is_none());
+        .filter(|t| visible && t.project_id.as_str() == project && t.working_directory.is_none());
     if let Some(id) = task {
-        if !grant.messages {
+        if !visible || !grant.messages {
             return Err(Error::Denied);
         }
         let task = tasks
@@ -107,15 +115,15 @@ pub(super) async fn read(
     let mut recent: Vec<_> = tasks.rev().collect();
     recent.sort_by_key(|t| std::cmp::Reverse(t.updated_at));
     Ok(Reply::Project {
-        asking,
-        chat: grant.chat,
-        agents: if grant.chat {
+        asking: asking == Some(selected.version),
+        chat,
+        agents: if chat {
             chat::agents(core, &snapshot).await?
         } else {
             vec![]
         },
         name: excerpt(&selected.name, 120),
-        messages: grant.messages,
+        messages: visible && grant.messages,
         tasks: recent
             .into_iter()
             .take(50)

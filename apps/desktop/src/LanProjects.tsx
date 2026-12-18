@@ -1,23 +1,24 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useImperativeHandle, useState, type ReactNode, type Ref } from "react";
-import { lanCall, lanError, type Action } from "./lanApi";
+import { lanCall, lanError, type Action, type Mode } from "./lanApi";
 import { LanChat } from "./LanChat";
 import { SidebarNavIcon } from "./SidebarNavIcon";
 import { LoadingStatus } from "./LoadingStatus";
 import { lanCopy, type LanCopy } from "./i18n/lan";
 
-type Pending = { id: string; name: string; inbound: boolean; address: string | null; seconds: number; code: string };
+export type Pending = { id: string; name: string; inbound: boolean; address: string | null; seconds: number; code: string };
 type Computer = { key: string; name: string };
-type Status = { enabled: false; name: string } | {
+type Status = { enabled: false; name: string; startupError?: string } | {
   enabled: true; name: string; addresses: string[]; discovery: boolean;
   nearby: { instance: string; name: string; addresses: string[] }[];
   pending: Pending[]; pairError?: string;
   links: (Computer & { nearby: boolean; revision: string })[];
-  grants: (Computer & { project: string | null; messages: boolean; chat: boolean; asking: boolean; revision: string })[];
+  requests: (Computer & { id: string; project: Project })[];
+  grants: (Computer & { project: string | null; messages: boolean; mode: Mode; approved: Project[]; revision: string })[];
 };
 type Project = { id: string; name: string; version: number };
-export type LanProject = Project & { key: string; machine: string };
-type Page = { name: string; chat: boolean; messages: boolean; projects: Project[]; next: number | null };
-type Catalog = { projects: LanProject[]; messages?: boolean; chat?: boolean; error?: string; name?: string };
+export type LanProject = Project & { key: string; machine: string; allowed?: boolean };
+type Page = { approved?: string[]; name: string; chat: boolean; messages: boolean; projects: Project[]; next: number | null };
+type Catalog = { projects: LanProject[]; messages?: boolean; error?: string; name?: string };
 
 type Connection = {
   status?: Status; error: string; busy: boolean;
@@ -43,9 +44,9 @@ function HostCatalog({ peer, update }: { peer: string; update: (key: string, dat
         for (;;) {
           const { Catalog: page }: { Catalog: Page } = await lanCall({ type: "catalog", key: peer, offset });
           if (stopped) return;
-          projects.push(...page.projects.map(p => ({ ...p, key: peer, machine: page.name })));
+          projects.push(...page.projects.map(p => ({ ...p, key: peer, machine: page.name, allowed: page.chat || page.approved?.includes(p.id) })));
           if (page.next == null) {
-            update(peer, { projects, chat: page.chat, messages: page.messages, name: page.name });
+            update(peer, { projects, messages: page.messages, name: page.name });
             break;
           }
           if (page.next !== offset + 64 || projects.length >= 10000) throw "Invalid";
@@ -66,6 +67,7 @@ function HostCatalog({ peer, update }: { peer: string; update: (key: string, dat
 export function LanProvider({ children, enabled, open, selected }: {
   children: ReactNode; enabled: boolean; open: Connection["open"]; selected?: LanProject;
 }) {
+  const startup = useRef<Promise<Status> | null | undefined>(undefined);
   const [status, setStatus] = useState<Status>();
   const [failure, setFailure] = useState("");
   const [pollError, setPollError] = useState("");
@@ -82,16 +84,21 @@ export function LanProvider({ children, enabled, open, selected }: {
     if (!enabled || busy) return;
     let stopped = false;
     let timer: ReturnType<typeof setTimeout>;
+    // Only the desktop's main window starts discovery. Share the first call
+    // across StrictMode effects and respect a saved opt-out on every launch.
     async function poll() {
       try {
-        const result = await lanCall<Status>({ type: "status" });
+        if (startup.current === undefined) startup.current = lanCall<Status>({ type: "startup" });
+        const result = await (startup.current ?? lanCall<Status>({ type: "status" }));
         if (stopped) return;
+        startup.current = null;
         setStatus(result);
-        setPollError("");
-        // Only the main window can enable LAN. No polling while disabled.
+        setPollError(result && !result.enabled ? result.startupError ?? "" : "");
+        // Manual restart remains available even after a credential error.
         if (!result?.enabled) return;
       } catch (e) {
         if (stopped) return;
+        if (startup.current) startup.current = undefined;
         setPollError(String(e));
         setStatus(undefined);
       }
@@ -176,7 +183,7 @@ export function LanProjectPage({ selected, lang, newConversation }: { selected: 
     {host || !linked ? <><p role="alert">{lanError(copy, host?.error || "Denied")}</p><button onClick={lan?.refresh}>{copy.refresh}</button></>
       : <LoadingStatus>{copy.loading}</LoadingStatus>}
   </div></section>;
-  return <LanPreview newConversation={newConversation} key={current.key + ":" + current.id + ":" + current.version} project={current} copy={copy} onChat={setActiveChat} permission={String(host?.chat) + ":" + String(host?.messages)} />;
+  return <LanPreview newConversation={newConversation} key={current.key + ":" + current.id + ":" + current.version} project={current} copy={copy} onChat={setActiveChat} permission={String(current.allowed) + ":" + String(host?.messages)} />;
 }
 
 function LanPreview({ project, copy, permission, onChat, newConversation }: { newConversation?: NewConversation; project: LanProject; copy: LanCopy; permission: string; onChat: (active: boolean) => void }) {
@@ -203,9 +210,12 @@ function LanPreview({ project, copy, permission, onChat, newConversation }: { ne
         if (stopped) return;
         if ("Project" in response) {
           setPreview(response.Project);
-          if (response.Project.chat) setAsked(false);
-          else {
+          if (response.Project.chat) {
+            if (asked) setChat("new");
+            setAsked(false);
+          } else {
             setChat(undefined);
+            if (response.Project.asking) setAsked(true);
             if (asked && response.Project.asking === false) {
               setAsked(false);
               setError("Rejected");
@@ -230,7 +240,7 @@ function LanPreview({ project, copy, permission, onChat, newConversation }: { ne
   async function requestChat() {
     setAsking(true);
     try {
-      await lanCall({ type: "ask", key: project.key });
+      await lanCall({ type: "ask", key: project.key, project: project.id, version: project.version });
       setTask(undefined);
       setError("");
       setAsked(true);
@@ -253,7 +263,7 @@ function LanPreview({ project, copy, permission, onChat, newConversation }: { ne
   if (chat && preview?.chat) return <LanChat key={draft} inputRef={composing} project={project} copy={copy} providers={preview.agents}
     offline={permission === "offline"} initialTask={chat === "new" ? undefined : chat} back={() => { setChat(undefined); setTask(undefined); setRevision(n => n + 1); }} />;
   return <section className="workspace remote-page lan-page"><div className="remote-page-content lan-card">
-    <div className="lan-row"><p className="lan-grow">{copy.preview}</p>
+    <div className="lan-row"><p className="lan-grow">{preview && !preview.chat && !preview.tasks.length ? copy.requestHint : copy.preview}</p>
       {preview && (preview.chat
         ? <button className="lan-primary" onClick={() => setChat("new")}>{copy.newChat}</button>
         : <button ref={requestButton} className="lan-primary" disabled={asking || asked} onClick={requestChat}>{asked ? copy.awaitChat : copy.askChat}</button>)}
@@ -261,7 +271,7 @@ function LanPreview({ project, copy, permission, onChat, newConversation }: { ne
     </div>
     {error && <p role="alert">{lanError(copy, error)}</p>}
     {!error && !preview && <LoadingStatus>{copy.loading}</LoadingStatus>}
-    {preview && !preview.tasks.length && <p>{copy.noTasks}</p>}
+    {preview?.chat && !preview.tasks.length && <p>{copy.noTasks}</p>}
     {preview?.tasks.map(t => <div key={t.id} className="lan-task">
       <div className="lan-row">
         <span className="lan-grow">{t.title}</span><small>{t.running ? copy.running : copy.idle}</small>

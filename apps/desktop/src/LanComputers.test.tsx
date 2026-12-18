@@ -13,7 +13,7 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke, isTauri: () => false }));
 const project = { id: "test-id", name: "DogCodes", version: 1 };
 const base = {
   enabled: true, name: "A", addresses: ["192.168.1.101:45454"], discovery: true,
-  nearby: [], pending: [], grants: [], links: [],
+  nearby: [], pending: [], requests: [], grants: [], links: [],
 };
 const request = { id: "binding", name: "B", inbound: true, code: "AABBCCDDEEFF", seconds: 100 };
 const linked = { ...base, links: [{ name: "B", key: "pin", nearby: true }] };
@@ -22,6 +22,8 @@ let node: HTMLDivElement;
 let root: Root;
 beforeEach(() => {
   (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
+  HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+  HTMLDialogElement.prototype.close = function () { this.open = false; };
   invoke.mockReset();
   node = document.createElement("div");
   document.body.append(node);
@@ -36,6 +38,7 @@ function Harness({ children }: { children?: ReactNode }) {
   const [selected, open] = useState<LanProject>();
   const start = useRef<(() => void) | null>(null);
   return <LanProvider enabled open={open} selected={selected}>
+    <LanRequests lang="zh-CN" />
     {children ?? <LanComputers lang="zh-CN" />}
     {selected && <><button className="sidebar-start-test" onClick={() => start.current?.()}>New</button><LanProjectPage newConversation={start} selected={selected} lang="zh-CN" /></>}
   </LanProvider>;
@@ -44,34 +47,49 @@ async function mount(children?: ReactNode) {
   await act(async () => root.render(<StrictMode><Harness>{children}</Harness></StrictMode>));
 }
 function button(text: string) {
-  const found = [...node.querySelectorAll("button")].find(b => b.textContent === text);
+  const found = [...document.querySelectorAll("button")].find(b => b.textContent === text);
   if (!found) throw new Error(text);
   return found;
 }
 const click = async (selector: string) => act(async () => node.querySelector<HTMLButtonElement>(selector)!.click());
 
 describe("LAN computers", () => {
-  it("never enables discovery automatically", async () => {
+  it("starts discovery on mount without a click and only polls status thereafter", async () => {
+    vi.useFakeTimers();
+    invoke.mockResolvedValue(base);
+    await mount();
+    expect(node.textContent).toContain("附近电脑");
+    expect(node.textContent).not.toContain("开启局域网");
+    await act(async () => vi.advanceTimersByTimeAsync(4100));
+    expect(invoke.mock.calls.map(([, args]) => args.call.type)).toEqual(["startup", "status", "status"]);
+  });
+
+  it("respects an explicit opt-out", async () => {
+    vi.useFakeTimers();
     invoke.mockResolvedValue({ enabled: false, name: "Windows-PC" });
     await mount();
     expect(node.querySelector("input")?.value).toBe("Windows-PC");
     expect(button("开启局域网").disabled).toBe(false);
-    expect(invoke.mock.calls.every(([cmd, args]) => cmd === "core_lan_control" && args.call.type === "status")).toBe(true);
+    await act(async () => vi.advanceTimersByTimeAsync(4100));
+    expect(invoke).toHaveBeenCalledTimes(1);
   });
 
-  it("permits one-click consent outside settings without selecting a project", async () => {
+  it.each(["all", "perProject"])("pairs from a global dialog with %s access", async mode => {
     let approved = false;
     invoke.mockImplementation(async (_, { call }) => {
       if (call.type === "approve") approved = true;
       return { ...base, pending: approved ? [] : [request] };
     });
-    await mount(<LanRequests lang="zh-CN" inline />);
-    expect(node.textContent).toContain("AABB CCDD EEFF");
-    expect(node.querySelector("select")).toBeNull();
-    expect(node.querySelector("input")).toBeNull();
+    await mount(<LanHistory />);
+    const dialog = document.querySelector("dialog[open]")!;
+    expect(dialog.textContent).toContain("AABB CCDD EEFF");
+    expect(dialog.textContent).toContain("全部项目");
+    expect(dialog.textContent).toContain("每个项目独立授权");
+    const radio = dialog.querySelector<HTMLInputElement>('input[value="' + mode + '"]')!;
+    await act(async () => radio.click());
     await act(async () => button("同意连接").click());
-    expect(invoke).toHaveBeenCalledWith("core_lan_control", { call: { type: "approve", id: request.id } });
-    expect(node.textContent).not.toContain("AABB CCDD EEFF");
+    expect(invoke).toHaveBeenCalledWith("core_lan_control", { call: { type: "approve", id: request.id, mode } });
+    expect(document.querySelector("dialog")).toBeNull();
   });
 
   it("automatically shows the project after the other computer accepts and drops it on revocation", async () => {
@@ -99,7 +117,7 @@ describe("LAN computers", () => {
   it("keeps identical project IDs separate across machines and searches the sidebar by machine", async () => {
     const local = vi.fn();
     invoke.mockImplementation(async (_, { call }) => {
-      if (call.type === "status") return { ...linked, links: [...linked.links, { key: "pin2", name: "Mac" }] };
+      if (call.type === "startup" || call.type === "status") return { ...linked, links: [...linked.links, { key: "pin2", name: "Mac" }] };
       if (call.type === "catalog") return call.key === "pin" ? catalog : { Catalog: { ...catalog.Catalog, name: "Mac" } };
       return { Project: { name: "DogCodes", messages: false, tasks: [] } };
     });
@@ -123,7 +141,7 @@ describe("LAN computers", () => {
   it("renders plain-text excerpts and clears the snapshot if access is revoked", async () => {
     let denied = false;
     invoke.mockImplementation(async (_, { call }) => {
-      if (call.type === "status") return linked;
+      if (call.type === "startup" || call.type === "status") return linked;
       if (call.type === "catalog") return catalog;
       if (denied) throw "Denied";
       if (call.task) return { Messages: [{ user: true, text: "<i>excerpt</i>" }] };
@@ -151,20 +169,65 @@ describe("LAN remote chats", () => {
     });
   }
 
-  it("grants remote chat separately from message sharing and binds approval to this link", async () => {
-    invoke.mockResolvedValue({ ...base, grants: [{ name: "Mac", key: "mac-key", revision: "link-id", chat: false, asking: true, messages: false }] });
-    await mount(<LanRequests lang="zh-CN" inline />);
-    expect(node.textContent).toContain("可能修改文件");
-    await act(async () => button("允许发起会话").click());
-    expect(invoke).toHaveBeenCalledWith("core_lan_control", { call: { type: "chatAccess", key: "mac-key", revision: "link-id", enabled: true } });
-    expect(invoke.mock.calls.every(([, args]) => args.call.type !== "messages")).toBe(true);
+  it("shows incoming project requests on the current screen and handles them one at a time", async () => {
+    vi.useFakeTimers();
+    let requests: { id: string; name: string; project: typeof project }[] = [];
+    invoke.mockImplementation(async (_, { call }) => {
+      if (call.type === "decide") requests = requests.filter(r => r.id !== call.id);
+      return { ...base, requests };
+    });
+    await mount(<LanHistory />);
+    requests = [{ id: "one", name: "Mac", project }];
+    await act(async () => vi.advanceTimersByTimeAsync(2100));
+    requests = [{ id: "two", name: "Windows", project: { ...project, name: "Second" } }, ...requests];
+    await act(async () => vi.advanceTimersByTimeAsync(2100));
+    const dialog = document.querySelector("dialog[open]")!;
+    expect(dialog.textContent).toContain("Mac");
+    expect(dialog.textContent).toContain("DogCodes");
+    expect(dialog.textContent).toContain("可能修改文件");
+    await act(async () => button("允许").click());
+    expect(invoke).toHaveBeenCalledWith("core_lan_control", { call: { type: "decide", id: "one", allow: true } });
+    expect(document.querySelector("dialog[open]")?.textContent).toContain("Second");
+    await act(async () => button("拒绝").click());
+    expect(invoke).toHaveBeenCalledWith("core_lan_control", { call: { type: "decide", id: "two", allow: false } });
+    expect(document.querySelector("dialog")).toBeNull();
+  });
+
+  it("can revoke a single project and change a saved computer to all projects", async () => {
+    invoke.mockResolvedValue({ ...base, grants: [{ name: "Mac", key: "mac", revision: "link", mode: "perProject", approved: [project], messages: false }] });
+    await mount();
+    await act(async () => button("撤销项目授权").click());
+    expect(invoke).toHaveBeenCalledWith("core_lan_control", { call: { type: "revokeProject", key: "mac", revision: "link", project: project.id } });
+    const select = node.querySelector("select")!;
+    await act(async () => { select.value = "all"; select.dispatchEvent(new Event("change", { bubbles: true })); });
+    expect(invoke).toHaveBeenCalledWith("core_lan_control", { call: { type: "setMode", key: "mac", revision: "link", mode: "all" } });
+  });
+
+  it("opens approved projects directly and reflects project revocation on catalog refresh", async () => {
+    vi.useFakeTimers();
+    let approved = true;
+    invoke.mockImplementation(async (_, { call }) => {
+      if (call.type === "startup" || call.type === "status") return linked;
+      if (call.type === "catalog") return { Catalog: { ...catalog.Catalog, chat: false, approved: approved ? [project.id] : [] } };
+      if (call.type === "read") return { Project: { chat: approved, agents: ["codex"], messages: false, tasks: [] } };
+      throw Error(call.type);
+    });
+    await mount(<LanHistory />);
+    await click(".lan-history-row");
+    await act(async () => button("新建会话").click());
+    expect(node.querySelector("textarea")).not.toBeNull();
+    expect(invoke.mock.calls.some(([, { call }]) => call.type === "ask")).toBe(false);
+    approved = false;
+    await act(async () => vi.advanceTimersByTimeAsync(15100));
+    expect(node.querySelector("textarea")).toBeNull();
+    expect(button("申请项目授权").disabled).toBe(false);
   });
 
   it("asks once, sends to the selected host, reads the reply and follows up on that same task", async () => {
     vi.useFakeTimers();
     let chat = false, sent = 0;
     invoke.mockImplementation(async (_, { call }) => {
-      if (call.type === "status") return linked;
+      if (call.type === "startup" || call.type === "status") return linked;
       if (call.type === "catalog") return catalog;
       if (call.type === "read") return { Project: { chat, agents: ["codex"], messages: false, tasks: [] } };
       if (call.type === "ask") return "Requested";
@@ -177,12 +240,12 @@ describe("LAN remote chats", () => {
     });
     await mount(<LanHistory />);
     await click(".lan-history-row");
-    await act(async () => button("申请发起会话").click());
+    await act(async () => button("申请项目授权").click());
     expect(node.textContent).toContain("等待对方授权");
+    expect(invoke).toHaveBeenCalledWith("core_lan_control", { call: { type: "ask", key: "pin", project: project.id, version: 1 } });
     expect(sent).toBe(0);
     chat = true;
     await act(async () => vi.advanceTimersByTimeAsync(2600));
-    await act(async () => button("新建会话").click());
     expect(node.textContent).toContain("Windows");
     await typeMessage("first");
     await act(async () => button("发送").click());
@@ -201,7 +264,7 @@ describe("LAN remote chats", () => {
     vi.useFakeTimers();
     let offline = false;
     invoke.mockImplementation(async (_, { call }) => {
-      if (call.type === "status") return linked;
+      if (call.type === "startup" || call.type === "status") return linked;
       if (offline) throw "Network";
       if (call.type === "catalog") return catalog;
       return { Project: { chat: true, agents: ["codex"], messages: false, tasks: [] } };
@@ -222,22 +285,22 @@ describe("LAN remote chats", () => {
   it("stops waiting after the owner declines access", async () => {
     vi.useFakeTimers();
     invoke.mockImplementation(async (_, { call }) => {
-      if (call.type === "status") return linked;
+      if (call.type === "startup" || call.type === "status") return linked;
       if (call.type === "catalog") return catalog;
       if (call.type === "ask") return "Requested";
       return { Project: { asking: false, chat: false, agents: [], messages: false, tasks: [] } };
     });
     await mount(<LanHistory />);
     await click(".lan-history-row");
-    await act(async () => button("申请发起会话").click());
+    await act(async () => button("申请项目授权").click());
     await act(async () => vi.advanceTimersByTimeAsync(2600));
     expect(node.querySelector('[role="alert"]')?.textContent).toContain("拒绝");
-    expect(button("申请发起会话").disabled).toBe(false);
+    expect(button("申请项目授权").disabled).toBe(false);
   });
 
   it("reuses the operation id when the acknowledgment is lost", async () => {
     invoke.mockImplementation(async (_, { call }) => {
-      if (call.type === "status") return linked;
+      if (call.type === "startup" || call.type === "status") return linked;
       if (call.type === "catalog") return catalog;
       if (call.type === "read") return { Project: { chat: true, agents: ["codex"], messages: false, tasks: [] } };
       throw "Network";

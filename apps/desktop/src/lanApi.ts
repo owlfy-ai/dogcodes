@@ -4,15 +4,19 @@ import type { LanCopy } from "./i18n/lan";
 export type LanTurn = {
   operation: string; project: string; version: number; task?: string; expected?: number; provider: string; prompt: string;
 };
+export type Mode = "all" | "perProject";
 export type Action =
   | { type: "enable"; name: string } | { type: "disable" }
-  | { type: "pair"; address: string } | { type: "approve" | "reject"; id: string }
-  | { type: "revoke" | "forget" | "shareAll"; key: string }
-  | { type: "chatAccess"; key: string; revision: string; enabled: boolean }
+  | { type: "pair"; address: string } | { type: "reject"; id: string }
+  | { type: "approve"; id: string; mode: Mode }
+  | { type: "decide"; id: string; allow: boolean }
+  | { type: "revoke" | "forget"; key: string }
+  | { type: "setMode"; key: string; revision: string; mode: Mode }
+  | { type: "revokeProject"; key: string; revision: string; project: string }
   | { type: "messages"; key: string; enabled: boolean };
 
-export function lanCall<T>(call: Action | { type: "status" } | { type: "catalog"; key: string; offset: number }
-  | { type: "ask"; key: string }
+export function lanCall<T>(call: Action | { type: "startup" | "status" } | { type: "catalog"; key: string; offset: number }
+  | { type: "ask"; key: string; project: string; version: number }
   | { type: "send"; key: string; turn: LanTurn }
   | { type: "conversation"; key: string; project: string; task: string }
   | { type: "read"; key: string; project: string; task?: string }) {

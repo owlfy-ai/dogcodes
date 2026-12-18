@@ -29,7 +29,7 @@ pub(super) struct Turn {
 }
 
 pub(super) fn owns(grant: &Grant, project: &catalog::Project, task: &str) -> bool {
-    grant.chat
+    grant.can_operate(project)
         && grant
             .owned
             .get(task)
@@ -81,13 +81,11 @@ impl Shared {
             .config
             .grants
             .get(peer)
-            .filter(|g| g.id == link && g.chat)
+            .filter(|g| g.id == link)
             .ok_or(Error::Denied)?;
         let snapshot = catalog::snapshot(&self.core).await?;
         let project = catalog::projects(&snapshot)
-            .find(|p| {
-                p.id == turn.project && p.version == turn.version && catalog::permits(grant, p)
-            })
+            .find(|p| p.id == turn.project && p.version == turn.version && grant.can_operate(p))
             .ok_or(Error::Denied)?;
         let executor = executors(&self.core, &snapshot)
             .await?
@@ -198,7 +196,7 @@ pub(super) async fn conversation(
 ) -> Result<Reply> {
     let snapshot = catalog::snapshot(core).await?;
     let project = catalog::projects(&snapshot)
-        .find(|p| p.id == project && catalog::permits(grant, p) && owns(grant, p, task))
+        .find(|p| p.id == project && owns(grant, p, task))
         .ok_or(Error::Denied)?;
     let task = snapshot
         .tasks

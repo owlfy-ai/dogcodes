@@ -1,4 +1,4 @@
-//! Desktop-to-desktop LAN sharing. No listener until explicitly enabled.
+//! Desktop-to-desktop LAN sharing. Starts with the main window unless explicitly disabled.
 //! Trust and project grants are directional. Pending confirmations live in memory only.
 mod catalog;
 mod chat;
@@ -63,6 +63,8 @@ struct Config {
     name: String,
     #[serde(default)]
     port: u16,
+    #[serde(default)]
+    disabled: bool,
     links: BTreeMap<String, Link>,
     grants: BTreeMap<String, Grant>,
 }
@@ -77,12 +79,36 @@ struct Grant {
     name: String,
     #[serde(rename = "project")]
     scope: Scope,
+    // Existing device-wide chat grants already cover every visible project.
+    #[serde(default, rename = "chat")]
+    all_projects: bool,
+    // Absent in older title-only grants. Never infer permission to run an agent.
     #[serde(default)]
-    chat: bool,
+    approved: Option<BTreeMap<String, Project>>,
     #[serde(default)]
     owned: BTreeMap<String, chat::Owned>,
     messages: bool,
     id: String,
+}
+#[derive(Deserialize, Serialize, Clone, Copy, PartialEq)]
+#[serde(rename_all = "camelCase")]
+enum Mode {
+    All,
+    PerProject,
+}
+
+impl Grant {
+    fn can_operate(&self, project: &Project) -> bool {
+        catalog::permits(self, project)
+            && (self.all_projects
+                || self.approved.as_ref().and_then(|m| m.get(&project.id)) == Some(project))
+    }
+}
+struct ProjectRequest {
+    peer: String,
+    link: String,
+    project: Project,
+    expires: Instant,
 }
 // Keep old single-project grants narrow until the owner explicitly upgrades.
 // The previous on-disk representation was a bare Project object.
@@ -103,7 +129,7 @@ struct Pending {
 struct State {
     config: Config,
     pair_error: Option<Error>,
-    chat_requests: BTreeMap<String, Instant>,
+    chat_requests: BTreeMap<String, ProjectRequest>,
     pending: BTreeMap<String, Pending>,
 }
 struct Shared {
@@ -161,20 +187,77 @@ impl Shared {
         }
     }
 
-    async fn ask(&self, peer: &str, link: &str) -> Reply {
+    async fn ask(&self, peer: &str, link: &str, project: &str, version: u64) -> Result<Reply> {
+        let _gate = self.project_gate.lock().await;
         let mut state = self.state.lock().await;
-        if !state
+        let grant = state
             .config
             .grants
             .get(peer)
-            .is_some_and(|g| g.id == link && !g.chat)
-        {
-            return Reply::Denied;
+            .filter(|g| g.id == link)
+            .ok_or(Error::Denied)?;
+        let snapshot = catalog::snapshot(&self.core).await?;
+        let selected = catalog::projects(&snapshot)
+            .find(|p| p.id == project && p.version == version && catalog::permits(grant, p))
+            .ok_or(Error::Denied)?;
+        if grant.can_operate(&selected) {
+            return Ok(Reply::Requested);
         }
-        state
+        let now = Instant::now();
+        state.chat_requests.retain(|_, r| r.expires > now);
+        if state
             .chat_requests
-            .insert(peer.into(), Instant::now() + Duration::from_mins(2));
-        Reply::Requested
+            .values()
+            .any(|r| r.peer == peer && r.link == link && r.project == selected)
+        {
+            return Ok(Reply::Requested);
+        }
+        if state.chat_requests.len() >= 8 {
+            return Err(Error::Busy);
+        }
+        state.chat_requests.insert(
+            uuid::Uuid::new_v4().to_string(),
+            ProjectRequest {
+                peer: peer.into(),
+                link: link.into(),
+                project: selected,
+                expires: now + Duration::from_mins(2),
+            },
+        );
+        Ok(Reply::Requested)
+    }
+
+    async fn decide(&self, id: String, allow: bool) -> Result<()> {
+        let _gate = self.project_gate.lock().await;
+        let mut state = self.state.lock().await;
+        if !allow {
+            state.chat_requests.remove(&id);
+            return Ok(());
+        }
+        let request = state.chat_requests.get(&id).ok_or(Error::Expired)?;
+        let mut config = state.config.clone();
+        let grant = config
+            .grants
+            .get_mut(&request.peer)
+            .filter(|g| {
+                g.id == request.link && !g.all_projects && catalog::permits(g, &request.project)
+            })
+            .ok_or(Error::Denied)?;
+        let snapshot = catalog::snapshot(&self.core).await?;
+        if request.expires <= Instant::now()
+            || !catalog::projects(&snapshot).any(|p| p == request.project)
+        {
+            state.chat_requests.remove(&id);
+            return Err(Error::Expired);
+        }
+        grant
+            .approved
+            .get_or_insert_default()
+            .insert(request.project.id.clone(), request.project.clone());
+        identity::save(&self.directory, &config)?;
+        state.config = config;
+        state.chat_requests.remove(&id);
+        Ok(())
     }
 
     async fn read(&self, peer: &str, request: Request) -> Result<Reply> {
@@ -194,8 +277,14 @@ impl Shared {
             .ok_or(Error::Denied)?;
         let asking = state
             .chat_requests
-            .get(peer)
-            .is_some_and(|until| *until > Instant::now());
+            .values()
+            .find(|r| {
+                r.peer == peer
+                    && r.link == *link
+                    && r.expires > Instant::now()
+                    && matches!(&request, Request::Read{project,..} if *project == r.project.id)
+            })
+            .map(|r| r.project.version);
         drop(state);
         let response = match request {
             Request::Catalog { offset, .. } => {
@@ -220,7 +309,8 @@ impl Shared {
             .is_none_or(|current| {
                 current.id != grant.id
                     || current.scope != grant.scope
-                    || current.chat != grant.chat
+                    || current.all_projects != grant.all_projects
+                    || current.approved != grant.approved
                     || current.messages != grant.messages
             })
         {
@@ -284,8 +374,9 @@ impl Shared {
         let mut state = self.state.lock().await;
         let mut config = state.config.clone();
         let mut confirmed = None;
+        let mut clear_requests = None;
         match call {
-            Call::Approve { id } => {
+            Call::Approve { id, mode } => {
                 let p = state
                     .pending
                     .get(&id)
@@ -299,35 +390,47 @@ impl Shared {
                     Grant {
                         name: p.name.clone(),
                         scope: Scope::All,
-                        chat: false,
+                        all_projects: mode == Mode::All,
+                        approved: Some(BTreeMap::new()),
                         owned: BTreeMap::new(),
                         messages: false,
                         id: id.clone(),
                     },
                 );
-                let peer = p.peer.clone();
-                state.chat_requests.remove(&peer);
+                clear_requests = Some(p.peer.clone());
                 confirmed = Some(id);
             }
-            Call::ShareAll { key } => {
-                let grant = config.grants.get_mut(&key).ok_or(Error::Denied)?;
-                grant.scope = Scope::All;
-                // Never extend a previous message permission to more projects.
-                grant.messages = false;
-                grant.chat = false;
-            }
-            Call::ChatAccess {
+            Call::SetMode {
                 key,
                 revision,
-                enabled,
+                mode,
             } => {
-                let g = config
+                let grant = config
                     .grants
                     .get_mut(&key)
                     .filter(|g| g.id == revision)
                     .ok_or(Error::Denied)?;
-                g.chat = enabled;
-                state.chat_requests.remove(&key);
+                grant.scope = Scope::All;
+                grant.all_projects = mode == Mode::All;
+                grant.messages = false;
+                grant.approved = Some(BTreeMap::new());
+                clear_requests = Some(key);
+            }
+            Call::RevokeProject {
+                key,
+                revision,
+                project,
+            } => {
+                let grant = config
+                    .grants
+                    .get_mut(&key)
+                    .filter(|g| g.id == revision && !g.all_projects)
+                    .ok_or(Error::Denied)?;
+                grant
+                    .approved
+                    .as_mut()
+                    .and_then(|m| m.remove(&project))
+                    .ok_or(Error::Denied)?;
             }
             Call::Messages { key, enabled } => {
                 config.grants.get_mut(&key).ok_or(Error::Denied)?.messages = enabled;
@@ -338,7 +441,7 @@ impl Shared {
             }
             Call::Revoke { key } => {
                 config.grants.remove(&key);
-                state.chat_requests.remove(&key);
+                clear_requests = Some(key);
             }
             Call::Forget { key } => {
                 config.links.remove(&key);
@@ -347,6 +450,9 @@ impl Shared {
         }
         identity::save(&self.directory, &config)?;
         state.config = config;
+        if let Some(peer) = clear_requests {
+            state.chat_requests.retain(|_, r| r.peer != peer);
+        }
         if let Some(id) = confirmed {
             state.pending.remove(&id);
         }
@@ -379,7 +485,8 @@ impl Runtime {
         let port = socket.local_addr()?.port();
         {
             let mut state = shared.state.lock().await;
-            if preferred != port || state.config.name != shared.name {
+            if preferred != port || state.config.name != shared.name || state.config.disabled {
+                state.config.disabled = false;
                 state.config.port = port;
                 state.config.name.clone_from(&shared.name);
                 identity::save(&shared.directory, &state.config)?;
@@ -449,7 +556,19 @@ impl Runtime {
                 json!({"key": key, "name": link.name, "nearby": visible, "revision":link.id})
             })
             .collect::<Vec<_>>();
-        state.chat_requests.retain(|_, until| *until > now);
+        state.chat_requests.retain(|_, r| r.expires > now);
+        let requests = state
+            .chat_requests
+            .iter()
+            .filter_map(|(id, r)| {
+                let grant = state
+                    .config
+                    .grants
+                    .get(&r.peer)
+                    .filter(|g| g.id == r.link)?;
+                Some(json!({"id":id,"name":grant.name,"key":r.peer,"project":r.project}))
+            })
+            .collect::<Vec<_>>();
         let grants = state
             .config
             .grants
@@ -459,14 +578,27 @@ impl Runtime {
                     Scope::All => None,
                     Scope::Single(p) => Some(&p.name),
                 };
-                json!({"key": key, "name": g.name, "project": project, "messages": g.messages, "chat":g.chat, "revision":g.id, "asking":state.chat_requests.contains_key(key)})
+                let mode = if g.all_projects {
+                    Mode::All
+                } else {
+                    Mode::PerProject
+                };
+                let approved = g
+                    .approved
+                    .iter()
+                    .flat_map(|m| m.values())
+                    .collect::<Vec<_>>();
+                json!({
+                    "key": key, "name": g.name, "project": project, "messages": g.messages,
+                    "mode": mode, "revision": g.id, "approved": approved
+                })
             })
             .collect::<Vec<_>>();
         let pair_error = state.pair_error.map(|e| format!("{e:?}"));
         Ok(json!({
             "enabled": true, "name": self.shared.name, "addresses": addresses,
             "discovery": self.discovery.is_some(), "nearby": nearby, "pending": pending,
-            "links": links, "grants": grants, "pairError": pair_error
+            "links": links, "grants": grants, "requests": requests, "pairError": pair_error
         }))
     }
 }
@@ -474,6 +606,7 @@ impl Runtime {
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
 enum Call {
+    Startup,
     Status,
     Enable {
         name: String,
@@ -484,14 +617,26 @@ enum Call {
     },
     Approve {
         id: String,
+        mode: Mode,
     },
-    ChatAccess {
+    SetMode {
         key: String,
         revision: String,
-        enabled: bool,
+        mode: Mode,
+    },
+    Decide {
+        id: String,
+        allow: bool,
+    },
+    RevokeProject {
+        key: String,
+        revision: String,
+        project: String,
     },
     Ask {
         key: String,
+        project: String,
+        version: u64,
     },
     Send {
         key: String,
@@ -501,9 +646,6 @@ enum Call {
         key: String,
         project: String,
         task: String,
-    },
-    ShareAll {
-        key: String,
     },
     Messages {
         key: String,
@@ -547,6 +689,46 @@ impl Lan {
         let call = serde_json::from_value(args).map_err(|_| "Invalid".to_owned())?;
         self.execute(core, call).await.map_err(|e| format!("{e:?}"))
     }
+    async fn start(&self, core: &Arc<Core>, name: String) -> Result<Runtime> {
+        let directory = self.directory.clone();
+        let (identity, config) = tokio::task::spawn_blocking(move || Identity::load(&directory))
+            .await
+            .map_err(|_| Error::Identity)??;
+        let shared = Arc::new(Shared {
+            project_gate: self.project_gate.clone(),
+            core: core.clone(),
+            directory: self.directory.clone(),
+            name,
+            identity,
+            state: Mutex::new(State {
+                config,
+                pair_error: None,
+                chat_requests: BTreeMap::new(),
+                pending: BTreeMap::new(),
+            }),
+        });
+        Runtime::start(shared, Ipv4Addr::UNSPECIFIED).await
+    }
+
+    fn preferences(&self) -> Result<(String, bool)> {
+        let saved = match std::fs::read(self.directory.join("peers.json")) {
+            Ok(raw) => serde_json::from_slice::<Config>(&raw).map_err(|_| Error::Storage)?,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Config::default(),
+            Err(_) => return Err(Error::Storage),
+        };
+        let name = label(&saved.name)
+            .or_else(|| {
+                label(
+                    &super::remote::host_name()
+                        .chars()
+                        .take(48)
+                        .collect::<String>(),
+                )
+            })
+            .unwrap_or_else(|| "DogCodes".into());
+        Ok((name, saved.disabled))
+    }
+
     async fn execute(&self, core: &Arc<Core>, call: Call) -> Result<Value> {
         let mut running = self.running.lock().await;
         match call {
@@ -554,45 +736,34 @@ impl Lan {
                 if running.is_some() {
                     return Err(Error::Busy);
                 }
-                let name = label(&name).ok_or(Error::Invalid)?;
-                let directory = self.directory.clone();
-                let (identity, config) =
-                    tokio::task::spawn_blocking(move || Identity::load(&directory))
-                        .await
-                        .map_err(|_| Error::Identity)??;
-                let shared = Arc::new(Shared {
-                    project_gate: self.project_gate.clone(),
-                    core: core.clone(),
-                    directory: self.directory.clone(),
-                    name,
-                    identity,
-                    state: Mutex::new(State {
-                        config,
-                        pair_error: None,
-                        chat_requests: BTreeMap::new(),
-                        pending: BTreeMap::new(),
-                    }),
-                });
-                *running = Some(Runtime::start(shared, Ipv4Addr::UNSPECIFIED).await?);
+                *running = Some(
+                    self.start(core, label(&name).ok_or(Error::Invalid)?)
+                        .await?,
+                );
             }
             Call::Disable => {
-                *running = None;
+                if let Some(runtime) = running.take() {
+                    let mut state = runtime.shared.state.lock().await;
+                    state.config.disabled = true;
+                    identity::save(&self.directory, &state.config)?;
+                }
             }
-            Call::Status => {
-                return match running.as_ref() {
-                    None => {
-                        // Suggest a name before enabling. Never open the keychain here.
-                        let saved = std::fs::read(self.directory.join("peers.json"))
-                            .ok()
-                            .and_then(|raw| serde_json::from_slice::<Config>(&raw).ok())
-                            .and_then(|config| label(&config.name));
-                        let name = saved.unwrap_or_else(|| {
-                            super::remote::host_name().chars().take(48).collect()
-                        });
-                        Ok(json!({"enabled":false,"name":name}))
+            Call::Status | Call::Startup => {
+                if running.is_none() {
+                    let (name, disabled) = self.preferences()?;
+                    if disabled || matches!(call, Call::Status) {
+                        return Ok(json!({"enabled":false,"name":name}));
                     }
-                    Some(runtime) => runtime.status().await,
-                };
+                    match self.start(core, name.clone()).await {
+                        Ok(runtime) => *running = Some(runtime),
+                        Err(e) => {
+                            return Ok(
+                                json!({"enabled":false,"name":name,"startupError":format!("{e:?}")}),
+                            );
+                        }
+                    }
+                }
+                return running.as_ref().ok_or(Error::Disabled)?.status().await;
             }
             _ => {
                 let runtime = running.as_ref().ok_or(Error::Disabled)?;
@@ -625,7 +796,7 @@ impl Lan {
                     | Call::Catalog { ref key, .. }
                     | Call::Send { ref key, .. }
                     | Call::Conversation { ref key, .. }
-                    | Call::Ask { ref key } => {
+                    | Call::Ask { ref key, .. } => {
                         let key = key.clone();
                         let link = shared
                             .state
@@ -647,7 +818,11 @@ impl Lan {
                         routes.push(link.address);
                         drop(running);
                         let request = match call {
-                            Call::Ask { .. } => Request::Ask {
+                            Call::Ask {
+                                project, version, ..
+                            } => Request::Ask {
+                                project,
+                                version,
                                 link: link.id.clone(),
                             },
                             Call::Conversation { project, task, .. } => Request::Conversation {
@@ -718,6 +893,7 @@ impl Lan {
                         }
                         return Err(error);
                     }
+                    Call::Decide { id, allow } => shared.decide(id, allow).await?,
                     _ => shared.change(call).await?,
                 }
             }

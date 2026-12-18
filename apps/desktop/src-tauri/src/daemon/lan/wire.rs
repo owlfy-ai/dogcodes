@@ -19,6 +19,8 @@ pub(super) enum Request {
     },
     Ask {
         link: String,
+        project: String,
+        version: u64,
     },
     Send {
         link: String,
@@ -64,6 +66,8 @@ pub(super) enum Reply {
     Accepted,
     Catalog {
         chat: bool,
+        #[serde(default)]
+        approved: Vec<String>,
         name: String,
         messages: bool,
         projects: Vec<super::Project>,
@@ -174,7 +178,14 @@ pub(super) async fn serve(shared: Arc<Shared>, mut stream: TcpStream) -> Result<
             }
         }
         Request::Check { link } => shared.check(&peer, &link).await,
-        Request::Ask { link } => shared.ask(&peer, &link).await,
+        Request::Ask {
+            link,
+            project,
+            version,
+        } => shared
+            .ask(&peer, &link, &project, version)
+            .await
+            .unwrap_or(Reply::Denied),
         Request::Send { link, turn } => match shared.send_turn(&peer, &link, turn).await {
             Ok(reply) => reply,
             Err(Error::AgentUnavailable) => Reply::AgentUnavailable,
