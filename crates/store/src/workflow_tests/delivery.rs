@@ -42,6 +42,7 @@ impl driver_api::TurnSteering for Steering {
     }
 }
 
+const EXAMPLE: &str = r#"{"tool":"control_workflow","arguments":{"workflow":"selected","control":{"action":"cancel"}}}"#;
 const POINTS_QUESTION: &str = "目前钵钵虾有哪些环节是扣积分的？";
 
 // The live fixture includes unrelated files and multiple charge sites so an
@@ -83,7 +84,8 @@ fn add_billing_sources(root: &Path) {
 }
 
 // Only this disposable project and an empty in-memory inbox are visible to the bot.
-async fn project_question(live: bool) {
+async fn project_question(provider: Option<&str>) {
+    let live = provider.is_some();
     let dir = tempfile::tempdir().unwrap();
     fs::write(
         dir.path().join("points.ts"),
@@ -95,12 +97,15 @@ async fn project_question(live: bool) {
     )
     .unwrap();
     let store = Arc::new(SqliteStore::open_in_memory().unwrap());
-    let core = Arc::new(Core::new(store.clone()));
+    let core = Arc::new(Core::new(store.clone()).with_history_query_program(mcp_program()));
     if live {
         add_billing_sources(dir.path());
     }
     let plan = test_plan(&core, dir.path().to_str().unwrap()).await;
-    if live {
+    if provider == Some("codex") {
+        let planner = codex_planner().await;
+        register(&core, store.as_ref(), planner).await;
+    } else if live {
         let executor = register_live_claude(&core, &store).await;
         let profile = json!({"name":"Milo","persona":"","systemPrompt":"","learn":true,"recall":true,"model":"opus","thinking":"medium","executor":executor});
         bot(
@@ -115,7 +120,7 @@ async fn project_question(live: bool) {
     let ask = |text: &str| {
         bot(
             &core,
-            json!({"action":"send","requestId":agent_domain::CommandId::new(),"version":u8::from(live),"text":text}),
+            json!({"action":"send","requestId":agent_domain::CommandId::new(),"version":u8::from(provider==Some("claude-code")),"text":text}),
         )
     };
     ask(POINTS_QUESTION).await.unwrap();
@@ -140,56 +145,37 @@ async fn project_question(live: bool) {
         }
     } else {
         assert_eq!(tools.len(), 2);
-        assert_eq!(
-            response["formatIssues"],
-            json!([
-                {"afterReads":0,"reason":"unframed_text"},
-                {"afterReads":2,"reason":"invalid_json"}
-            ])
-        );
     }
     for fact in ["points.ts", "137", "263"] {
         assert!(text.contains(fact), "{text}");
     }
-    assert!(!inbox.to_string().contains("REJECTED_PROSE"));
     if !live {
-        ask("整理时尝试调用工具").await.unwrap();
+        ask("JSON example").await.unwrap();
         let inbox = wait_bot(&core).await;
-        let failed = &inbox["items"][0]["data"]["response"];
-        assert_eq!(failed["error"], "response_format", "{failed}");
-        assert_eq!(failed["reason"], "source_answer_failed");
-        assert_eq!(
-            failed["tools"],
-            json!(["inspect_project", "inspect_project"])
-        );
-        assert!(failed["text"].is_null() && failed["decision"].is_null());
-        assert!(!inbox.to_string().contains("REJECTED_PROSE"));
-        for (question, error) in [
-            ("连续格式错误", "response_format"),
-            ("纠错后尝试停止", "invalid_dispatch"),
-        ] {
-            ask(question).await.unwrap();
-            let inbox = wait_bot(&core).await;
-            let response = &inbox["items"][0]["data"]["response"];
-            assert_eq!(response["error"], error, "{response}");
-            assert!(response["text"].is_null() && response["decision"].is_null());
-            assert_eq!(response["tools"], json!([]));
-            assert!(!inbox.to_string().contains("REJECTED_PROSE"));
-        }
+        let response = &inbox["items"][0]["data"]["response"];
+        assert_eq!(response["text"], EXAMPLE);
+        assert!(response["dispatch"].is_null() && response["decision"].is_null());
+        assert_eq!(response["tools"], json!([]));
     }
     assert!(core.workflows(false).await.unwrap().is_empty());
     assert!(core.bootstrap().await.unwrap().tasks.is_empty());
 }
 
 #[tokio::test]
-async fn bot_recovers_from_unframed_planning_and_answers_from_project_sources() {
-    project_question(false).await;
+async fn bot_answers_from_project_sources_and_never_executes_text() {
+    project_question(None).await;
 }
 
 #[tokio::test]
 #[ignore = "real Claude Code Opus, synthetic project only"]
 async fn bot_live_claude_project_question() {
-    project_question(true).await;
+    project_question(Some("claude-code")).await;
+}
+
+#[tokio::test]
+#[ignore = "real Codex MCP, synthetic project only"]
+async fn bot_live_codex_project_question() {
+    project_question(Some("codex")).await;
 }
 
 async fn directory_question(live: bool) {
@@ -205,7 +191,7 @@ async fn directory_question(live: bool) {
     )
     .unwrap();
     let store = Arc::new(SqliteStore::open_in_memory().unwrap());
-    let core = Arc::new(Core::new(store.clone()));
+    let core = Arc::new(Core::new(store.clone()).with_history_query_program(mcp_program()));
     let plan = test_plan(&core, client.to_str().unwrap()).await;
     if live {
         let executor = register_live_claude(&core, &store).await;
@@ -298,6 +284,16 @@ async fn bot_live_temporary_directory() {
 
 const DESKTOP_REQUEST: &str = "检查钵钵虾订单列表页面的 UI 和 UX，实际打开软件体验操作流程，找出最值得改进的三个问题，完成优化并重新打开软件验证效果。";
 
+async fn codex_planner() -> Arc<dyn AgentDriver> {
+    local_bot_driver(
+        "codex",
+        std::env::var_os("DOGCODES_BOT_BIN").unwrap().into(),
+        std::env::var("DOGCODES_BOT_VERSION").unwrap(),
+        None,
+    )
+    .await
+}
+
 // Synthetic metadata and files only. No actual device or worker runs before approval.
 async fn desktop_proposal(live: bool) {
     let temp = tempfile::tempdir().unwrap();
@@ -318,19 +314,17 @@ async fn desktop_proposal(live: bool) {
     )
     .unwrap();
     let store = Arc::new(SqliteStore::open_in_memory().unwrap());
-    let core = Arc::new(Core::new(store.clone()).with_computer_use(
-        temp.path().join("no-proxy"),
-        temp.path().join("no-driver"),
-        temp.path().join("cua"),
-    ));
+    let core = Arc::new(
+        Core::new(store.clone())
+            .with_history_query_program(mcp_program())
+            .with_computer_use(
+                temp.path().join("no-proxy"),
+                temp.path().join("no-driver"),
+                temp.path().join("cua"),
+            ),
+    );
     let planner: Arc<dyn AgentDriver> = if live {
-        local_bot_driver(
-            "codex",
-            std::env::var_os("DOGCODES_BOT_BIN").unwrap().into(),
-            std::env::var("DOGCODES_BOT_VERSION").unwrap(),
-            None,
-        )
-        .await
+        codex_planner().await
     } else {
         Arc::new(Worker(executor("fake")))
     };
@@ -364,19 +358,18 @@ async fn desktop_proposal(live: bool) {
     assert!(core.workflows(false).await.unwrap().is_empty());
     assert!(core.bootstrap().await.unwrap().tasks.is_empty());
     if !live {
-        assert_eq!(reply["correctionReason"], "delivery_schema");
+        assert_eq!(
+            reply["planningTools"],
+            json!(["inspect_project", "submit_plan", "submit_plan"])
+        );
         assert_eq!(reply["tools"], json!(["inspect_project", "dispatch"]));
+        assert_eq!(reply["correctionReason"], "mcp_rejected");
         assert!(!reply.to_string().contains("REJECTED_FIELD"));
-        for (text, reason) in [
-            ("重复错误依赖", "invalid_graph"),
-            ("纠错时切换工具", "unsupported_tool"),
-        ] {
+        for text in ["重复错误依赖", "纠错时切换工具"] {
             bot(&core, json!({"action":"send","requestId":agent_domain::CommandId::new(),"version":0,"text":text})).await.unwrap();
             let inbox = wait_bot(&core).await;
             let response = &inbox["items"][0]["data"]["response"];
             assert_eq!(response["error"], "invalid_dispatch");
-            assert_eq!(response["correctionReason"], "invalid_graph");
-            assert_eq!(response["reason"], reason);
             assert!(response["decision"].is_null());
             assert!(response["dispatch"].is_null());
             assert!(core.workflows(false).await.unwrap().is_empty());
@@ -405,6 +398,25 @@ impl AgentDriver for Worker {
     }
     fn supports_tool_free_session(&self) -> bool {
         matches!(self.0.provider_id.as_str(), "fake" | "fake-alt")
+    }
+    fn supports_planning_mcp(&self) -> bool {
+        true
+    }
+    async fn create_planning_session(
+        &self,
+        dir: &str,
+        model: Option<&str>,
+        thinking: Option<&str>,
+        system: &str,
+        server: Option<&driver_api::AppMcp>,
+    ) -> Result<driver_api::SessionHandle, driver_api::DriverError> {
+        if let Some(endpoint) = server {
+            return Ok(driver_api::SessionHandle::new(
+                serde_json::to_string(&endpoint.args).unwrap(),
+            ));
+        }
+        self.create_orchestrator_session(dir, model, thinking, system)
+            .await
     }
     async fn create_tool_free_session(
         &self,
@@ -454,7 +466,7 @@ impl AgentDriver for Worker {
                         }),
                     ])));
                 }
-                format!("<answer>{provider} took over</answer>")
+                format!("{provider} took over")
             } else if input["notes"].is_array() && input["query"].is_string() {
                 if input["query"] == "我偏好分两次提交" || input["query"] == "检索约定"
                 {
@@ -470,10 +482,10 @@ impl AgentDriver for Worker {
                         input["toolResults"][0]["result"][0]["text"],
                         "团队已改用 bun"
                     );
-                    "<answer>已查到</answer>".into()
+                    "已查到".into()
                 }
             } else if input["user"] == "我喜欢这个方案吗？" {
-                "<answer>仅提问</answer>".into()
+                "仅提问".into()
             } else if let Some(user) = input["user"].as_str().filter(|s| {
                 matches!(
                     *s,
@@ -488,7 +500,7 @@ impl AgentDriver for Worker {
                 )
             }) {
                 if !input["toolResults"][0].is_null() {
-                    "<answer>好的</answer>".into()
+                    "好的".into()
                 } else {
                     match user {
                     "更正一下，团队已改用 bun"=>json!({"tool":"memory_update","arguments":{"index":0,"text":"团队已改用 bun","durable":true}}),
@@ -522,18 +534,6 @@ impl AgentDriver for Worker {
                     .position(|o| o["label"] == chosen)
                     .unwrap_or_else(|| panic!("{chosen} missing from {options:?}"));
                 json!({"index":index}).to_string()
-            } else if !input["snippets"].is_null() {
-                assert_eq!(input.as_object().unwrap().len(), 2);
-                assert!(!r.prompt.contains("REJECTED_PROSE"));
-                let source = input["snippets"][0]["points.ts"].as_str().unwrap();
-                assert!(source.contains("137") && source.contains("263"));
-                if input["user"] == "整理时尝试调用工具" {
-                    json!({"tool":"inspect_project","arguments":{"projectKey":"p1","paths":[]}})
-                        .to_string()
-                } else {
-                    "<answer>根据 points.ts：\n- 打印标签扣 137 分\n- 导出发票扣 263 分</answer>"
-                        .into()
-                }
             } else if input["user"] == "以后这个目录就是测试后端" {
                 assert_eq!(input["previousFolderForNaming"], "go-server");
                 assert!(input["projects"][1].is_null());
@@ -573,20 +573,14 @@ impl AgentDriver for Worker {
                             .unwrap()
                             .contains("137")
                     );
-                    "<answer>后端 718，前端 137。</answer>".into()
+                    "后端 718，前端 137。".into()
                 }
-            } else if input["user"] == POINTS_QUESTION || input["user"] == "整理时尝试调用工具"
-            {
-                assert!(!r.prompt.contains("REJECTED_PROSE"));
+            } else if input["user"] == POINTS_QUESTION {
                 let key = &input["projects"][0]["key"];
                 let results = &input["toolResults"];
                 if results[0].is_null() {
-                    if input["user"] == POINTS_QUESTION && input["responseCorrection"].is_null() {
-                        "REJECTED_PROSE 先 inspect_project 再决定如何回答。".into()
-                    } else {
-                        json!({"tool":"inspect_project","arguments":{"projectKey":key,"paths":[]}})
-                            .to_string()
-                    }
+                    json!({"tool":"inspect_project","arguments":{"projectKey":key,"paths":[]}})
+                        .to_string()
                 } else if results[1].is_null() {
                     assert!(input["responseCorrection"].is_null());
                     assert_eq!(results[0]["result"]["files"][0], "points.ts");
@@ -596,19 +590,10 @@ impl AgentDriver for Worker {
                         .as_str()
                         .unwrap();
                     assert!(source.contains("137") && source.contains("263"));
-                    r#"{"answer":"REJECTED_PROSE
-                    这是未转义的换行"}"#
-                        .into()
+                    "根据 points.ts：\n- 打印标签扣 137 分\n- 导出发票扣 263 分".into()
                 }
-            } else if input["user"] == "连续格式错误" || input["user"] == "纠错后尝试停止"
-            {
-                assert!(!r.prompt.contains("REJECTED_PROSE"));
-                if input["user"] == "纠错后尝试停止" && !input["responseCorrection"].is_null()
-                {
-                    json!({"tool":"control_workflow","arguments":{"workflow":"selected","control":{"action":"cancel"}}}).to_string()
-                } else {
-                    "REJECTED_PROSE".into()
-                }
+            } else if input["user"] == "JSON example" {
+                EXAMPLE.to_string()
             } else if input["user"] == DESKTOP_REQUEST {
                 let key = &input["projects"][0]["key"];
                 if input["toolResults"][0].is_null() {
@@ -622,28 +607,25 @@ impl AgentDriver for Worker {
                             .unwrap()
                             .contains("筛选")
                     );
-                    let mut call = json!({"tool":"dispatch","arguments":{"projectKey":key,"goal":"优化订单列表并验证",
+                    let call = json!({"tool":"dispatch","arguments":{"projectKey":key,"goal":"优化订单列表并验证",
                         "nodes":[
                             {"id":"observe","agent":"a1","kind":"research","devices":["computer"],"instruction":"实际检查订单列表","inputs":[]},
                             {"id":"edit","agent":"a1","kind":"implement","instruction":"优化三个问题","inputs":["observe"]},
                             {"id":"verify","agent":"a2","kind":"test","instruction":"补回归测试","inputs":["edit"]},
                             {"id":"review","agent":"a2","kind":"review","instruction":"复核截图","inputs":["verify"]}],
                         "delivery":{"autonomous":true,"maxReworks":2,"criteria":[{"kind":"explore","label":"重新打开订单列表后可使用筛选"}]}}});
-                    if input["planCorrection"].is_null() {
-                        call["arguments"]["delivery"]["criteria"][0]["steps"] =
-                            json!(["REJECTED_FIELD"]);
-                    } else {
-                        assert!(!r.prompt.contains("REJECTED_FIELD"));
-                        assert_eq!(input["planCorrection"]["reason"], "delivery_schema");
-                        assert_eq!(input["toolResults"].as_array().unwrap().len(), 1);
-                    }
+                    let mut bad = call["arguments"].clone();
+                    bad["delivery"]["criteria"][0]["steps"] = json!(["REJECTED_FIELD"]);
+                    assert_eq!(peer_call(h, "submit_plan", bad).await["isError"], true);
                     call.to_string()
                 }
             } else if matches!(
                 input["user"].as_str(),
                 Some("重复错误依赖" | "纠错时切换工具")
             ) {
-                if input["user"] == "纠错时切换工具" && !input["planCorrection"].is_null() {
+                let bad = json!({"projectKey":input["projects"][0]["key"],"goal":"审查","nodes":[{"id":"r","agent":"a1","kind":"review","instruction":"检查","inputs":["missing"]}]});
+                assert_eq!(peer_call(h, "submit_plan", bad).await["isError"], true);
+                if input["user"] == "纠错时切换工具" {
                     json!({"tool":"control_workflow","arguments":{"workflow":"selected","control":{"action":"pause"}}}).to_string()
                 } else {
                     json!({"tool":"dispatch","arguments":{"projectKey":input["projects"][0]["key"],"goal":"审查",
@@ -841,7 +823,9 @@ impl AgentDriver for Worker {
                     let corrected = r.prompt.contains("积分单位");
                     fs::write(
                         dir.join("ui.js"),
-                        if corrected {
+                        if r.prompt.contains("积分余额显示单位") {
+                            "module.exports = '积分余额'"
+                        } else if corrected {
                             "module.exports = '积分'"
                         } else {
                             "module.exports = '分'"
@@ -869,6 +853,26 @@ impl AgentDriver for Worker {
                     "测试通过".into()
                 }
                 "kimi" => {
+                    let proof = r
+                        .prompt
+                        .lines()
+                        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+                        .find(|v| v.get("contributors").is_some())
+                        .unwrap();
+                    let records = proof["contributors"].as_array().unwrap();
+                    for (id, provider) in [
+                        ("api", "claude-code"),
+                        ("ui", "antigravity"),
+                        ("tests", "codex"),
+                    ] {
+                        assert!(
+                            records
+                                .iter()
+                                .any(|v| v["step"] == id && v["provider"] == provider)
+                        );
+                    }
+                    assert!(!proof.to_string().contains("installationId"));
+                    assert!(!proof.to_string().contains("accountId"));
                     assert!(r.prompt.contains("\"exit\":0"));
                     assert!(
                         fs::read_to_string(dir.join("api.js"))
@@ -883,6 +887,11 @@ impl AgentDriver for Worker {
                 }
                 _ => unreachable!(),
             }
+        };
+        let text = if text == EXAMPLE {
+            text
+        } else {
+            fixture_turn(h, text).await
         };
         Ok(Box::pin(futures::stream::iter(vec![
             Ok(DriverEvent::TurnStarted {
@@ -919,21 +928,25 @@ impl AgentDriver for Worker {
 
 #[tokio::test]
 async fn points_delivery_requires_real_green_tests_and_current_review() {
-    points(false, false, false).await;
+    points(false, false, false, false).await;
 }
 #[tokio::test]
 async fn points_workflow_snapshot_preserves_drafts_and_applies_only_agent_changes() {
-    points(false, true, false).await;
+    points(false, true, false, false).await;
 }
 #[tokio::test]
 async fn points_group_waits_for_verified_import_and_replays() {
-    points(true, false, false).await;
+    points(true, false, false, false).await;
 }
 #[tokio::test]
 async fn workflow_shadow_points_delivery_preserves_user_files() {
-    points(false, false, true).await;
+    points(false, false, true, false).await;
 }
-async fn points(group: bool, dirty: bool, folder: bool) {
+#[tokio::test]
+async fn points_review_reopens_only_owner_and_downstream_then_verifies_again() {
+    points(false, false, false, true).await;
+}
+async fn points(group: bool, dirty: bool, folder: bool, review: bool) {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path().join("shop");
     fs::create_dir(&dir).unwrap();
@@ -958,8 +971,11 @@ async fn points(group: bool, dirty: bool, folder: bool) {
     let original = (!folder).then(|| git(&dir, &["status", "--porcelain"]));
     let db = temp.path().join("history.db");
     let mut store = Arc::new(SqliteStore::open(&db).unwrap());
-    let mut core =
-        Arc::new(Core::new(store.clone()).with_conversation_drafts(temp.path().join("scratch")));
+    let mut core = Arc::new(
+        Core::new(store.clone())
+            .with_history_query_program(mcp_program())
+            .with_conversation_drafts(temp.path().join("scratch")),
+    );
     for id in ["fake", "claude-code", "antigravity", "codex", "kimi"] {
         register(&core, store.as_ref(), Arc::new(Worker(executor(id)))).await;
     }
@@ -1058,6 +1074,9 @@ async fn points(group: bool, dirty: bool, folder: bool) {
         }
         assert_eq!(core.workflow(&id).await.unwrap().actor, phone);
     } else {
+        if review {
+            plan.delivery.as_mut().unwrap().max_reworks = 3;
+        }
         core.start_workflow(&id, ActorRef::LocalUser, plan)
             .await
             .unwrap();
@@ -1081,7 +1100,9 @@ async fn points(group: bool, dirty: bool, folder: bool) {
         store = Arc::new(SqliteStore::open(&db).unwrap());
         store.rebuild_projections().unwrap();
         core = Arc::new(
-            Core::new(store.clone()).with_conversation_drafts(temp.path().join("scratch")),
+            Core::new(store.clone())
+                .with_history_query_program(mcp_program())
+                .with_conversation_drafts(temp.path().join("scratch")),
         );
         for provider in ["fake", "claude-code", "antigravity", "codex", "kimi"] {
             core.register_driver(Arc::new(Worker(executor(provider))))
@@ -1094,6 +1115,19 @@ async fn points(group: bool, dirty: bool, folder: bool) {
     assert_eq!(core.workflow(&id).await.unwrap(), w);
     let d = w.delivery.as_ref().unwrap();
     assert!(d.ready && (parallel || before_restart));
+    let metrics = core
+        .workflow_call(
+            ActorRef::LocalUser,
+            WorkflowCall::Metrics { id: id.clone() },
+        )
+        .await
+        .unwrap();
+    assert_eq!(metrics["verified"], true);
+    assert_eq!(metrics["reworks"], 2);
+    assert_eq!(metrics["quotaFailures"], usize::from(folder));
+    if folder {
+        assert!(metrics["restoredAttempts"].as_u64().unwrap() >= 1);
+    }
     assert_eq!(d.checks.first().unwrap().round, 0);
     assert_eq!(d.checks[4].cases, "DC01 DC02 DC03");
     assert_eq!(d.round, 3);
@@ -1196,6 +1230,71 @@ async fn points(group: bool, dirty: bool, folder: bool) {
         .await
         .unwrap();
     assert!(diff.as_str().unwrap().contains("api.js") && diff.as_str().unwrap().contains("ui.js"));
+    if review {
+        let line = diff
+            .as_str()
+            .unwrap()
+            .lines()
+            .position(|line| line.starts_with("+module.exports") && line.contains("积分"))
+            .unwrap();
+        let call = |version: u64, owner: &str, row: usize| {
+            WorkflowCall::ReviewCandidate {
+            id:id.clone(),version,head:d.head.clone(),
+            notes:serde_json::from_value(json!([{"owner":owner,"text":"改进积分余额显示单位","anchor":{"kind":"line","row":row}}])).unwrap()
+        }
+        };
+        for rejected in [
+            call(w.version - 1, "ui", line),
+            call(w.version, "audit", line),
+            call(w.version, "ui", 0),
+        ] {
+            assert!(
+                core.workflow_call(ActorRef::LocalUser, rejected)
+                    .await
+                    .is_err()
+            );
+        }
+        assert!(
+            core.workflow_call(phone, call(w.version, "ui", line))
+                .await
+                .is_err()
+        );
+        let reopened = core
+            .workflow_call(ActorRef::LocalUser, call(w.version, "ui", line))
+            .await
+            .unwrap();
+        assert_eq!(reopened["status"], "active");
+        assert!(reopened["desk"]["approved"].is_null());
+        assert_eq!(reopened["delivery"]["ready"], false);
+        assert!(
+            core.workflow_call(ActorRef::LocalUser, call(w.version, "ui", line))
+                .await
+                .is_err()
+        );
+        let (after, _) = wait_delivery(&core, &id).await;
+        assert_eq!(after.status, Status::Completed, "{after:?}");
+        let result = after.delivery.as_ref().unwrap();
+        assert_ne!(result.head, d.head);
+        assert_eq!(after.attempts["ui"].len(), 3);
+        assert_eq!(after.attempts["api"], w.attempts["api"]);
+        assert_eq!(after.attempts["ledger"], w.attempts["ledger"]);
+        assert_eq!(after.attempts["tests"].len(), 4);
+        assert_eq!(after.attempts["audit"].len(), 3);
+        assert_eq!(
+            after.desk.as_ref().unwrap().approved.as_ref(),
+            Some(&result.head)
+        );
+        assert!(
+            result
+                .checks
+                .iter()
+                .any(|c| c.round == 4 && c.exit == Some(0))
+        );
+        store.rebuild_projections().unwrap();
+        assert_eq!(core.workflow(&id).await.unwrap(), after);
+        assert!(!dir.join("ui.js").exists());
+        return;
+    }
     assert!(!diff.as_str().unwrap().contains("local draft"));
     assert!(
         core.workflow_call(
@@ -1414,6 +1513,112 @@ async fn points(group: bool, dirty: bool, folder: bool) {
             .unwrap(),
         adopted
     );
+    let undo = || WorkflowCall::UndoAdoption {
+        id: id.clone(),
+        version: adopted["version"].as_u64().unwrap(),
+        head: d.head.clone(),
+    };
+    assert!(
+        core.workflow_call(
+            ActorRef::PairedDevice(agent_domain::DeviceId::new()),
+            undo()
+        )
+        .await
+        .is_err()
+    );
+    let api = dir.join("api.js");
+    let applied = fs::read(&api).unwrap();
+    if group {
+        store.connection.lock().unwrap().execute_batch(
+            "CREATE TEMP TRIGGER fail_undo BEFORE INSERT ON events WHEN NEW.event_type='workflow.adoption_undone' BEGIN SELECT RAISE(ABORT,'synthetic undo receipt failure'); END;"
+        ).unwrap();
+        assert!(
+            core.workflow_call(ActorRef::LocalUser, undo())
+                .await
+                .is_err()
+        );
+        store
+            .connection
+            .lock()
+            .unwrap()
+            .execute_batch("DROP TRIGGER fail_undo;")
+            .unwrap();
+        assert_eq!(fs::read(&api).unwrap(), applied);
+        assert_eq!(
+            core.workflow(&id)
+                .await
+                .unwrap()
+                .delivery
+                .unwrap()
+                .adopted
+                .as_ref(),
+            Some(&d.head)
+        );
+    }
+    fs::write(&api, "user edits").unwrap();
+    assert!(
+        core.workflow_call(ActorRef::LocalUser, undo())
+            .await
+            .is_err()
+    );
+    assert_eq!(fs::read_to_string(&api).unwrap(), "user edits");
+    fs::write(&api, applied).unwrap();
+    if !folder {
+        git(&dir, &["add", "api.js"]);
+        assert!(
+            core.workflow_call(ActorRef::LocalUser, undo())
+                .await
+                .is_err()
+        );
+        git(&dir, &["restore", "--staged", "api.js"]);
+    }
+    let reverted = core
+        .workflow_call(ActorRef::LocalUser, undo())
+        .await
+        .unwrap();
+    assert!(reverted["delivery"]["adopted"].is_null());
+    assert!(!api.exists());
+    assert!(
+        core.workflow_call(ActorRef::LocalUser, undo())
+            .await
+            .is_err()
+    );
+    if dirty || folder {
+        assert_eq!(
+            fs::read_to_string(dir.join("新增.tsx")).unwrap(),
+            "new unrelated edit"
+        );
+    }
+    if dirty {
+        assert_eq!(
+            git(&dir, &["show", ":member.js"]),
+            "module.exports=id=>id // staged"
+        );
+    }
+    if group {
+        assert!(temp.path().join("service/api.js").exists());
+    }
+    store.rebuild_projections().unwrap();
+    assert!(
+        core.workflow(&id)
+            .await
+            .unwrap()
+            .delivery
+            .unwrap()
+            .adopted
+            .is_none()
+    );
+    core.workflow_call(
+        ActorRef::LocalUser,
+        WorkflowCall::AdoptDelivery {
+            id: id.clone(),
+            version: reverted["version"].as_u64().unwrap(),
+            head: d.head.clone(),
+        },
+    )
+    .await
+    .unwrap();
+    assert!(api.exists());
 }
 
 #[tokio::test]
@@ -1428,8 +1633,11 @@ async fn candidates_stay_separate_and_conflicts_or_control_files_cannot_pass() {
     git(&dir, &["commit", "-m", "base"]);
     let base = git(&dir, &["rev-parse", "HEAD"]);
     let store = Arc::new(SqliteStore::open_in_memory().unwrap());
-    let core =
-        Arc::new(Core::new(store.clone()).with_conversation_drafts(tmp.path().join("scratch")));
+    let core = Arc::new(
+        Core::new(store.clone())
+            .with_history_query_program(mcp_program())
+            .with_conversation_drafts(tmp.path().join("scratch")),
+    );
     let mut plan = test_plan(&core, dir.to_str().unwrap()).await;
     plan.goal = "parallel fixture".into();
     plan.nodes.truncate(2);
@@ -1530,8 +1738,11 @@ async fn passing_claims_empty_tests_stale_reviews_and_exhaustion_never_notify_re
     git(&dir, &["init"]);
     fs::write(dir.join("package.json"), "{}").unwrap();
     let store = Arc::new(SqliteStore::open_in_memory().unwrap());
-    let core =
-        Arc::new(Core::new(store.clone()).with_conversation_drafts(tmp.path().join("scratch")));
+    let core = Arc::new(
+        Core::new(store.clone())
+            .with_history_query_program(mcp_program())
+            .with_conversation_drafts(tmp.path().join("scratch")),
+    );
     let mut plan = test_plan(&core, dir.to_str().unwrap()).await;
     plan.goal = "gate fixture".into();
     plan.nodes.truncate(2);
@@ -1614,8 +1825,11 @@ async fn workflow_stop_requires_manual_retry_and_restores_work_and_context() {
     git(dir, &["commit", "-m", "fixture"]);
     let store = Arc::new(SqliteStore::open_in_memory().unwrap());
     let scratch = tempfile::tempdir().unwrap();
-    let core =
-        Arc::new(Core::new(store.clone()).with_conversation_drafts(scratch.path().join("drafts")));
+    let core = Arc::new(
+        Core::new(store.clone())
+            .with_history_query_program(mcp_program())
+            .with_conversation_drafts(scratch.path().join("drafts")),
+    );
     register(
         &core,
         store.as_ref(),
@@ -1770,7 +1984,7 @@ require('http').createServer((req,res)=>{
 }).listen(+PORT,HOST);
 "#).unwrap();
     let store = Arc::new(SqliteStore::open_in_memory().unwrap());
-    let core = Arc::new(Core::new(store.clone()));
+    let core = Arc::new(Core::new(store.clone()).with_history_query_program(mcp_program()));
     register(&core, store.as_ref(), Arc::new(Worker(executor("fake")))).await;
     let mut plan = test_plan(&core, dir.to_str().unwrap()).await;
     plan.supervision = Some(Box::new(Supervision {

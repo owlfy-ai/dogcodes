@@ -19,8 +19,8 @@ import "@xterm/xterm/css/xterm.css";
 import "./terminal.css";
 import { useI18n } from "./i18n";
 
-export function TerminalPane({ projectId, directoryIndex, visible, api, resourceId, operationId, onResource, onStatus, initialCommand }: {
-  projectId: string; directoryIndex: number; visible: boolean; api: TerminalApi; resourceId?: string; operationId?: string; onResource?: (id: string) => void; onStatus?: (status: TerminalStatus, epoch: string) => void;
+export function TerminalPane({ taskId, projectId, directoryIndex, visible, api, resourceId, operationId, onResource, onStatus, initialCommand }: {
+  taskId?:string; projectId: string; directoryIndex: number; visible: boolean; api: TerminalApi; resourceId?: string; operationId?: string; onResource?: (id: string) => void; onStatus?: (status: TerminalStatus, epoch: string) => void;
   /** Typed into the shell once it's there, for something the person just asked to run in it. */
   initialCommand?: string;
 }) {
@@ -179,7 +179,7 @@ export function TerminalPane({ projectId, directoryIndex, visible, api, resource
       // never launch another shell or replay terminal input.
       knownResource.current = intent.id;
       resourceListener.current?.(intent.id);
-      return api.open(projectId, directoryIndex, intent.cols, intent.rows, receive, intent.id);
+      return api.open(projectId, directoryIndex, intent.cols, intent.rows, receive, intent.id, ...(taskId ? [taskId] : []));
     }).then(attached => {
       if (!attached) return;
       connection = attached;
@@ -204,7 +204,7 @@ export function TerminalPane({ projectId, directoryIndex, visible, api, resource
       keyboardCleanup(); links.dispose(); input.dispose(); binary.dispose(); terminal.dispose();
       connection?.detach();
     };
-  }, [projectId, directoryIndex, generation, api]);
+  }, [projectId, directoryIndex, generation, api, taskId]);
   useEffect(() => {
     if (!visible || !retry) return;
     const timer = setTimeout(() => setGeneration(n => n + 1), reconnect.current.delay);
@@ -232,8 +232,8 @@ export function TerminalPane({ projectId, directoryIndex, visible, api, resource
   </div>;
 }
 
-export function TerminalDock({ singleInitialShell, projectId, directories, open, onClose, api = terminalClient, onEditProject }: {
-  singleInitialShell?: boolean; projectId: string; directories: string[]; open: boolean; onClose: () => void; api?: TerminalApi; onEditProject?: () => void;
+export function TerminalDock({ taskId, singleInitialShell, projectId, directories, open, onClose, api = terminalClient, onEditProject }: {
+  taskId?:string; singleInitialShell?: boolean; projectId: string; directories: string[]; open: boolean; onClose: () => void; api?: TerminalApi; onEditProject?: () => void;
 }) {
   const { t } = useI18n();
   const [opened, setOpened] = useState(open);
@@ -255,7 +255,7 @@ export function TerminalDock({ singleInitialShell, projectId, directories, open,
     let valid = true;
     void api.list(projectId).then(resources => {
       if (!valid) return;
-      const shells = resources.filter(info => info.taskId === null);
+      const shells = resources.filter(info => info.taskId === (taskId ?? null) && (!taskId || (info.command === null && info.commandId === null)));
       setTabs(current => {
         const next = [...current];
         for (const info of shells) {
@@ -275,7 +275,7 @@ export function TerminalDock({ singleInitialShell, projectId, directories, open,
     return () => { valid = false; };
     // Directory changes must not relaunch existing shells. A new shell always
     // resolves the selected root through the backend at creation time.
-  }, [projectId, open, api, refresh]);
+  }, [projectId, taskId, open, api, refresh]);
   const rememberResource = useCallback((tabId: string, resourceId: string) => {
     setTabs(current => current.map(tab => tab.id === tabId && tab.resourceId !== resourceId ? { ...tab, resourceId } : tab));
   }, []);
@@ -365,7 +365,7 @@ export function TerminalDock({ singleInitialShell, projectId, directories, open,
     {!loaded && !loadError && <LoadingStatus>{t("terminalDock.listing")}</LoadingStatus>}
     {loaded && visibleTabs.length === 0 && <div className="terminal-empty"><ReviewEmptyState kind="terminal" compact title={t(directories.length ? "terminalDock.emptyTitle" : "projectRun.noDirectoriesTitle")}
       description={t(directories.length ? "terminalDock.emptyDescription" : "terminalDock.noDirectories")}
-      action={directories.length ? <button type="button" className="review-empty-action" onClick={requestTerminal}>{t("terminal.newTerminal")}</button> : onEditProject && <button type="button" className="review-empty-action" onClick={onEditProject}>{t("projectRun.addDirectory")}</button>} /></div>}{visibleTabs.map(tab => <TerminalPane key={tab.id} operationId={tab.id} resourceId={tab.resourceId} onResource={id => rememberResource(tab.id, id)} onStatus={(status, epoch) => rememberStatus(tab.id, status, epoch)} projectId={projectId} directoryIndex={tab.directoryIndex} visible={open && selected === tab.id} api={api} />)}</div>
+      action={directories.length ? <button type="button" className="review-empty-action" onClick={requestTerminal}>{t("terminal.newTerminal")}</button> : onEditProject && <button type="button" className="review-empty-action" onClick={onEditProject}>{t("projectRun.addDirectory")}</button>} /></div>}{visibleTabs.map(tab => <TerminalPane taskId={taskId} key={tab.id} operationId={tab.id} resourceId={tab.resourceId} onResource={id => rememberResource(tab.id, id)} onStatus={(status, epoch) => rememberStatus(tab.id, status, epoch)} projectId={projectId} directoryIndex={tab.directoryIndex} visible={open && selected === tab.id} api={api} />)}</div>
     {closingRunning && <ConfirmDialog title={t("contextMenu.closeRunningTitle")} tone="danger" icon="trash" confirmLabel={t("contextMenu.close")}
       onCancel={() => setClosingRunning(null)} onConfirm={() => { const list = closingRunning; setClosingRunning(null); void closeMany(list); }}>
       <p>{t("contextMenu.closeRunningBody", { count: closingRunning.filter(tab => tab.status === "running").length })}</p>

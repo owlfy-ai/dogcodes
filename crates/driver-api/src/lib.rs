@@ -77,6 +77,17 @@ pub struct AppMcp {
     pub directory: String,
 }
 impl AppMcp {
+    #[must_use]
+    pub fn is_planner(&self) -> bool {
+        self.name == "dogcodes_orchestrator"
+            && self.args.len() == 3
+            && self.args[0] == "--orchestrator-mcp"
+            && self.args[1]
+                .parse::<std::net::SocketAddr>()
+                .is_ok_and(|a| a.ip().is_loopback() && a.port() != 0)
+            && !self.args[2].is_empty()
+    }
+
     // Only the host-managed desktop tool honors the global switch, Stop and audit.
     // Removing its lease must not reactivate a competing bundled plugin.
     pub const CODEX_DESKTOP_PLUGINS: [&'static str; 2] = [
@@ -100,7 +111,10 @@ impl AppMcp {
         }
         for v in value {
             let mut server = v.server_config();
-            if v.is_computer() || matches!(v.name.as_str(), "dogcodes_phone" | "dogcodes_browser") {
+            if v.is_planner()
+                || v.is_computer()
+                || matches!(v.name.as_str(), "dogcodes_phone" | "dogcodes_browser")
+            {
                 // These app-owned servers authorize each call against the user's current control lease.
                 server["default_tools_approval_mode"] = serde_json::json!("approve");
                 server["tool_timeout_sec"] = serde_json::json!(180);
@@ -650,6 +664,25 @@ pub trait AgentDriver: Send + Sync {
             ));
         }
         self.create_tool_free_session(directory, model, Some(system))
+            .await
+    }
+    /// A single host-issued planning capability, never the worker's MCP collection.
+    /// A driver must opt in to receive planning requests.
+    fn supports_planning_mcp(&self) -> bool {
+        false
+    }
+    async fn create_planning_session(
+        &self,
+        directory: &str,
+        model: Option<&str>,
+        thinking: Option<&str>,
+        system: &str,
+        server: Option<&AppMcp>,
+    ) -> Result<SessionHandle, DriverError> {
+        if server.is_some() {
+            return Err(DriverError::CapabilityUnavailable("planner MCP".into()));
+        }
+        self.create_orchestrator_session(directory, model, thinking, system)
             .await
     }
     /// Drivers sharing a connection/turn sink return a fresh adapter using the

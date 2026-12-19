@@ -464,6 +464,27 @@ impl CoreRepository for SqliteStore {
             .collect::<Result<Vec<_>, _>>()
             .map_err(storage_error)
     }
+    async fn bot_chat_segments(
+        &self,
+        owner: Option<&str>,
+    ) -> Result<Vec<(u64, u64)>, RepositoryError> {
+        let db = self.connection.lock().map_err(poison_error)?;
+        let stream = owner.map_or_else(
+            || "global-bot-chat".to_owned(),
+            |id| format!("global-bot-chat:{id}"),
+        );
+        let mut q = db
+            .prepare(
+                "SELECT sequence,COALESCE(json_extract(payload_json,'$.resume'),sequence)
+            FROM events WHERE stream_type='system' AND stream_id=?1 AND event_type='bot.reset'
+            ORDER BY sequence DESC",
+            )
+            .map_err(storage_error)?;
+        q.query_map([stream], |row| Ok((row.get(0)?, row.get(1)?)))
+            .map_err(storage_error)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(storage_error)
+    }
     async fn bot_events(
         &self,
         owner: Option<&str>,
@@ -483,7 +504,7 @@ impl CoreRepository for SqliteStore {
             "stream_type='system' AND stream_id=?4 AND json_extract(payload_json,'$.botId') IS ?5"
         } else {
             "(stream_type='system' AND stream_id=?4)
-            OR (stream_type='workflow' AND EXISTS (SELECT 1 FROM workflows w WHERE w.id=events.stream_id AND json_extract(w.state_json,'$.plan.botId') IS ?5) AND event_type IN ('workflow.started','workflow.tick','workflow.settled','workflow.paused','workflow.resumed','workflow.cancel_requested','workflow.amended','workflow.message','workflow.prepared','workflow.integrated','workflow.checking','workflow.checked','workflow.rework','workflow.blocked','workflow.ready','workflow.adopted','workflow.published','workflow.wake','workflow.question','workflow.coordinated','workflow.answered','workflow.escalated','workflow.recheck','workflow.patrol','workflow.retry_consult','workflow.consulting','workflow.interrupting','workflow.imported','workflow.observed'))"
+            OR (stream_type='workflow' AND EXISTS (SELECT 1 FROM workflows w WHERE w.id=events.stream_id AND json_extract(w.state_json,'$.plan.botId') IS ?5) AND event_type IN ('workflow.started','workflow.tick','workflow.settled','workflow.paused','workflow.resumed','workflow.cancel_requested','workflow.amended','workflow.message','workflow.prepared','workflow.integrated','workflow.checking','workflow.checked','workflow.rework','workflow.blocked','workflow.ready','workflow.adopted','workflow.adoption_undone','workflow.published','workflow.wake','workflow.question','workflow.coordinated','workflow.answered','workflow.escalated','workflow.recheck','workflow.patrol','workflow.retry_consult','workflow.consulting','workflow.interrupting','workflow.imported','workflow.observed'))"
         };
         let order = if after.is_some() { "ASC" } else { "DESC" };
         let mut stmt=db.prepare(&format!("SELECT sequence,event_id,stream_type,stream_id,stream_version,
@@ -542,7 +563,7 @@ impl CoreRepository for SqliteStore {
             return Ok(());
         };
         if meta.source != agent_protocol::workflow::MemorySource::Inferred
-            || !meta.expires_at.is_some_and(|at| at < until)
+            || meta.expires_at.is_none_or(|at| at >= until)
         {
             return Ok(());
         }

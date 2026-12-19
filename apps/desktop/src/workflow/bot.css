@@ -101,11 +101,6 @@
 .bot-toolbar .bot-plain:hover {
   color: inherit;
 }
-.bot-history .project-picker-copy small {
-  display: block;
-  color: var(--muted);
-  margin-top: 4px;
-}
 .bot-home {
   flex: 1;
   min-width: 0;
@@ -284,11 +279,6 @@
   max-width: 86%;
   margin-inline-start: auto;
   padding: 10px 16px;
-}
-.bot-separator {
-  text-align: center;
-  color: var(--muted);
-  margin-bottom: 16px;
 }
 .bot-home > [role="alert"] {
   padding: 8px 20px;

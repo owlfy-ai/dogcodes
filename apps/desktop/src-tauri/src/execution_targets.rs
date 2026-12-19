@@ -738,10 +738,13 @@ impl TargetHost {
 
     #[cfg(all(test, unix))]
     pub(crate) fn attach_test_link(&self, target: TargetId, link: TargetLink) {
-        self.connections.lock().unwrap().insert(target, Arc::new(Connection {
-            link: Mutex::new(Some(Arc::new(link))),
-            ..Connection::default()
-        }));
+        self.connections.lock().unwrap().insert(
+            target,
+            Arc::new(Connection {
+                link: Mutex::new(Some(Arc::new(link))),
+                ..Connection::default()
+            }),
+        );
     }
 
     fn link(&self, target: &TargetId) -> Result<Arc<TargetLink>, String> {

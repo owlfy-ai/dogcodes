@@ -1,0 +1,49 @@
+name: Orchestrator regression
+on:
+  workflow_dispatch:
+    inputs:
+      rounds:
+        description: Offline replay rounds per operating system
+        required: true
+        type: number
+        default: 3
+permissions:
+  contents: read
+jobs:
+  replay:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 180
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - run: npm install --global pnpm@11.0.9
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @dogcodes/desktop exec vitest run src/workflow/ src/terminalClient.test.ts src/Tooltips.test.tsx src/tooltipConvention.test.ts
+      - run: pnpm typecheck
+      - run: rustup show active-toolchain
+      - uses: Swatinem/rust-cache@v2
+      - name: Run offline workflow scenarios
+        env:
+          ROUNDS: ${{ inputs.rounds }}
+        shell: bash
+        run: node scripts/orchestrator/soak.mjs "$ROUNDS"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: orchestrator-${{ matrix.os }}
+          path: |
+            target/orchestrator/replay-*.json
+            target/orchestrator/soak-*.json
+          if-no-files-found: warn

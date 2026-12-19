@@ -103,7 +103,7 @@ export function analyzeWorkflow(workflow: Pick<Workflow, "plan" | "attempts" | "
   });
 }
 
-export function pendingAction(latest: WorkflowAttempt | undefined, tasks?: TaskSummary[]) {
+export function pendingAction(latest: WorkflowAttempt | undefined, tasks?: TaskSummary[]): "question" | "approval" | undefined {
   if (!latest?.binding || latest.phase.state !== "running") return;
   const run = tasks?.find((t) => t.taskId === latest.taskId)?.activePrimaryRun;
   if (!run || run.runId !== latest.binding.runId || run.turnId !== latest.binding.turnId) return;

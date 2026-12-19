@@ -20,10 +20,19 @@ pub(super) fn supported(provider: &str, version: Option<&str>) -> bool {
     version.is_some_and(|v| agent_management::updates::newer(v, minimum) == Ok(false))
 }
 
+#[cfg(test)]
 pub(super) fn prepare(
     provider: &str,
     directory: &str,
     system: &str,
+) -> Result<SessionRequest, DriverError> {
+    prepare_scoped(provider, directory, system, None)
+}
+pub(super) fn prepare_scoped(
+    provider: &str,
+    directory: &str,
+    system: &str,
+    server: Option<&driver_api::AppMcp>,
 ) -> Result<SessionRequest, DriverError> {
     let root = Path::new(directory);
     let unavailable =
@@ -31,9 +40,10 @@ pub(super) fn prepare(
     if !root.is_absolute() {
         return Err(unavailable());
     }
+    let scoped = server.is_some();
     let request = SessionRequest {
         working_directory: directory.into(),
-        app_mcps: vec![],
+        app_mcps: server.cloned().into_iter().collect(),
         additional_directories: vec![],
         permission_mode: match provider {
             "opencode" | "kiro" => Some(NAME.into()),
@@ -48,7 +58,7 @@ pub(super) fn prepare(
         "kiro" => (
             ".kiro/agents/dogcodes-orchestrator.json",
             serde_json::json!({
-                "name":NAME, "tools":[], "allowedTools":[], "includeMcpJson":false,
+                "name":NAME, "tools":if scoped {vec!["@dogcodes_orchestrator"]}else{vec![]}, "allowedTools":if scoped {vec!["@dogcodes_orchestrator"]}else{vec![]}, "includeMcpJson":false,
                 "resources":[], "prompt":system
             })
             .to_string(),
@@ -62,9 +72,9 @@ pub(super) fn prepare(
         "antigravity" => (
             ".agents/agents/dogcodes-orchestrator.md",
             format!(
-                "---\nname: {NAME}\ndescription: Private text only\ntools: []\n\
+                "---\nname: {NAME}\ndescription: Private text only\ntools: {tools}\n\
                  excludeDefaultComponents: true\nmainAgent: true\nsubagent: false\n\
-                 commandExecutionPolicy: off\n---\n{system}"
+                 commandExecutionPolicy: off\n---\n{system}", tools=if scoped {"[\"mcp__dogcodes_orchestrator__*\"]"}else{"[]"}
             ),
         ),
         // An empty allow list means all tools in Kimi. Name a nonexistent
@@ -73,11 +83,11 @@ pub(super) fn prepare(
             ".kimi-code/agents/agent.md",
             format!(
                 "---\nname: agent\ndescription: Private text only\noverride: true\n\
-                 tools: [\"dogcodes-no-tools\"]\n---\n{system}"
+                 tools: [\"{tool}\"]\n---\n{system}",tool=if scoped {"mcp__dogcodes_orchestrator__*"}else{"dogcodes-no-tools"}
             ),
         ),
         "opencode" => {
-            let config = serde_json::json!({
+            let mut config = serde_json::json!({
                 "agent": {(NAME): {
                     "mode": "primary",
                     "description": "Private text only",
@@ -87,6 +97,12 @@ pub(super) fn prepare(
                 "default_agent": NAME,
                 "permission": {"*": "deny"}
             });
+            if scoped {
+                for key in ["dogcodes_orchestrator_*","mcp__dogcodes_orchestrator__*"] {
+                    config["permission"][key]="allow".into();
+                    config["agent"][NAME]["permission"][key]="allow".into();
+                }
+            }
             // Do not let the config loader expand user text as a file or env reference.
             let text = config
                 .to_string()
@@ -145,6 +161,36 @@ pub(super) struct Launch {
 }
 
 impl Launch {
+    pub(super) fn enable_planner(
+        &mut self,
+        provider: &str,
+        mcp: &driver_api::AppMcp,
+        directory: &str,
+    ) -> Result<(), DriverError> {
+        match provider {
+            // This directory belongs to the auxiliary session, never the user's project.
+            "muse" => self.args.push("--trust-workspace".into()),
+            "codebuddy" | "workbuddy" | "qoder" | "qoder-cn" => {
+                let config =
+                    serde_json::json!({"mcpServers":{(mcp.name.clone()):mcp.server_config()}});
+                let path = Path::new(directory).join("planner-mcp.json");
+                fs::write(&path, config.to_string())
+                    .map_err(|_| DriverError::Protocol("planner profile unavailable".into()))?;
+                let Some(pos) = self.args.iter().position(|s| s == "--mcp-config") else {
+                    return Err(DriverError::Protocol("missing strict MCP profile".into()));
+                };
+                self.args[pos + 1] = agent_runtime::external_path(path)
+                    .to_string_lossy()
+                    .into_owned();
+                if let Some(i) = self.args.iter().position(|s| s == "--system-prompt") {
+                    self.args[i+1]="Only the DogCodes orchestrator MCP is available. Follow the supplied system instructions.".into();
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
     pub(super) fn new(
         provider: &str,
         mut args: Vec<String>,

@@ -125,11 +125,13 @@ function Report({
 
 type RunAction = Exclude<WorkflowControl["action"], "retry">;
 
-function RunControls({
+export function RunControls({
   status,
   busy,
+  onAdjust,
   onControl,
 }: {
+  onAdjust?: () => void;
   status: Workflow["status"];
   busy: boolean;
   onControl: (action: RunAction) => void;
@@ -163,6 +165,11 @@ function RunControls({
   return (
     <>
       <div className="br-controls" role="group" aria-label={botCopy(lang).control}>
+        {onAdjust && status === "active" && (
+          <button type="button" className="br-adjust" disabled={busy} onClick={onAdjust}>
+            <Icon name="chat" />{botCopy(lang).adjust}
+          </button>
+        )}
         {toggle && button(toggle)}
         {button("cancel")}
       </div>
@@ -448,6 +455,8 @@ export function BotRun({
     const depleted = previous?.phase.state === "failed" && previous.phase.reason === "quota_exhausted"
       ? previous.executor?.providerId
       : undefined;
+    const change = desk?.history.slice().reverse().find(h => h.decision.edits?.some(e => e.id === node.id));
+    const added = change?.decision.edits.some(e => e.id === node.id && e.before);
     const intermediate = state === "succeeded" && !output.includes(info);
     return (
       <div
@@ -479,6 +488,9 @@ export function BotRun({
                 {layered && <b className="br-level">{sequence(info.depth)}</b>}
                 {kind} · {unrestricted ? b.fullAccess : node.devices?.length && node.access === "read_only" ? c.fileReadOnly : d.accessLabel[node.access]}
                 {!!node.devices?.length && <> · {node.devices.map((device) => c.devices[device]).join(" + ")}</>}
+                {change && <span className="br-change" data-tooltip={change.decision.summary}>
+                  {added ? c.addedStep : c.changedStep}
+                </span>}
                 {upstream && <> · {upstream}</>}
                 {latest?.resumeTree && <span className="br-switch"> · {c.resumed}</span>}
                 {previous?.phase.state === "failed" && previous.phase.reason === "interrupted" && (
@@ -538,13 +550,12 @@ export function BotRun({
               {d.attemptN.replace("{n}", String(latest.number))} · {node.id}
             </div>
           )}
-          {latest && (
-            <button type="button" onClick={() => onOpenTask(latest.taskId)}>
-              {d.openSession}
-              <Icon name="next" />
-            </button>
-          )}
         </details>
+        {latest && latest.phase.state !== "claimed" && !action && (
+          <button type="button" className="br-workspace" onClick={() => onOpenTask(latest.taskId)}>
+            {assistantCopy(lang).workspace}<Icon name="next" />
+          </button>
+        )}
         {repair?.owners.includes(node.id) && (
           <details className="br-rework" key={repair.round}>
             <summary>
@@ -552,7 +563,7 @@ export function BotRun({
               <span>{repair.reason}</span>
               <Icon name="down" />
             </summary>
-            <p>{repair.sources.length ? names(repair.sources) : c.acceptance} → {providerLabel(provider, lang)}</p>
+            <p>{repair.user ? assistantCopy(lang).notes : repair.sources.length ? names(repair.sources) : c.acceptance} → {providerLabel(provider, lang)}</p>
             <p>{repair.reason}</p>
           </details>
         )}
@@ -707,7 +718,7 @@ export function BotRun({
           )}
           <button type="button" aria-pressed={linked} onClick={() => onAsk()}>
             <Icon name="chat" />
-            {b.ask}
+            {flow.status === "active" ? b.adjust : b.ask}
           </button>
         </footer>
       )}

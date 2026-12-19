@@ -73,6 +73,10 @@ pub(super) fn admit(db: &Connection, request: &AppendRequest) -> Result<(), Repo
                         }
                     }
                 }
+                Change::ReviewRequested { .. } => {
+                    let w = load(db, id)?.ok_or_else(|| refuse("missing workflow"))?;
+                    check_project(db, &w.plan)?;
+                }
                 Change::Claimed { task_id, .. } => {
                     let occupied: usize = db
                         .query_row(

@@ -87,7 +87,8 @@ impl Revisions {
         if screenshot {
             planned.framed = Some(tree);
         }
-        if let (Some(snapshot), Some(revision)) = (state["snapshot_id"].as_str(), state[ARG].as_u64())
+        if let (Some(snapshot), Some(revision)) =
+            (state["snapshot_id"].as_str(), state[ARG].as_u64())
             && !planned.snapshots.iter().any(|(known, _)| known == snapshot)
         {
             if planned.snapshots.len() >= SNAPSHOTS_PER_WINDOW {
@@ -138,7 +139,11 @@ impl Revisions {
             let pixels = ["x", "y", "from_x", "from_y", "to_x", "to_y"]
                 .iter()
                 .any(|key| args.get(*key).is_some());
-            if pixels { planned.framed? } else { planned.tree }
+            if pixels {
+                planned.framed?
+            } else {
+                planned.tree
+            }
         };
         args[ARG] = json!(revision);
         Some(revision)
@@ -184,7 +189,10 @@ mod tests {
         // A token from another window is never checked against this one.
         let mut mismatched = json!({"element_token":"s00000002:4","pid":7,"window_id":8});
         assert_eq!(revisions.attach("click", &mut mismatched), None);
-        assert_eq!(revisions.attach("click", &mut json!({"element_token":"s0000000f:1"})), None);
+        assert_eq!(
+            revisions.attach("click", &mut json!({"element_token":"s0000000f:1"})),
+            None
+        );
     }
 
     #[test]
@@ -217,7 +225,10 @@ mod tests {
         for (tool, mut args) in [
             ("run_steps", json!({"pid":7,"window_id":9})),
             ("move_cursor", json!({"pid":7,"window_id":9,"x":1,"y":1})),
-            ("scroll", json!({"pid":7,"window_id":9,"scope":"desktop","direction":"down"})),
+            (
+                "scroll",
+                json!({"pid":7,"window_id":9,"scope":"desktop","direction":"down"}),
+            ),
             ("click", json!({"pid":7,"window_id":4,"x":1,"y":1})),
         ] {
             assert_eq!(revisions.attach(tool, &mut args), None, "{tool}");

@@ -228,7 +228,10 @@ impl PiDriver {
             .app_mcps
             .iter()
             .any(|server| !match server.name.as_str() {
-                "dogcodes_phone" | "dogcodes_browser" => true,
+                "dogcodes_orchestrator" => {
+                    system.is_some() && server.is_planner() && self.supports_planning_mcp()
+                }
+                "dogcodes_phone" | "dogcodes_browser" => system.is_none(),
                 name => {
                     self.supports_computer_mcp()
                         && name.starts_with("dogcodes_cu_")
@@ -321,13 +324,17 @@ impl PiDriver {
             ));
         }
         let extension = mcp::Extension::prepare(&self.executable.target, &request.app_mcps).await?;
-        let allowed_tools = (request.permission_mode.as_deref() == Some("inspect")).then(|| {
-            let mut names = String::from("read,grep,find,ls");
-            for mcp in &request.app_mcps {
-                let _ = write!(names, ",mcp__{}__*", mcp.name);
-            }
-            names
-        });
+        let allowed_tools = if system.is_some() && extension.is_some() {
+            Some("mcp__dogcodes_orchestrator__*".into())
+        } else {
+            (request.permission_mode.as_deref() == Some("inspect")).then(|| {
+                let mut names = String::from("read,grep,find,ls");
+                for mcp in &request.app_mcps {
+                    let _ = write!(names, ",mcp__{}__*", mcp.name);
+                }
+                names
+            })
+        };
         let connection = Arc::new(Connection::spawn_with_extension(
             &self.executable,
             &request.working_directory,
@@ -413,8 +420,30 @@ impl AgentDriver for PiDriver {
         thinking: Option<&str>,
         system: &str,
     ) -> Result<SessionHandle, DriverError> {
+        self.create_planning_session(directory, model, thinking, system, None)
+            .await
+    }
+    fn supports_planning_mcp(&self) -> bool {
+        self.supports_phone_mcp() && self.execution_target().is_local()
+    }
+    async fn create_planning_session(
+        &self,
+        directory: &str,
+        model: Option<&str>,
+        thinking: Option<&str>,
+        system: &str,
+        server: Option<&driver_api::AppMcp>,
+    ) -> Result<SessionHandle, DriverError> {
+        if server.is_some_and(|s| !s.is_planner() || !self.supports_planning_mcp()) {
+            return Err(DriverError::CapabilityUnavailable(
+                "invalid planning capability".into(),
+            ));
+        }
         self.open_inner(
-            session_request(directory),
+            SessionRequest {
+                app_mcps: server.cloned().into_iter().collect(),
+                ..session_request(directory)
+            },
             None,
             model,
             thinking,

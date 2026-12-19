@@ -566,6 +566,40 @@ assert open(args[args.index('--system-prompt')+1]).read()=='PRIVATE'"#)
     driver.shutdown(handle).await.unwrap();
 }
 
+#[tokio::test]
+async fn planner_mcp_extension_is_ephemeral_and_exclusive() {
+    let script = FAKE
+        .replace(
+            "args=sys.argv",
+            r#"args=sys.argv
+assert args[args.index('--tools')+1]=='mcp__dogcodes_orchestrator__*'
+assert 'builtin:mcp' in args and '--no-context-files' in args and '--no-session' in args
+assert '--no-mcp' not in args
+ext=open(args[args.index('builtin:mcp')+2]).read()
+assert 'pi.registerMcpServer("dogcodes_orchestrator"' in ext and '--orchestrator-mcp' in ext"#,
+        )
+        .replace("'sessionFile':path,", "")
+        .replace("with open(path,'w') as f:f.write('{}')", "pass");
+    let (dir, mut driver) = fixture_with(&script);
+    driver.version = Some("1.10.0".into());
+    let cwd = dir.path().to_str().unwrap();
+    let server = driver_api::AppMcp {
+        name: "dogcodes_orchestrator".into(),
+        command: "dogcodes".into(),
+        args: vec![
+            "--orchestrator-mcp".into(),
+            "127.0.0.1:1".into(),
+            "test".into(),
+        ],
+        directory: cwd.into(),
+    };
+    let handle = driver
+        .create_planning_session(cwd, None, None, "PRIVATE", Some(&server))
+        .await
+        .unwrap();
+    driver.shutdown(handle).await.unwrap();
+}
+
 #[test]
 fn device_extensions_require_pi_099_and_do_not_enable_history() {
     for (version, supported) in [

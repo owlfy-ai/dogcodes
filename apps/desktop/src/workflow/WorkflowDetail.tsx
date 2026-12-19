@@ -1,5 +1,6 @@
 import type { TaskSummary } from "@dogcodes/protocol";
 import { providerLabel } from "../agentPresentation";
+import { assistantCopy } from "../i18n/workflowAssistant";
 import { pickCopy, type Copy } from "../i18n/workflowDetail";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { ConfirmDialog } from "../AppDialog";
@@ -476,7 +477,7 @@ export function WorkflowDetail({
                     <span className="wf-state">{copy.nodeState[stateOfPhase(attempt.phase)]}</span>
                     <span className="wf-attempt-actions">
                       <button type="button" className="wf-button" onClick={() => onOpenTask(attempt.taskId)}>
-                        {copy.openSession}
+                        {assistantCopy(resolvedLanguage).workspace}
                       </button>
                       {succeeded && (
                         <button

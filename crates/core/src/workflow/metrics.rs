@@ -1,7 +1,7 @@
 //! Derive metrics from durable receipts. Do not combine currencies or count
 //! missing prices as zero. The native usage record covers worker turns only.
 use crate::{Core, CoreError};
-use agent_protocol::workflow::Workflow;
+use agent_protocol::workflow::{MailStatus, Phase, Status, Workflow};
 use serde_json::{Value, json};
 
 impl Core {
@@ -82,9 +82,70 @@ impl Core {
                 }
             }
         }
+        let mut restored = 0;
+        let mut quota_failures = 0;
+        let mut stopped_restarts = 0;
+        for history in w.attempts.values() {
+            for attempt in history {
+                restored += usize::from(attempt.resume_tree.is_some());
+                if matches!(&attempt.phase, Phase::Failed {reason, ..} if reason == "quota_exhausted")
+                {
+                    quota_failures += 1;
+                }
+            }
+            for pair in history.windows(2) {
+                if matches!(&pair[0].phase, Phase::Failed {reason, ..} if reason == "user_stopped")
+                {
+                    stopped_restarts += 1;
+                }
+            }
+        }
+        let mut coordinator_switches = 0;
+        if let (Some(policy), Some(desk)) = (&w.plan.supervision, &w.desk) {
+            let mut previous = &policy.executor;
+            for receipt in &desk.history {
+                let current = receipt
+                    .wake
+                    .coordinator
+                    .as_ref()
+                    .unwrap_or(&policy.executor);
+                if current != previous {
+                    coordinator_switches += 1;
+                }
+                previous = current;
+            }
+        }
+        // Report-only workflows and competing candidates have no single integrated head.
+        let verified = w.plan.delivery.as_ref().filter(|p| !p.candidates).map(|p| {
+            w.status == Status::Completed
+                && w.delivery.as_ref().is_some_and(|d| {
+                    d.ready
+                        && !d.checking
+                        && d.issue.is_none()
+                        && d.head != p.base
+                        && !p.checks.is_empty()
+                        && super::delivery::passed(p, d, &w.plan)
+                        && (w.plan.supervision.is_none()
+                            || w.desk.as_ref().and_then(|s| s.approved.as_ref()) == Some(&d.head))
+                })
+        });
+        let unresolved = w
+            .messages
+            .iter()
+            .filter(|m| {
+                m.ticket.is_none()
+                    && matches!(
+                        m.status,
+                        MailStatus::Expired | MailStatus::Rejected | MailStatus::Unconfirmed
+                    )
+            })
+            .count();
         Ok(
             json!({"attempts":attempts,"switches":switches,"priced":priced,"workerCostUsd":(priced>0).then_some(total),
            "waitMs":(!waits.is_empty()).then(||waits.iter().sum::<i64>()),"timed":waits.len(),"duplicates":duplicates,"approvals":approvals,
+           "verified":verified, "coordinatorSwitches":coordinator_switches, "restoredAttempts":restored,
+           "quotaFailures":quota_failures, "retriesAfterStopIncludingManual":stopped_restarts,
+           "unconfirmedInstructions":unresolved, "reworks":w.delivery.as_ref().map(|d|d.round.saturating_sub(1)),
            "automatic":w.plan.nodes.iter().filter(|n|n.routing.is_some()).count()}),
         )
     }

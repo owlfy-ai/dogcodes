@@ -1278,6 +1278,11 @@ impl AgentDriver for AntigravityDriver {
         }
         driver_api::attachments::deliver_to_target(&self.executable.target, items).await
     }
+    fn supports_planning_mcp(&self) -> bool {
+        self.acp
+            .as_ref()
+            .is_some_and(AgentDriver::supports_planning_mcp)
+    }
     fn supports_orchestrator(&self) -> bool {
         self.acp
             .as_ref()

@@ -45,6 +45,9 @@ impl AgentDriver for GrokText {
     fn supports_orchestrator(&self) -> bool {
         self.execution_target().is_local()
     }
+    fn supports_planning_mcp(&self) -> bool {
+        self.supports_orchestrator()
+    }
     async fn create_session(&self, _: SessionRequest) -> Result<SessionHandle, DriverError> {
         Err(unavailable())
     }
@@ -55,23 +58,53 @@ impl AgentDriver for GrokText {
         thinking: Option<&str>,
         system: &str,
     ) -> Result<SessionHandle, DriverError> {
+        self.create_planning_session(directory, model, thinking, system, None)
+            .await
+    }
+    async fn create_planning_session(
+        &self,
+        directory: &str,
+        model: Option<&str>,
+        thinking: Option<&str>,
+        system: &str,
+        server: Option<&driver_api::AppMcp>,
+    ) -> Result<SessionHandle, DriverError> {
         if !self.supports_orchestrator() || *self.cancel.borrow() {
             return Err(unavailable());
         }
         let path = driver_api::orchestrator_instructions(directory, system)?;
         let mut command = self.executable.command();
+        if let Some(mcp) = server {
+            if !mcp.is_planner() {
+                return Err(unavailable());
+            }
+            let config = std::path::Path::new(directory).join(".grok");
+            std::fs::create_dir(&config).map_err(|_| unavailable())?;
+            let text = format!(
+                "[mcp_servers.dogcodes_orchestrator]\ncommand = {}\nargs = {}\nenabled = true\n",
+                serde_json::json!(mcp.command),
+                serde_json::json!(mcp.args)
+            );
+            std::fs::write(config.join("config.toml"), text).map_err(|_| unavailable())?;
+            command.args([
+                "--permission-mode",
+                "dontAsk",
+                "--allow",
+                "mcp__dogcodes_orchestrator__*",
+            ]);
+        } else {
+            command.args(["--deny", "*"]);
+        }
         command
             .current_dir(agent_runtime::external_path(directory))
             .args([
                 "--tools",
                 "",
-                "--deny",
-                "*",
                 "--no-memory",
                 "--no-subagents",
                 "--disable-web-search",
                 "--max-turns",
-                "1",
+                if server.is_some() { "16" } else { "1" },
                 "--output-format",
                 "json",
                 "--system-prompt-file",

@@ -67,15 +67,14 @@ pub(super) enum TextPurpose {
     Commit {
         thinking: Option<String>,
     },
-    Workflow,
     Bot {
+        server: Option<driver_api::AppMcp>,
         system: String,
         thinking: Option<String>,
     },
 }
 
 /// Both uses have the same bounded text collector and native retirement.
-/// Workflow planning additionally requires tools disabled at process creation.
 pub(super) async fn run_text_session(
     driver: std::sync::Arc<dyn driver_api::AgentDriver>,
     prompt: String,
@@ -131,25 +130,40 @@ pub(super) async fn run_text_session_typed(
     }
     .map_err(|e| e.to_string())?
     .unwrap_or(driver);
+    let planning = matches!(
+        &purpose,
+        TextPurpose::Bot {
+            server: Some(_),
+            ..
+        }
+    ) && driver.supports_planning_mcp();
     let mut session = crate::auxiliary_session::Session::start(
         driver.clone(),
         lifetime,
         crate::auxiliary_session::Purpose::Summary,
         move |driver, cwd, start| async move {
-            if let TextPurpose::Bot { system, thinking } = &purpose {
-                start.check()?;
-                // The runtime validated the exact installation's model catalog.
-                // A fresh ACP process must start in its isolated profile first.
-                return driver
-                    .create_orchestrator_session(
-                        &cwd,
-                        requested.as_deref(),
-                        thinking.as_deref(),
-                        system,
-                    )
-                    .await
-                    .map_err(|e| e.to_string());
-            }
+            let thinking = match &purpose {
+                TextPurpose::Commit { thinking } => thinking,
+                TextPurpose::Bot {
+                    system,
+                    thinking,
+                    server,
+                } => {
+                    start.check()?;
+                    // The runtime validated the exact installation's model catalog.
+                    // A fresh ACP process must start in its isolated profile first.
+                    return driver
+                        .create_planning_session(
+                            &cwd,
+                            requested.as_deref(),
+                            thinking.as_deref(),
+                            system,
+                            server.as_ref(),
+                        )
+                        .await
+                        .map_err(|e| e.to_string());
+                }
+            };
             // Catalog and creation stay owned after their observer stops waiting.
             // Only select thinking values advertised for the native default.
             let catalog = driver
@@ -157,22 +171,6 @@ pub(super) async fn run_text_session_typed(
                 .await
                 .map_err(|e| e.to_string())?;
             start.check()?;
-            let TextPurpose::Commit { thinking } = purpose else {
-                if !driver.supports_tool_free_session()
-                    || requested.as_ref().is_some_and(|id| {
-                        !catalog
-                            .models
-                            .iter()
-                            .any(|m| &m.id == id && m.unavailable_reason.is_none())
-                    })
-                {
-                    return Err("tool-free planner or model unavailable".into());
-                }
-                return driver
-                    .create_tool_free_session(&cwd, requested.as_deref(), None)
-                    .await
-                    .map_err(|e| e.to_string());
-            };
             // A chosen model no longer offered falls back to the native default.
             let model = requested
                 .as_ref()
@@ -237,16 +235,24 @@ pub(super) async fn run_text_session_typed(
                     }
                     match data["type"].as_str() {
                         Some("message") => text.push_message(item_id, &data)?,
-                        Some("tool") => {
+                        Some("tool") if !planning => {
                             return Err("backendText.m8d6fff46".into());
                         }
                         _ => {}
                     }
                 }
                 DriverEvent::TurnCompleted { .. } => {
-                    return text.finish().map_err(TextError::Other);
+                    return match text.finish() {
+                        Err(_) if planning => Ok(String::new()),
+                        other => other.map_err(TextError::Other),
+                    };
                 }
                 DriverEvent::TurnFailed { reason } => return Err(TextError::Other(reason)),
+                DriverEvent::ToolStarted {
+                    ref tool_name,
+                    ref summary,
+                    ..
+                } if planning && crate::workflow::mcp::planning_tool(tool_name, summary) => {}
                 DriverEvent::ApprovalRequested { .. } | DriverEvent::ToolStarted { .. } => {
                     return Err("backendText.m8d6fff46".into());
                 }

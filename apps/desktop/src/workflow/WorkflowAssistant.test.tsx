@@ -11,7 +11,7 @@ import { BotEntry } from "./BotNavigation";
 import { WorkflowAssistant } from "./WorkflowAssistant";
 import { DeliveryPanel } from "./DeliveryPanel";
 import { WorkflowDetail } from "./WorkflowDetail";
-import type { Plan, Workflow } from "./types";
+import type { Plan, Workflow, WorkflowRequest } from "./types";
 
 let host: HTMLDivElement;
 let root: Root;
@@ -349,6 +349,7 @@ it("saves Bot identity, system prompt and automatic recall preference", async ()
   await act(async () =>
     root.render(<WorkflowAssistant onName={onName} client={client} projects={projects} onOpenTask={vi.fn()} />)
   );
+  await click(buttonNamed("管理 Bot"));
   await click(buttonNamed("Bot 设置"));
   expect(document.querySelectorAll(".be-detail")).toHaveLength(0);
   await enterText("Milo", "[name=bot-name]");
@@ -379,6 +380,7 @@ it("saves Bot identity, system prompt and automatic recall preference", async ()
 it("keeps sharing project memory opt-in and dependent on recall", async () => {
   const { client, workflow } = homeClient();
   await act(async () => root.render(<WorkflowAssistant client={client} projects={projects} onOpenTask={vi.fn()} />));
+  await click(buttonNamed("管理 Bot"));
   await click(buttonNamed("Bot 设置"));
   await click(buttonNamed("风格与记忆"));
   const share = document.querySelector<HTMLInputElement>("[name=bot-share-memory]")!;
@@ -406,8 +408,7 @@ it("confirms pause for the linked workflow and returns to global scope on a new 
   expect(workflow).not.toHaveBeenCalledWith(expected);
   await click(buttonNamed("确认"));
   expect(workflow).toHaveBeenCalledWith(expected);
-  await click(buttonNamed("新话题"));
-  await click(buttonNamed("确认"));
+  await click(buttonNamed("新对话"));
   expect(workflow).toHaveBeenCalledWith({ type: "bot", request: expect.objectContaining({ action: "reset" }) });
   expect(project.textContent).toContain("由助手识别项目");
   expect(topic!.value).toBe("");
@@ -425,6 +426,7 @@ it("keeps chat scope in the memory view and treats an explicit memory as local e
     request: expect.objectContaining({ action: "send", projectId: "one" }),
   });
   expect(workflow.mock.calls.some(([c]) => c.type === "preview")).toBe(false);
+  await click(buttonNamed("管理 Bot"));
   await click(buttonNamed("记忆"));
   expect(workflow).toHaveBeenCalledWith({ type: "memories", projectId: "one" });
   await click(host.querySelector(".bot-nav")!);
@@ -650,6 +652,7 @@ it("keeps chat and unsaved changes intact until discard is confirmed", async () 
   const {client, workflow} = homeClient();
   await act(async () => root.render(<WorkflowAssistant client={client} projects={projects} onOpenTask={vi.fn()} />));
   await enterText("未发送的需求");
+  await click(buttonNamed("管理 Bot"));
   const trigger = buttonNamed("Bot 设置");
   await click(trigger);
   await enterText("名字", "[name=bot-name]");
@@ -661,7 +664,7 @@ it("keeps chat and unsaved changes intact until discard is confirmed", async () 
   expect(document.querySelector("dialog")).toBeNull();
   expect(host.querySelector<HTMLTextAreaElement>(".bot-composer textarea")?.value).toBe("未发送的需求");
   expect(workflow).not.toHaveBeenCalledWith(expect.objectContaining({request: expect.objectContaining({action:"save"})}));
-  expect(document.activeElement).toBe(trigger);
+  expect(document.activeElement).toBe(buttonNamed("管理 Bot"));
 });
 
 it("resets the model and effort together when restoring automatic orchestration", async () => {
@@ -673,6 +676,7 @@ it("resets the model and effort together when restoring automatic orchestration"
     ],
   }));
   await act(async () => root.render(<WorkflowAssistant client={client} projects={projects} onOpenTask={vi.fn()} />));
+  await click(buttonNamed("管理 Bot"));
   await click(buttonNamed("Bot 设置"));
   await click(buttonNamed("编排助手"));
   const trigger = document.querySelector<HTMLButtonElement>(".bot-settings .composer-model-trigger")!;
@@ -692,7 +696,24 @@ it("resets the model and effort together when restoring automatic orchestration"
   });
 });
 
-function inlineRun(join: boolean, otherIds: string[] = []) {
+it("shows only the current draft, grouping parallel steps before their consumer", async () => {
+  const { render, add } = inlineRun(true, [], true);
+  add("bot.user", { requestId: "current", text: "核查" });
+  add("bot.plan", { requestId: "current", nodes: [{id:"old",kind:"plan",inputs:[]}] });
+  add("bot.plan", { requestId: "current", nodes: [
+    {id:"a",kind:"research",inputs:[]}, {id:"b",kind:"research",inputs:[]},
+    {id:"c",kind:"evaluate",inputs:["a","b"]},
+  ] });
+  add("bot.plan", { requestId: "foreign", nodes: [] });
+  await render();
+  const stages = host.querySelectorAll(".br-draft li");
+  expect(stages).toHaveLength(2);
+  expect(stages[0].children).toHaveLength(2);
+  expect(stages[1].children).toHaveLength(1);
+  expect(host.textContent).not.toContain("bot.plan");
+});
+
+function inlineRun(join: boolean, otherIds: string[] = [], pending = false) {
   const nodes = ["claude-code", "kimi", "codex"].slice(0, join ? 3 : 2).map((providerId, i) => ({
     id: "n" + i,
     kind: i === 2 ? "evaluate" : "research",
@@ -745,7 +766,7 @@ function inlineRun(join: boolean, otherIds: string[] = []) {
     if (req.action === "profile") return mockProfile;
     if (req.action === "runtimes") return { choices: [executor], automatic: executor };
     if (req.action === "start_directory") return structuredClone(flow);
-    return { items, cursor: items.length, more: false, pending: false };
+    return { items, cursor: items.length, more: false, pending };
   });
   const open = vi.fn();
   const render = async (tasks: unknown[] = []) =>
@@ -809,6 +830,7 @@ it("shows the directory before starting the exact proposal by request ID", async
 });
 
 it.each([
+  ["mcp_unavailable", "无法连接编排工具"],
   ["response_format", "未能生成完整答复"],
   ["runtime_unavailable", "推理强度不可用"],
   ["project_required", "未能确定项目"],
@@ -1196,7 +1218,7 @@ it("only offers matching approvals and shows a blocked handoff and retry without
   expect(buttonNamed("处理审批")).toBeUndefined();
   await render(task("run"));
   await click(buttonNamed("处理审批"));
-  expect(open).toHaveBeenCalledWith("n0");
+  expect(open).toHaveBeenCalledWith("n0", flow.id);
   flow.status = "needs_attention";
   step("n0", { state: "failed", reason: "网络中断" });
   await render();
@@ -1224,6 +1246,7 @@ it("shows integration evidence in chat and discards stale node states when work 
   expect(host.querySelector(".br-gate")?.textContent).toContain("返工 1 / 2");
   expect(host.querySelector(".br-gate")?.textContent).toContain("积分不正确");
   expect(host.querySelector(".br-gate")?.textContent).toContain("expected 42");
+  expect(host.querySelector(".br-checks summary")?.textContent).not.toContain("本轮通过");
   expect(host.querySelector(".br-progress progress")?.getAttribute("value")).toBe("0");
   expect(host.querySelector(".br-gate")?.textContent).not.toContain("待验收");
 });
@@ -1246,6 +1269,26 @@ it("requires explicit confirmation before applying a verified revision from the 
     .find((b) => b.textContent?.includes("采纳到原项目"));
   await click(action!);
   expect(api).toHaveBeenCalledWith({ type:"adopt_delivery", id:flow.id, version:flow.version, head });
+});
+
+it("previews the pinned patch and asks before undoing only that local application", async () => {
+  const { flow, add, render, api } = inlineRun(true);
+  flow.plan.delivery = { base: "0".repeat(40), maxReworks: 2, candidates: false, checks: ["node"] };
+  const head = "d".repeat(40);
+  flow.status = "completed";
+  flow.delivery = {
+    head, adopted: head, directory: "/tmp/isolated", round: 1, pending: [], checking: false, ready: true,
+    issue: null, revisions: [], feedback: [], checks: [],
+  };
+  add("workflow.started", { workflowId: flow.id });
+  await render();
+  await click(host.querySelector<HTMLButtonElement>(".br-adopt button")!);
+  expect(document.body.textContent).toContain("关联项目和远端保持不变");
+  expect(document.querySelector("dialog summary")?.textContent).toContain("dddddddd");
+  expect(api.mock.calls.some(([call]) => call.type === "undo_adoption")).toBe(false);
+  await click(Array.from(document.querySelectorAll<HTMLButtonElement>("dialog button"))
+    .find((b) => b.textContent?.includes("撤销采纳"))!);
+  expect(api).toHaveBeenCalledWith({ type:"undo_adoption", id:flow.id, version:flow.version, head });
 });
 
 it("keeps sidebar selections and status queries scoped to the chosen bot", async () => {
@@ -1298,8 +1341,13 @@ it("shows decisions and submits a versioned answer from the inline team card",as
   flow.desk={deadline:Date.now()+60000,startAt:1,pending:null,attention:"余额要保留小数吗？",turns:2,imports:[],approved:null,
     history:[{at:10,wake:{ticket:1,revision:1,signal:{kind:"reports"}},decision:{summary:"补充分录",action:"proceed",
       owners:[],messages:{n0:"使用 balance"},evidence:[],edits:[{id:"ledger",template:"n0",before:"n1",instruction:"新增流水"}]}}]};
+  flow.plan.nodes.splice(1,0,{...flow.plan.nodes[0],id:"ledger",inputs:["n0"]});
+  flow.plan.nodes[2].inputs=["ledger"];
   add("workflow.started",{workflowId:flow.id});
   await render();
+  const change=host.querySelector('[data-node="ledger"] .br-change');
+  expect(change?.textContent).toBe("新增");
+  expect(change?.getAttribute("data-tooltip")).toBe("补充分录");
   const panel=host.querySelector(".br-team")!;
   expect(panel.textContent).toContain("余额要保留小数吗？");
   expect(panel.textContent).toContain("补充分录");
@@ -1449,6 +1497,7 @@ it("binds publication to the displayed remote and accepted revision, with draft 
 it("offers only autonomous or full execution permissions and persists explicit consent", async () => {
   const {client, workflow} = homeClient();
   await act(async () => root.render(<WorkflowAssistant client={client} projects={projects} onOpenTask={vi.fn()} />));
+  await click(buttonNamed("管理 Bot"));
   await click(buttonNamed("Bot 设置"));
   await click(buttonNamed("执行权限"));
   const choices = document.querySelectorAll<HTMLInputElement>('input[name="bot-execution-permission"]');
@@ -1540,4 +1589,197 @@ it("offers scoped test aliases only when exploration needs the user", async () =
   expect(form.checkValidity()).toBe(true);
   await act(async()=>form.requestSubmit());
   expect(api).toHaveBeenCalledWith({type:"resume_test",id:flow.id,version:flow.version,profile:{projectId:"one",account:"test-demo",dataset:"test-demo",search:"00000000000"}});
+});
+
+it("targets the chosen live task without automatically sending or rebinding a draft", async () => {
+  const { client, workflow } = homeClient();
+  await act(async () => root.render(<WorkflowAssistant client={client} projects={projects} onOpenTask={vi.fn()} />));
+  await click(buttonNamed("任务中心"));
+  await click(host.querySelector(".bot-center .br-adjust")!);
+  expect(host.querySelector(".bot-center")).toBeNull();
+  expect(host.querySelector<HTMLSelectElement>(".bot-topic select")?.value).toBe("draft");
+  expect(workflow.mock.calls.some(([c]) => (c.request as {action?:string})?.action === "send")).toBe(false);
+  await enterText("补上边界测试");
+  await click(buttonNamed("任务中心"));
+  expect(host.querySelector(".bot-center .br-adjust")).toBeNull();
+  await click(buttonNamed("任务中心"));
+  await click(host.querySelector(".bot-composer .composer-submit")!);
+  expect(workflow).toHaveBeenCalledWith({type:"bot",request:expect.objectContaining({
+    action:"send", workflowId:"draft", projectId:"one", text:"补上边界测试"
+  })});
+});
+
+it("keeps only task center and new chat in the toolbar and controls the selected task", async () => {
+  const { client, workflow } = homeClient();
+  const tools = document.createElement("div"),
+    heading = document.createElement("div");
+  document.body.append(heading, tools);
+  await act(async () =>
+    root.render(
+      <WorkflowAssistant
+        client={client}
+        projects={projects}
+        tools={tools}
+        heading={heading}
+        onOpenTask={vi.fn()}
+      />
+    )
+  );
+  expect([...tools.querySelectorAll("button")].map((b) => b.ariaLabel)).toEqual(["任务中心", "新对话"]);
+  expect(heading.querySelector("button")?.textContent).toContain("DogCodes");
+  await enterText("另一个独立需求");
+  await click(buttonNamed("任务中心"));
+  expect(host.querySelector("[data-group=active]")?.textContent).toContain("订单统计");
+  await enterText("ＡＮＴＩ　钵钵虾 统计", ".bot-center input");
+  expect(host.querySelector(".bot-center-row")?.textContent).toContain("订单统计");
+  await enterText("另一项目", ".bot-center input");
+  expect(host.querySelector(".bot-center-row")).toBeNull();
+  await enterText("钵钵虾", ".bot-center input");
+  await click(host.querySelector(".bot-center .br-pause")!);
+  await click(host.querySelector(".bot-center .br-confirm .br-pause")!);
+  expect(workflow).toHaveBeenCalledWith({
+    type: "control",
+    id: "draft",
+    version: 1,
+    control: { action: "pause" },
+  });
+  expect(host.querySelector("[data-group=paused] .br-resume")).toBeTruthy();
+  await click(host.querySelector(".bot-center-row")!);
+  expect(host.querySelector(".bot-center")).toBeNull();
+  expect(host.querySelector(".wf-main")).toBeTruthy();
+  await click(host.querySelector(".wf-main .bot-nav")!);
+  expect(host.querySelector<HTMLSelectElement>(".bot-topic select")?.value).toBe("");
+  expect(host.querySelector<HTMLTextAreaElement>(".bot-composer textarea")?.value).toBe("另一个独立需求");
+  await click(buttonNamed("任务中心"));
+  await click(host.querySelector(".bot-center-row")!);
+  await click(buttonNamed("新对话"));
+  expect(host.querySelector(".wf-main")).toBeNull();
+  expect(workflow).toHaveBeenCalledWith({
+    type: "bot",
+    request: { action: "reset", requestId: expect.any(String) },
+  });
+  heading.remove();
+  tools.remove();
+});
+
+it("isolates chats from background workflow events and restores the previous draft", async () => {
+  const { client, workflow } = homeClient();
+  const api = workflow.getMockImplementation()!;
+  const items: unknown[] = [{ event: "bot.user", thread: 0, sequence: 1, at: 1, data: { text: "需求一" } }];
+  workflow.mockImplementation(async (call) => {
+    const req = call.request as { action: string; thread: number } | undefined;
+    if (req?.action === "inbox") return { items, more: false, pending: false, cursor: items.length };
+    if (req?.action === "reset")
+      items.push(
+        { event: "bot.reset", thread: 2, sequence: 2, at: 2, data: {} },
+        { event: "workflow.started", thread: 2, sequence: 3, at: 3, data: { workflowId: "draft" } }
+      );
+    if (req?.action === "resume_chat")
+      items.push({ event: "bot.reset", thread: req.thread, sequence: 4, at: 4, data: { resume: req.thread } });
+    return api(call);
+  });
+  await act(async () =>
+    root.render(<WorkflowAssistant client={client} projects={projects} onOpenTask={vi.fn()} />)
+  );
+  await enterText("草稿一");
+  await click(buttonNamed("新对话"));
+  expect(host.querySelector(".bot-log")?.textContent).not.toContain("需求一");
+  expect(host.querySelector(".bot-dispatch")).toBeNull();
+  expect(host.querySelector<HTMLTextAreaElement>(".bot-composer textarea")?.value).toBe("");
+  await click(buttonNamed("管理 Bot"));
+  await click(buttonNamed("需求一"));
+  expect(host.querySelector(".bot-log")?.textContent).toContain("需求一");
+  expect(host.querySelector<HTMLTextAreaElement>(".bot-composer textarea")?.value).toBe("草稿一");
+});
+
+it("batches code and screenshot notes into one version-bound review", async () => {
+  const head = "b".repeat(40);
+  const flow = state({
+    goal: "修复页面",
+    projectId: "one",
+    maxAttempts: 4,
+    nodes: [
+      { ...spec, id: "ui", kind: "implement", access: "write", executor },
+      { ...spec, id: "tests", kind: "test", access: "write", executor },
+    ],
+    delivery: { base: "a".repeat(40), maxReworks: 2, checks: [], candidates: false },
+  } as unknown as Plan);
+  flow.actor = { kind: "local_user" };
+  flow.status = "completed";
+  flow.delivery = {
+    ready: true,
+    head,
+    round: 1,
+    revisions: [
+      { node: "ui", files: ["ui.ts"], attempt: 1, base: "a".repeat(40), source: head, result: head },
+      { node: "tests", files: ["ui.test.ts"], attempt: 1, base: "a".repeat(40), source: head, result: head },
+    ],
+    feedback: [],
+    checks: [{ round: 1, head, command: "ui", exit: 0, screenshots: { screen: "digest" } }],
+  } as unknown as Workflow["delivery"];
+  const request = vi.fn(async (call: { type: string }) =>
+    call.type === "delivery_diff"
+      ? "diff --git a/ui.ts b/ui.ts\n--- a/ui.ts\n+++ b/ui.ts\n@@ -1 +1 @@\n-previous\n+next" +
+        "\ndiff --git a/ui.test.ts b/ui.test.ts\n--- a/ui.test.ts\n+++ b/ui.test.ts\n@@ -0,0 +1 @@\n+test()"
+      : call.type === "screenshot"
+      ? "aGVsbG8="
+      : flow
+  );
+  await act(async () =>
+    root.render(<DeliveryPanel plan={flow.plan} flow={flow} request={request as unknown as WorkflowRequest} />)
+  );
+  await act(async () => {
+    for (const el of host.querySelectorAll("details")) {
+      el.open = true;
+      el.dispatchEvent(new Event("toggle"));
+    }
+  });
+  await click(buttonNamed("添加批注 · ui.ts:1"));
+  await enterText("调整边距", ".br-note-form textarea");
+  await click(buttonNamed("添加"));
+  await click(buttonNamed("添加批注 · ui.test.ts:1"));
+  await enterText("覆盖窄窗口", ".br-note-form textarea");
+  await click(buttonNamed("添加"));
+  const image = buttonNamed("添加批注 · screen");
+  image.setPointerCapture = vi.fn();
+  image.getBoundingClientRect = () => new DOMRect(0, 0, 200, 100);
+  await act(async () => {
+    image.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, clientX: 20, clientY: 20 }));
+    image.dispatchEvent(new MouseEvent("pointerup", { bubbles: true, clientX: 120, clientY: 50 }));
+  });
+  await enterText("调整对比度", ".br-note-form textarea");
+  await click(buttonNamed("添加"));
+  await click(buttonNamed("提交返工并复验"));
+  expect(request).not.toHaveBeenCalledWith(expect.objectContaining({ type: "review_candidate" }));
+  await click(document.querySelector("dialog footer button:last-child")!);
+  expect(request).toHaveBeenCalledWith({
+    type: "review_candidate",
+    id: flow.id,
+    head,
+    version: 1,
+    notes: [
+      { owner: "ui", text: "调整边距", anchor: { kind: "line", row: 5 } },
+      { owner: "tests", text: "覆盖窄窗口", anchor: { kind: "line", row: 10 } },
+      {
+        owner: "ui",
+        text: "调整对比度",
+        anchor: { kind: "region", tag: "screen", digest: "digest", rect: [1000, 2000, 5000, 3000] },
+      },
+    ],
+  });
+});
+
+it("opens the actual child attempt and shows quota retries as waiting until work restarts", async () => {
+  const { flow, step, add, render, open } = inlineRun(true);
+  add("workflow.started", { workflowId: flow.id });
+  step("n0", { state: "failed", reason: "quota_exhausted", retryAt: Date.now() + 60000 });
+  await render();
+  await click(buttonNamed("任务中心"));
+  expect(host.querySelector("[data-group=waiting]")?.textContent).toContain("等待额度恢复");
+  step("n1", { state: "running" });
+  await render();
+  expect(host.querySelector("[data-group=active]")?.textContent).toContain("功能核查");
+  await click(host.querySelector(".bot-center header button")!);
+  await click(host.querySelector('[data-node="n1"] .br-workspace')!);
+  expect(open).toHaveBeenCalledWith("n1", flow.id);
 });

@@ -564,7 +564,11 @@ mod tests {
         // The driver's by-name targeting and value read-back must stay
         // discoverable: the per-field schema text alone does not explain them.
         let description = schema["description"].as_str().unwrap();
-        for hint in ["role/name/nth/app/window", "expect:[{name,value}]", "Commit unproven"] {
+        for hint in [
+            "role/name/nth/app/window",
+            "expect:[{name,value}]",
+            "Commit unproven",
+        ] {
             assert!(description.contains(hint), "missing {hint}");
         }
     }

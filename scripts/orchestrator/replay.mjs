@@ -18,6 +18,7 @@ function run(program, ...args) {
   return result.stdout;
 }
 run(process.execPath, 'scripts/check-release-inputs.mjs');
+run(process.execPath, '--test', 'scripts/orchestrator/quality.test.mjs');
 run(process.execPath, '--test', ...['prepare-git', 'package-desktop', 'desktop-release', 'updater-signing'].map(name => 'scripts/' + name + '.test.mjs'));
 const tests = run('cargo','test','--locked','-p','agent-core','-p','agent-store','--lib','--',
   'workflow','startup_tests::','--nocapture','--test-threads=4');
@@ -27,7 +28,19 @@ const required = [
   'workflow_stop_requires_manual_retry_and_restores_work_and_context',
   'coordinator_quota_handoff_waits_for_first_reset_and_fences_stale_callbacks',
   'workflow_recovers_lost_submit_receipt_and_early_terminal_without_replaying',
+  'points_delivery_requires_real_green_tests_and_current_review',
+  'points_workflow_snapshot_preserves_drafts_and_applies_only_agent_changes',
+  'workflow_shadow_points_delivery_preserves_user_files',
+  'passing_claims_empty_tests_stale_reviews_and_exhaustion_never_notify_ready',
+  'quota_reassignment_retains_attempt_identity_across_replay',
+  'coordinator_cannot_restart_a_manually_stopped_worker',
   'points_group_waits_for_verified_import_and_replays',
+  'points_review_reopens_only_owner_and_downstream_then_verifies_again',
+  'bot_chat_boundaries_survive_resume_and_reject_invalid_threads',
+  'assistant_text_cannot_submit_plans_or_approve_delivery',
+  'workflow_corrects_desktop_plan_after_inspection_without_dispatching',
+  'bot_answers_from_project_sources_and_never_executes_text',
+  'auto_testing_prefers_an_independent_available_provider',
   'workflow_paired_monitor_races_desktop_and_reconnects',
   'phone_write_excludes_full_access_and_all_device_surfaces',
   'workflow_offline_schedule_reopens_and_claims_once',

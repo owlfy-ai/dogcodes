@@ -139,6 +139,9 @@ fn node(
 
 #[tokio::main]
 async fn main() -> Result<(), Error> {
+    if agent_core::history_bridge::run_query_if_requested() {
+        return Ok(());
+    }
     if std::env::args().nth(1).as_deref() != Some("--run") {
         return Err(
             "Pass --run to spend real model quota in an isolated public website module".into(),
@@ -209,6 +212,7 @@ async fn main() -> Result<(), Error> {
     let base = git(&dir, &["rev-parse", "HEAD"])?;
     println!("source {source}:website/downloads.mjs base {base}");
     let core = Core::new(Arc::new(SqliteStore::open_in_memory()?))
+        .with_history_query_program(std::env::current_exe()?)
         .with_conversation_drafts(root.join("drafts"));
     let core = Arc::new(core);
     let codex = register(&core, "codex", quota).await?;

@@ -59,9 +59,9 @@ import { ComposerForm } from "./composer/ComposerForm";
 import { unavailable as composerUnavailable, type Panel } from "./i18n/composer";
 export { ComposerInput } from "./ComposerInput";
 import { BotSettings } from "./workflow/BotSettings";
+import { assistantCopy } from "./i18n/workflowAssistant";
 import { BotEntry, botRequest } from "./workflow/BotNavigation";
 import { WorkflowAssistant } from "./workflow/WorkflowAssistant";
-import { assistantCopy } from "./i18n/workflowAssistant";
 import { SidebarNavIcon } from "./SidebarNavIcon";
 import { ActivityIcon } from "./ActivityIcon";
 import { useConversationNavigation } from "./useConversationNavigation";
@@ -525,6 +525,8 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
   const createBotTrigger = useRef<HTMLButtonElement>(null);
   const createBotRequest = useMemo(() => botRequest(client, creatingBot), [client, creatingBot]);
   const [botName,setBotName] = useState("DogCodes");
+  const [worker, setWorker] = useState<{task:string; flow?:string; bot:string|null; open:boolean}>();
+  const [botHeading,setBotHeading] = useState<HTMLDivElement | null>(null);
   const [botTools,setBotTools] = useState<HTMLDivElement | null>(null);
   const [botPage, setBotPage] = useState(0);
   const [deliveryFocus, setDeliveryFocus] = useState<{id:string}>();
@@ -1082,6 +1084,13 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
     },
     [selectedTaskId, snapshot, nextExecutors, draftProjectId, draftExecutor, agentPreferences],
   );
+
+  useEffect(() => {
+    if (!worker?.open || worker.task !== selectedTaskId || activeView !== "conversation") return;
+    selectWorkspace("changes");
+    setReviewOpen(true);
+    setWorker({ ...worker, open:false });
+  }, [worker, selectedTaskId, activeView, selectWorkspace, setReviewOpen]);
   const selectedProjectTarget = projectTarget(snapshot, selectedTask?.projectId);
   const phoneAvailable = isTauri() && Boolean(selectedTaskId);
   const workspaceOpen = reviewOpen && (!!lanTask || (activeView === "conversation" && !reviewWindow.detached));
@@ -1257,6 +1266,8 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
   );
 
   const selectedProject = snapshot?.projects.find((project) => project.projectId === selectedTask?.projectId) ?? null;
+  const workerDirectory = selectedTask && "workingDirectory" in selectedTask && !selectedProjectTarget &&
+    selectedProject && selectedProject.displayName !== SCRATCH_PROJECT_NAME ? selectedTask.workingDirectory : null;
   const preferredExecutor = selectedTask?.preferredExecutor ?? (snapshot ? defaultExecutor(snapshot, agentPreferences, selectedProjectTarget) : null);
   const readyAgentCount = executorOptions.length;
 
@@ -1667,8 +1678,15 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
       <div className="conversation-column global-content">
         <header className="task-header" data-tauri-drag-region="deep">
           {sidebarCollapsed && <div className="collapsed-sidebar-controls">{windowControls}</div>}
+          {activeView === "conversation" && worker && worker.task === selectedTaskId &&
+            <button className="bot-return" data-tooltip={workerDirectory ?? undefined} onClick={()=>{
+              setBotId(worker.bot);
+              setDeliveryFocus(worker.flow ? {id:worker.flow} : undefined);
+              setActiveView("workflow");
+              setWorker(undefined);
+            }}>‹ {assistantCopy(resolvedLang).back}</button>}
           {activeView === "workflow"
-            ? <div className="task-heading"><h1>{botName}</h1><span>{assistantCopy(resolvedLang).assistant}</span></div>
+            ? <div className="task-heading bot-heading" ref={setBotHeading} />
             : activeView === "quota"
             ? <div className="task-heading"><h1>{t("agentManagement.title", undefined, resolvedLang)}</h1></div>
             : activeView === "remote"
@@ -1700,9 +1718,12 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
       {selectedTaskId && <GitCredentialPrompt taskId={selectedTaskId} />}
       {isTauri() && <AppUpdateNotice running={Boolean(snapshot?.tasks.some(task => task.activePrimaryRun))} />}
       {activeView === "workflow" && client.workflow ? (
-        <WorkflowAssistant key={botId ?? "default"} botId={botId} client={client} focus={deliveryFocus} onFocused={() => setDeliveryFocus(undefined)} page={botPage} tools={botTools} onName={setBotName} onOpenFolder={openProjectFolder} projects={snapshot.projects.filter(p=>p.displayName!==SCRATCH_PROJECT_NAME)}
+        <WorkflowAssistant key={botId ?? "default"} botId={botId} client={client} focus={deliveryFocus} onFocused={() => setDeliveryFocus(undefined)} page={botPage} tools={botTools} heading={botHeading} onName={setBotName} onOpenFolder={openProjectFolder} projects={snapshot.projects.filter(p=>p.displayName!==SCRATCH_PROJECT_NAME)}
           tasks={snapshot.tasks}
-          onOpenTask={taskId => { void refresh().then(() => selectHistoryTask(taskId as TaskId)); }} />
+          onOpenTask={(taskId,flow) => { void refresh().then(() => {
+            setWorker({task:taskId,flow,bot:botId,open:true});
+            selectHistoryTask(taskId as TaskId);
+          }); }} />
       ) : activeView === "quota" ? (
         <QuotaCenter views={quotaViews} installations={installationsOnTarget(snapshot.installations, null)} agentUpdates={agentUpdates} refreshProgress={agentRefreshProgress} onRefresh={() => refreshAgentStatus.current()} onRecheck={(id, provider) => recheckAgent.current(id, provider)} onDetect={detectAgents} lang={resolvedLang} client={client} />
       ) : activeView === "lanProject" && lanProject ? (
@@ -1786,8 +1807,9 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
       {targetsOpened.current && <ExecutionTargets visible={activeView === "targets"} onProjectReady={async projectId => { await refresh(); createConversation(projectId as ProjectId); }} />}
       {terminalLoaded && lanTask && terminalOpen && <LanTerminal key={lanTask} onClose={() => setTerminalOpen(false)} />}
       {terminalLoaded && selectedProject && <Suspense fallback={activeView === "conversation" && terminalOpen ? <LoadingStatus>{t("app.loadingTerminal")}</LoadingStatus> : null}><TerminalDock
-        key={selectedProject.projectId} projectId={selectedProject.projectId}
-        directories={[selectedProject.path, ...selectedProject.additionalDirectories]}
+        key={workerDirectory ? selectedTaskId : selectedProject.projectId} projectId={selectedProject.projectId}
+        taskId={workerDirectory ? selectedTaskId ?? undefined : undefined}
+        directories={workerDirectory ? [workerDirectory] : [selectedProject.path, ...selectedProject.additionalDirectories]}
         open={activeView === "conversation" && terminalOpen} onClose={() => setTerminalOpen(false)}
         onEditProject={client.updateProject ? () => setEditingProject(selectedProject) : undefined} /></Suspense>}
       </div>
