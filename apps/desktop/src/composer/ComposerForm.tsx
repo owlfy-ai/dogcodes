@@ -2,7 +2,18 @@ import { BotResult, askBot } from "./BotCall";
 import { Consultations } from "./Consultations";
 import { filterTests } from "./runFilter";
 import type { ExecutorRef } from "@dogcodes/protocol";
-import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode, type RefObject } from "react";
+import { InlinePrompt, readEditor, setCaret } from "./InlinePrompt";
+import {
+  type HTMLAttributes,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactNode,
+  type RefObject,
+} from "react";
 import { ComposerInput } from "../ComposerInput";
 import { AppDialog, DialogButton } from "../AppDialog";
 import { executorKey } from "../agentOptions";
@@ -30,7 +41,7 @@ type FormProps = {
   edit: (text: string) => void;
   disabled?: boolean;
   context: Context;
-  inputRef?: RefObject<HTMLTextAreaElement | null>;
+  inputRef?: RefObject<HTMLElement | null>;
   placeholder?: string;
   label?: string;
   before?: ReactNode;
@@ -38,7 +49,7 @@ type FormProps = {
   submit: (event: Pick<FormEvent, "preventDefault">, text?: string, executor?: ExecutorRef) => void;
 };
 type Dialog =
-  | { kind: "view"; ref: Binding; data: Material }
+  | { kind: "view"; offset: number; ref: Binding; data: Material }
   | { kind: "confirm"; draft: string; target: string; prompt: string; data?: Material[] }
   | { kind: "action"; name: Command; args: string };
 function read(scope: string): Binding[] {
@@ -63,7 +74,7 @@ export function ComposerForm({
   const ctx: Env = { ...context, lan: useLan() };
   const scope = identity(ctx);
   const form = useRef<HTMLFormElement>(null);
-  const ownInput = useRef<HTMLTextAreaElement>(null);
+  const ownInput = useRef<HTMLElement>(null);
   const input = inputRef ?? ownInput;
   const menuId = useId();
   const [token, setToken] = useState<Trigger | null>(null);
@@ -91,7 +102,7 @@ export function ComposerForm({
       live.current = false;
     };
   }, []);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!token) return;
     setActive(0);
     highlighted.current = null;
@@ -109,8 +120,7 @@ export function ComposerForm({
   }, [token, signature]);
 
   useLayoutEffect(() => {
-    // Keep the textarea mounted while the optimistic submission acquires a task
-    // ID. A selection change must still invalidate all reference authority.
+    // Changing task or host invalidates the previous reference bindings.
     const changed = previous.current !== scope;
     const first = lastDraft.current === null;
     if (changed) {
@@ -152,7 +162,8 @@ export function ComposerForm({
       /* storage disabled */
     }
   }, [draft, bindings, scope]);
-  const detect = (el: HTMLTextAreaElement) => {
+  const detect = (element: HTMLElement) => {
+    const el = readEditor(element);
     if (composing.current || el.selectionStart !== el.selectionEnd) {
       setToken(null);
       return;
@@ -164,19 +175,26 @@ export function ComposerForm({
         : next
     );
   };
-  function position(caret: number) {
-    requestAnimationFrame(() => {
-      if (!live.current) return;
-      input.current?.focus();
-      input.current?.setSelectionRange(caret, caret);
-    });
-  }
+  // Apply insertion offsets after the inline editor has rendered its atoms,
+  // before the browser paints or accepts the next keystroke.
+  const pendingCaret = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    const caret = pendingCaret.current;
+    pendingCaret.current = null;
+    if (caret === null || !input.current) return;
+    input.current.focus({ preventScroll: true });
+    setCaret(input.current, caret);
+  });
   function put(text: string, caret = text.length) {
-    undo.current = { before: draft, after: text, cursor: input.current?.selectionStart ?? draft.length };
+    undo.current = {
+      before: draft,
+      after: text,
+      cursor: input.current ? readEditor(input.current).selectionStart : draft.length,
+    };
     setError("");
     setToken(null);
     edit(text);
-    position(caret);
+    pendingCaret.current = caret;
   }
   function insert(row: Entry, at: Trigger | null = token) {
     const key = JSON.stringify(row.ref);
@@ -197,11 +215,11 @@ export function ComposerForm({
       : { text: draft + " " + name + " ", caret: draft.length + name.length + 2 };
     put(text.text, text.caret);
   }
-  function change(t: string, replace: boolean) {
+  function change(t: string, replace: boolean, i: number) {
     setDialog(undefined);
-    const i = draft.indexOf(t);
-    if (i < 0) return;
-    const value = draft.slice(0, i) + (replace ? "@" : "") + draft.slice(i + t.length);
+    if (!draft.startsWith(t, i)) return;
+    const end = i + t.length;
+    const value = draft.slice(0, i) + (replace ? "@" : "") + draft.slice(end + Number(draft[end] === " "));
     put(value, i + Number(replace));
     if (replace) setToken({ kind: "@", query: "", start: i, end: i + 1 });
   }
@@ -383,105 +401,96 @@ export function ComposerForm({
           send,
         }
       : undefined;
+  const events: HTMLAttributes<HTMLElement> = {
+    onPaste: (e) => {
+      const pasted = markers(e.clipboardData.getData("text/plain"));
+      if (pasted.length) setBindings((old) => old.filter((b) => !pasted.includes(b.token) || tokens.includes(b.token)));
+    },
+    "aria-autocomplete": "list",
+    "aria-controls": token ? menuId : undefined,
+    "aria-activedescendant": token && items[active] ? menuId + "-" + active : undefined,
+    onInput: (e) => {
+      setError("");
+      detect(e.currentTarget);
+    },
+    onClick: (e) => detect(e.currentTarget),
+    onBlur: () => setToken(null),
+    onCompositionStart: () => {
+      composing.current = true;
+      setToken(null);
+    },
+    onCompositionEnd: (e) => {
+      composing.current = false;
+      detect(e.currentTarget);
+    },
+    onKeyUp: (e) => {
+      if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) detect(e.currentTarget);
+    },
+    onKeyDown: (e) => {
+      if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229 || composing.current) return;
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z" && undo.current) {
+        const last = undo.current;
+        if (draft === (e.shiftKey ? last.before : last.after)) {
+          e.preventDefault();
+          setToken(null);
+          edit(e.shiftKey ? last.after : last.before);
+          pendingCaret.current = e.shiftKey ? last.after.length : last.cursor;
+          return;
+        }
+      }
+      if (!token || e.metaKey || e.altKey || e.ctrlKey || e.shiftKey) return;
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        e.preventDefault();
+        setToken(null);
+        return;
+      }
+      if (["ArrowDown", "ArrowUp"].includes(e.key) && items.length) {
+        e.preventDefault();
+        highlight((active + (e.key === "ArrowDown" ? 1 : -1) + items.length) % items.length);
+        return;
+      }
+      if (e.key === "Enter" || e.key === "Tab") {
+        if (items[active] || loading) {
+          e.preventDefault();
+          if (items[active] && !e.repeat) pick(items[active]);
+        }
+      }
+    },
+  };
+  const inputProps = {
+    draft,
+    label,
+    disabled,
+    events,
+    inputRef: (el: HTMLElement | null) => {
+      input.current = el;
+    },
+  };
   return (
     <>
       <form className={ctx.bot ? "bot-composer composer" : "composer"} ref={form} onSubmit={onSubmit}>
         {before}
         <BotResult key={"bot" + scope} ctx={ctx} insert={(answer) => put([draft, answer].filter(Boolean).join("\n"))} />
         {ctx.task && <Consultations key={scope} ctx={ctx} draft={draft} edit={edit} />}
-        {tokens.length > 0 && (
-          <div className="composer-ref-row">
-            {tokens.map((t) => {
-              const ref = selected.find((r) => r.token === t);
-              return (
-                <span key={t}>
-                  <button
-                    type="button"
-                    data-tooltip={ref?.hint || t}
-                    onClick={() =>
-                      ref
-                        ? void guard(async () => setDialog({ kind: "view", ref, data: await material(ctx, ref) }))
-                        : change(t, true)
-                    }
-                  >
-                    {ref ? t.slice(2, -1) : "⚠ " + t}
-                  </button>
-                  <button type="button" aria-label={phrase.remove() + " " + (ref?.label ?? t)} onClick={() => change(t, false)}>
-                    ×
-                  </button>
-                </span>
-              );
-            })}
-          </div>
+        {selected.length ? (
+          <InlinePrompt
+            {...inputProps}
+            selected={selected}
+            edit={edit}
+            put={put}
+            remove={(t, i) => change(t, false, i)}
+            view={(ref, offset) =>
+              void guard(async () => setDialog({ kind: "view", ref, offset, data: await material(ctx, ref) }))
+            }
+          />
+        ) : (
+          <ComposerInput {...inputProps} setDraft={edit} placeholder={placeholder} />
         )}
-        <ComposerInput
-          inputRef={input}
-          draft={draft}
-          setDraft={edit}
-          disabled={disabled}
-          placeholder={placeholder}
-          label={label}
-          events={{
-            onPaste: (e) => {
-              const pasted = markers(e.clipboardData.getData("text/plain"));
-              if (pasted.length) setBindings((old) => old.filter((b) => !pasted.includes(b.token) || tokens.includes(b.token)));
-            },
-            "aria-autocomplete": "list",
-            "aria-controls": token ? menuId : undefined,
-            "aria-activedescendant": token && items[active] ? menuId + "-" + active : undefined,
-            onChange: (e) => {
-              setError("");
-              detect(e.currentTarget);
-            },
-            onClick: (e) => detect(e.currentTarget),
-            onBlur: () => setToken(null),
-            onCompositionStart: () => {
-              composing.current = true;
-              setToken(null);
-            },
-            onCompositionEnd: (e) => {
-              composing.current = false;
-              detect(e.currentTarget);
-            },
-            onKeyUp: (e) => {
-              if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) detect(e.currentTarget);
-            },
-            onKeyDown: (e) => {
-              if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229 || composing.current) return;
-              if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z" && undo.current) {
-                const last = undo.current;
-                if (draft === (e.shiftKey ? last.before : last.after)) {
-                  e.preventDefault();
-                  setToken(null);
-                  edit(e.shiftKey ? last.after : last.before);
-                  position(e.shiftKey ? last.after.length : last.cursor);
-                  return;
-                }
-              }
-              if (!token || e.metaKey || e.altKey || e.ctrlKey || e.shiftKey) return;
-              if (e.key === "Escape") {
-                e.stopPropagation();
-                e.preventDefault();
-                setToken(null);
-                return;
-              }
-              if (["ArrowDown", "ArrowUp"].includes(e.key) && items.length) {
-                e.preventDefault();
-                highlight((active + (e.key === "ArrowDown" ? 1 : -1) + items.length) % items.length);
-                return;
-              }
-              if (e.key === "Enter" || e.key === "Tab") {
-                if (items[active] || loading) {
-                  e.preventDefault();
-                  if (items[active] && !e.repeat) pick(items[active]);
-                }
-              }
-            },
-          }}
-        />
         {token && (
           <ComposerMenu
             id={menuId}
+            trigger={token}
             anchor={form}
             items={items}
             active={active}
@@ -501,7 +510,7 @@ export function ComposerForm({
           actions={
             <>
               {cancelButton}
-              <DialogButton onClick={() => change(dialog.ref.token, true)}>{choose()}</DialogButton>
+              <DialogButton onClick={() => change(dialog.ref.token, true, dialog.offset)}>{choose()}</DialogButton>
               {dialog.ref.ref.kind === "history" && ctx.openTask && (
                 <DialogButton
                   onClick={() => {

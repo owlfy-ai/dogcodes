@@ -25,7 +25,8 @@ export function parseCommand(value: string) {
   return null;
 }
 export const marker = (label: string) => "@【" + label.replace(/[【】\r\n]/g, " ") + "】";
-export const markers = (text: string) => Array.from(new Set(text.match(/@【[^【】\r\n]+】/gu) ?? []));
+export const markerPattern = /@【[^【】\r\n]+】/gu;
+export const markers = (text: string) => Array.from(new Set(text.match(markerPattern) ?? []));
 export function rank(label: string, query: string) {
   const q = query.trim().toLowerCase(),
     name = label.toLowerCase();

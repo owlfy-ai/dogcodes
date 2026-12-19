@@ -93,16 +93,18 @@ export function suggestions(ctx: Env, trigger: Trigger, provide: (rows: MenuItem
   }
   let waiting = tasks.length,
     error = "";
+  // Rank each batch independently. A slow project or LAN response must
+  // never move a visible row out from under the pointer or keyboard cursor.
+  let shown = [...command, ...refRows(entries, term)];
   const publish = () => {
-    if (alive) provide([...command, ...refRows(entries, term)], !!waiting, error);
+    if (alive) provide(shown, !!waiting, error);
   };
   publish();
   const timer = setTimeout(() => {
     for (const load of tasks)
       void load()
         .then((rows) => {
-          if (rows[0]?.category === "file" && !ctx.bot) entries.unshift(...rows);
-          else entries.push(...rows);
+          if (alive && rows.length) shown = shown.concat(refRows(rows, term));
         })
         .catch(() => {
           error = "⚠ " + (ctx.remote?.machine ?? ctx.project?.displayName ?? "");

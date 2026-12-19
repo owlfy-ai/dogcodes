@@ -3,6 +3,7 @@ import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
+import { readEditor, setCaret } from "./InlinePrompt";
 import { ComposerForm } from "./ComposerForm";
 import { type Context } from "./context";
 import { setGlobalResolvedLanguage } from "../i18n";
@@ -15,6 +16,8 @@ const submit = vi.fn(),
   open = vi.fn(),
   picker = vi.fn();
 const input = () => container.querySelector("textarea")!;
+const editor = () => container.querySelector<HTMLElement>("textarea, .composer-inline")!;
+const value = () => readEditor(editor()).value;
 const type = async (text: string) =>
   act(async () => {
     const el = input();
@@ -23,7 +26,7 @@ const type = async (text: string) =>
   });
 const press = async (key: string, options: KeyboardEventInit = {}) =>
   act(async () => {
-    input().dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...options }));
+    editor().dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...options }));
   });
 const click = async (selector: string) =>
   act(async () => {
@@ -120,13 +123,17 @@ it("recognizes only a selected root, supports undo/remount and checks the versio
   await press("ArrowDown");
   await press("Enter");
   await flush();
-  expect(input().value).toContain("#2/src/index.ts");
+  expect(value()).toContain("#2/src/index.ts");
+  expect(editor().textContent).not.toContain("@【");
+  expect(editor().querySelector("bdi")?.textContent).toBe("index.ts");
+  expect(editor().querySelectorAll(".composer-ref")).toHaveLength(1);
+  expect(editor().querySelector(".composer-ref button")?.getAttribute("data-tooltip")).toContain("#2");
   await press("z", { ctrlKey: true });
-  expect(input().value).toBe("看看@index");
+  expect(value()).toBe("看看@index");
   await press("z", { ctrlKey: true, shiftKey: true });
-  expect(input().value).toContain("#2/src/index.ts");
+  expect(value()).toContain("#2/src/index.ts");
   await act(async () => root.render(<Fixture key="restore" context={ctx} />));
-  expect(input().value).toContain("#2/src/index.ts");
+  expect(value()).toContain("#2/src/index.ts");
   await click(".send");
   expect(document.querySelector("dialog")?.textContent).toContain("/second");
   version = "2";
@@ -180,8 +187,8 @@ it("inserts skills from a partial slash selection and preserves their source", a
     .mockResolvedValueOnce({ version: "sha", text: "inspect the selected change" });
   await click(".composer-choice-list button");
   await click("dialog .app-dialog-button--primary");
-  expect(input().value).toContain("@【review · #1/.agents/skills】");
-  expect(input().value).not.toContain("/ski ");
+  expect(value()).toContain("@【review · #1/.agents/skills】");
+  expect(value()).not.toContain("/ski ");
   expect(submit).not.toHaveBeenCalled();
 });
 it("never interprets a typed machine label as permission to dispatch locally", async () => {
@@ -220,7 +227,7 @@ it("does not allow a pass with no verification method, no evidence or a missing 
   await click(".send");
   expect(document.querySelector<HTMLOptionElement>("dialog select option[value='1']")?.disabled).toBe(true);
   await click("dialog .app-dialog-button--primary");
-  expect(input().value).toContain("Unverified");
+  expect(value()).toContain("Unverified");
   expect(submit).not.toHaveBeenCalled();
 });
 it("only notifies an explicitly requested Bot and correlates the reply to the same request", async () => {
@@ -256,4 +263,76 @@ it("only notifies an explicitly requested Bot and correlates the reply to the sa
   await click(".composer-results button");
   expect(document.querySelector("dialog")?.textContent).toContain("Verified reply");
   expect(submit).not.toHaveBeenCalled();
+});
+
+it("appends delayed results without moving or reselecting an existing suggestion", async () => {
+  let resolve!: (data: unknown) => void;
+  vi.mocked(invoke).mockImplementationOnce(
+    () =>
+      new Promise((done) => {
+        resolve = done;
+      })
+  );
+  await type("@");
+  await press("ArrowDown");
+  const items = () => Array.from(document.querySelectorAll('[role="option"]'));
+  const before = items();
+  const active = document.querySelector('[aria-selected="true"]');
+  expect(before[1]).toBe(active);
+  await flush();
+  await act(async () => resolve({ files: [{ root: 0, path: "README.md", directory: false }] }));
+  expect(items().at(-1)?.textContent).toContain("README.md");
+  before.forEach((option, index) => expect(items()[index]).toBe(option));
+  expect(document.querySelector('[aria-selected="true"]')).toBe(active);
+  expect(document.querySelector<HTMLElement>('[role="listbox"]')?.style.height).toBeTruthy();
+});
+
+it("edits around inline references and removes only the chosen occurrence", async () => {
+  await type("check @");
+  await press("Enter");
+  await flush();
+  const one = value();
+  const inline = editor();
+  await act(async () => {
+    inline.append("and @");
+    setCaret(inline, one.length + 5);
+    inline.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await press("Enter");
+  await flush();
+  expect(editor().querySelectorAll(".composer-ref")).toHaveLength(2);
+  await click(".composer-ref:last-of-type button + button");
+  await flush();
+  expect(value()).toBe(one + "and ");
+  setCaret(editor(), one.length);
+  await press("Backspace");
+  await flush();
+  expect(input().value).toBe("check and ");
+  expect(input().selectionStart).toBe(6);
+  expect(submit).not.toHaveBeenCalled();
+});
+
+it("keeps plain-text paste, IME, multiline and clipboard edits independent of reference metadata", async () => {
+  await type("@");
+  await press("Enter");
+  const token = value();
+  await press("Enter", { isComposing: true });
+  expect(document.querySelector("dialog")).toBeNull();
+  await press("Enter", { shiftKey: true });
+  const clipboard = { files: [], getData: () => "one\r\ntwo", setData: vi.fn() };
+  const dispatch = (name: string) =>
+    act(async () => {
+      const e = new Event(name, { bubbles: true, cancelable: true });
+      Object.defineProperty(e, "clipboardData", { value: clipboard });
+      editor().dispatchEvent(e);
+    });
+  await dispatch("paste");
+  expect(value()).toBe(token + "\none\ntwo");
+  window.getSelection()!.selectAllChildren(editor());
+  await dispatch("copy");
+  expect(clipboard.setData).toHaveBeenCalledWith("text/plain", "Current changes \none\ntwo");
+  await dispatch("cut");
+  expect(input().value).toBe("");
+  await press("z", { ctrlKey: true });
+  expect(value()).toBe(token + "\none\ntwo");
 });

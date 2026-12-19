@@ -96,34 +96,61 @@ function insertText(field: TextField, text: string) {
 
 /** Tells the page about a paste the way the browser would, so what handles attachments
  * handles this too. Returns whether something took it. */
-function announcePaste(field: TextField, text: string, files: File[]) {
+function announcePaste(field: HTMLElement, text: string, files: File[]) {
   const event = new Event("paste", { bubbles: true, cancelable: true });
   Object.defineProperty(event, "clipboardData", { value: { files, getData: (type: string) => type === "text/plain" ? text : "" } });
   field.dispatchEvent(event);
   return event.defaultPrevented;
 }
 
-function fieldMenu(field: TextField): ContextMenuEntry[] {
-  const start = field.selectionStart ?? 0, end = field.selectionEnd ?? 0;
-  const selected = field.value.slice(start, end);
+export function editableSelection(field: HTMLElement) {
+  const selection = window.getSelection();
+  const range = selection?.rangeCount ? selection.getRangeAt(0).cloneRange() : null;
+  if (!range || !field.contains(range.commonAncestorContainer)) return null;
+  const content = range.cloneContents();
+  content.querySelectorAll('[aria-hidden="true"]').forEach(node => node.remove());
+  return { range, text: content.textContent ?? "" };
+}
+
+function fieldMenu(field: TextField | HTMLDivElement): ContextMenuEntry[] {
+  const inline = field instanceof HTMLDivElement ? editableSelection(field) : null;
+  const start = "selectionStart" in field ? field.selectionStart ?? 0 : 0;
+  const end = "selectionEnd" in field ? field.selectionEnd ?? 0 : 0;
+  const selected = "value" in field ? field.value.slice(start, end) : inline?.text ?? "";
+  const readOnly = "readOnly" in field && field.readOnly;
   const hidden = field instanceof HTMLInputElement && field.type === "password";
-  const restore = () => { field.focus(); field.setSelectionRange(start, end); };
+  const restore = () => {
+    field.focus();
+    if ("setSelectionRange" in field) field.setSelectionRange(start, end);
+    else if (inline) {
+      const selection = window.getSelection();
+      selection?.removeAllRanges();
+      selection?.addRange(inline.range);
+    }
+  };
   return [
-    { label: t("contextMenu.cut"), disabled: !selected || field.readOnly || hidden, onSelect: async () => {
+    { label: t("contextMenu.cut"), disabled: !selected || readOnly || hidden, onSelect: async () => {
       restore();
       await copyText(selected);
-      insertText(field, "");
+      if (field instanceof HTMLDivElement) {
+        inline?.range.deleteContents();
+        field.dispatchEvent(new Event("input", { bubbles: true }));
+      } else insertText(field, "");
     } },
     { label: t("contextMenu.copy"), disabled: !selected || hidden, onSelect: () => { restore(); return copyText(selected); } },
-    { label: t("contextMenu.paste"), disabled: field.readOnly, onSelect: async () => {
+    { label: t("contextMenu.paste"), disabled: readOnly, onSelect: async () => {
       restore();
       const { text, image } = await readClipboard(!!field.closest("[data-accepts-pasted-files]"));
       if (!text && !image) return;
       field.focus();
-      if (!announcePaste(field, text ?? "", image ? [image] : []) && text) insertText(field, text);
+      if (!announcePaste(field, text ?? "", image ? [image] : []) && text && !(field instanceof HTMLDivElement)) insertText(field, text);
     } },
     "separator",
-    { label: t("contextMenu.selectAll"), disabled: !field.value, onSelect: () => { field.focus(); field.select(); } },
+    { label: t("contextMenu.selectAll"), disabled: !("value" in field ? field.value : field.textContent), onSelect: () => {
+      field.focus();
+      if (field instanceof HTMLDivElement) window.getSelection()?.selectAllChildren(field);
+      else field.select();
+    } },
   ];
 }
 
@@ -137,7 +164,7 @@ function selectedTextAt(target: Element) {
  * `null` where there's nothing to do: controls and empty space have no menu. */
 export function textContextMenu(target: Element): ContextMenuEntry[] | null {
   if (target.closest(".xterm")) return null;
-  const field = textFieldAt(target);
+  const field = textFieldAt(target) ?? target.closest<HTMLDivElement>('div[role="textbox"][contenteditable="plaintext-only"]');
   if (field) return fieldMenu(field);
   const href = target.closest("a[href]")?.getAttribute("href");
   const link = href && /^https?:\/\//i.test(href) ? href : null;

@@ -137,7 +137,7 @@ export function BotHome({
   const [savedLink, setSavedLink] = useState("");
   const [memoryDialog, setMemoryDialog] = useState<{ sequence: number; change: MemoryChange; old?: string } | null>(null);
   const [appliedChange, setAppliedChange] = useState<number | null>(null);
-  const input = useRef<HTMLTextAreaElement>(null);
+  const input = useRef<HTMLElement>(null);
   useEffect(() => {
     setEditing(null);
   }, [page]);

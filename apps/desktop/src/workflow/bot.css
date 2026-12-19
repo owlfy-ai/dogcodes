@@ -202,7 +202,7 @@
   min-height: calc(136px * var(--ui-scale));
   gap: 9px;
 }
-.bot-composer.composer textarea {
+.bot-composer.composer :is(textarea, .composer-inline) {
   min-height: calc(72px * var(--ui-scale));
   max-height: 24vh;
   field-sizing: content;
