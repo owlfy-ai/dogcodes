@@ -34,7 +34,6 @@ const projectOnPeer = {
   version: peer.version,
   machine: "Win",
   name: "remote",
-  allowed: true,
 };
 const open = vi.fn(),
   refreshHistory = vi.fn(),
@@ -95,7 +94,7 @@ it("keeps directories relative to the active LAN workspace, and preserves Window
 });
 it("runs a named project agent, keeps the result in the origin and never switches to the remote task", async () => {
   vi.mocked(lanCall)
-    .mockResolvedValueOnce({ Project: { chat: true, agents: ["codex", "claude-code"] } })
+    .mockResolvedValueOnce({ Project: { agents: ["codex", "claude-code"] } })
     .mockResolvedValueOnce({ Sent: { task: "tsk_new" } });
   await deliver(bind({ ...peer, provider: "claude-code" }));
   const call = vi.mocked(lanCall).mock.calls[1][0] as any;
@@ -119,7 +118,7 @@ it("runs a named project agent, keeps the result in the origin and never switche
   expect(send).not.toHaveBeenCalled();
 });
 it("reuses the remote operation ID when retrying a lost acknowledgement", async () => {
-  const info = { Project: { chat: true, agents: ["codex"] } };
+  const info = { Project: { agents: ["codex"] } };
   vi.mocked(lanCall)
     .mockResolvedValueOnce(info)
     .mockRejectedValueOnce("Network")
@@ -138,7 +137,7 @@ it("blocks cross-host context, attachments, stale pairings, permission loss and 
   ctx.hasAttachments = false;
   await expect(deliver(bind({ ...peer, revision: "old" }))).rejects.toThrow();
   expect(lanCall).not.toHaveBeenCalled();
-  vi.mocked(lanCall).mockResolvedValueOnce({ Project: { chat: false, agents: ["codex"] } });
+  vi.mocked(lanCall).mockRejectedValueOnce("Denied");
   await expect(deliver(bind(peer))).rejects.toThrow();
   expect(lanCall).toHaveBeenCalledTimes(1);
   expect(send).not.toHaveBeenCalled();
@@ -216,4 +215,19 @@ it("requests a peer update before dispatching to a host without mention support"
   expect(lanCall).not.toHaveBeenCalled();
   expect(clear).not.toHaveBeenCalled();
   expect(send).not.toHaveBeenCalled();
+});
+
+it("binds a remote bot to the selected pairing and never falls back to the host agent", async () => {
+  const host = { projects: [], name: "Win", assistants: ["codex"], bots: [{ id: null, name: "Shepherd" }] };
+  ctx.lan!.catalogs.set(peer.key, host);
+  const ref = { kind: "remoteBot", key: peer.key, revision: "r1", id: null } as const;
+  const bot = bind(ref, "Win · Shepherd");
+  expect((await material(ctx, bot, true)).text).toContain("Win · Shepherd");
+  await expect(deliver(bot, bind({ kind: "changes" }))).rejects.toThrow();
+  await expect(deliver(bind({ ...ref, revision: "old" }))).rejects.toThrow();
+  ctx.lan!.catalogs.set(peer.key, { ...host, bots: [] });
+  await expect(deliver(bot)).rejects.toThrow();
+  expect(lanCall).not.toHaveBeenCalled();
+  expect(send).not.toHaveBeenCalled();
+  expect(clear).not.toHaveBeenCalled();
 });

@@ -1,4 +1,5 @@
 import { useContext, useEffect, useState } from "react";
+import { BotAvatar } from "../workflow/BotAvatar";
 import { AgentIcon, providerLabel } from "../agentPresentation";
 import { ConversationPageVisible } from "../ConversationPages";
 import { useI18n } from "../i18n";
@@ -21,12 +22,13 @@ export function LanReply({ job, origin }: { job: Job; origin: string }) {
   const linked = status?.enabled && status.links.some((v) => v.key === job.key && v.revision === job.revision);
   const catalog = lan?.catalogs.get(job.key);
   const target = job.target;
+  const bot = target.kind === "bot" ? catalog?.bots?.find((b) => b.id === target.id) : undefined;
   const allowed =
     linked &&
     !!catalog &&
     !catalog.error &&
     (target.kind === "machine" ||
-      catalog.projects.some((v) => v.id === target.id && v.version === target.version && v.allowed));
+      !!bot || (target.kind === "project" && catalog.projects.some((v) => v.id === target.id && v.version === target.version)));
   const [reply, update] = useState<Reply>();
   const [error, warn] = useState("");
   const [retry, refresh] = useState(0);
@@ -97,9 +99,10 @@ export function LanReply({ job, origin }: { job: Job; origin: string }) {
       )}
       <article className="message assistant-message">
         <div className="lan-reply-heading">
-          <AgentIcon providerId={job.provider} size="small" />
-          <bdi>{job.label}</bdi> · {providerLabel(job.provider)}
-          {state?.running && (
+          {target.kind === "bot" ? <BotAvatar avatar={bot?.avatar ?? 0} /> :
+            job.provider && <AgentIcon providerId={job.provider} size="small" />}
+          <bdi>{job.label}</bdi> · {job.provider ? providerLabel(job.provider) : "Bot"}
+          {target.kind !== "bot" && state?.running && (
             <button type="button" disabled={stopping} onClick={() => void cancel()}>
               {phrase.remoteStop()}
             </button>

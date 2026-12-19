@@ -1,5 +1,5 @@
 //! Desktop-to-desktop LAN sharing. Starts with the main window unless explicitly disabled.
-//! Trust and project grants are directional. Pending confirmations live in memory only.
+//! Personal access and optional SSH sharing are directional. Pending confirmations live in memory only.
 mod access;
 mod attachments;
 mod bridge;
@@ -70,7 +70,10 @@ struct Config {
     port: u16,
     #[serde(default)]
     disabled: bool,
+    // Limited pairings must never be upgraded to personal access.
+    #[serde(default, rename = "personalLinks")]
     links: BTreeMap<String, Link>,
+    #[serde(default, rename = "personalGrants")]
     grants: BTreeMap<String, Grant>,
 }
 #[derive(Clone, Deserialize, Serialize)]
@@ -81,48 +84,14 @@ struct Link {
 }
 #[derive(Clone, Deserialize, Serialize, PartialEq)]
 struct Grant {
-    // A local decision for this inbound pairing, never a peer-supplied claim.
-    #[serde(default)]
-    trusted: bool,
-    #[serde(default)]
-    terminal: access::Policy,
-    #[serde(default)]
-    delegate: bool,
     name: String,
-    #[serde(rename = "chat")]
-    all_projects: bool,
     approved: BTreeMap<String, Project>,
     id: String,
 }
-#[derive(Deserialize, Serialize, Clone, Copy, PartialEq)]
-#[serde(rename_all = "camelCase")]
-enum Mode {
-    All,
-    PerProject,
-}
-
 impl Grant {
-    fn set_trusted(&mut self, trusted: bool) {
-        if self.trusted != trusted {
-            self.trusted = trusted;
-            self.delegate = trusted;
-            self.terminal = if trusted {
-                access::Policy::Allow
-            } else {
-                access::Policy::Ask
-            };
-        }
-    }
     fn can_operate(&self, project: &Project) -> bool {
-        (self.all_projects && project.target.is_none())
-            || self.approved.get(&project.id) == Some(project)
+        project.target.is_none() || self.approved.get(&project.id) == Some(project)
     }
-}
-struct ProjectRequest {
-    peer: String,
-    link: String,
-    project: Project,
-    expires: Instant,
 }
 struct Pending {
     name: String,
@@ -135,7 +104,6 @@ struct State {
     access: access::Access,
     config: Config,
     pair_error: Option<Error>,
-    chat_requests: BTreeMap<String, ProjectRequest>,
     pending: BTreeMap<String, Pending>,
 }
 struct Shared {
@@ -195,76 +163,6 @@ impl Shared {
         }
     }
 
-    async fn ask(&self, peer: &str, link: &str, project: &str, version: u64) -> Result<Reply> {
-        let _gate = self.project_gate.read().await;
-        let mut state = self.state.lock().await;
-        let grant = state
-            .config
-            .grants
-            .get(peer)
-            .filter(|g| g.id == link)
-            .ok_or(Error::Denied)?;
-        let snapshot = catalog::snapshot(&self.core).await?;
-        let selected = catalog::projects(&snapshot)
-            .find(|p| p.target.is_none() && p.id == project && p.version == version)
-            .ok_or(Error::Denied)?;
-        if grant.can_operate(&selected) {
-            return Ok(Reply::Requested);
-        }
-        let now = Instant::now();
-        state.chat_requests.retain(|_, r| r.expires > now);
-        if state
-            .chat_requests
-            .values()
-            .any(|r| r.peer == peer && r.link == link && r.project == selected)
-        {
-            return Ok(Reply::Requested);
-        }
-        if state.chat_requests.len() >= 8 {
-            return Err(Error::Busy);
-        }
-        state.chat_requests.insert(
-            uuid::Uuid::new_v4().to_string(),
-            ProjectRequest {
-                peer: peer.into(),
-                link: link.into(),
-                project: selected,
-                expires: now + Duration::from_mins(2),
-            },
-        );
-        Ok(Reply::Requested)
-    }
-
-    async fn decide(&self, id: String, allow: bool) -> Result<()> {
-        let _gate = self.project_gate.read().await;
-        let mut state = self.state.lock().await;
-        if !allow {
-            state.chat_requests.remove(&id);
-            return Ok(());
-        }
-        let request = state.chat_requests.get(&id).ok_or(Error::Expired)?;
-        let mut config = state.config.clone();
-        let grant = config
-            .grants
-            .get_mut(&request.peer)
-            .filter(|g| g.id == request.link && !g.all_projects)
-            .ok_or(Error::Denied)?;
-        let snapshot = catalog::snapshot(&self.core).await?;
-        if request.expires <= Instant::now()
-            || !catalog::projects(&snapshot).any(|p| p == request.project)
-        {
-            state.chat_requests.remove(&id);
-            return Err(Error::Expired);
-        }
-        grant
-            .approved
-            .insert(request.project.id.clone(), request.project.clone());
-        identity::save(&self.directory, &config)?;
-        state.config = config;
-        state.chat_requests.remove(&id);
-        Ok(())
-    }
-
     async fn read(&self, peer: &str, request: Request) -> Result<Reply> {
         let (Request::Catalog { link, .. }
         | Request::Transfer { link, .. }
@@ -285,16 +183,6 @@ impl Shared {
             .filter(|g| g.id == *link)
             .cloned()
             .ok_or(Error::Denied)?;
-        let asking = state
-            .chat_requests
-            .values()
-            .find(|r| {
-                r.peer == peer
-                    && r.link == *link
-                    && r.expires > Instant::now()
-                    && matches!(&request, Request::Read{project,..} if *project == r.project.id)
-            })
-            .map(|r| r.project.version);
         drop(state);
         let response = match request {
             Request::Composer { query, .. } => {
@@ -334,9 +222,7 @@ impl Shared {
             Request::Catalog { offset, .. } => {
                 catalog::list(&self.core, &grant, &self.name, offset).await?
             }
-            Request::Read { project, .. } => {
-                catalog::read(&self.core, &grant, &project, asking).await?
-            }
+            Request::Read { project, .. } => catalog::read(&self.core, &grant, &project).await?,
             Request::Conversation {
                 project,
                 task,
@@ -417,15 +303,13 @@ impl Shared {
     async fn change(&self, call: Call) -> Result<()> {
         let mut state = self.state.lock().await;
         let mut config = state.config.clone();
-        let mut revoke_terminals = None;
-        let mut reset = match &call {
-            Call::SetMode { key, .. } | Call::Revoke { key } => Some((key.clone(), None)),
+        let reset = match &call {
+            Call::Revoke { key } => Some((key.clone(), None)),
             Call::RevokeProject { key, project, .. } => Some((key.clone(), Some(project.clone()))),
             Call::Approve { id, .. } => state.pending.get(id).map(|p| (p.peer.clone(), None)),
             _ => None,
         };
         let mut confirmed = None;
-        let mut clear_requests = None;
         match call {
             Call::ReleaseDevices { key, revision } => {
                 if config.grants.get(&key).is_none_or(|g| g.id != revision) {
@@ -434,37 +318,7 @@ impl Shared {
                 state.access.release(&key);
                 return Ok(());
             }
-            Call::Trust {
-                key,
-                revision,
-                trusted,
-            } => {
-                let g = config
-                    .grants
-                    .get_mut(&key)
-                    .filter(|g| g.id == revision)
-                    .ok_or(Error::Denied)?;
-                if g.trusted && !trusted {
-                    reset = Some((key, None));
-                }
-                g.set_trusted(trusted);
-            }
-            Call::TerminalPolicy {
-                key,
-                revision,
-                policy,
-            } => {
-                let g = config
-                    .grants
-                    .get_mut(&key)
-                    .filter(|g| g.id == revision && !g.trusted)
-                    .ok_or(Error::Denied)?;
-                if g.terminal != policy && policy != access::Policy::Allow {
-                    revoke_terminals = Some(key);
-                }
-                g.terminal = policy;
-            }
-            Call::Approve { id, mode, trusted } => {
+            Call::Approve { id } => {
                 let p = state
                     .pending
                     .get(&id)
@@ -473,45 +327,13 @@ impl Shared {
                 if p.address.is_some() {
                     return Err(Error::Invalid);
                 }
-                let mut grant = Grant {
-                    trusted: false,
-                    delegate: false,
-                    terminal: access::Policy::Ask,
+                let grant = Grant {
                     name: p.name.clone(),
-                    all_projects: mode == Mode::All,
                     approved: BTreeMap::new(),
                     id: id.clone(),
                 };
-                grant.set_trusted(trusted);
                 config.grants.insert(p.peer.clone(), grant);
-                clear_requests = Some(p.peer.clone());
                 confirmed = Some(id);
-            }
-            Call::SetMode {
-                key,
-                revision,
-                mode,
-            } => {
-                let grant = config
-                    .grants
-                    .get_mut(&key)
-                    .filter(|g| g.id == revision)
-                    .ok_or(Error::Denied)?;
-                grant.all_projects = mode == Mode::All;
-                grant.approved.retain(|_, p| p.target.is_some());
-                clear_requests = Some(key);
-            }
-            Call::Delegate {
-                key,
-                revision,
-                allow,
-            } => {
-                let g = config
-                    .grants
-                    .get_mut(&key)
-                    .filter(|g| g.id == revision && !g.trusted)
-                    .ok_or(Error::Denied)?;
-                g.delegate = allow;
             }
             Call::ShareSsh {
                 key,
@@ -553,7 +375,6 @@ impl Shared {
             }
             Call::Revoke { key } => {
                 config.grants.remove(&key);
-                clear_requests = Some(key);
             }
             Call::Forget { key } => {
                 config.links.remove(&key);
@@ -566,14 +387,8 @@ impl Shared {
             .local
             .retain(|l| config.links.contains_key(&l.key));
         state.config = config;
-        if let Some(peer) = revoke_terminals {
-            self.close_owned(state.access.revoke_terminals(&peer, None));
-        }
         if let Some((peer, project)) = reset {
             self.close_owned(state.access.revoke(&peer, project.as_deref()));
-        }
-        if let Some(peer) = clear_requests {
-            state.chat_requests.retain(|_, r| r.peer != peer);
         }
         if let Some(id) = confirmed {
             state.pending.remove(&id);
@@ -678,46 +493,21 @@ impl Runtime {
                 json!({"key": key, "name": link.name, "nearby": visible, "revision":link.id})
             })
             .collect::<Vec<_>>();
-        state.chat_requests.retain(|_, r| r.expires > now);
-        let requests = state
-            .chat_requests
-            .iter()
-            .filter_map(|(id, r)| {
-                let grant = state
-                    .config
-                    .grants
-                    .get(&r.peer)
-                    .filter(|g| g.id == r.link)?;
-                Some(json!({"id":id,"name":grant.name,"key":r.peer,"project":r.project}))
-            })
-            .collect::<Vec<_>>();
-        let grants = state
-            .config
+        let grants = state.config
             .grants
             .iter()
             .map(|(key, g)| {
-                let mode = if g.all_projects {
-                    Mode::All
-                } else {
-                    Mode::PerProject
-                };
                 json!({
-                    "key": key, "name": g.name, "mode": mode, "revision": g.id,"trusted":g.trusted,"delegate":g.delegate,"terminal":g.terminal,"sharing":state.access.sharing(key),
+                    "key": key, "name": g.name, "revision": g.id,"sharing":state.access.sharing(key),
                     "approved": g.approved.values().collect::<Vec<_>>()
                 })
             })
             .collect::<Vec<_>>();
-        let State {
-            ref mut access,
-            ref config,
-            ..
-        } = *state;
-        let device_requests = access.pending(&config.grants);
         let pair_error = state.pair_error.map(|e| format!("{e:?}"));
         Ok(json!({
-            "deviceRequests":device_requests,"enabled": true, "name": self.shared.name, "addresses": addresses,
+            "enabled": true, "name": self.shared.name, "addresses": addresses,
             "discovery": self.discovery.is_some(), "nearby": nearby, "pending": pending,
-            "links": links, "grants": grants, "requests": requests, "pairError": pair_error
+            "links": links, "grants": grants, "pairError": pair_error
         }))
     }
 }
@@ -746,40 +536,8 @@ enum Call {
         key: String,
         revision: String,
     },
-    DeviceDecision {
-        id: String,
-        allow: bool,
-        always: bool,
-    },
-    TerminalPolicy {
-        key: String,
-        revision: String,
-        policy: access::Policy,
-    },
-    Trust {
-        key: String,
-        revision: String,
-        trusted: bool,
-    },
     Approve {
-        #[serde(default)]
-        trusted: bool,
         id: String,
-        mode: Mode,
-    },
-    SetMode {
-        key: String,
-        revision: String,
-        mode: Mode,
-    },
-    Decide {
-        id: String,
-        allow: bool,
-    },
-    Delegate {
-        key: String,
-        revision: String,
-        allow: bool,
     },
     ShareSsh {
         key: String,
@@ -792,11 +550,6 @@ enum Call {
         key: String,
         revision: String,
         project: String,
-    },
-    Ask {
-        key: String,
-        project: String,
-        version: u64,
     },
     Transfer {
         key: String,
@@ -924,7 +677,6 @@ impl Lan {
                 access: access::Access::default(),
                 config,
                 pair_error: None,
-                chat_requests: BTreeMap::new(),
                 pending: BTreeMap::new(),
             }),
         });
@@ -1043,8 +795,7 @@ impl Lan {
                     | Call::Rename { ref key, .. }
                     | Call::Cancel { ref key, .. }
                     | Call::Send { ref key, .. }
-                    | Call::Conversation { ref key, .. }
-                    | Call::Ask { ref key, .. } => {
+                    | Call::Conversation { ref key, .. } => {
                         let key = key.clone();
                         let link = shared
                             .state
@@ -1066,13 +817,6 @@ impl Lan {
                         routes.push(link.address);
                         drop(running);
                         let request = match call {
-                            Call::Ask {
-                                project, version, ..
-                            } => Request::Ask {
-                                project,
-                                version,
-                                link: link.id.clone(),
-                            },
                             Call::Conversation {
                                 project,
                                 task,
@@ -1196,6 +940,7 @@ impl Lan {
                                 | Request::Mention {
                                     request: mention::Request {
                                         action: mention::Action::Start { .. }
+                                            | mention::Action::AskBot { .. }
                                             | mention::Action::Cancel,
                                         ..
                                     },
@@ -1220,7 +965,6 @@ impl Lan {
                             {
                                 Ok(
                                     reply @ (Reply::Runtime(_)
-                                    | Reply::Requested
                                     | Reply::Conversation { .. }
                                     | Reply::Transfer { .. }
                                     | Reply::Composer(_)
@@ -1231,6 +975,7 @@ impl Lan {
                                     | Reply::Cancelled
                                     | Reply::Unconfirmed
                                     | Reply::Mention { .. }
+                                    | Reply::BotStarted
                                     | Reply::Sent { .. }
                                     | Reply::Catalog { .. }
                                     | Reply::Project { .. }),
@@ -1252,7 +997,6 @@ impl Lan {
                                     current.address = address;
                                     return Ok(json!(reply));
                                 }
-                                Ok(Reply::Rejected) => return Err(Error::Rejected),
                                 Ok(Reply::Conflict) => return Err(Error::Conflict),
                                 Ok(Reply::AgentUnavailable) => {
                                     return Err(Error::AgentUnavailable);
@@ -1265,10 +1009,6 @@ impl Lan {
                         }
                         return Err(error);
                     }
-                    Call::DeviceDecision { id, allow, always } => {
-                        shared.answer(id, allow, always).await?;
-                    }
-                    Call::Decide { id, allow } => shared.decide(id, allow).await?,
                     _ => shared.change(call).await?,
                 }
             }

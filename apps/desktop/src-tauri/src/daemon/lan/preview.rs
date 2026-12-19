@@ -1,5 +1,4 @@
-//! Loopback-only development servers. Each destination needs host consent
-//! and lives no longer than the browser binding. WebSocket connections use the same stream.
+//! Loopback previews live only as long as the paired browser binding.
 use super::{Error, Link, Result, Shared, access::Device, bridge::Scope, catalog, chat, wire};
 use std::{collections::BTreeMap, sync::Weak, time::Duration};
 use tokio::{
@@ -118,15 +117,6 @@ impl Shared {
             .find(|p| p.id == scope.project)
             .ok_or(Error::Denied)?;
         if !approved {
-            self.consent(
-                peer,
-                &grant,
-                &project,
-                Device::Preview,
-                format!("127.0.0.1:{port}"),
-            )
-            .await
-            .map_err(|_| Error::Denied)?;
             let mut state = self.state.lock().await;
             if state.config.grants.get(peer) != Some(&grant)
                 || !state.access.add_port(&active, port)

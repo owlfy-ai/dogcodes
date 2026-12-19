@@ -25,13 +25,9 @@ pub(super) enum Request {
         task: String,
         operation: super::runtime::Operation,
     },
+    #[serde(rename = "personalPair")]
     Pair {
         name: String,
-    },
-    Ask {
-        link: String,
-        project: String,
-        version: u64,
     },
     Transfer {
         link: String,
@@ -108,7 +104,6 @@ pub(super) enum Request {
 #[derive(Serialize, Deserialize, Debug)]
 pub(super) enum Reply {
     Runtime(serde_json::Value),
-    Requested,
     Renamed,
     Cancelled,
     Transfer {
@@ -122,7 +117,6 @@ pub(super) enum Reply {
         tasks: Vec<HistoryTask>,
         next: Option<usize>,
     },
-    Rejected,
     Mention {
         question: String,
         answer: String,
@@ -130,6 +124,7 @@ pub(super) enum Reply {
         waiting: bool,
         failed: bool,
     },
+    BotStarted,
     Unconfirmed,
     Sent {
         task: String,
@@ -153,22 +148,20 @@ pub(super) enum Reply {
     Waiting,
     Accepted,
     Catalog {
+        bots: Vec<agent_core::workflow::BotListing>,
         #[serde(default)]
         assistants: Option<Vec<String>>,
         #[serde(default)]
         targets: BTreeMap<String, String>,
-        chat: bool,
-        approved: Vec<String>,
         name: String,
         projects: Vec<super::Project>,
         next: Option<usize>,
     },
+    #[serde(rename = "personalPair")]
     Pair {
         name: String,
     },
     Project {
-        asking: bool,
-        chat: bool,
         agents: Vec<String>,
     },
     Denied,
@@ -225,7 +218,7 @@ async fn handshake(
     client: bool,
     pin: Option<[u8; 32]>,
 ) -> Result<Session> {
-    const MAGIC: &[u8] = b"DogCodes/LAN/2";
+    const MAGIC: &[u8] = b"DogCodes/LAN/3";
     if client {
         stream.write_all(MAGIC).await?;
         stream.write_all(&me.public).await?;
@@ -280,14 +273,6 @@ async fn handle(
             }
         }
         Request::Check { link } => shared.check(&peer, &link).await,
-        Request::Ask {
-            link,
-            project,
-            version,
-        } => shared
-            .ask(&peer, &link, &project, version)
-            .await
-            .unwrap_or(Reply::Denied),
         Request::Rename {
             link,
             project,
@@ -334,7 +319,6 @@ async fn handle(
         }
         Request::Mention { link, request } => match shared.mention(&peer, &link, request).await {
             Ok(reply) => reply,
-            Err(Error::Rejected) => Reply::Rejected,
             Err(Error::AgentUnavailable) => Reply::AgentUnavailable,
             Err(Error::Conflict) => Reply::Conflict,
             Err(_) => Reply::Denied,

@@ -1,6 +1,6 @@
 //! A mention owns one fresh turn. Never accept a caller-supplied task, workspace
 //! or session id, and never expose the owner's scratch history or later turns.
-use super::{Error, Project, Reply, Result, Shared, access::Device, catalog, chat, decode_key};
+use super::{Error, Project, Reply, Result, Shared, catalog, chat, decode_key};
 use agent_domain::{ProjectId, RunState, SCRATCH_PROJECT_NAME};
 use agent_protocol::{
     ActorRef, BootstrapSnapshot, CancelTurn, CommandEnvelope, CoreCommand, RegisterProject,
@@ -24,6 +24,7 @@ pub(super) struct Request {
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 enum Target {
     Machine,
+    Bot { id: Option<String> },
     Project { id: String, version: u64 },
 }
 
@@ -31,6 +32,7 @@ enum Target {
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub(super) enum Action {
     Start { prompt: String, provider: String },
+    AskBot { prompt: String },
     Result,
     Cancel,
 }
@@ -92,11 +94,66 @@ impl Shared {
             .filter(|g| g.id == link)
             .cloned()
             .ok_or(Error::Denied)?;
+        if let Target::Bot { id } = req.target {
+            use sha2::{Digest, Sha256};
+            if id
+                .as_deref()
+                .is_some_and(|id| !uuid::Uuid::parse_str(id).is_ok_and(|u| u.to_string() == id))
+            {
+                return Err(Error::Invalid);
+            }
+            let digest = Sha256::digest(format!(
+                "lan/bot/v1/{peer}/{link}/{}/{operation}",
+                id.as_deref().unwrap_or_default()
+            ));
+            let bytes = digest[..16].try_into().map_err(|_| Error::Invalid)?;
+            let request =
+                agent_domain::CommandId::parse(format!("cmd_{}", ulid::Ulid::from_bytes(bytes)))
+                    .map_err(|_| Error::Invalid)?;
+            let actor = super::super::remote::device_actor(&decode_key(peer)?)
+                .map_err(|_| Error::Denied)?;
+            let reply = match req.action {
+                Action::AskBot { prompt } if !prompt.trim().is_empty() && prompt.len() <= 12000 => {
+                    let state = self.state.lock().await;
+                    if state.config.grants.get(peer) != Some(&grant) {
+                        return Err(Error::Denied);
+                    }
+                    self.core
+                        .ask_lan_bot(actor, id, request, prompt)
+                        .await
+                        .map_err(|_| Error::Conflict)?;
+                    Reply::BotStarted
+                }
+                Action::Result => {
+                    let (question, answer) = self
+                        .core
+                        .lan_bot_result(&actor, id.as_deref(), &request)
+                        .await
+                        .map_err(|_| Error::Denied)?;
+                    Reply::Mention {
+                        question,
+                        running: answer.is_none(),
+                        failed: answer.as_deref() == Some(""),
+                        answer: answer.unwrap_or_default(),
+                        waiting: false,
+                    }
+                }
+                _ => return Err(Error::Invalid),
+            };
+            if self.state.lock().await.config.grants.get(peer) != Some(&grant) {
+                return Err(Error::Denied);
+            }
+            return Ok(reply);
+        }
+        if matches!(req.action, Action::AskBot { .. }) {
+            return Err(Error::Invalid);
+        }
         if let Action::Start { prompt, provider } = req.action {
             if prompt.trim().is_empty() || prompt.len() > 12000 {
                 return Err(Error::Invalid);
             }
-            let (project, version, consent, replay) = match req.target {
+            let (project, version, machine_grant, replay) = match req.target {
+                Target::Bot { .. } => return Err(Error::Invalid),
                 Target::Project { id, version } => (id, version, None, false),
                 Target::Machine => {
                     let snapshot = catalog::snapshot(&self.core).await?;
@@ -106,15 +163,7 @@ impl Shared {
                     {
                         return Err(Error::AgentUnavailable);
                     }
-                    // Never hold the state lock or project gate during human approval.
-                    let host = Project {
-                        id: String::new(),
-                        name: provider.clone(),
-                        version: 0,
-                        target: None,
-                    };
                     // After a lost acknowledgment only check the exact receipt.
-                    // No second consent or new execution for an admitted operation.
                     let replay = if let Ok(root) = self.assistant_project(&snapshot, false).await {
                         let (_, key) = chat::operation_identity(peer, link, &root, operation)?;
                         self.core
@@ -125,11 +174,6 @@ impl Shared {
                     } else {
                         false
                     };
-                    if !replay {
-                        self.consent(peer, &grant, &host, Device::Assistant, prompt.clone())
-                            .await
-                            .map_err(|_| Error::Rejected)?;
-                    }
                     (String::new(), 0, Some(&grant), replay)
                 }
             };
@@ -150,7 +194,7 @@ impl Shared {
                         attachments: vec![],
                     },
                     replay,
-                    consent,
+                    machine_grant,
                 )
                 .await;
         }
@@ -159,6 +203,7 @@ impl Shared {
         let snapshot = catalog::snapshot(&self.core).await?;
         let machine = matches!(req.target, Target::Machine);
         let project = match req.target {
+            Target::Bot { .. } => return Err(Error::Invalid),
             Target::Machine => self.assistant_project(&snapshot, false).await?,
             Target::Project { id, version } => catalog::projects(&snapshot)
                 .find(|p| p.id == id && p.version == version && grant.can_operate(p))

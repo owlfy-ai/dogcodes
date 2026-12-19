@@ -38,16 +38,12 @@ pub(super) async fn list(core: &Core, grant: &Grant, name: &str, offset: usize) 
     const PAGE: usize = 64;
     let snapshot = snapshot(core).await?;
     let mut visible = projects(&snapshot)
-        .filter(|p| p.target.is_none() || grant.can_operate(p))
+        .filter(|p| grant.can_operate(p))
         .skip(offset);
-    let mut approved = vec![];
     let page: Vec<Project> = visible
         .by_ref()
         .take(PAGE)
         .map(|mut p| {
-            if (!grant.all_projects || p.target.is_some()) && grant.can_operate(&p) {
-                approved.push(p.id.clone());
-            }
             p.name = excerpt(&p.name, 120);
             p
         })
@@ -77,35 +73,26 @@ pub(super) async fn list(core: &Core, grant: &Grant, name: &str, offset: usize) 
         None
     };
     Ok(Reply::Catalog {
+        bots: if offset == 0 {
+            core.bot_directory().await.unwrap_or_default()
+        } else {
+            Vec::new()
+        },
         assistants,
         targets,
-        approved,
-        chat: grant.all_projects,
         name: name.to_owned(),
         projects: page,
         next,
     })
 }
 
-pub(super) async fn read(
-    core: &Core,
-    grant: &Grant,
-    project: &str,
-    asking: Option<u64>,
-) -> Result<Reply> {
+pub(super) async fn read(core: &Core, grant: &Grant, project: &str) -> Result<Reply> {
     let snapshot = snapshot(core).await?;
-    let selected = projects(&snapshot)
-        .find(|p| p.id == project && (p.target.is_none() || grant.can_operate(p)))
+    projects(&snapshot)
+        .find(|p| p.id == project && grant.can_operate(p))
         .ok_or(Error::Denied)?;
-    let chat = grant.can_operate(&selected);
     Ok(Reply::Project {
-        asking: asking == Some(selected.version),
-        chat,
-        agents: if chat {
-            chat::agents(core, &snapshot, project).await?
-        } else {
-            vec![]
-        },
+        agents: chat::agents(core, &snapshot, project).await?,
     })
 }
 

@@ -284,18 +284,7 @@ impl Core {
                     .collect::<Vec<_>>();
                 json!({"cursor":cursor,"more":more,"rows":cards})
             }
-            WorkflowCall::Bots {} => {
-                let default = self.bot_profile(None).await?.1;
-                let mut rows = vec![json!({"id":null,"name":default.name,"avatar":default.avatar})];
-                rows.extend(
-                    self.repository
-                        .bot_names()
-                        .await?
-                        .into_iter()
-                        .map(|(id, name, avatar)| json!({"id":id,"name":name,"avatar":avatar})),
-                );
-                json!(rows)
-            }
+            WorkflowCall::Bots {} => json!(self.bot_directory().await?),
             WorkflowCall::Metrics { id } => {
                 if actor != ActorRef::LocalUser {
                     return Err(invalid("local metrics required"));

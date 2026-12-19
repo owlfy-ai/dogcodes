@@ -6,11 +6,11 @@ import { lanCall, lanError, type MentionAddress } from "../lanApi";
 import { getGlobalResolvedLanguage } from "../i18n";
 import { lanCopy } from "../i18n/lan";
 import { phrase } from "../i18n/composer";
-import { fail, identity, material, peerMachine, peerProject, type Env, type Binding, type Ref } from "./context";
+import { fail, identity, material, peerMachine, peerProject, remoteBotLabel, type Env, type Binding, type Ref } from "./context";
 import { askBot } from "./BotCall";
 import { markerPattern, markers, withContext } from "./syntax";
 
-type Peer = Extract<Ref, { kind: "peer" | "machine" }>;
+type Peer = Extract<Ref, { kind: "peer" | "machine" | "remoteBot" }>;
 type Retry = { fingerprint: string; operation: string };
 export type Delivery = {
   current: () => Env;
@@ -26,7 +26,11 @@ async function sendPeer(delivery: Delivery, peer: Peer, prompt: string) {
   const { key, revision } = peer;
   if (!revision) return fail();
   let label: string, preferred: string | undefined, candidates: string[], target: MentionAddress["target"];
-  if (peer.kind === "machine") {
+  if (peer.kind === "remoteBot") {
+    label = remoteBotLabel(current(), peer);
+    candidates = [];
+    target = { kind: "bot", id: peer.id };
+  } else if (peer.kind === "machine") {
     const host = peerMachine(current(), peer);
     label = host.name;
     candidates = host.agents;
@@ -35,7 +39,7 @@ async function sendPeer(delivery: Delivery, peer: Peer, prompt: string) {
     const selected = current();
     peerProject(selected, peer);
     if (!selected.lan?.catalogs.get(key)?.assistants) throw new Error(phrase.updatePeer());
-    const { Project } = await lanCall<{ Project: { chat: boolean; agents: string[] } }>({
+    const { Project } = await lanCall<{ Project: { agents: string[] } }>({
       type: "read",
       key,
       project: peer.id,
@@ -43,7 +47,6 @@ async function sendPeer(delivery: Delivery, peer: Peer, prompt: string) {
       throw new Error(lanError(copy, String(e)));
     });
     const project = peerProject(current(), peer);
-    if (!Project.chat) return fail();
     label = project.machine + " · " + project.name;
     candidates = Project.agents;
     preferred = peer.provider;
@@ -53,7 +56,7 @@ async function sendPeer(delivery: Delivery, peer: Peer, prompt: string) {
   if (ctx.hasAttachments) return fail();
   const agents = enabledAgents(candidates, (id) => id, readAgentPreferences());
   const provider = preferred ?? agents.find((a) => a === ctx.current?.providerId) ?? agents[0];
-  if (!provider || !agents.includes(provider)) throw new Error(copy.noAgents);
+  if (target.kind !== "bot" && (!provider || !agents.includes(provider))) throw new Error(copy.noAgents);
   const fingerprint = JSON.stringify([key, revision, target, prompt, provider]);
   const operation = retry.current?.fingerprint === fingerprint ? retry.current.operation : crypto.randomUUID();
   retry.current = { fingerprint, operation };
@@ -66,8 +69,12 @@ async function sendPeer(delivery: Delivery, peer: Peer, prompt: string) {
     sent: new Date().toISOString(),
   };
   try {
-    const receipt = await lanMention<{ Sent: { task: string } }>(address, { kind: "start", prompt, provider });
-    if (!receipt?.Sent?.task) throw "Network";
+    if (target.kind === "bot") {
+      if (await lanMention(address, { kind: "askBot", prompt }) !== "BotStarted") throw "Network";
+    } else {
+      const receipt = await lanMention<{ Sent: { task: string } }>(address, { kind: "start", prompt, provider });
+      if (!receipt?.Sent?.task) throw "Network";
+    }
   } catch (e) {
     if (String(e) !== "Network") retry.current = null;
     throw new Error(lanError(copy, String(e)));
@@ -75,7 +82,7 @@ async function sendPeer(delivery: Delivery, peer: Peer, prompt: string) {
   retry.current = null;
   if (target.kind === "project") ctx.lan?.refreshHistory();
   // Record the original destination even if the user navigated away while
-  // the owner was deciding. Never redirect the newly active conversation.
+  // the request was in flight. Never redirect the newly active conversation.
   let thread;
   if (!ctx.task && ctx.startMentionThread) {
     thread = await ctx.startMentionThread("@" + label + " " + prompt.slice(0, 72)).catch(() => undefined);
@@ -102,13 +109,13 @@ export async function sendMentions(draft: string, selected: Binding[], delivery:
     selected.some((b) => b.scope !== identity(ctx))
   )
     return fail();
-  const targets = selected.filter((b) => ["agent", "peer", "machine", "bot"].includes(b.ref.kind));
+  const targets = selected.filter((b) => ["agent", "peer", "machine", "remoteBot", "bot"].includes(b.ref.kind));
   if (targets.length > 1) throw new Error(phrase.oneTarget());
   const target = targets[0];
   const refs = selected.filter((b) => b !== target);
   const question = draft.replace(markerPattern, (t) => (t === target?.token ? "" : t)).trim();
   if (target && !question && !ctx.hasAttachments) throw new Error(phrase.directQuestion());
-  if (target?.ref.kind === "peer" || target?.ref.kind === "machine") {
+  if (target?.ref.kind === "peer" || target?.ref.kind === "machine" || target?.ref.kind === "remoteBot") {
     if (refs.length || ctx.hasAttachments) throw new Error(phrase.remoteOnly());
     return sendPeer(delivery, target.ref, question);
   }

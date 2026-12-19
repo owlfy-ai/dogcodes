@@ -32,7 +32,7 @@ export function ReferenceIcon({ value }: { value: Ref }) {
           strokeLinejoin="round"
           fill="none"
         >
-          <path d={paths[value.kind === "machine" ? "peer" : value.kind]} />
+          <path d={paths[value.kind === "machine" ? "peer" : value.kind === "remoteBot" ? "bot" : value.kind]} />
         </svg>
       )}
     </span>

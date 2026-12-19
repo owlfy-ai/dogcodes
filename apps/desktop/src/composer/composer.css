@@ -312,6 +312,7 @@
   font-size: calc(13px * var(--ui-scale));
   color: var(--muted);
 }
+.lan-reply-heading .bot-avatar { width: 18px; height: 18px; }
 .lan-reply-heading bdi { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .lan-reply button {
   margin-left: auto;

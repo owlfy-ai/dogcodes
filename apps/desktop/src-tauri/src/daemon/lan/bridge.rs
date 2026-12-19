@@ -89,9 +89,7 @@ impl Shared {
         session: String,
         mut action: Value,
     ) -> Result<Value> {
-        if !matches!(device, Device::Phone | Device::Browser)
-            || uuid::Uuid::parse_str(&session).is_err()
-        {
+        if uuid::Uuid::parse_str(&session).is_err() {
             return Err(Error::Invalid);
         }
         let mut state = self.state.lock().await;
@@ -223,7 +221,6 @@ impl Shared {
         let browser = match scope.device {
             Device::Browser => true,
             Device::Phone => false,
-            _ => return Err(Error::Denied),
         };
         let snapshot = catalog::snapshot(&self.core).await?;
         let project = catalog::projects(&snapshot)

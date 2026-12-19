@@ -84,9 +84,16 @@ export function suggestions(
             disabled,
             ref: { kind: "machine", key, revision },
           });
+          for (const bot of catalog.bots ?? []) {
+            entries.push({
+              label: catalog.name + " · " + bot.name,
+              category: "machine",
+              hint: phrase.remoteBot(),
+              ref: { kind: "remoteBot", key, revision, id: bot.id },
+            });
+          }
         }
         for (const p of catalog.projects) {
-          if (!p.allowed) continue;
           const task = ctx.lan?.histories.get(key)?.find((t) => t.project === p.id);
           const ref = { kind: "peer" as const, key, id: p.id, version: p.version, task: task?.id, revision };
           entries.push({

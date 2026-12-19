@@ -270,7 +270,7 @@ export function ComposerForm({
       setError(phrase.selectFromMenu());
       return;
     }
-    if (selected.some((b) => b.ref.kind === "machine")) {
+    if (selected.some((b) => b.ref.kind === "machine" || b.ref.kind === "remoteBot")) {
       setError(phrase.machineOnly());
       return;
     }
@@ -483,7 +483,7 @@ export function ComposerForm({
       <form className={ctx.bot ? "bot-composer composer" : "composer"} ref={form} onSubmit={onSubmit}>
         {before}
         {(ctx.bot || (ctx.remote && !ctx.task)) && <DraftReplies scope={ctx.scope} />}
-        {busy && selected.some((b) => b.ref.kind === "machine" || b.ref.kind === "peer") &&
+        {busy && selected.some((b) => b.ref.kind === "machine" || b.ref.kind === "remoteBot" || b.ref.kind === "peer") &&
           <LoadingStatus>{phrase.contacting()}</LoadingStatus>}
         <BotResult key={"bot" + scope} ctx={ctx} insert={(answer) => put([draft, answer].filter(Boolean).join("\n"))} />
         {ctx.task && <Consultations key={scope} ctx={ctx} draft={draft} edit={edit} />}

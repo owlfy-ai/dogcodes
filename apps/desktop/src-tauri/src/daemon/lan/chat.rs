@@ -269,7 +269,7 @@ impl Shared {
         link: &str,
         turn: Turn,
         check: bool,
-        machine_consent: Option<&Grant>,
+        machine_grant: Option<&Grant>,
     ) -> Result<Reply> {
         let operation = uuid::Uuid::parse_str(&turn.operation).map_err(|_| Error::Invalid)?;
         if turn.prompt.trim().is_empty()
@@ -289,7 +289,7 @@ impl Shared {
             .filter(|g| g.id == link)
             .ok_or(Error::Denied)?;
         let snapshot = catalog::snapshot(&self.core).await?;
-        let project = if let Some(approved) = machine_consent {
+        let project = if let Some(approved) = machine_grant {
             if grant != approved || turn.task.is_some() || !turn.attachments.is_empty() {
                 return Err(Error::Denied);
             }
@@ -300,7 +300,7 @@ impl Shared {
                 .ok_or(Error::Denied)?
         };
         let attachments = self.uploaded(turn.attachments, link, &project).await?;
-        let candidates = if machine_consent.is_some() {
+        let candidates = if machine_grant.is_some() {
             target_executors(&self.core, &snapshot, &None).await?
         } else {
             executors(&self.core, &snapshot, &project.id).await?
@@ -376,7 +376,7 @@ impl Shared {
             "turn",
             CoreCommand::SubmitTurn(SubmitTurn {
                 task_id: task_id.clone(),
-                prompt: if machine_consent.is_some() {
+                prompt: if machine_grant.is_some() {
                     turn.prompt + super::mention::HOST_CONTEXT
                 } else {
                     turn.prompt
@@ -477,7 +477,7 @@ pub(super) async fn conversation(
             )
         })
         .is_some_and(|m| m.kind != "user_message");
-    let approvals = if grant.delegate && task.active_primary_run.is_some() && before.is_none() {
+    let approvals = if task.active_primary_run.is_some() && before.is_none() {
         core.pending_approvals(&task.task_id, 50)
             .await
             .map_err(|_| Error::Storage)?

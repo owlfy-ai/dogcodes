@@ -64,7 +64,7 @@ beforeEach(() => {
     lan: {
       status: { enabled: true, links: [{ key: "machine", revision: "r1" }] },
       catalogs: new Map([
-        ["machine", { projects: [{ key: "machine", id: "other", machine: "Win", name: "App", version: 4, allowed: true }] }],
+        ["machine", { projects: [{ key: "machine", id: "other", machine: "Win", name: "App", version: 4 }] }],
       ]),
     } as unknown as Env["lan"],
   };

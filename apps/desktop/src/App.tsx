@@ -1,7 +1,6 @@
 import { LanReply } from "./composer/LanReply";
 import { moveJobs, useMentionTimeline, type MentionItem } from "./composer/mentionJobs";
 import { lanAttachmentPath } from "./lanAttachments";
-import { ConfirmDialog } from "./AppDialog";
 import { bindProjectHosts, projectHost } from "./projectRuntime";
 import { InlineError } from "./InlineError";
 import { useLanConversation } from "./useLanConversation";
@@ -2115,7 +2114,6 @@ function LanDevice({ device, onClose }: { device: "phone" | "browser"; onClose: 
   const copy = lanCopy(resolvedLanguage);
   const [revision, retry] = useState(0);
   const [local, setLocal] = useState(false);
-  const [confirm, setConfirm] = useState(false);
   const [status, setStatus] = useState<"pending" | "ready" | "error">("pending");
   const machine = lan.selected!.machine;
   const current = lan.histories.get(runtime.scope.key)?.find(t => t.id === runtime.scope.task);
@@ -2137,18 +2135,15 @@ function LanDevice({ device, onClose }: { device: "phone" | "browser"; onClose: 
     void connect().catch(() => { if (!stopped) setStatus("error"); });
     return () => { stopped = true; release?.(); };
   }, [runtime, device, local, revision]);
-  const select = (value: boolean) => { setConfirm(false); setStatus("pending"); setLocal(value); };
+  const select = (value: boolean) => { setStatus("pending"); setLocal(value); };
   return <>
     <div className="workspace-toolbar">
       <label>{copy.source} <select value={local ? "local" : "host"}
-        onChange={e => e.target.value === "local" ? setConfirm(true) : select(false)}>
+        onChange={e => select(e.target.value === "local")}>
         <option value="host">{machine}</option><option value="local">{copy.local}</option>
       </select></label>
+      {local && status === "ready" && <small data-tooltip={copy.lendDevice}>{copy.sharingDevice}</small>}
     </div>
-    {confirm && <ConfirmDialog title={<><bdi>{machine}</bdi> · {copy.deviceRequest[device]}</>}
-      confirmLabel={copy.once} onConfirm={() => select(true)} onCancel={() => setConfirm(false)}>
-      <p>{copy.lendDevice}</p>
-    </ConfirmDialog>}
     {status === "pending" ? <LoadingStatus layout="panel">{local ? copy.connectDevice : copy.deviceWaiting}</LoadingStatus>
       : status === "error" ? <InlineError onRetry={() => retry(n => n + 1)} retryLabel={t("welcome.retry")}>{local ? copy.localUnavailable : copy.deviceDenied}</InlineError>
       : device === "phone" ? <PhonePanel taskId={runtime.id} onClose={onClose} />
@@ -2247,19 +2242,9 @@ function ConnectedConversation({ hub, openPanel, shell, workspaceOpen, onOpenSub
   const pendingAgent = active && !conversation?.waiting
     ? { providerId: active.executor.providerId, turnId: active.turnId, connecting: false }
     : sending || session.syncing ? { providerId: provider, connecting: true } : undefined;
-  const needPermission = session.preview && !allowed && !session.missing;
   const unavailable = session.missing || !session.preview || (history && !conversation);
   const picker = <ProjectPicker showLan projects={projects} selectedProject={lanSummary(selected)}
     disabled={sending} onSelect={onSelect} onOpenFolder={onOpenFolder} />;
-  if (needPermission) return <section className="workspace empty-workspace">
-    <div className="welcome-stage">
-      <h2><bdi>{selected.name}</bdi></h2><p>{copy.requestHint}</p>
-      <button type="button" className="primary" disabled={session.asking || session.asked} onClick={session.request}>
-        {session.asked ? copy.awaitChat : copy.askChat}
-      </button>
-      {error && <p role="alert">{error}</p>}
-    </div>
-  </section>;
   if (unavailable || loading.lingering) return <section className="workspace">
     {error ? <div className="conversation-loading"><InlineError onRetry={session.missing ? lan.refresh : session.refresh}
       retryLabel={t("welcome.retry")}>{error}</InlineError></div>

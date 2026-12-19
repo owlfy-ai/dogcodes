@@ -10,7 +10,7 @@ import { lanCall, lanError, type LanTurn } from "./lanApi";
 import { lanSummary, lanTaskId, useLan, type LanProject } from "./LanProjects";
 import type { LanCopy } from "./i18n/lan";
 
-type Preview = { chat: boolean; asking: boolean; agents: string[] };
+type Preview = { agents: string[] };
 type Conversation = {
   task: string; version: number; title: string; provider: string; running: boolean;
   active?: { run: RunId; turn: TurnId; started: string; provider: string };
@@ -108,8 +108,6 @@ export function useLanConversation(project: LanProject, copy: LanCopy) {
     if (draft || choice || files.items.length) lan.drafts.set(scope, { text: draft, choice, retry, files: files.items });
     else lan.drafts.delete(scope);
   }, [scope, draft, choice, retry, lan.drafts, files.items]);
-  const [asking, setAsking] = useState(false);
-  const [asked, setAsked] = useState(false);
   const [revision, reload] = useState(0);
   const flight = useRef(false);
   const mounted = useRef(false);
@@ -126,19 +124,8 @@ export function useLanConversation(project: LanProject, copy: LanCopy) {
         if (stopped) return;
         setPreview(result);
         setFailure(old => old === "Network" ? "" : old);
-        if (!result.chat) setConversation(undefined);
-        if (result.chat) {
-          if (asked) lan.refreshHistory();
-          setAsked(false);
-          // The owner can connect or disconnect an SSH target while this view stays open.
-          if (project.target) timer = setTimeout(poll, result.agents.length ? 30000 : 5000);
-        } else if (result.asking) {
-          setAsked(true);
-          timer = setTimeout(poll, 2000);
-        } else if (asked) {
-          setFailure("Rejected");
-          setAsked(false);
-        }
+        // The owner can connect or disconnect an SSH target while this view stays open.
+        if (project.target) timer = setTimeout(poll, result.agents.length ? 30000 : 5000);
       } catch (e) {
         if (stopped) return;
         setPreview(undefined);
@@ -148,9 +135,9 @@ export function useLanConversation(project: LanProject, copy: LanCopy) {
     }
     void poll();
     return () => { stopped = true; clearTimeout(timer); };
-  }, [project.key, project.id, !!current, current?.allowed, linked, asked, revision, project.target, offline]);
+  }, [project.key, project.id, !!current, linked, revision, project.target, offline]);
 
-  const allowed = !!preview?.chat && !missing;
+  const allowed = !!preview && !missing;
   useEffect(() => {
     if (!allowed || !id || sending || offline || cancelling) return;
     let stopped = false;
@@ -209,16 +196,6 @@ export function useLanConversation(project: LanProject, copy: LanCopy) {
       setConversation(current => current && ({ ...current, approvals: current.approvals?.filter(a => a.requestedAtSequence !== approval.requestedAtSequence) }));
     } catch (e) { setFailure(e instanceof Error ? e.message : String(e)); }
     finally { flight.current = false; setResponding(undefined); refresh(); }
-  }
-
-  async function request() {
-    setAsking(true);
-    setFailure("");
-    try {
-      await lanCall({ type: "ask", key: project.key, project: project.id, version: project.version });
-      setAsked(true);
-    } catch (e) { setFailure(String(e)); }
-    finally { setAsking(false); }
   }
 
   const agents = enabledAgents(preview?.agents ?? [], p => p, useAgentPreferences());
@@ -316,7 +293,7 @@ export function useLanConversation(project: LanProject, copy: LanCopy) {
     addFiles: (items: File[]) => { if (!sending && items.length) { setRetry(undefined); void files.add(items); } },
     removeFile: (file: string) => { setRetry(undefined); files.remove(file); },
     scope, missing, offline, preview, allowed, conversation, task, agents, provider, models, draft, error,
-    blocked, sending, syncing, cancelling, asked, asking, request, send, cancel, choice, retry,
+    blocked, sending, syncing, cancelling, send, cancel, choice, retry,
     refresh: () => { setFailure(""); setReadError(""); refresh(); },
     select: (next: ExecutorRef, model?: string, thinking?: string | null) => {
       setChoice({ provider: next.providerId, model, thinking: thinking ?? undefined }); setRetry(undefined);

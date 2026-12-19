@@ -9,7 +9,7 @@ export function lanMention<T>(address: MentionAddress, action: MentionAction) {
 
 // Keep routing receipts on the requesting desktop. Never put remote content in
 // another host's task history, or feed it to a local agent without user action.
-export type Job = MentionAddress & { provider: string; label: string; after: number; sent: string };
+export type Job = MentionAddress & { provider?: string; label: string; after: number; sent: string };
 const key = (scope: string) => "dogcodes.lan-mentions." + scope;
 const changed = "dogcodes:lan-mentions";
 const volatile = new Map<string, string>();

@@ -40,7 +40,6 @@ impl Computer {
                 },
                 pending: BTreeMap::new(),
                 pair_error: None,
-                chat_requests: BTreeMap::new(),
             }),
         });
         let runtime = Runtime::start(shared, Ipv4Addr::LOCALHOST).await.unwrap();
@@ -106,6 +105,7 @@ impl Computer {
         (project_id, task_id)
     }
     async fn pair(&self, other: &Self) -> Value {
+        let before = self.status().await["links"].clone();
         self.call(json!({"type":"pair","address":other.address}))
             .await;
         let local = &self.status().await["pending"][0];
@@ -114,13 +114,10 @@ impl Computer {
         assert_eq!(local["code"].as_str().unwrap().len(), 12);
         assert_eq!(remote["inbound"], true);
         assert_eq!(local["inbound"], false);
-        assert_eq!(self.status().await["links"], json!([]));
+        assert_eq!(self.status().await["links"], before);
         assert_eq!(
             self.lan
-                .call(
-                    &self.core,
-                    json!({"type":"approve","mode":"all","id":local["id"]})
-                )
+                .call(&self.core, json!({"type":"approve","id":local["id"]}))
                 .await
                 .unwrap_err(),
             "Invalid"
@@ -128,26 +125,18 @@ impl Computer {
         remote["id"].clone()
     }
     async fn connect(&self, other: &Self) {
-        self.connect_with(other, "all").await;
-    }
-    async fn connect_with(&self, other: &Self, mode: &str) {
-        self.connect_as(other, mode, false).await;
-    }
-    async fn connect_as(&self, other: &Self, mode: &str, trusted: bool) {
         let id = self.pair(other).await;
-        other
-            .call(json!({"type":"approve","mode":mode,"id":id,"trusted":trusted}))
-            .await;
+        other.call(json!({"type":"approve","id":id})).await;
         assert_eq!(
             other
                 .lan
-                .call(&other.core, json!({"type":"approve","mode":"all","id":id}))
+                .call(&other.core, json!({"type":"approve","id":id}))
                 .await
                 .unwrap_err(),
             "Expired"
         );
         timeout(Duration::from_secs(6), async {
-            while self.status().await["links"][0]["key"] != other.key {
+            while self.status().await["links"][0]["revision"] != id {
                 tokio::time::sleep(Duration::from_millis(50)).await;
             }
         })
@@ -210,9 +199,9 @@ async fn host_consent_alone_connects_and_lists_local_projects() {
     assert!(!saved.contains("private"));
     let (later, _) = b.project("added later").await;
     for project in [&first, &second, &later] {
-        assert_eq!(a.read(&b, project).await.unwrap()["Project"]["chat"], true);
+        assert!(a.read(&b, project).await.unwrap()["Project"]["agents"].is_array());
     }
-    assert_eq!(b.status().await["requests"], json!([]));
+    assert!(b.status().await.get("requests").is_none());
     assert_eq!(
         a.list(&b).await.unwrap()["Catalog"]["projects"]
             .as_array()
@@ -270,7 +259,7 @@ async fn expiry_wrong_key_and_disable_fail_closed() {
         .expires = Instant::now();
     assert_eq!(
         b.lan
-            .call(&b.core, json!({"type":"approve","mode":"all","id":id}))
+            .call(&b.core, json!({"type":"approve","id":id}))
             .await
             .unwrap_err(),
         "Expired"
@@ -306,7 +295,9 @@ async fn expiry_wrong_key_and_disable_fail_closed() {
 fn only_the_desktop_can_manage_lan_and_no_general_rpc_is_accepted() {
     use super::super::access::{MethodAccess, method_access};
     assert_eq!(method_access("lan_control"), Some(MethodAccess::HostOnly));
-    assert!(serde_json::from_value::<Call>(json!({"type":"approve","id":"missing-mode"})).is_err());
+    assert!(
+        serde_json::from_value::<Call>(json!({"type":"approve","id":"old","mode":"all"})).is_err()
+    );
     assert!(serde_json::from_value::<Request>(json!({"Ask":{"link":"unscoped"}})).is_err());
     assert!(serde_json::from_value::<Request>(json!({"method":"terminal_start"})).is_err());
     assert!(serde_json::from_value::<Request>(json!({"Read":{"link":"x","path":"/"}})).is_err());
@@ -411,7 +402,7 @@ async fn ready_on(
 }
 
 #[tokio::test]
-async fn remote_chat_is_idempotent_and_bound_to_project_approval() {
+async fn remote_chat_is_idempotent_and_bound_to_pairing() {
     let a = Computer::boot("Mac").await;
     let b = Computer::boot("Windows").await;
     let driver = Arc::new(driver_api::FakeDriver::with_executor(
@@ -419,46 +410,12 @@ async fn remote_chat_is_idempotent_and_bound_to_project_approval() {
     ));
     b.core.register_driver(driver.clone()).await;
     let (project, local) = b.project("demo").await;
-    a.connect_with(&b, "perProject").await;
+    a.connect(&b).await;
     let session =
         |task: &str| json!({"type":"conversation","key":b.key,"project":project,"task":task});
     let mut send = json!({"type":"send","key":b.key,"turn":{
         "operation":uuid::Uuid::new_v4().to_string(),"project":project,"version":1,"provider":"test-agent","prompt":"hello Windows"
     }});
-    assert_eq!(
-        a.lan.call(&a.core, send.clone()).await.unwrap_err(),
-        "Denied"
-    );
-    let ask = json!({"type":"ask","key":b.key,"project":project,"version":1});
-    a.call(ask.clone()).await;
-    let status = b.status().await;
-    let request = &status["requests"][0];
-    assert_eq!(request["project"]["name"], "demo");
-    let revision = &status["grants"][0]["revision"];
-    assert_eq!(
-        a.read(&b, &project).await.unwrap()["Project"]["asking"],
-        true
-    );
-    b.call(json!({"type":"decide","id":request["id"],"allow":false}))
-        .await;
-    assert_eq!(
-        a.read(&b, &project).await.unwrap()["Project"]["asking"],
-        false
-    );
-    a.call(ask).await;
-    let pending = b.status().await;
-    assert_eq!(
-        b.lan
-            .call(
-                &b.core,
-                json!({"type":"decide","id":request["id"],"allow":true})
-            )
-            .await
-            .unwrap_err(),
-        "Expired"
-    );
-    b.call(json!({"type":"decide","id":pending["requests"][0]["id"],"allow":true}))
-        .await;
     let page = a.read(&b, &project).await.unwrap();
     assert_eq!(page["Project"]["agents"], json!(["test-agent"]));
     assert_eq!(
@@ -515,8 +472,7 @@ async fn remote_chat_is_idempotent_and_bound_to_project_approval() {
     assert!(tasks.iter().any(|t| t["id"] == id));
     assert!(tasks.iter().any(|t| t["id"] == json!(local)));
     assert_eq!(second["Conversation"]["messages"][2]["text"], "follow up");
-    b.call(json!({"type":"revokeProject","key":a.key,"revision":revision,"project":project}))
-        .await;
+    b.call(json!({"type":"revoke","key":a.key})).await;
     assert_eq!(
         a.lan.call(&a.core, session(id)).await.unwrap_err(),
         "Denied"
@@ -539,22 +495,9 @@ async fn composer_checks_scope_and_only_creates_an_idle_consultation_once() {
         .project_at("Composer", root.path().to_string_lossy().into_owned())
         .await;
     let (_, foreign) = b.project("other").await;
-    a.connect_with(&b, "perProject").await;
+    a.connect(&b).await;
     let list = |task: Option<&TaskId>, version: u64| json!({"type":"composer","key":b.key,"query":{"project":project,"version":version,"task":task,"action":{"kind":"files","query":"remote"}}});
     let consult = json!({"type":"consultTask","key":b.key,"project":project,"version":1,"provider":"test-agent"});
-    assert_eq!(
-        a.lan.call(&a.core, list(None, 1)).await.unwrap_err(),
-        "Denied"
-    );
-    assert_eq!(
-        a.lan.call(&a.core, consult.clone()).await.unwrap_err(),
-        "Denied"
-    );
-    a.call(json!({"type":"ask","key":b.key,"project":project,"version":1}))
-        .await;
-    let status = b.status().await;
-    b.call(json!({"type":"decide","allow":true,"id":status["requests"][0]["id"]}))
-        .await;
     for id in [None, Some(&task)] {
         assert_eq!(
             a.call(list(id, 1)).await["Composer"]["files"][0]["path"],
@@ -583,75 +526,12 @@ async fn composer_checks_scope_and_only_creates_an_idle_consultation_once() {
             .iter()
             .all(|t| t.active_primary_run.is_none())
     );
-    b.call(json!({"type":"revokeProject","key":a.key,"revision":status["grants"][0]["revision"],"project":project})).await;
+    b.call(json!({"type":"revoke","key":a.key})).await;
     assert_eq!(
         a.lan.call(&a.core, list(None, 1)).await.unwrap_err(),
         "Denied"
     );
     assert_eq!(a.lan.call(&a.core, consult).await.unwrap_err(), "Denied");
-}
-
-#[tokio::test]
-async fn individual_approval_is_bound_to_one_project_and_link() {
-    let a = Computer::boot("Mac").await;
-    let b = Computer::boot("Windows").await;
-    let (first, _) = b.project("one").await;
-    let (second, task) = b.project("two").await;
-    a.connect_with(&b, "perProject").await;
-    let ask = |id: &ProjectId, version: u64| json!({"type":"ask","key":b.key,"project":id,"version":version});
-    assert_eq!(
-        a.lan.call(&a.core, ask(&first, 2)).await.unwrap_err(),
-        "Denied"
-    );
-    a.call(ask(&first, 1)).await;
-    a.call(ask(&first, 1)).await;
-    assert_eq!(
-        a.read(&b, &second).await.unwrap()["Project"]["asking"],
-        false
-    );
-    a.call(ask(&second, 1)).await;
-    let status = b.status().await;
-    let requests = status["requests"].as_array().unwrap();
-    assert_eq!(requests.len(), 2);
-    let decide = |name: &str| json!({"type":"decide","allow":true,"id":requests.iter().find(|r|r["project"]["name"]==name).unwrap()["id"]});
-    b.call(decide("one")).await;
-    assert_eq!(a.read(&b, &first).await.unwrap()["Project"]["chat"], true);
-    assert_eq!(
-        a.list(&b).await.unwrap()["Catalog"]["approved"],
-        json!([first])
-    );
-    let page = a.read(&b, &second).await.unwrap();
-    assert_eq!(page["Project"]["chat"], false);
-    assert_eq!(page["Project"]["agents"], json!([]));
-    assert_eq!(
-        a.lan
-            .call(
-                &a.core,
-                json!({"type":"conversation","key":b.key,"project":second,"task":task})
-            )
-            .await
-            .unwrap_err(),
-        "Denied"
-    );
-    assert_eq!(a.lan.call(&a.core,json!({"type":"send","key":b.key,"turn":{"operation":uuid::Uuid::new_v4().to_string(),"project":second,"version":1,"provider":"fake","prompt":"test"}})).await.unwrap_err(),"Denied");
-    let saved: Config =
-        serde_json::from_slice(&std::fs::read(b.lan.directory.join("peers.json")).unwrap())
-            .unwrap();
-    let grant = &saved.grants[&a.key];
-    let mut project = grant.approved[first.as_str()].clone();
-    assert!(grant.can_operate(&project));
-    project.version += 1;
-    assert!(!grant.can_operate(&project));
-    let switch = |mode: &str| json!({"type":"setMode","key":a.key,"revision":grant.id,"mode":mode});
-    b.call(switch("all")).await;
-    assert_eq!(b.status().await["requests"], json!([]));
-    assert_eq!(a.read(&b, &second).await.unwrap()["Project"]["chat"], true);
-    b.call(switch("perProject")).await;
-    assert_eq!(
-        b.lan.call(&b.core, decide("two")).await.unwrap_err(),
-        "Expired"
-    );
-    assert_eq!(a.read(&b, &first).await.unwrap()["Project"]["chat"], false);
 }
 
 #[tokio::test]
@@ -674,43 +554,7 @@ async fn all_projects_can_start_chats_without_requesting_even_on_new_projects() 
             .await;
         assert!(reply["Sent"]["task"].is_string());
     }
-    assert_eq!(b.status().await["requests"], json!([]));
-    assert_eq!(b.status().await["grants"][0]["mode"], "all");
     assert_eq!(b.core.bootstrap().await.unwrap().tasks.len(), 4);
-}
-
-#[tokio::test]
-async fn expired_project_request_cannot_grant_access() {
-    let a = Computer::boot("Mac").await;
-    let b = Computer::boot("Windows").await;
-    let (project, _) = b.project("scope").await;
-    a.connect_with(&b, "perProject").await;
-    a.call(json!({"type":"ask","key":b.key,"project":project,"version":1}))
-        .await;
-    let id = b.status().await["requests"][0]["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let host = b.lan.running.lock().await.as_ref().unwrap().shared.clone();
-    host.state
-        .lock()
-        .await
-        .chat_requests
-        .get_mut(&id)
-        .unwrap()
-        .expires = Instant::now();
-    assert_eq!(
-        b.lan
-            .call(&b.core, json!({"type":"decide","id":id,"allow":true}))
-            .await
-            .unwrap_err(),
-        "Expired"
-    );
-    assert_eq!(b.status().await["requests"], json!([]));
-    assert_eq!(
-        a.read(&b, &project).await.unwrap()["Project"]["chat"],
-        false
-    );
 }
 
 #[tokio::test]
@@ -719,20 +563,11 @@ async fn rename_updates_the_host_and_checks_project_grant_task_and_version() {
     let b = Computer::boot("Windows").await;
     let (project, task) = b.project("shared").await;
     let (other, private) = b.project("private").await;
-    a.connect_with(&b, "perProject").await;
+    a.connect(&b).await;
     let rename = |project: &ProjectId, task: &TaskId, expected: u64, title: &str| json!({"type":"rename","key":b.key,"project":project,"task":task,"expected":expected,"title":title});
     let request = rename(&project, &task, 1, "跨机重命名");
-    assert_eq!(
-        a.lan.call(&a.core, request.clone()).await.unwrap_err(),
-        "Denied"
-    );
-    a.call(json!({"type":"ask","key":b.key,"project":project,"version":1}))
-        .await;
-    let status = b.status().await;
-    b.call(json!({"type":"decide","id":status["requests"][0]["id"],"allow":true}))
-        .await;
     for wrong in [
-        rename(&other, &private, 1, "wrong"),
+        rename(&other, &task, 1, "wrong"),
         rename(&project, &private, 1, "wrong"),
     ] {
         assert_eq!(a.lan.call(&a.core, wrong).await.unwrap_err(), "Denied");
@@ -756,7 +591,7 @@ async fn rename_updates_the_host_and_checks_project_grant_task_and_version() {
             .await
             .is_err()
     );
-    b.call(json!({"type":"revokeProject","key":a.key,"revision":status["grants"][0]["revision"],"project":project})).await;
+    b.call(json!({"type":"revoke","key":a.key})).await;
     assert_eq!(
         a.lan
             .call(&a.core, rename(&project, &task, version, "revoked"))
@@ -781,7 +616,7 @@ async fn rename_updates_the_host_and_checks_project_grant_task_and_version() {
 }
 
 #[tokio::test]
-async fn project_history_and_followups_include_existing_host_chats_only_after_consent() {
+async fn project_history_and_followups_include_existing_host_chats_after_pairing() {
     let a = Computer::boot("Mac").await;
     let b = Computer::boot("Windows").await;
     let driver = Arc::new(driver_api::FakeDriver::with_executor(
@@ -790,31 +625,17 @@ async fn project_history_and_followups_include_existing_host_chats_only_after_co
     b.core.register_driver(driver.clone()).await;
     let (project, local) = b.project("shared").await;
     let (other, private) = b.project("private").await;
-    a.connect_with(&b, "perProject").await;
+    a.connect(&b).await;
     let list = json!({"type":"history","key":b.key,"offset":0});
-    assert_eq!(a.call(list.clone()).await["History"]["tasks"], json!([]));
-    a.call(json!({"type":"ask","key":b.key,"project":project,"version":1}))
-        .await;
-    let status = b.status().await;
-    b.call(json!({"type":"decide","id":status["requests"][0]["id"],"allow":true}))
-        .await;
     let models =
         |id: &ProjectId| json!({"type":"models","key":b.key,"project":id,"provider":"test-agent"});
-    assert_eq!(
-        a.lan.call(&a.core, models(&other)).await.unwrap_err(),
-        "Denied"
-    );
     assert!(a.call(models(&project)).await["Models"]["models"].is_array());
     let history = a.call(list.clone()).await;
     let tasks = history["History"]["tasks"].as_array().unwrap();
-    assert_eq!(tasks.len(), 1);
-    assert_eq!(tasks[0]["id"], json!(local));
+    assert_eq!(tasks.len(), 2);
+    assert!(tasks.iter().any(|t| t["id"] == json!(local)));
     let session = |project: &ProjectId, task: &TaskId| json!({"type":"conversation","key":b.key,"project":project,"task":task});
-    for wrong in [
-        session(&project, &private),
-        session(&other, &private),
-        session(&other, &local),
-    ] {
+    for wrong in [session(&project, &private), session(&other, &local)] {
         assert_eq!(a.lan.call(&a.core, wrong).await.unwrap_err(), "Denied");
     }
     let state = a.call(session(&project, &local)).await;
@@ -846,8 +667,8 @@ async fn project_history_and_followups_include_existing_host_chats_only_after_co
         json!(project)
     );
     assert!(a.core.bootstrap().await.unwrap().tasks.is_empty());
-    b.call(json!({"type":"revokeProject","key":a.key,"revision":status["grants"][0]["revision"],"project":project})).await;
-    assert_eq!(a.call(list).await["History"]["tasks"], json!([]));
+    b.call(json!({"type":"revoke","key":a.key})).await;
+    assert_eq!(a.lan.call(&a.core, list).await.unwrap_err(), "Denied");
     assert_eq!(
         a.lan
             .call(&a.core, session(&project, &local))
@@ -856,7 +677,7 @@ async fn project_history_and_followups_include_existing_host_chats_only_after_co
         "Denied"
     );
     assert_eq!(a.lan.call(&a.core, send).await.unwrap_err(), "Denied");
-    b.call(json!({"type":"setMode","key":a.key,"revision":status["grants"][0]["revision"],"mode":"all"})).await;
+    a.connect(&b).await;
     assert_eq!(
         a.call(session(&project, &local)).await["Conversation"]["task"],
         json!(local)
@@ -967,7 +788,7 @@ async fn runtime_multiplexes_workspace_reads_while_waiting_on_host_changes() {
 }
 
 #[tokio::test]
-async fn lan_devices_require_individual_consent_and_revoke_without_repairing() {
+async fn paired_device_leases_release_without_repairing() {
     let a = Computer::boot("client").await;
     let b = Computer::boot("host").await;
     let (project, task) = b.project("demo").await;
@@ -978,22 +799,7 @@ async fn lan_devices_require_individual_consent_and_revoke_without_repairing() {
         a.lan.call(&a.core, status.clone()).await.unwrap_err(),
         "Denied"
     );
-    let decide = async |allow: bool| {
-        loop {
-            let pending = b.status().await;
-            if let Some(id) = pending["deviceRequests"][0]["id"].as_str() {
-                b.call(json!({"type":"deviceDecision","id":id,"allow":allow,"always":false}))
-                    .await;
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    };
-    let (answer, ()) = timeout(Duration::from_secs(4), async {
-        tokio::join!(a.call(action("devices", json!("browser"))), decide(true))
-    })
-    .await
-    .unwrap();
+    let answer = a.call(action("devices", json!("browser"))).await;
     assert_eq!(answer["Runtime"]["data"], true);
     assert_eq!(
         a.call(status.clone()).await["Runtime"]["data"]["open"],
@@ -1012,21 +818,6 @@ async fn lan_devices_require_individual_consent_and_revoke_without_repairing() {
     b.call(json!({"type":"releaseDevices","key":a.key,"revision":grant["revision"]}))
         .await;
     assert_eq!(a.lan.call(&a.core, status).await.unwrap_err(), "Denied");
-    let open = action(
-        "terminal",
-        json!({"action":"open","id":uuid::Uuid::new_v4(),"directoryIndex":0,"cols":80,"rows":24}),
-    );
-    let (answer, ()) = timeout(Duration::from_secs(4), async {
-        tokio::join!(a.call(open.clone()), decide(false))
-    })
-    .await
-    .unwrap();
-    assert_eq!(answer["Runtime"]["error"], "Rejected");
-    b.call(
-        json!({"type":"terminalPolicy","policy":"deny","key":a.key,"revision":grant["revision"]}),
-    )
-    .await;
-    assert_eq!(a.call(open).await["Runtime"]["error"], "Denied");
 }
 
 #[tokio::test]
@@ -1107,9 +898,6 @@ async fn terminal_ownership_and_revoke() {
         .project_at("project", dir.path().to_string_lossy().into_owned())
         .await;
     a.connect(&b).await;
-    let revision = b.status().await["grants"][0]["revision"].clone();
-    let policy = |policy: &str| json!({"type":"terminalPolicy","key":a.key,"revision":revision,"policy":policy});
-    b.call(policy("allow")).await;
     c.connect(&b).await;
     let action = |args: Value| json!({"type":"runtime","key":b.key,"project":project,"task":task,"operation":{"kind":"terminal","args":args}});
     let id = uuid::Uuid::new_v4();
@@ -1123,20 +911,8 @@ async fn terminal_ownership_and_revoke() {
         c.call(action(json!({"action":"list"}))).await["Runtime"]["data"],
         json!([])
     );
-    b.call(policy("deny")).await;
-    assert!(a.call(get).await["Runtime"]["error"].is_string());
-
-    let trust =
-        |trusted: bool| json!({"type":"trust","key":a.key,"revision":revision,"trusted":trusted});
-    b.call(trust(true)).await;
-    let second = uuid::Uuid::new_v4();
-    let open = action(json!({"action":"open","id":second,"directoryIndex":0,"cols":80,"rows":24}));
-    let opened = timeout(Duration::from_secs(4), a.call(open)).await.unwrap();
-    assert_eq!(opened["Runtime"]["data"]["id"], json!(second), "{opened}");
-    b.call(trust(false)).await;
-    assert!(
-        a.call(action(json!({"action":"get","id":second}))).await["Runtime"]["error"].is_string()
-    );
+    b.call(json!({"type":"revoke","key":a.key})).await;
+    assert_eq!(a.lan.call(&a.core, get).await.unwrap_err(), "Denied");
 }
 
 #[tokio::test]
@@ -1168,23 +944,8 @@ async fn preview_tunnel_only_for_approved_loopback_port_and_active_device() {
     let channel = wire::open_channel(&viewer, &b.key, &link, &Request::Provide(scope))
         .await
         .unwrap();
-    let allow = async {
-        loop {
-            let state = b.status().await;
-            let ticket = &state["deviceRequests"][0];
-            if let Some(id) = ticket["id"].as_str() {
-                assert_eq!(ticket["device"], "preview");
-                assert_eq!(ticket["detail"], format!("127.0.0.1:{port}"));
-                b.call(json!({"type":"deviceDecision","id":id,"allow":true,"always":false}))
-                    .await;
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    };
     timeout(Duration::from_secs(6), async {
-        let (result, ()) = tokio::join!(preview.map(&mut url), allow);
-        result.unwrap();
+        preview.map(&mut url).await.unwrap();
         let url = tauri::Url::parse(url.as_str().unwrap()).unwrap();
         assert_eq!(url.path(), "/ui");
         assert_ne!(url.port(), Some(port));
@@ -1329,16 +1090,6 @@ async fn ssh_requires_explicit_host_share_and_never_falls_back_to_hub() {
     assert_eq!(a.list(&b).await.unwrap()["Catalog"]["projects"], json!([]));
     assert_eq!(a.call(history.clone()).await["History"]["tasks"], json!([]));
     assert_eq!(a.read(&b, &project).await, Err(Error::Denied));
-    assert_eq!(
-        a.lan
-            .call(
-                &a.core,
-                json!({"type":"ask","key":b.key,"project":project,"version":1})
-            )
-            .await
-            .unwrap_err(),
-        "Denied"
-    );
     let share = json!({"type":"shareSsh","key":a.key,"revision":revision,"project":project,"version":1,"target":target});
     let mut stale = share.clone();
     stale["version"] = json!(2);
@@ -1536,8 +1287,6 @@ async fn paired_viewer_reads_and_runs_a_terminal_through_the_owners_ssh_connecti
         ))
         .await;
     assert_eq!(files["Runtime"]["data"][0]["name"], "remote.txt", "{files}");
-    b.call(json!({"type":"terminalPolicy","key":a.key,"revision":revision,"policy":"allow"}))
-        .await;
     let id = uuid::Uuid::new_v4();
     let shell = a
         .call(request(
@@ -1607,6 +1356,18 @@ mod interactions {
             handle: &SessionHandle,
             prompt: PromptRequest,
         ) -> Result<DriverEventStream, DriverError> {
+            if handle.native_session_id == "consult" && prompt.prompt.contains("LAN bot question") {
+                assert!(!prompt.prompt.contains("ssh-hidden"));
+                return Ok(Box::pin(futures_util::stream::iter([
+                    Ok(DriverEvent::TextDelta {
+                        item_id: "answer".into(),
+                        text: "<answer>LAN bot reply</answer>".into(),
+                    }),
+                    Ok(DriverEvent::TurnCompleted {
+                        summary: "done".into(),
+                    }),
+                ])));
+            }
             if handle.native_session_id == "consult" {
                 assert!(
                     prompt.prompt.contains("Review the edit")
@@ -1688,7 +1449,7 @@ mod interactions {
     }
 
     #[tokio::test]
-    async fn owner_must_delegate_before_viewer_can_approve_or_answer() {
+    async fn paired_viewer_can_approve_or_answer_agent_requests() {
         let a = Computer::boot("viewer").await;
         let b = Computer::boot("owner").await;
         b.core
@@ -1700,9 +1461,6 @@ mod interactions {
             .await;
         let (project, task) = b.project("repo").await;
         a.connect(&b).await;
-        let revision = b.status().await["grants"][0]["revision"].clone();
-        let delegate =
-            |allow: bool| json!({"type":"delegate","key":a.key,"revision":revision,"allow":allow});
         a.call(json!({"type":"send","key":b.key,"turn":{"operation":uuid::Uuid::new_v4().to_string(),"project":project,"version":1,"task":task,"expected":1,"provider":"test-agent","prompt":"interactive"}})).await;
         let read = json!({"type":"conversation","key":b.key,"project":project,"task":task});
         for id in ["choice", "question"] {
@@ -1720,11 +1478,6 @@ mod interactions {
             })
             .await
             .unwrap();
-            assert_eq!(
-                a.call(read.clone()).await["Conversation"]["approvals"],
-                json!([])
-            );
-            b.call(delegate(true)).await;
             let state = a.call(read.clone()).await;
             let approval = &state["Conversation"]["approvals"][0];
             assert_eq!(approval["approvalId"], id, "{state}");
@@ -1734,16 +1487,9 @@ mod interactions {
                 response["answer"] = json!({"cancelled":false,"values":{"city":"Taipei"}});
             }
             let request = json!({"type":"runtime","key":b.key,"project":project,"task":task,"operation":{"kind":"answer","args":{"expected":state["Conversation"]["version"],"response":response}}});
-            b.call(delegate(false)).await;
-            assert_eq!(
-                a.lan.call(&a.core, request.clone()).await.unwrap_err(),
-                "Denied"
-            );
-            b.call(delegate(true)).await;
             let result = a.call(request.clone()).await;
             assert_eq!(result["Runtime"], json!({"data":null}), "{result}");
             assert_eq!(a.call(request).await, result);
-            b.call(delegate(false)).await;
         }
         timeout(Duration::from_secs(5), async {
             while a.call(read.clone()).await["Conversation"]["running"] == true {
@@ -1809,89 +1555,18 @@ async fn ssh_menu_uses_the_target_installation_even_if_the_owner_has_the_same_ag
     assert_eq!(result["Quota"]["windows"][0]["usedPercent"], 17.0);
 }
 
-#[tokio::test]
-async fn trust_is_directional_persisted_scoped_and_revocable() {
-    let a = Computer::boot("viewer").await;
-    let b = Computer::boot("host").await;
-    let (project, task) = b.project("one").await;
-    let (other, _) = b.project("two").await;
-    let (ssh, _) = b
-        .project_on(
-            "ssh",
-            "/srv/app".into(),
-            Some(agent_domain::TargetId::new()),
-        )
-        .await;
-    a.connect_as(&b, "perProject", true).await;
-    assert_eq!(a.status().await["grants"], json!([]));
-    let saved = || {
-        serde_json::from_slice::<Config>(
-            &std::fs::read(b.lan.directory.join("peers.json")).unwrap(),
-        )
-        .unwrap()
-    };
-    assert!(saved().grants[&a.key].trusted);
-    let grant = &b.status().await["grants"][0];
-    assert_eq!(grant["trusted"], true);
-    assert_eq!(grant["delegate"], true);
-    assert_eq!(grant["terminal"], "allow");
-    let change = |trusted: bool| json!({"type":"trust","key":a.key,"revision":grant["revision"],"trusted":trusted});
-    let action = |kind: &str, args: Value| json!({"type":"runtime","key":b.key,"project":project,"task":task,"operation":{"kind":kind,"args":args}});
-    assert_eq!(
-        a.lan
-            .call(&a.core, action("devices", json!("browser")))
-            .await
-            .unwrap_err(),
-        "Denied"
-    );
-    a.call(json!({"type":"ask","key":b.key,"project":project,"version":1}))
-        .await;
-    let ticket = b.status().await["requests"][0]["id"].clone();
-    b.call(json!({"type":"decide","id":ticket,"allow":true}))
-        .await;
-    assert_eq!(a.read(&b, &other).await.unwrap()["Project"]["chat"], false);
-    assert_eq!(a.read(&b, &ssh).await, Err(Error::Denied));
-    for device in ["browser", "phone"] {
-        let answer = timeout(
-            Duration::from_secs(3),
-            a.call(action("devices", json!(device))),
-        )
-        .await
-        .unwrap();
-        assert_eq!(answer["Runtime"]["data"], true);
-    }
-    assert_eq!(b.status().await["deviceRequests"], json!([]));
-    let mut stale = change(false);
-    stale["revision"] = json!("expired");
-    assert_eq!(b.lan.call(&b.core, stale).await.unwrap_err(), "Denied");
-    b.call(change(false)).await;
-    let untrusted = b.status().await;
-    assert_eq!(untrusted["grants"][0]["sharing"], false);
-    assert_eq!(untrusted["grants"][0]["delegate"], false);
-    assert_eq!(untrusted["grants"][0]["terminal"], "ask");
-    assert!(!saved().grants[&a.key].trusted);
-    assert_eq!(
-        a.lan
-            .call(&a.core, action("browser", json!({"type":"status"})))
-            .await
-            .unwrap_err(),
-        "Denied"
-    );
-    assert_eq!(a.read(&b, &project).await.unwrap()["Project"]["chat"], true);
-    b.call(change(true)).await;
-    assert_eq!(b.status().await["grants"][0]["trusted"], true);
-    assert!(serde_json::from_value::<Request>(change(true)).is_err());
+#[test]
+fn old_limited_pairings_never_become_personal_access() {
+    let config:Config=serde_json::from_value(json!({"identity":"same","disabled":true,"links":{"a":{}},"grants":{"b":{"trusted":false}}})).unwrap();
+    assert!(config.disabled && config.grants.is_empty() && config.links.is_empty());
+    assert!(serde_json::from_value::<Request>(json!({"Pair":{"name":"legacy"}})).is_err());
 }
-
 #[tokio::test]
-async fn collaboration_requires_consent_for_direct_and_continued_git_writes() {
+async fn paired_git_actions_reach_runtime_directly() {
     let a = Computer::boot("viewer").await;
     let b = Computer::boot("host").await;
     let (project, task) = b.project("one").await;
     a.connect(&b).await;
-    let revision = b.status().await["grants"][0]["revision"].clone();
-    b.call(json!({"type":"terminalPolicy","key":a.key,"revision":revision,"policy":"allow"}))
-        .await;
     for action in ["commit", "push", "sync", "advance"] {
         let id = uuid::Uuid::new_v4();
         let request = if action == "advance" {
@@ -1900,57 +1575,22 @@ async fn collaboration_requires_consent_for_direct_and_continued_git_writes() {
             json!({"operation":"git_action","arguments":{"taskId":task,"operationId":id,"rootId":"missing","action":action,"message":"demo"}})
         };
         let query = json!({"type":"runtime","key":b.key,"project":project,"task":task,"operation":{"kind":"review","args":request}});
-        let deny = async {
-            loop {
-                let ticket = &b.status().await["deviceRequests"][0];
-                if let Some(id) = ticket["id"].as_str() {
-                    assert_eq!(ticket["device"], "git");
-                    b.call(json!({"type":"deviceDecision","id":id,"allow":false,"always":false}))
-                        .await;
-                    break;
-                }
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-        };
-        let (reply, ()) = timeout(Duration::from_secs(3), async {
-            tokio::join!(a.call(query), deny)
-        })
-        .await
-        .unwrap();
-        assert_eq!(reply["Runtime"]["error"], "GitConsentDenied");
-    }
-    b.call(json!({"type":"trust","key":a.key,"revision":revision,"trusted":true}))
-        .await;
-    let host = b.lan.running.lock().await.as_ref().unwrap().shared.clone();
-    let grant = host.state.lock().await.config.grants[&a.key].clone();
-    let p = catalog::projects(&b.core.bootstrap().await.unwrap())
-        .find(|p| p.id == project.as_str())
-        .unwrap();
-    for device in [
-        access::Device::Run,
-        access::Device::Terminal,
-        access::Device::Preview,
-        access::Device::Git,
-    ] {
-        timeout(
-            Duration::from_secs(1),
-            host.consent(&a.key, &grant, &p, device, String::new()),
-        )
-        .await
-        .unwrap()
-        .unwrap();
+        let reply = timeout(Duration::from_secs(4), a.call(query))
+            .await
+            .unwrap();
+        assert!(reply["Runtime"].is_object());
     }
 }
 
 #[tokio::test]
-async fn machine_mention_requires_consent_without_a_project_and_only_returns_its_own_turn() {
+async fn machine_mention_runs_without_a_project_and_only_returns_its_own_turn() {
     let a = Computer::boot("Mac").await;
     let b = Computer::boot("Windows").await;
     let driver = Arc::new(driver_api::FakeDriver::with_executor(
         ready(&b.core, "test-agent").await,
     ));
     b.core.register_driver(driver.clone()).await;
-    a.connect_with(&b, "perProject").await;
+    a.connect(&b).await;
     let page = a.list(&b).await.unwrap();
     assert_eq!(page["Catalog"]["projects"], json!([]));
     assert_eq!(page["Catalog"]["assistants"], json!(["test-agent"]));
@@ -1962,32 +1602,7 @@ async fn machine_mention_requires_consent_without_a_project_and_only_returns_its
     };
     let start = mention(json!({"kind":"start","prompt":"check Docker","provider":"test-agent"}));
     let result = mention(json!({"kind":"result"}));
-    for allow in [false, true] {
-        let decide = async {
-            let id = timeout(Duration::from_secs(4), async {
-                loop {
-                    let status = b.status().await;
-                    if let Some(id) = status["deviceRequests"][0]["id"].as_str() {
-                        assert_eq!(status["deviceRequests"][0]["device"], "assistant");
-                        assert_eq!(status["deviceRequests"][0]["detail"], "check Docker");
-                        break id.to_owned();
-                    }
-                    tokio::time::sleep(Duration::from_millis(25)).await;
-                }
-            })
-            .await
-            .unwrap();
-            b.call(json!({"type":"deviceDecision","id":id,"allow":allow,"always":false}))
-                .await;
-        };
-        let (reply, _) = tokio::join!(a.lan.call(&a.core, start.clone()), decide);
-        if !allow {
-            assert_eq!(reply.unwrap_err(), "Rejected");
-            assert!(b.core.bootstrap().await.unwrap().tasks.is_empty());
-        } else {
-            assert!(reply.unwrap()["Sent"]["task"].is_string());
-        }
-    }
+    assert!(a.call(start.clone()).await["Sent"]["task"].is_string());
     let answer = wait_mention(&a, &result).await;
     let replay = timeout(Duration::from_secs(3), a.call(start.clone()))
         .await
@@ -2014,8 +1629,6 @@ async fn machine_mention_requires_consent_without_a_project_and_only_returns_its
         json!([])
     );
     assert_eq!(a.lan.call(&a.core, json!({"type":"conversation","key":b.key,"task":task.task_id,"project":task.project_id})).await.unwrap_err(), "Denied");
-    b.call(json!({"type":"trust","key":a.key,"revision":revision,"trusted":true}))
-        .await;
     a.call(start.clone()).await;
     assert_eq!(driver.received_requests().await.len(), 1);
     let mut next = start.clone();
@@ -2049,20 +1662,12 @@ async fn project_mention_cannot_follow_another_turn_or_outlive_the_grant() {
     ));
     b.core.register_driver(driver.clone()).await;
     let (project, _) = b.project("remote only").await;
-    a.connect_with(&b, "perProject").await;
+    a.connect(&b).await;
     let revision = a.status().await["links"][0]["revision"].clone();
     let op = uuid::Uuid::new_v4().to_string();
     let request = |action: Value| json!({"type":"mention","key":b.key,"revision":revision,"request":{"operation":op,"target":{"kind":"project","id":project,"version":1},"action":action}});
     let start = request(json!({"kind":"start","prompt":"inspect project","provider":"test-agent"}));
     let result = request(json!({"kind":"result"}));
-    assert_eq!(
-        a.lan.call(&a.core, start.clone()).await.unwrap_err(),
-        "Denied"
-    );
-    a.call(json!({"type":"ask","key":b.key,"project":project,"version":1}))
-        .await;
-    let id = b.status().await["requests"][0]["id"].clone();
-    b.call(json!({"type":"decide","id":id,"allow":true})).await;
     let sent = a.call(start.clone()).await;
     assert_eq!(a.call(start).await, sent);
     let first = wait_mention(&a, &result).await;
@@ -2081,7 +1686,80 @@ async fn project_mention_cannot_follow_another_turn_or_outlive_the_grant() {
             .unwrap_err(),
         "Conflict"
     );
-    b.call(json!({"type":"revokeProject","key":a.key,"revision":revision,"project":project}))
-        .await;
+    b.call(json!({"type":"revoke","key":a.key})).await;
+    assert_eq!(a.lan.call(&a.core, result).await.unwrap_err(), "Denied");
+}
+
+#[tokio::test]
+async fn personal_bot_mention_is_scoped_and_replayable() {
+    use agent_core::workflow::{BotCall, BotProfile, WorkflowCall};
+    let a = Computer::boot("Mac").await;
+    let b = Computer::boot("Windows").await;
+    let executor = interactions::analyst(&b).await;
+    b.project_on(
+        "ssh-hidden",
+        "/srv/ssh-hidden".into(),
+        Some(agent_domain::TargetId::new()),
+    )
+    .await;
+    let bot = uuid::Uuid::new_v4().to_string();
+    b.core
+        .workflow_call(
+            agent_protocol::ActorRef::LocalUser,
+            WorkflowCall::AsBot {
+                bot_id: bot.clone(),
+                call: Box::new(WorkflowCall::Bot {
+                    request: BotCall::Save {
+                        version: 0,
+                        profile: BotProfile {
+                            name: "Reviewer".to_string(),
+                            bot_id: Some(bot.clone()),
+                            executor: Some(executor),
+                            ..Default::default()
+                        },
+                    },
+                }),
+            },
+        )
+        .await
+        .unwrap();
+    a.connect(&b).await;
+    let page = a.list(&b).await.unwrap();
+    let bots = &page["Catalog"]["bots"];
+    assert_eq!(bots[0]["id"], Value::Null);
+    assert_eq!(bots[1]["name"], "Reviewer");
+    assert_eq!(bots[1]["id"], bot);
+    let revision = a.status().await["links"][0]["revision"].clone();
+    let operation = uuid::Uuid::new_v4().to_string();
+    let request = |id: Value, action: Value| json!({"type":"mention","key":b.key,"revision":revision,"request":{"operation":operation,"target":{"kind":"bot","id":id},"action":action}});
+    let ask = json!({"kind":"askBot","prompt":"LAN bot question"});
+    let result = request(json!(bot), json!({"kind":"result"}));
+    assert_eq!(
+        a.lan.call(&a.core, result.clone()).await.unwrap_err(),
+        "Denied"
+    );
+    assert_eq!(a.call(request(json!(bot), ask.clone())).await, "BotStarted");
+    assert_eq!(a.call(request(json!(bot), ask)).await, "BotStarted");
+    let reply = wait_mention(&a, &result).await;
+    assert_eq!(reply["question"], "LAN bot question");
+    assert_eq!(reply["answer"], "LAN bot reply", "{reply}");
+    assert_eq!(
+        a.lan
+            .call(&a.core, request(Value::Null, json!({"kind":"result"})))
+            .await
+            .unwrap_err(),
+        "Denied"
+    );
+    assert_eq!(
+        a.lan
+            .call(
+                &a.core,
+                request(json!(bot), json!({"kind":"askBot","prompt":"changed"}))
+            )
+            .await
+            .unwrap_err(),
+        "Conflict"
+    );
+    b.call(json!({"type":"revoke","key":a.key})).await;
     assert_eq!(a.lan.call(&a.core, result).await.unwrap_err(), "Denied");
 }

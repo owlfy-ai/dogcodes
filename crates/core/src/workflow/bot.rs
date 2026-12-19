@@ -149,6 +149,156 @@ fn scoped(key: &str, owner: Option<&str>) -> String {
     owner.map_or_else(|| key.to_owned(), |id| format!("{key}:{id}"))
 }
 
+/// The public identity shown in local and paired computer menus.
+#[derive(Serialize, Deserialize, Debug)]
+pub struct BotListing {
+    id: Option<String>,
+    name: String,
+    avatar: Option<u8>,
+}
+
+// A LAN mention is an isolated question. Only the host chooses the Bot's
+// configuration, and a caller cannot use it as a general workflow RPC.
+struct BotOrigin {
+    actor: ActorRef,
+    lan: bool,
+}
+
+impl Core {
+    pub async fn bot_directory(&self) -> Result<Vec<BotListing>, CoreError> {
+        let default = self.bot_profile(None).await?.1;
+        let mut rows = vec![BotListing {
+            id: None,
+            name: default.name,
+            avatar: default.avatar,
+        }];
+        rows.extend(
+            self.repository
+                .bot_names()
+                .await?
+                .into_iter()
+                .map(|(id, name, avatar)| BotListing {
+                    id: Some(id),
+                    name,
+                    avatar,
+                }),
+        );
+        Ok(rows)
+    }
+
+    async fn paired_bot_event(
+        &self,
+        owner: Option<&str>,
+        actor: &ActorRef,
+        request: &CommandId,
+        kind: &str,
+    ) -> Result<Option<EventEnvelope>, CoreError> {
+        if !matches!(actor, ActorRef::PairedDevice(_)) {
+            return Err(invalid("paired device required"));
+        }
+        let key = scoped(&format!("bot:{kind}:{request}"), owner);
+        let Some(receipt) = self.repository.command_ack(&key).await? else {
+            return Ok(None);
+        };
+        let seq = receipt
+            .first_sequence
+            .ok_or_else(|| invalid("event unavailable"))?;
+        let expected = if kind == "reply" {
+            "bot.reply"
+        } else {
+            "bot.user"
+        };
+        let event = self
+            .repository
+            .sync_events(seq.saturating_sub(1), 1)
+            .await?
+            .into_iter()
+            .next()
+            .filter(|e| {
+                e.sequence == seq
+                    && e.event_type == expected
+                    && e.stream.stream_id == scoped(CHAT, owner)
+                    && e.payload["author"] == json!(actor)
+                    && e.payload["requestId"] == json!(request)
+            })
+            .ok_or_else(|| invalid("event unavailable"))?;
+        Ok(Some(event))
+    }
+
+    pub async fn ask_lan_bot(
+        self: &Arc<Self>,
+        actor: ActorRef,
+        bot_id: Option<String>,
+        request_id: CommandId,
+        text: String,
+    ) -> Result<(), CoreError> {
+        if !matches!(actor, ActorRef::PairedDevice(_))
+            || bot_id
+                .as_deref()
+                .is_some_and(|id| !uuid::Uuid::parse_str(id).is_ok_and(|u| u.to_string() == id))
+        {
+            return Err(invalid("invalid LAN bot request"));
+        }
+        let version = self.bot_profile(bot_id.as_deref()).await?.0;
+        if version == 0 && bot_id.is_some() {
+            return Err(invalid("unknown bot"));
+        }
+        self.bot_request(
+            bot_id,
+            BotCall::Send {
+                request_id,
+                version,
+                text,
+                project_id: None,
+                workflow_id: None,
+            },
+            BotOrigin { actor, lan: true },
+        )
+        .await?;
+        Ok(())
+    }
+
+    /// Fetch only this device's exchange. None denotes an outstanding reply.
+    pub async fn lan_bot_result(
+        &self,
+        actor: &ActorRef,
+        owner: Option<&str>,
+        request: &CommandId,
+    ) -> Result<(String, Option<String>), CoreError> {
+        let user = self
+            .paired_bot_event(owner, actor, request, "send")
+            .await?
+            .filter(|e| e.payload["lan"] == true)
+            .ok_or_else(|| invalid("unknown question"))?;
+        // The sender holds this lock until its durable reply is appended.
+        // After a host restart there is no worker, so don't poll forever.
+        let active = self
+            .bot_turn
+            .lock()
+            .await
+            .get(&owner.map(str::to_owned))
+            .is_some_and(|turn| turn.try_lock().is_err());
+        let reply = self
+            .paired_bot_event(owner, actor, request, "reply")
+            .await?;
+        if reply.is_none() && !active {
+            return Ok((
+                user.payload["text"].as_str().unwrap_or_default().to_owned(),
+                Some(String::new()),
+            ));
+        }
+        Ok((
+            user.payload["text"].as_str().unwrap_or_default().to_owned(),
+            reply.map(|e| {
+                e.payload["response"]["text"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned()
+            }),
+        ))
+    }
+}
+
 impl Core {
     // A phone can approve only the exact answer addressed to its authenticated
     // device. Never accept a client-constructed write plan or a desktop grant.
@@ -160,33 +310,15 @@ impl Core {
         confirm: Option<&str>,
     ) -> Result<Value, CoreError> {
         use agent_protocol::workflow::{Access, Plan};
-        if !matches!(actor, ActorRef::PairedDevice(_)) {
-            return Err(invalid("paired device required"));
-        }
-        let key = scoped(&format!("bot:reply:{request}"), owner);
-        let Some(receipt) = self.repository.command_ack(&key).await? else {
+        let Some(ev) = self
+            .paired_bot_event(owner, &actor, request, "reply")
+            .await?
+        else {
             if confirm.is_some() {
                 return Err(invalid("unknown reply"));
             }
             return Ok(json!({"pending":true}));
         };
-        let seq = receipt
-            .first_sequence
-            .ok_or_else(|| invalid("reply unavailable"))?;
-        let ev = self
-            .repository
-            .sync_events(seq.saturating_sub(1), 1)
-            .await?
-            .into_iter()
-            .next()
-            .filter(|e| {
-                e.sequence == seq
-                    && e.event_type == "bot.reply"
-                    && e.stream.stream_id == scoped(CHAT, owner)
-                    && e.payload["author"] == json!(actor)
-                    && e.payload["requestId"] == json!(request)
-            })
-            .ok_or_else(|| invalid("reply unavailable"))?;
         let answer = &ev.payload["response"];
         let Some(dispatch) = answer.get("dispatch") else {
             return Ok(
@@ -212,7 +344,7 @@ impl Core {
             .or_default()
             .clone();
         let _guard = lock.lock().await;
-        let mut cursor = seq;
+        let mut cursor = ev.sequence;
         loop {
             let page = self
                 .repository
@@ -430,6 +562,17 @@ impl Core {
         request: BotCall,
         actor: ActorRef,
     ) -> Result<Value, CoreError> {
+        self.bot_request(bot_id, request, BotOrigin { actor, lan: false })
+            .await
+    }
+
+    async fn bot_request(
+        self: &Arc<Self>,
+        bot_id: Option<String>,
+        request: BotCall,
+        origin: BotOrigin,
+    ) -> Result<Value, CoreError> {
+        let actor = &origin.actor;
         let owner = bot_id.as_deref();
         let turn = self
             .bot_turn
@@ -441,7 +584,7 @@ impl Core {
         match request {
             BotCall::StartDirectory { request_id } => {
                 let _guard = turn.try_lock().map_err(|_| invalid("bot busy"))?;
-                Box::pin(self.start_directory(owner, actor, request_id)).await
+                Box::pin(self.start_directory(owner, origin.actor, request_id)).await
             }
             BotCall::Runtimes {} => {
                 let choices = self.orchestrator_candidates().await?;
@@ -556,7 +699,10 @@ impl Core {
                 let text = text.trim().to_owned();
                 self.check_bot_text(&text)?;
                 let mut payload = json!({"requestId":request_id,"version":version,"projectId":project_id,"workflowId":workflow_id,"text":text});
-                if actor != ActorRef::LocalUser {
+                if origin.lan {
+                    payload["lan"] = json!(true);
+                }
+                if actor != &ActorRef::LocalUser {
                     payload["author"] = json!(actor);
                 }
                 let key = format!("bot:send:{request_id}");
@@ -606,7 +752,7 @@ impl Core {
                                 workflow.as_ref(),
                                 &text,
                                 &request_id,
-                                &actor,
+                                &origin,
                             )
                             .await;
                         let response = match result {
@@ -614,7 +760,7 @@ impl Core {
                             Err(_) => json!({"error":"unavailable"}),
                         };
                         let _=core.append_bot(profile.bot_id.as_deref(),"bot.reply",format!("bot:reply:{request_id}"),
-                            json!({"requestId":request_id,"author":actor,"profileVersion":version,"name":profile.name,"projectId":project_id,"workflowId":workflow.map(|w|w.id),"response":response}),None).await;
+                            json!({"requestId":request_id,"author":origin.actor,"profileVersion":version,"name":profile.name,"projectId":project_id,"workflowId":workflow.map(|w|w.id),"response":response}),None).await;
                     });
                 }
                 Ok(json!({"requestId":request_id}))
@@ -692,9 +838,26 @@ impl Core {
         workflow: Option<&Workflow>,
         text: &str,
         request: &CommandId,
-        actor: &ActorRef,
+        origin: &BotOrigin,
     ) -> Result<Value, CoreError> {
-        let mut notes = self.repository.workflow_memories(scope).await?;
+        let actor = &origin.actor;
+        let mut isolated;
+        let profile = if origin.lan {
+            isolated = profile.clone();
+            isolated.autonomy = Autonomy::Suggest;
+            isolated.learn = false;
+            isolated.recall = false;
+            isolated.share_project_memory = false;
+            isolated.full_access = false;
+            &isolated
+        } else {
+            profile
+        };
+        let mut notes = if origin.lan {
+            Vec::new()
+        } else {
+            self.repository.workflow_memories(scope).await?
+        };
         notes.retain(|n| {
             super::memory::owned(n, profile.bot_id.as_deref())
                 && super::memory::current(n, scope, chrono::Utc::now().timestamp_millis())
@@ -706,7 +869,8 @@ impl Core {
             vec![]
         };
         // Explicit note commands stay offline even when learning is disabled.
-        if paths.is_empty()
+        if !origin.lan
+            && paths.is_empty()
             && let Some(body) = explicit_note(text.trim())
         {
             let Some((global, fact)) = extract_fact(body, scope.is_some())
@@ -757,6 +921,9 @@ impl Core {
             return Ok(json!({"saved":{"id":id,"projectId":project_id}}));
         }
         let mut projects = self.bot_projects(scope, profile.bot_id.as_deref()).await?;
+        if origin.lan {
+            projects.retain(|project| project.target.is_none());
+        }
         let mut missing = vec![];
         for raw in &paths {
             if !super::folders::add(&mut projects, raw, None) {
@@ -779,10 +946,13 @@ impl Core {
         };
         let mut references = super::memory::references(&selected);
         let memory = super::memory::indexed_context(&selected, 0);
-        let events = self
-            .repository
-            .bot_events(profile.bot_id.as_deref(), false, None, None, 160)
-            .await?;
+        let events = if origin.lan {
+            vec![]
+        } else {
+            self.repository
+                .bot_events(profile.bot_id.as_deref(), false, None, None, 160)
+                .await?
+        };
         let history = conversation(&events, scope, if profile.recall { &notes } else { &[] });
         let context = workflow.map(|w| super::tools::summary(w, "selected"));
         // A previous folder can only be named for a confirmation card.

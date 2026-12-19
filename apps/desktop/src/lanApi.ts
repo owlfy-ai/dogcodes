@@ -11,24 +11,16 @@ export type MentionAddress = {
   key: string;
   revision: string;
   operation: string;
-  target: { kind: "machine" } | { kind: "project"; id: string; version: number };
+  target: { kind: "bot"; id: string | null } | { kind: "machine" } | { kind: "project"; id: string; version: number };
 };
-export type MentionAction = { kind: "start"; provider: string; prompt: string } | { kind: "result" | "cancel" };
-export type Mode = "all" | "perProject";
-export type TerminalPolicy = "ask" | "allow" | "deny";
+export type MentionAction = { kind: "askBot"; prompt: string } | { kind: "start"; provider: string; prompt: string } | { kind: "result" | "cancel" };
 export type Action =
-  | { type: "trust"; key: string; revision: string; trusted: boolean }
-  | { type: "delegate"; key: string; revision: string; allow: boolean }
   | { type: "shareSsh"; key: string; revision: string; project: string; target: string; version: number }
-  | { type: "deviceDecision"; id: string; allow: boolean; always: boolean }
   | { type: "releaseDevices"; key: string; revision: string }
-  | { type: "terminalPolicy"; key: string; revision: string; policy: TerminalPolicy }
   | { type: "enable"; name: string } | { type: "disable" }
   | { type: "pair"; address: string } | { type: "reject"; id: string }
-  | { type: "approve"; id: string; mode: Mode; trusted?: boolean }
-  | { type: "decide"; id: string; allow: boolean }
+  | { type: "approve"; id: string }
   | { type: "revoke" | "forget"; key: string }
-  | { type: "setMode"; key: string; revision: string; mode: Mode }
   | { type: "revokeProject"; key: string; revision: string; project: string };
 
 export function lanCall<T>(call: Action | {
@@ -43,7 +35,6 @@ export function lanCall<T>(call: Action | {
   | { type: "history"; key: string; offset: number }
   | { type: "rename"; key: string; project: string; task: string; expected: number; title: string }
   | { type: "cancel"; key: string; project: string; task: string; run: string }
-  | { type: "ask"; key: string; project: string; version: number }
   | { type: "send"; check?: boolean; key: string; turn: LanTurn }
   | { type: "conversation"; before?: string; key: string; project: string; task: string }
   | { type: "read"; key: string; project: string }) {

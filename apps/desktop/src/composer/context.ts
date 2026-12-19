@@ -48,6 +48,7 @@ export type Ref =
   | { kind: "project"; id: string; version?: number; target?: string | null }
   | { kind: "bot"; id: string | null }
   | { kind: "agent"; executor: ExecutorRef }
+  | { kind: "remoteBot"; key: string; revision: string; id: string | null }
   | { kind: "machine"; key: string; revision: string }
   | { kind: "peer"; key: string; id: string; version: number; task?: string; provider?: string; revision?: string };
 export type Entry = { label: string; hint?: string; category: keyof ReturnType<typeof group>; ref: Ref; disabled?: string };
@@ -368,6 +369,8 @@ export async function material(ctx: Env, b: Binding, detail = false): Promise<Ma
         return fail();
       return { title, text: historyText(await summary(await client.timeline(r.id))) };
     }
+    case "remoteBot":
+      return { title, text: remoteBotLabel(ctx, r) + " · " + phrase.remoteBot() };
     case "machine": {
       const host = peerMachine(ctx, r);
       return { title, text: host.name + " · " + phrase.machineChat() };
@@ -379,16 +382,23 @@ export async function material(ctx: Env, b: Binding, detail = false): Promise<Ma
   }
 }
 
-export function peerMachine(ctx: Env, r: Extract<Ref, { kind: "machine" }>) {
+export function peerMachine(ctx: Env, r: Extract<Ref, { kind: "machine" | "remoteBot" }>) {
   const catalog = ctx.lan?.catalogs.get(r.key);
   if (!catalog?.name || !catalog.assistants || catalog.error || !ctx.lan?.status?.enabled ||
     !ctx.lan.status.links.some((l) => l.key === r.key && l.revision === r.revision)) return fail();
-  return { name: catalog.name, agents: catalog.assistants };
+  return { name: catalog.name, agents: catalog.assistants, bots: catalog.bots };
+}
+
+export function remoteBotLabel(ctx: Env, r: Extract<Ref, { kind: "remoteBot" }>) {
+  const host = peerMachine(ctx, r);
+  const bot = host.bots?.find((b) => b.id === r.id);
+  if (!bot) return fail();
+  return host.name + " · " + bot.name;
 }
 
 export function peerProject(ctx: Env, r: Extract<Ref, { kind: "peer" }>) {
   const catalog = ctx.lan?.catalogs.get(r.key);
-  const p = catalog?.projects.find((p) => p.id === r.id && p.version === r.version && p.allowed);
+  const p = catalog?.projects.find((p) => p.id === r.id && p.version === r.version);
   if (
     !p ||
     catalog?.error ||

@@ -3,7 +3,7 @@ mod api;
 mod bot;
 pub mod coordinator;
 pub use api::WorkflowCall;
-pub use bot::{Autonomy, BotCall, BotProfile};
+pub use bot::{Autonomy, BotCall, BotListing, BotProfile};
 pub mod delivery;
 pub(crate) mod devices;
 pub use devices::matches_device_tool;
