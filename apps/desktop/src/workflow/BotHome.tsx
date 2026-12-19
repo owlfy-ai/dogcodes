@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { CoreClient, ProjectSummary, TaskSummary } from "@dogcodes/protocol";
 import { ulid } from "ulid";
 import { BotAvatar } from "./BotAvatar";
-import { BotTools, BotIcon } from "./BotNavigation";
+import { BotTools, BotIcon, BotMenu } from "./BotNavigation";
 import { enabledAgents, readAgentPreferences } from "../agentPreferences";
 import { ProjectPicker } from "../ProjectPicker";
+import { SentPrompt } from "../composer/SentPrompt";
 import { ComposerForm } from "../composer/ComposerForm";
 import { ComposerVoiceInput } from "../ComposerVoiceInput";
 import { ConfirmDialog } from "../AppDialog";
@@ -19,7 +20,7 @@ import { pickCopy } from "../i18n/workflowDetail";
 import { AgentIcon, providerLabel } from "../agentPresentation";
 import { BotModelPicker, useBotRuntimes } from "./BotModelPicker";
 import { BotSettings, type Settings } from "./BotSettings";
-import type { MemoryEntry, Plan, Workflow, WorkflowControl, WorkflowRequest } from "./types";
+import type { WorkflowNode, MemoryEntry, Plan, Workflow, WorkflowControl, WorkflowRequest } from "./types";
 import "./bot.css";
 import { deliveryIssue } from "../i18n/delivery";
 import { BotRun } from "./BotRun";
@@ -30,12 +31,27 @@ type MemoryChange = { projectId: string | null } & (
   | { action: "forget"; id: string; version: number }
 );
 
+type DraftNode = Pick<WorkflowNode, "id" | "kind" | "inputs">;
+
+function draftStages(nodes: DraftNode[]) {
+  const levels = new Map<string, number>();
+  const stages: DraftNode[][] = [];
+  for (const node of nodes) {
+    const level = Math.max(0, ...node.inputs.map(id => (levels.get(id) ?? -1) + 1));
+    levels.set(node.id, level);
+    (stages[level] ??= []).push(node);
+  }
+  return stages;
+}
+
 export type Item = {
+  thread?:number;
   sequence: number;
   at: number;
   event: string;
   data: {
     requestId?: string;
+    nodes?: DraftNode[];
     text?: string;
     name?: string;
     node?: string;
@@ -67,7 +83,7 @@ export type Item = {
     };
   };
 };
-type Page = { cursor: number; pending: boolean; items: Item[]; more: boolean };
+type Page = { context?:Item[]; cursor: number; pending: boolean; items: Item[]; more: boolean };
 type Decision = {
   flow: Workflow;
   control: WorkflowControl | { action: "instruct"; nodeId: string; text: string; requestId: string };
@@ -91,7 +107,7 @@ export function BotHome({
   historyError,
   historyReady,
   onOpenTask,
-  tools,
+  tools, heading, home, showChat,
   onName,
   onOpenFolder,
   page,
@@ -99,6 +115,7 @@ export function BotHome({
   setText,
 }: {
   botId?: string | null;
+  heading?:HTMLElement|null; home:boolean; showChat:()=>void;
   tools?: HTMLElement | null;
   onName?: (name: string) => void;
   onOpenFolder?: () => void;
@@ -130,14 +147,38 @@ export function BotHome({
   const [editing, setEditing] = useState<"main" | "memory" | "agent" | null>(null);
   const editTrigger = useRef<HTMLButtonElement>(null);
   const memoryTrigger = useRef<HTMLButtonElement>(null);
-  const [items, setItems] = useState<Item[]>([]);
+  const [feed, setItems] = useState<Item[]>([]);
+  const thread = feed.at(-1)?.thread ?? 0;
+  const { chats, items } = useMemo(() => {
+    const chats = new Map<number, Item>();
+    const runs = new Set<string>();
+    for (const row of feed) {
+      const key = row.thread ?? 0;
+      if (row.event === "bot.user") {
+        const first = chats.get(key) ?? row;
+        chats.delete(key);
+        chats.set(key, first);
+      }
+      if (key !== thread) continue;
+      const reply = row.data.response;
+      const id = reply?.dispatch?.id ?? reply?.started;
+      if (id) runs.add(id);
+    }
+    const items = feed.filter((row) => {
+      if (row.event === "bot.reset") return false;
+      if (row.event.startsWith("workflow.") || row.event === "bot.steered")
+        return runs.has(row.data.workflowId ?? "") || (thread === 0 && row.thread === undefined);
+      return (row.thread ?? 0) === thread;
+    });
+    return { chats, items };
+  }, [feed, thread]);
   const [more, setMore] = useState(false);
   const [pending, setPending] = useState(false);
   const [busy, setBusy] = useState(false);
   const [savedLink, setSavedLink] = useState("");
   const [memoryDialog, setMemoryDialog] = useState<{ sequence: number; change: MemoryChange; old?: string } | null>(null);
   const [appliedChange, setAppliedChange] = useState<number | null>(null);
-  const input = useRef<HTMLTextAreaElement>(null);
+  const input = useRef<HTMLElement>(null);
   useEffect(() => {
     setEditing(null);
   }, [page]);
@@ -147,12 +188,13 @@ export function BotHome({
   const notice = error || profileError || inboxError || historyError;
   const [refresh, reload] = useState(0);
   const [confirm, setConfirm] = useState<Decision | null>(null);
-  const [reset, setReset] = useState(false);
+
   const [loading, setLoading] = useState(true);
   const spinner = useLoadingVisibility(loading);
   const list = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
   const cursor = useRef(0);
+  const oldest = useRef<number | undefined>(undefined);
   const workflow = workflows.find((w) => w.id === linked);
   const projectId = workflow?.plan.projectId ?? scope;
   const shownProject = projects.find((p) => p.projectId === projectId);
@@ -168,10 +210,14 @@ export function BotHome({
   };
   const submitted = useRef<string | null>(null);
   const sending = useRef<{ key: string; id: string } | null>(null);
-  const lastTurn = items
+  const lastTurn = feed
     .slice()
     .reverse()
     .find((item) => ["bot.user", "bot.reply", "bot.reset"].includes(item.event));
+  const draft = pending && lastTurn?.event === "bot.user" && lastTurn.data.requestId
+    ? items.slice().reverse().find(row => row.event === "bot.plan" && row.data.requestId === lastTurn.data.requestId)
+    : undefined;
+  const stages = draftStages(draft?.data.nodes ?? []);
   useEffect(() => {
     if (lastTurn?.data.requestId !== submitted.current || !lastTurn?.data.response?.started) return;
     const started = workflows.find((w) => w.id === lastTurn.data.response?.started);
@@ -237,10 +283,13 @@ export function BotHome({
         });
         if (!alive) return;
         setInboxError("");
-        if (!cursor.current) setMore(page.more);
+        if (!cursor.current) {
+          setMore(page.more);
+          oldest.current = page.items.at(-1)?.sequence;
+        }
         else if (page.more) delay = 0;
         cursor.current = page.cursor;
-        add(page.items);
+        add([...(page.context ?? []), ...page.items]);
         setPending(page.pending);
         if (page.pending && delay) delay = 800;
       } catch (e) {
@@ -268,9 +317,10 @@ export function BotHome({
     try {
       const page = await request<Page>({
         type: "bot",
-        request: { action: "inbox", before: items[0]?.sequence },
+        request: { action: "inbox", before: oldest.current },
       });
       follow.current = false;
+      oldest.current = page.items.at(-1)?.sequence;
       add(page.items);
       setMore(page.more);
       requestAnimationFrame(() => {
@@ -362,19 +412,31 @@ export function BotHome({
       setBusy(false);
     }
   }
-  async function startTopic() {
+  const drafts = useRef(new Map<number, {text:string; scope:string; linked:string|null}>());
+  async function startTopic(resume?: number) {
+    if (busy || pending) return;
     setBusy(true);
     try {
-      await request({ type: "bot", request: { action: "reset", requestId: commandId() } });
-      connect(null);
-      setScope("");
-      setText("");
+      await request({ type: "bot", request: resume === undefined
+        ? { action: "reset", requestId: commandId() }
+        : { action: "resume_chat", requestId: commandId(), thread:resume } });
+      drafts.current.set(thread,{text,scope,linked});
+      const draft = resume === undefined ? undefined : drafts.current.get(resume);
+      const previous = resume === undefined ? undefined :
+        feed.slice().reverse().find(row=>(row.thread ?? 0)===resume && row.event==="bot.user");
+      submitted.current = null;
+      sending.current = null;
+      showChat();
+      link(draft ? draft.linked : previous?.data.workflowId ?? null);
+      setScope(draft?.scope ?? previous?.data.projectId ?? "");
+      setText(draft?.text ?? "");
+      setError("");
+      input.current?.focus();
       follow.current = true;
       reload((r) => r + 1);
     } catch (e) {
       setError(String(e));
     } finally {
-      setReset(false);
       setBusy(false);
     }
   }
@@ -533,6 +595,7 @@ export function BotHome({
   }
   function render(item: Item) {
     const { event, data, sequence } = item;
+    if (event === "bot.plan") return null;
     const flow = data.workflowId ? byId.get(data.workflowId) : undefined;
     const runId = data.response?.dispatch?.id ?? data.response?.started;
     const targetId =
@@ -559,12 +622,6 @@ export function BotHome({
       read_report: c.reportRead,
     };
     const toolLabels = [...new Set(reply?.tools?.map((t) => toolNames[t]).filter(Boolean))];
-    if (event === "bot.reset")
-      return (
-        <div key={sequence} className="bot-separator">
-          {c.fresh}
-        </div>
-      );
     if (event === "bot.user" || event === "bot.reply")
       return (
         <article key={sequence} className={event === "bot.user" ? "bot-user" : "bot-reply"}>
@@ -575,7 +632,7 @@ export function BotHome({
               : providerLabel(reply.orchestrator))} ·{" "}
             {[...sources].join(" + ") || c.noProject} · {time}
           </small>
-          {data.text && <p>{data.text}</p>}
+          {data.text && (event === "bot.user" ? <SentPrompt text={data.text} /> : <p>{data.text}</p>)}
           {!!toolLabels.length && <small>{toolLabels.join(" · ")}</small>}
           {reply?.error && reply.saved && <small>{c.saved} · {reply.saved.projectId ? a.scoped : a.global}</small>}
           {reply?.decision && (
@@ -610,6 +667,7 @@ export function BotHome({
               {reply.error === "not_saved"
                 ? c.notSaved
                 : reply.error === "quota_exhausted" ? c.quotaExhausted
+                : reply.error === "mcp_unavailable" ? c.mcpUnavailable
                 : reply.error === "runtime_unavailable"
                 ? c.runtimeUnavailable
                 : reply.error === "project_changed"
@@ -666,9 +724,20 @@ export function BotHome({
       activeRun.state === "running" &&
       activeRun.runId === liveStep.binding?.runId &&
       activeRun.turnId === liveStep.binding?.turnId);
+  const recent = new Map(Array.from(chats, ([id, row]) => [id, row.data.text ?? c.chat]));
+  for (const [id, draft] of drafts.current) {
+    if (!recent.has(id) && id !== thread && draft.text.trim()) recent.set(id, draft.text);
+  }
   const title = selected?.action === "instruct" ? c.check : selected ? detail[selected.action] : c.control;
   return (
-    <section className={"bot-home" + (!items.length && !spinner.pending && !pending ? " bot-start" : "")}>
+    <>
+    <BotMenu target={heading} name={profile?.name ?? "DogCodes"} disabled={!profile || busy || pending}
+      edit={trigger => { editTrigger.current = trigger; setEditing("main"); }}
+      memory={() => editMemory(projectId)}
+      recent={Array.from(recent, ([id,label])=>({id,label,current:thread===id && home,
+        select:()=>id===thread ? showChat() : void startTopic(id)})).reverse()}
+      more={more} older={()=>void older()}/>
+    <section style={home ? undefined : {display:"none"}} className={"bot-home" + (!items.length && !spinner.pending && !pending ? " bot-start" : "")}>
       {editing && settings && (
         <BotSettings client={client} initial={settings} request={request} section={editing}
           returnFocus={editTrigger}
@@ -682,20 +751,10 @@ export function BotHome({
         <button
           className="bot-plain"
           type="button"
-          data-tooltip={c.settings}
-          aria-label={c.settings}
-          disabled={!profile || busy || pending}
-          onClick={event => { editTrigger.current = event.currentTarget; setEditing("main"); }}
-        >
-          <BotIcon name="settings" />
-        </button>
-        <button
-          className="bot-plain"
-          type="button"
           data-tooltip={c.reset}
           aria-label={c.reset}
           disabled={busy || pending}
-          onClick={() => setReset(true)}
+          onClick={() => void startTopic()}
         >
           <BotIcon name="edit" />
         </button>
@@ -716,7 +775,7 @@ export function BotHome({
           follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
         }}
       >
-        {more && (
+        {more && (items.length>0 || !feed.some(row=>row.sequence===thread)) && (
           <button disabled={busy} onClick={() => void older()}>
             {c.more}
           </button>
@@ -733,10 +792,19 @@ export function BotHome({
         {pending ? (
           <div className="bot-thinking">
             {profile?.executor && <AgentIcon providerId={profile.executor.providerId} size="small" />}
-            <LoadingStatus>{run.thinking}</LoadingStatus>
+            <LoadingStatus>{draft ? run.planning : run.thinking}</LoadingStatus>
+            {stages.length > 0 && (
+              <ol className="br-draft" aria-live="polite" aria-label={run.planning}>
+                {stages.map((stage, index) => (
+                  <li key={index}>
+                    {stage.map(node => <span key={node.id}>{detail.kind[node.kind]}</span>)}
+                  </li>
+                ))}
+              </ol>
+            )}
           </div>
         ) : (
-          items.at(-1)?.event === "bot.user" && <p>{c.interrupted}</p>
+          lastTurn?.event === "bot.user" && items.includes(lastTurn) && <p>{c.interrupted}</p>
         )}
       </div>
       {notice && <div role="alert">{notice}</div>}
@@ -780,10 +848,10 @@ export function BotHome({
             )}
           </div>
           <ComposerForm context={{
-              scope: "bot:" + (botId ?? "default") + ":" + projectId, bot: true, project: shownProject, projects, tasks, timeline: [], client,
+              scope: "bot:" + (botId ?? "default") + ":" + thread + ":" + projectId, bot: true, project: shownProject, projects, tasks, timeline: [], client,
               botMessages: items.filter(item=>item.event==="bot.user" || item.event==="bot.reply")
                 .map(item=>({id:String(item.sequence),text:item.data.response?.text ?? item.data.text ?? ""})),
-              agents: runtimes.options, current: profile?.executor ?? runtimes.automatic, start: () => setReset(true),
+              agents: runtimes.options, current: profile?.executor ?? runtimes.automatic, start: () => void startTopic(),
               memory: () => setEditing("memory"),
             }}
             submit={(event, message) => { event.preventDefault(); void send(message); }}
@@ -882,17 +950,7 @@ export function BotHome({
           )}
         </ConfirmDialog>
       )}
-      {reset && (
-        <ConfirmDialog
-          title={c.reset}
-          confirmLabel={c.go}
-          busy={busy}
-          onCancel={() => setReset(false)}
-          onConfirm={() => void startTopic()}
-        >
-          <p>{c.resetBody}</p>
-        </ConfirmDialog>
-      )}
     </section>
+    </>
   );
 }

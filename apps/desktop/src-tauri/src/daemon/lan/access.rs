@@ -1,34 +1,18 @@
 //! Interactive resources belong to a paired link, not just a project. A known
 //! PTY id, task id or an existing project grant alone never confers control.
 use super::super::ServiceControl;
-use super::{Grant, Shared, catalog::Project, identity};
+use super::{Grant, Shared, catalog::Project};
 use crate::terminal_host::{LaunchIntent, ProjectLaunchRequest, TerminalInfo};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use tokio::sync::watch;
-use tokio::{
-    sync::oneshot,
-    time::{Duration, timeout},
-};
 type Result<T> = std::result::Result<T, String>;
-#[derive(Clone, Copy, PartialEq, Default, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(super) enum Policy {
-    #[default]
-    Ask,
-    Allow,
-    Deny,
-}
 #[derive(Clone, Copy, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) enum Device {
-    Terminal,
-    Run,
     Browser,
     Phone,
-    Preview,
-    Git,
 }
 #[derive(Serialize, Deserialize)]
 #[serde(
@@ -67,14 +51,6 @@ pub(super) enum Terminal {
         epoch: String,
     },
 }
-struct Request {
-    peer: String,
-    link: String,
-    project: Project,
-    device: Device,
-    detail: String,
-    result: oneshot::Sender<bool>,
-}
 struct Owned {
     peer: String,
     link: String,
@@ -95,7 +71,6 @@ struct Binding {
 #[derive(Default)]
 pub(super) struct Access {
     pub local: Vec<super::bridge::Local>,
-    pending: BTreeMap<String, Request>,
     terminals: BTreeMap<String, Owned>,
     // A device grant stays bound to this link and task for this runtime.
     devices: Vec<Binding>,
@@ -129,8 +104,6 @@ impl Access {
         project: Project,
         route: super::bridge::Route,
     ) -> watch::Receiver<()> {
-        self.pending
-            .retain(|_, p| p.peer != peer || p.device != scope.device || p.project != project);
         self.devices.retain(|b| {
             !(b.link == scope.link && b.task == scope.task && b.device == scope.device)
         });
@@ -197,39 +170,15 @@ impl Access {
     }
     pub(super) fn release(&mut self, peer: &str) {
         self.devices.retain(|b| b.peer != peer);
-        self.pending.retain(|_, p| {
-            p.peer != peer || matches!(p.device, Device::Terminal | Device::Run | Device::Git)
-        });
     }
     pub(super) fn sharing(&self, peer: &str) -> bool {
         self.devices.iter().any(|b| b.peer == peer)
     }
 
-    pub(super) fn pending(&mut self, grants: &BTreeMap<String, Grant>) -> Vec<Value> {
-        self.pending.retain(|_, r| {
-            !r.result.is_closed()
-                && grants
-                    .get(&r.peer)
-                    .is_some_and(|g| g.id == r.link && g.can_operate(&r.project))
-        });
-        self.pending.iter().map(|(id,r)|json!({"id":id,"name":grants[&r.peer].name,"device":r.device,"detail":r.detail,"project":r.project})).collect()
-    }
     pub(super) fn revoke(&mut self, peer: &str, project: Option<&str>) -> Vec<(String, String)> {
         let matches = |key: &str, id: &str| key == peer && project.is_none_or(|p| p == id);
-        self.pending.retain(|_, r| !matches(&r.peer, &r.project.id));
         self.devices
             .retain(|binding| !matches(&binding.peer, &binding.project.id));
-        self.revoke_terminals(peer, project)
-    }
-    pub(super) fn revoke_terminals(
-        &mut self,
-        peer: &str,
-        project: Option<&str>,
-    ) -> Vec<(String, String)> {
-        let matches = |key: &str, id: &str| key == peer && project.is_none_or(|p| p == id);
-        self.pending.retain(|_, r| {
-            !matches(&r.peer, &r.project.id) || !matches!(r.device, Device::Run | Device::Terminal)
-        });
         let mut close = vec![];
         self.terminals.retain(|id, r| {
             if matches(&r.peer, &r.project.id) {
@@ -252,26 +201,18 @@ impl Shared {
         task: &str,
         device: Device,
     ) -> Result<Value> {
-        if !matches!(device, Device::Browser | Device::Phone) {
-            return Err("Denied".into());
-        }
-        {
-            let state = self.state.lock().await;
-            if state.access.devices.iter().any(|b| {
-                b.route.is_none()
-                    && b.link == g.id
-                    && b.task == task
-                    && b.project == *project
-                    && b.device == device
-            }) {
-                return Ok(json!(true));
-            }
-        }
-        self.consent(peer, g, project, device, String::new())
-            .await?;
         let mut state = self.state.lock().await;
         if state.config.grants.get(peer) != Some(g) {
             return Err("Denied".into());
+        }
+        if state.access.devices.iter().any(|b| {
+            b.route.is_none()
+                && b.link == g.id
+                && b.task == task
+                && b.project == *project
+                && b.device == device
+        }) {
+            return Ok(json!(true));
         }
         state.access.devices.retain(|b| {
             !(b.route.is_some() && b.link == g.id && b.task == task && b.device == device)
@@ -292,84 +233,6 @@ impl Shared {
             lease,
         });
         Ok(json!(true))
-    }
-
-    pub(super) async fn answer(&self, id: String, allow: bool, always: bool) -> super::Result<()> {
-        let mut state = self.state.lock().await;
-        let r = state
-            .access
-            .pending
-            .remove(&id)
-            .filter(|r| !r.result.is_closed())
-            .ok_or(super::Error::Expired)?;
-        if allow && always && r.device == Device::Terminal {
-            let mut config = state.config.clone();
-            let g = config
-                .grants
-                .get_mut(&r.peer)
-                .filter(|g| g.id == r.link && g.can_operate(&r.project))
-                .ok_or(super::Error::Denied)?;
-            g.terminal = Policy::Allow;
-            identity::save(&self.directory, &config)?;
-            state.config = config;
-        }
-        let _ = r.result.send(allow);
-        Ok(())
-    }
-    pub(super) async fn consent(
-        &self,
-        peer: &str,
-        grant: &Grant,
-        project: &Project,
-        device: Device,
-        detail: String,
-    ) -> Result<()> {
-        if grant.trusted {
-            return Ok(());
-        }
-        if matches!(device, Device::Terminal | Device::Run) {
-            if grant.terminal == Policy::Allow {
-                return Ok(());
-            }
-            if grant.terminal == Policy::Deny && device == Device::Terminal {
-                return Err("Denied".into());
-            }
-        }
-        let (send, receive) = oneshot::channel();
-        {
-            let mut s = self.state.lock().await;
-            if s.config.grants.get(peer) != Some(grant) {
-                return Err("Denied".into());
-            }
-            s.access.pending.retain(|_, r| !r.result.is_closed());
-            if s.access.pending.len() >= 12
-                || s.access
-                    .pending
-                    .values()
-                    .any(|r| r.peer == peer && r.device == device)
-            {
-                return Err("Busy".into());
-            }
-            s.access.pending.insert(
-                uuid::Uuid::new_v4().to_string(),
-                Request {
-                    peer: peer.into(),
-                    link: grant.id.clone(),
-                    project: project.clone(),
-                    device,
-                    detail,
-                    result: send,
-                },
-            );
-        }
-        if matches!(
-            timeout(Duration::from_secs(35), receive).await,
-            Ok(Ok(true))
-        ) {
-            Ok(())
-        } else {
-            Err("Rejected".into())
-        }
     }
 
     pub(super) async fn terminal(
@@ -417,9 +280,9 @@ impl Shared {
                 .terminals
                 .get(&id)
                 .filter(|r| owns(r))
-                .map(|r| (r.epoch.clone(), r.shell))
+                .map(|r| r.epoch.clone())
         };
-        if let Some((epoch, shell)) = existing {
+        if let Some(epoch) = existing {
             let info = host.get(&id)?;
             if info.epoch != epoch {
                 return Err(denied());
@@ -427,9 +290,7 @@ impl Shared {
             return match command {
                 Terminal::Get { .. } => Ok(json!(info)),
                 Terminal::Read { after, .. } => Ok(json!(host.read(&id, after).await?)),
-                Terminal::Input { request, .. }
-                    if request["terminalId"] == id && (shell || g.terminal == Policy::Allow) =>
-                {
+                Terminal::Input { request, .. } if request["terminalId"] == id => {
                     host.input_operation(&format!("lan:{}", g.id), request)
                         .await
                 }
@@ -460,35 +321,13 @@ impl Shared {
                 json!(task),
             )
             .await?;
-            let row = catalog["directories"][req.directory_index]["commands"]
+            catalog["directories"][req.directory_index]["commands"]
                 .as_array()
                 .and_then(|v| v.iter().find(|v| v["id"] == req.command_id))
                 .ok_or_else(denied)?;
             if catalog["generation"] != req.generation {
                 return Err(denied());
             }
-            self.consent(
-                peer,
-                g,
-                project,
-                Device::Run,
-                row["command"].as_str().ok_or_else(denied)?.into(),
-            )
-            .await?;
-        } else {
-            self.consent(
-                peer,
-                g,
-                project,
-                Device::Terminal,
-                if project.target.is_some() {
-                    "SSH"
-                } else {
-                    std::env::consts::OS
-                }
-                .into(),
-            )
-            .await?;
         }
         let _gate = self.project_gate.read().await;
         let snapshot = self.core.bootstrap().await.map_err(|_| denied())?;
@@ -497,7 +336,7 @@ impl Shared {
             .config
             .grants
             .get(peer)
-            .filter(|v| v.id == g.id && v.trusted == g.trusted && v.can_operate(project))
+            .filter(|v| v.id == g.id && v.can_operate(project))
             .ok_or_else(denied)?;
         super::chat::checked_task(&snapshot, current, &project.id, task).map_err(|_| denied())?;
         let p = snapshot
@@ -505,7 +344,7 @@ impl Shared {
             .iter()
             .find(|p| p.project_id.as_str() == project.id && p.stream_version == project.version)
             .ok_or_else(denied)?;
-        if host.get(&id).is_ok() || shell && current.terminal == Policy::Deny {
+        if host.get(&id).is_ok() {
             return Err(denied());
         }
         let info: TerminalInfo = match command {

@@ -2629,14 +2629,33 @@ impl AgentDriver for AcpDriver {
         thinking: Option<&str>,
         system: &str,
     ) -> Result<SessionHandle, DriverError> {
+        self.create_planning_session(directory, model, thinking, system, None)
+            .await
+    }
+    fn supports_planning_mcp(&self) -> bool {
+        self.supports_orchestrator()
+    }
+    async fn create_planning_session(
+        &self,
+        directory: &str,
+        model: Option<&str>,
+        thinking: Option<&str>,
+        system: &str,
+        server: Option<&driver_api::AppMcp>,
+    ) -> Result<SessionHandle, DriverError> {
+        if server.is_some_and(|s| !s.is_planner() || !self.supports_planning_mcp()) {
+            return Err(DriverError::CapabilityUnavailable(
+                "invalid planning capability".into(),
+            ));
+        }
         if !self.shared.orchestrator || !self.supports_orchestrator() {
             return Err(DriverError::CapabilityUnavailable(
                 "isolated ACP driver required".into(),
             ));
         }
         let provider = self.executor.provider_id.as_str();
-        let request = orchestrator::prepare(provider, directory, system)?;
-        let launch = orchestrator::Launch::new(
+        let request = orchestrator::prepare_scoped(provider, directory, system, server)?;
+        let mut launch = orchestrator::Launch::new(
             provider,
             self.shared.launch.args.clone(),
             std::path::Path::new(directory),
@@ -2644,6 +2663,9 @@ impl AgentDriver for AcpDriver {
             thinking,
             system,
         )?;
+        if let Some(mcp) = server {
+            launch.enable_planner(provider, mcp, directory)?;
+        }
         self.bot_launch
             .set(launch)
             .map_err(|_| DriverError::Protocol("duplicate orchestrator session".into()))?;

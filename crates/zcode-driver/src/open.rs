@@ -263,7 +263,11 @@ fn session_params(request: &SessionRequest, orchestrator: bool) -> serde_json::V
     if orchestrator {
         // ZCode treats a missing list as unrestricted. No native tool
         // matches this allowlist, including newly added tools.
-        params["toolAllowlist"] = json!(["dogcodes-no-native-tools"]);
+        params["toolAllowlist"] = if matches!(request.app_mcps.as_slice(),[s] if s.is_planner()) {
+            json!(["mcp__dogcodes_orchestrator__*"])
+        } else {
+            json!(["dogcodes-no-native-tools"])
+        };
         params["titleGenerationEnabled"] = json!(false);
         params["dynamicWorkflowEnabled"] = json!(false);
         params["offPeakToolEnabled"] = json!(false);
@@ -299,6 +303,23 @@ mod tests {
         assert_eq!(bot["offPeakToolEnabled"], false);
         assert_eq!(bot["titleGenerationEnabled"], false);
         assert_eq!(bot["persistence"], "deferred");
+        let mut request = request;
+        request.app_mcps.push(driver_api::AppMcp {
+            name: "dogcodes_orchestrator".into(),
+            command: "dogcodes".into(),
+            args: vec![
+                "--orchestrator-mcp".into(),
+                "127.0.0.1:1".into(),
+                "test".into(),
+            ],
+            directory: "/tmp".into(),
+        });
+        let scoped = session_params(&request, true);
+        assert_eq!(
+            scoped["toolAllowlist"],
+            json!(["mcp__dogcodes_orchestrator__*"])
+        );
+        assert_eq!(scoped["mcpServers"][0]["name"], "dogcodes_orchestrator");
         assert!(
             session_params(&request, false)
                 .get("toolAllowlist")

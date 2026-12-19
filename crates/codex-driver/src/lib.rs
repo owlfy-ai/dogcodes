@@ -672,6 +672,25 @@ impl AgentDriver for CodexDriver {
         thinking: Option<&str>,
         system: &str,
     ) -> Result<SessionHandle, DriverError> {
+        self.create_planning_session(directory, model, thinking, system, None)
+            .await
+    }
+    fn supports_planning_mcp(&self) -> bool {
+        self.execution_target().is_local()
+    }
+    async fn create_planning_session(
+        &self,
+        directory: &str,
+        model: Option<&str>,
+        thinking: Option<&str>,
+        system: &str,
+        server: Option<&driver_api::AppMcp>,
+    ) -> Result<SessionHandle, DriverError> {
+        if server.is_some_and(|s| !s.is_planner() || !self.supports_planning_mcp()) {
+            return Err(DriverError::CapabilityUnavailable(
+                "invalid planning capability".into(),
+            ));
+        }
         if !self.supports_orchestrator() {
             return Err(DriverError::CapabilityUnavailable(
                 "local orchestrator required".into(),
@@ -681,7 +700,7 @@ impl AgentDriver for CodexDriver {
             &SessionRequest {
                 working_directory: directory.into(),
                 permission_mode: Some("hub-analysis".into()),
-                app_mcps: vec![],
+                app_mcps: server.cloned().into_iter().collect(),
                 additional_directories: vec![],
             },
             model,

@@ -29,11 +29,13 @@ async fn authorize_resource(label: &str, state: &DesktopState, id: &str) -> Resu
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn core_terminal_open(
     window: tauri::WebviewWindow,
     state: tauri::State<'_, DesktopState>,
     project_id: String,
     directory_index: usize,
+    task_id: Option<String>,
     operation_id: String,
     cols: u16,
     rows: u16,
@@ -51,10 +53,24 @@ pub async fn core_terminal_open(
         .iter()
         .find(|p| p.project_id.as_str() == project_id)
         .ok_or("backendText.projectMissing")?;
-    let path = std::iter::once(&project.path)
-        .chain(&project.additional_directories)
-        .nth(directory_index)
-        .ok_or("backendText.m3149b9e1")?;
+    let path = if let Some(id) = &task_id {
+        snapshot
+            .tasks
+            .iter()
+            .find(|t| {
+                t.task_id.as_str() == id
+                    && t.project_id == project.project_id
+                    && directory_index == 0
+                    && project.target_id.is_none()
+            })
+            .and_then(|t| t.working_directory.as_ref())
+            .ok_or("backendText.ma0931a4c")?
+    } else {
+        std::iter::once(&project.path)
+            .chain(&project.additional_directories)
+            .nth(directory_index)
+            .ok_or("backendText.m3149b9e1")?
+    };
     state
         .core
         .terminal_start(LaunchIntent {
@@ -62,7 +78,7 @@ pub async fn core_terminal_open(
             operation_id,
             project_id,
             directory_index,
-            task_id: None,
+            task_id,
             command_id: None,
             label: "backendText.me2a76ef1".into(),
             cwd: path.into(),

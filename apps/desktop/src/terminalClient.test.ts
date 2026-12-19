@@ -63,3 +63,18 @@ it("freezes the stream target before sharing the initial info with the view", as
   expect(connection.id).toBe(info.id);
   expect(invoke).toHaveBeenCalledExactlyOnceWith("core_terminal_read", { id: info.id, after: 0 });
 });
+
+it("binds shells to the child task and rejects a different task's terminal", async () => {
+  vi.mocked(invoke).mockResolvedValueOnce(info);
+  await expect(terminalClient.open("project", 0, 80, 24, vi.fn(), "one", "child")).rejects.toThrow();
+  vi.mocked(invoke)
+    .mockRejectedValueOnce(new Error("not launched"))
+    .mockResolvedValueOnce({ ...info, taskId: "child" })
+    .mockImplementation(() => new Promise(() => {}));
+  const connection = await terminalClient.open("project", 0, 80, 24, vi.fn(), "one", "child");
+  connection.detach();
+  expect(invoke).toHaveBeenCalledWith(
+    "core_terminal_open",
+    expect.objectContaining({ taskId: "child", projectId: "project" })
+  );
+});

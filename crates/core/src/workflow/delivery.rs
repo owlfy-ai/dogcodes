@@ -210,7 +210,7 @@ fn valid_definition(v: &Verification, plan: &Plan) -> bool {
     };
     v.definition == expected && evidence::valid(plan, v)
 }
-fn passed(policy: &DeliveryPolicy, d: &Delivery, plan: &Plan) -> bool {
+pub(super) fn passed(policy: &DeliveryPolicy, d: &Delivery, plan: &Plan) -> bool {
     policy.checks.iter().all(|check| {
         d.checks.iter().any(|v| {
             v.check == *check
@@ -1125,7 +1125,77 @@ impl Core {
         self.workflow(id).await
     }
 
+    // Only reverse the recorded local patch. No reset, index mutation, or remote operations.
+    pub(super) async fn undo_adoption(
+        self: &Arc<Self>,
+        id: WorkflowId,
+        version: u64,
+        head: String,
+    ) -> Result<Workflow, CoreError> {
+        let core = self.clone();
+        tokio::spawn(async move {
+            let _guard = core.workflow_adoption.lock().await;
+            let w = core.workflow(&id).await?;
+            if w.version != version
+                || w.status != Status::Completed
+                || w.delivery.as_ref().and_then(|d| d.adopted.as_ref()) != Some(&head)
+            {
+                return Err(invalid("delivery_changed"));
+            }
+            let patch = core.prepare_patch(&w, &head, true).await?;
+            if core.patch_target(&w.plan, true).await? != patch.path
+                || core.workflow(&id).await?.version != version
+            {
+                return Err(invalid("project_changed"));
+            }
+            patch.apply(true).await?;
+            if let Err(error) = core
+                .record_workflow(&id, version, Change::AdoptionUndone { head }, None)
+                .await
+            {
+                if patch.apply(false).await.is_err() {
+                    return Err(invalid("rollback_conflict"));
+                }
+                return Err(error);
+            }
+            core.workflow(&id).await
+        })
+        .await
+        .map_err(|_| invalid("undo interrupted"))?
+    }
+
+    async fn patch_target(&self, plan: &Plan, undo: bool) -> Result<String, CoreError> {
+        let policy = plan
+            .delivery
+            .as_ref()
+            .ok_or_else(|| invalid("missing delivery"))?;
+        // After adoption even a formerly clean project is dirty. Check the
+        // original commit here and compare every touched file in apply().
+        if undo && policy.shadow.is_none() && policy.source_head.is_none() {
+            let project = self.bound_project(plan).await?;
+            if project.target_id.is_some()
+                || !project.additional_directories.is_empty()
+                || git::source_head(Path::new(&project.path))
+                    .await
+                    .map_err(invalid)?
+                    != policy.base
+            {
+                return Err(invalid("project_changed"));
+            }
+            return Ok(project.path);
+        }
+        self.delivery_target(plan).await
+    }
+
     async fn adoption_patch(&self, w: &Workflow, head: &str) -> Result<AdoptionPatch, CoreError> {
+        self.prepare_patch(w, head, false).await
+    }
+    async fn prepare_patch(
+        &self,
+        w: &Workflow,
+        head: &str,
+        undo: bool,
+    ) -> Result<AdoptionPatch, CoreError> {
         let policy = w
             .plan
             .delivery
@@ -1135,8 +1205,8 @@ impl Core {
             .delivery
             .as_ref()
             .ok_or_else(|| invalid("delivery missing"))?;
-        let path = self.delivery_target(&w.plan).await?;
-        if !policy.candidates {
+        let path = self.patch_target(&w.plan, undo).await?;
+        if !undo && !policy.candidates {
             evidence::verify_current(w).await?;
             if !git::candidate(d).is_dir() {
                 return Err(invalid("workspace_missing"));
@@ -1166,16 +1236,49 @@ impl Core {
         .await
         .map_err(invalid)?;
         let project = Path::new(&path);
-        git::run(
-            project,
-            &["apply", "--check", "--whitespace=nowarn", "--", arg],
-        )
-        .await
-        .map_err(invalid)?;
-        if self.delivery_target(&w.plan).await? != path {
+        let mut args = vec!["apply", "--check", "--whitespace=nowarn"];
+        if undo {
+            args.push("--reverse");
+            if policy.shadow.is_none() {
+                let touched = git::run(
+                    &git::db(d),
+                    &[
+                        "diff",
+                        "--no-renames",
+                        "--name-only",
+                        "-z",
+                        &policy.base,
+                        head,
+                        "--",
+                    ],
+                )
+                .await
+                .map_err(invalid)?;
+                let staged = git::run(
+                    project,
+                    &[
+                        "diff",
+                        "--cached",
+                        "--no-renames",
+                        "--name-only",
+                        "-z",
+                        "--",
+                    ],
+                )
+                .await
+                .map_err(invalid)?;
+                let paths: std::collections::BTreeSet<_> = touched.split_terminator('\0').collect();
+                if staged.split_terminator('\0').any(|p| paths.contains(p)) {
+                    return Err(invalid("project_changed"));
+                }
+            }
+        }
+        args.extend(["--", arg]);
+        git::run(project, &args).await.map_err(invalid)?;
+        if self.patch_target(&w.plan, undo).await? != path {
             return Err(invalid("project_changed"));
         }
-        if policy.source_head.is_some() || policy.shadow.is_some() {
+        if !undo && (policy.source_head.is_some() || policy.shadow.is_some()) {
             snapshot::check_adoption(project, &git::db(d), &policy.base, head)
                 .await
                 .map_err(invalid)?;

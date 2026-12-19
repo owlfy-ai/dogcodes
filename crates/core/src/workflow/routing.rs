@@ -166,9 +166,13 @@ impl Core {
             .filter(|a| a.projects.contains(&p.key) && allowed.contains(&a.executor));
         let prepare = futures::future::join_all(eligible.map(|a| async move {
             let cap = Duration::from_millis(1800);
+            // A cold CLI may serialize its permission and model probes. Permissions
+            // are required for admission, unlike optional pricing and quota data.
+            // When a cold probe runs past the normal window, join the existing
+            // cache flight once more. Never infer access from an absent catalog.
             let (mode, models, quota) = tokio::join!(
                 timeout(
-                    cap,
+                    Duration::from_secs(8),
                     self.cached_permission_catalog(&a.executor, None, false)
                 ),
                 timeout(cap, self.bot_models(a)),
@@ -177,6 +181,16 @@ impl Core {
                     self.quota_snapshots_for(None, a.executor.installation_id.as_deref())
                 )
             );
+            let permissions = match mode {
+                Ok(result) => result.ok()?,
+                Err(_) => timeout(
+                    Duration::from_secs(8),
+                    self.cached_permission_catalog(&a.executor, None, false),
+                )
+                .await
+                .ok()?
+                .ok()?,
+            };
             let quota = quota
                 .unwrap_or_default()
                 .into_iter()
@@ -188,7 +202,7 @@ impl Core {
                 .and_then(|q| q.quota);
             Some(Candidate {
                 agent: a,
-                permissions: mode.ok()?.ok()?,
+                permissions,
                 catalog: models.ok().flatten(),
                 quota,
                 active: 0,
@@ -295,6 +309,26 @@ mod tests {
             active: 0,
             history: vec![],
         }
+    }
+
+    #[test]
+    fn auto_testing_prefers_an_independent_available_provider() {
+        let mut nodes = super::super::tests::plan().nodes;
+        nodes[0].kind = NodeKind::Implement;
+        let author = entry(&nodes[0]);
+        let independent = entry(&nodes[1]);
+        let step: IntentNode = serde_json::from_value(serde_json::json!({
+            "id":"test","kind":"test","agent":"auto","instruction":"verify","inputs":["a"]
+        }))
+        .unwrap();
+        let mut pool = Pool(vec![candidate(&author), candidate(&independent)]);
+        let (chosen, _, evidence) = pool.pick(&step, &nodes[..1], true, false, false).unwrap();
+        assert_eq!(evidence.candidates, 2);
+        assert_eq!(chosen.key, independent.key);
+        pool.0[1].permissions.modes.clear();
+        let (chosen, _, evidence) = pool.pick(&step, &nodes[..1], true, false, false).unwrap();
+        assert_eq!(evidence.candidates, 1);
+        assert_eq!(chosen.key, author.key);
     }
 
     #[test]

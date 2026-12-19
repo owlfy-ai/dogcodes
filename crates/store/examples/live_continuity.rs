@@ -553,13 +553,41 @@ async fn process(root: &Path, stage: &str) -> Result<(), Error> {
         return Err("unexpected database state".into());
     }
     let core = Arc::new(
-        Core::new(Arc::new(SqliteStore::open(&db)?)).with_conversation_drafts(root.join("drafts")),
+        Core::new(Arc::new(SqliteStore::open(&db)?))
+            .with_history_query_program(std::env::current_exe()?)
+            .with_conversation_drafts(root.join("drafts")),
     );
     println!("phase {stage} pid={}", std::process::id());
     fs::write(
         root.join(format!("{stage}.pid")),
         std::process::id().to_string(),
     )?;
+    if stage == "monitor" {
+        let cards = core
+            .workflow_call(
+                ActorRef::PairedDevice(agent_domain::DeviceId::new()),
+                agent_core::workflow::WorkflowCall::Monitor { after: 0 },
+            )
+            .await?;
+        let rows = cards["rows"].as_array().ok_or("missing cards")?;
+        if rows.len() != 2
+            || cards["more"] != false
+            || rows.iter().any(|r| {
+                r["status"] != "completed"
+                    || r["steps"].as_array().is_none_or(|steps| {
+                        steps.len() != 3 || steps.iter().any(|s| s["state"] != "completed")
+                    })
+            })
+        {
+            return Err("incomplete paired device results".into());
+        }
+        fs::write(
+            root.join("monitor.json"),
+            serde_json::to_vec_pretty(&cards)?,
+        )?;
+        println!("PASS paired monitor reports both deliveries");
+        return Ok(());
+    }
     if stage == "start" {
         let codex = register(&core, "codex").await?;
         let claude = register(&core, "claude-code").await?;
@@ -646,14 +674,19 @@ async fn process(root: &Path, stage: &str) -> Result<(), Error> {
 
 #[tokio::main]
 async fn main() -> Result<(), Error> {
+    if agent_core::history_bridge::run_query_if_requested() {
+        return Ok(());
+    }
     let args = std::env::args().skip(1).collect::<Vec<_>>();
     if args.first().map(String::as_str) != Some("--run") {
         return Err("Pass --run to spend real model quota on isolated public modules".into());
     }
     if let [_, stage] = args.as_slice() {
         let dir = std::env::current_dir()?.canonicalize()?;
-        if !matches!(stage.as_str(), "start" | "recover" | "online" | "replay")
-            || dir.parent() != Some(std::env::temp_dir().canonicalize()?.as_path())
+        if !matches!(
+            stage.as_str(),
+            "start" | "recover" | "online" | "replay" | "monitor"
+        ) || dir.parent() != Some(std::env::temp_dir().canonicalize()?.as_path())
             || !dir
                 .file_name()
                 .and_then(|s| s.to_str())
@@ -672,7 +705,7 @@ async fn main() -> Result<(), Error> {
         .keep()
         .canonicalize()?;
     println!("evidence {}", root.display());
-    for phase in ["start", "recover", "online", "replay"] {
+    for phase in ["start", "recover", "online", "replay", "monitor"] {
         let status = Command::new(std::env::current_exe()?)
             .args(["--run", phase])
             .current_dir(&root)

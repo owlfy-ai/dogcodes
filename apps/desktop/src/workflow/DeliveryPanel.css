@@ -8,6 +8,7 @@
 }
 .br-gate {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
   min-width: 0;
   padding: 14px 20px;
@@ -192,4 +193,149 @@
   .br-terms > strong:not(:first-child) {
     margin-top: 5px;
   }
+}
+.br-gate .br-patch {
+  white-space: pre;
+  font: 12px/1.7 ui-monospace, monospace;
+  color: var(--text);
+  background: #8881;
+  overflow: auto;
+  max-height: 52vh;
+  border-radius: 8px;
+  margin-top: 8px;
+  user-select: text;
+}
+.br-patch > div {
+  min-width: 100%;
+  width: max-content;
+  box-sizing: border-box;
+  padding: 0 6px;
+}
+.br-patch [data-change="+"] {
+  background: #39a95f21;
+}
+.br-patch [data-change="-"] {
+  background: #df5d5021;
+}
+.br-gate .br-patch [data-change] button {
+  position: sticky;
+  left: 0;
+  font: inherit;
+  color: var(--muted);
+  background: var(--panel);
+  display: inline-grid;
+  grid-template-columns: 2ch 5ch 5ch;
+  gap: 1ch;
+  text-align: right;
+  border: 0;
+  padding: 0 6px;
+  margin: 0 8px 0 -6px;
+  border-radius: 0;
+}
+.br-patch button span:first-child {
+  color: var(--green);
+  font-weight: bold;
+}
+.br-gate .br-patch button:hover {
+  color: var(--text);
+  background: var(--panel-raised);
+}
+.br-note-form {
+  display: grid;
+  gap: 14px;
+  overflow-wrap: anywhere;
+}
+.br-note-form textarea,
+.br-note-form select {
+  color: inherit;
+  font: inherit;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 8px;
+  max-width: 100%;
+}
+.br-note-form textarea {
+  width: 100%;
+  box-sizing: border-box;
+  resize: vertical;
+}
+.br-review-notes {
+  display: grid;
+  gap: 8px;
+  background: #8881;
+  padding: 12px;
+  border-radius: 10px;
+  color: var(--text);
+}
+.br-review-notes button {
+  float: right;
+  border: 0;
+  padding: 4px 8px;
+}
+.br-review-notes .wf-primary {
+  justify-self: end;
+  padding: 7px 12px;
+  border-radius: 8px;
+}
+.br-gate .br-screenshot .br-region {
+  display: block;
+  width: fit-content;
+  max-width: 100%;
+  margin: 8px auto;
+  position: relative;
+  padding: 0;
+  border: 0;
+  cursor: crosshair;
+  touch-action: none;
+  user-select: none;
+  overflow: hidden;
+}
+.br-region > span {
+  position: absolute;
+  background: #4786f432;
+  outline: 2px solid #4786f4;
+  pointer-events: none;
+}
+.br-screenshot .br-region img {
+  margin: 0;
+  border: none;
+  pointer-events: none;
+}
+
+.br-region > span b {
+  position: absolute;
+  left: 0;
+  top: 0;
+  font-size: 11px;
+  background: #2561b8;
+  color: white;
+  padding: 2px 5px;
+  border-radius: 0 0 5px 0;
+}
+.br-gate .br-patch .br-more {
+  position: sticky;
+  left: 0;
+  color: inherit;
+  border: 0;
+  cursor: pointer;
+  background: var(--panel);
+  padding: 6px 12px;
+}
+.br-checks > summary span {
+  color: var(--muted);
+  font-weight: 400;
+}
+.br-checks > details {
+  padding: 5px 0 0 15px;
+}
+.br-confirm-diff summary {
+  cursor: pointer;
+}
+.br-confirm-diff pre {
+  max-height: min(34vh, 320px);
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 0.9em;
 }

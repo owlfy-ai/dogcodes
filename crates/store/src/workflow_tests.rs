@@ -564,23 +564,64 @@ async fn workflow_research_plan_edit_review_keeps_the_plan_for_review() {
     }
 }
 
-#[tokio::test]
-#[ignore = "uses one real Claude Code text-only turn"]
-async fn workflow_live_claude_plans_without_creating_tasks() {
-    let store = Arc::new(SqliteStore::open_in_memory().unwrap());
-    let core = Arc::new(Core::new(store.clone()));
-    let executor = register_live_claude(&core, &store).await;
-    let proposal=core.workflow_call(ActorRef::LocalUser, WorkflowCall::Propose{
-        executor,model:None,allow_write:false,
-        text:"请让 Claude 和 GPT 并行调研订单统计的技术方案，再交给 Claude 评选一份方案。只出方案。".into(),
-    }).await.unwrap();
-    assert_eq!(proposal["project"]["match"], "missing");
-    let nodes = proposal["intent"]["nodes"].as_array().unwrap();
-    assert_eq!(nodes.len(), 3);
-    assert_eq!(nodes[2]["inputs"].as_array().unwrap().len(), 2);
-    assert_eq!(nodes[2]["agent"], "claude");
-    assert!(core.bootstrap().await.unwrap().tasks.is_empty());
-    assert!(core.workflows(false).await.unwrap().is_empty());
+fn mcp_program() -> std::path::PathBuf {
+    std::env::var_os("DOGCODES_TEST_MCP_BIN")
+        .map(Into::into)
+        .unwrap_or_else(|| std::env::current_exe().unwrap())
+}
+
+// Synthetic drivers speak directly to the same loopback server as the stdio bridge.
+async fn peer_call(
+    h: &driver_api::SessionHandle,
+    name: &str,
+    args: serde_json::Value,
+) -> serde_json::Value {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let argv: Vec<String> = serde_json::from_str(&h.native_session_id).unwrap();
+    let call = serde_json::json!({"token":argv[2],"query":{"id":1,"method":"tools/call","params":{"name":name,"arguments":args}}});
+    // Run independently so that accepting the socket cannot suspend its writer.
+    tokio::spawn(async move {
+        let mut stream = tokio::net::TcpStream::connect(&argv[1]).await.unwrap();
+        stream
+            .write_all(format!("{call}\n").as_bytes())
+            .await
+            .unwrap();
+        let mut buf = Vec::new();
+        stream.read_to_end(&mut buf).await.unwrap();
+        serde_json::from_slice::<serde_json::Value>(&buf).unwrap()["result"]["result"].clone()
+    })
+    .await
+    .unwrap()
+}
+
+async fn fixture_turn(h: &driver_api::SessionHandle, fixture: String) -> String {
+    if !h.native_session_id.starts_with('[') {
+        return fixture;
+    }
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(&fixture) else {
+        return fixture;
+    };
+    if let Some(s) = v["answer"].as_str() {
+        return s.to_owned();
+    }
+    let result = if let Some(name) = v["tool"].as_str() {
+        peer_call(
+            h,
+            if name == "dispatch" {
+                "submit_plan"
+            } else {
+                name
+            },
+            v["arguments"].clone(),
+        )
+        .await
+    } else {
+        peer_call(h, "coordinate", v).await
+    };
+    if result["isError"] == true {
+        eprintln!("MCP rejected fixture {result}");
+    }
+    "queued".into()
 }
 
 async fn register_live_claude(
@@ -609,7 +650,7 @@ async fn register_live_claude(
 async fn workflow_live_claude_hands_off_a_native_report() {
     let directory = tempfile::tempdir().unwrap();
     let store = Arc::new(SqliteStore::open_in_memory().unwrap());
-    let core = Arc::new(Core::new(store.clone()));
+    let core = Arc::new(Core::new(store.clone()).with_history_query_program(mcp_program()));
     let ex = register_live_claude(&core, &store).await;
     let mut plan = test_plan(&core, directory.path().to_str().unwrap()).await;
     plan.nodes.retain(|n| n.id == "a" || n.id == "judge");
@@ -1008,7 +1049,7 @@ async fn bot_instructions_bind_the_seen_workflow_and_results_replay_once() {
 async fn bot_live_context_system_prompt_and_recall() {
     use serde_json::json;
     let store = Arc::new(SqliteStore::open_in_memory().unwrap());
-    let core = Arc::new(Core::new(store.clone()));
+    let core = Arc::new(Core::new(store.clone()).with_history_query_program(mcp_program()));
     let ex = register_live_claude(&core, &store).await;
     let profile = json!({"name":"Milo","persona":"concise","systemPrompt":"Start each reply with PEAR-42.","learn":true,"recall":true,"model":null,"executor":ex});
     bot(
@@ -1035,6 +1076,45 @@ async fn bot_live_context_system_prompt_and_recall() {
         assert!(reply.contains(word), "{reply}");
     }
     assert!(core.bootstrap().await.unwrap().tasks.is_empty());
+}
+
+#[tokio::test]
+async fn bot_chat_boundaries_survive_resume_and_reject_invalid_threads() {
+    use serde_json::json;
+    let store = Arc::new(SqliteStore::open_in_memory().unwrap());
+    let (core, _, _) = setup(&store).await;
+    let reset = || json!({"action":"reset","requestId":agent_domain::CommandId::new()});
+    let resume = |thread: u64| json!({"action":"resume_chat","requestId":agent_domain::CommandId::new(),"thread":thread});
+    bot(&core, reset()).await.unwrap();
+    let first = wait_bot(&core).await["cursor"].as_u64().unwrap();
+    bot(&core, reset()).await.unwrap();
+    let second = wait_bot(&core).await["cursor"].as_u64().unwrap();
+    assert!(second > first);
+    bot(&core, resume(first)).await.unwrap();
+    let page = wait_bot(&core).await;
+    assert_eq!(page["items"][0]["thread"], first);
+    assert_eq!(page["items"][1]["thread"], second);
+    assert_eq!(page["items"][2]["thread"], first);
+    assert!(
+        bot(&core, resume(page["cursor"].as_u64().unwrap()))
+            .await
+            .is_err()
+    );
+    bot(&core, json!({"action":"send","version":0,"requestId":agent_domain::CommandId::new(),"text":"记住：我喜欢简要回复"})).await.unwrap();
+    wait_bot(&core).await;
+    for _ in 0..51 {
+        bot(&core, reset()).await.unwrap();
+    }
+    bot(&core, resume(first)).await.unwrap();
+    let resumed = wait_bot(&core).await;
+    assert_eq!(
+        resumed["context"][1]["data"]["text"],
+        "记住：我喜欢简要回复"
+    );
+    assert_eq!(resumed["context"][1]["thread"], first);
+    assert_eq!(resumed["more"], true);
+    bot(&core, resume(0)).await.unwrap();
+    assert_eq!(wait_bot(&core).await["items"][0]["thread"], 0);
 }
 
 #[tokio::test]
@@ -1079,7 +1159,7 @@ async fn bot_inbox_drains_bursts_in_order_and_supports_scrollback() {
 async fn bot_scopes_automatic_learning_to_explicit_user_preferences() {
     use serde_json::json;
     let store = Arc::new(SqliteStore::open_in_memory().unwrap());
-    let core = Arc::new(Core::new(store.clone()));
+    let core = Arc::new(Core::new(store.clone()).with_history_query_program(mcp_program()));
     register(
         &core,
         store.as_ref(),
@@ -1179,7 +1259,7 @@ async fn obsolete_bot_selection_does_not_block_editing_or_grant_cross_provider_a
 async fn bot_takeover_respects_account_scope_and_only_retries_quota() {
     use serde_json::json;
     let store = Arc::new(SqliteStore::open_in_memory().unwrap());
-    let core = Arc::new(Core::new(store.clone()));
+    let core = Arc::new(Core::new(store.clone()).with_history_query_program(mcp_program()));
     let primary = executor("fake");
     for ex in [primary.clone(), executor("fake-alt")] {
         register(&core, store.as_ref(), Arc::new(delivery::Worker(ex))).await;
@@ -1227,7 +1307,7 @@ async fn bot_takeover_respects_account_scope_and_only_retries_quota() {
 async fn bot_semantic_memory_updates_are_scoped_and_grounded() {
     use serde_json::json;
     let store = Arc::new(SqliteStore::open_in_memory().unwrap());
-    let core = Arc::new(Core::new(store.clone()));
+    let core = Arc::new(Core::new(store.clone()).with_history_query_program(mcp_program()));
     register(
         &core,
         store.as_ref(),
@@ -1374,7 +1454,7 @@ async fn bot_worker_context_is_project_only_and_opt_in() {
 async fn bot_live_semantic_memory() {
     use serde_json::json;
     let store = Arc::new(SqliteStore::open_in_memory().unwrap());
-    let core = Arc::new(Core::new(store.clone()));
+    let core = Arc::new(Core::new(store.clone()).with_history_query_program(mcp_program()));
     let ex = if let Ok(provider) = std::env::var("DOGCODES_BOT_PROVIDER") {
         let driver = local_bot_driver(
             &provider,
@@ -1563,6 +1643,21 @@ impl driver_api::AgentDriver for InventoryDriver {
     fn supports_orchestrator(&self) -> bool {
         matches!(self.0.provider_id.as_str(), "codex" | "claude-code")
     }
+    fn supports_planning_mcp(&self) -> bool {
+        true
+    }
+    async fn create_planning_session(
+        &self,
+        dir: &str,
+        model: Option<&str>,
+        thinking: Option<&str>,
+        system: &str,
+        server: Option<&driver_api::AppMcp>,
+    ) -> Result<driver_api::SessionHandle, driver_api::DriverError> {
+        assert!(server.is_some());
+        self.create_orchestrator_session(dir, model, thinking, system)
+            .await
+    }
     async fn create_orchestrator_session(
         &self,
         directory: &str,
@@ -1621,7 +1716,7 @@ impl driver_api::AgentDriver for InventoryDriver {
         Ok(Box::pin(futures::stream::iter([
             Ok(DriverEvent::TextDelta {
                 item_id: "a".into(),
-                text: serde_json::json!({"answer":"first reply"}).to_string(),
+                text: "first reply".into(),
             }),
             Ok(DriverEvent::TurnCompleted {
                 summary: "ok".into(),
@@ -1643,7 +1738,7 @@ impl driver_api::AgentDriver for InventoryDriver {
 async fn bot_voice_vocabulary_tracks_installs_preferences_models_and_project_metadata() {
     use serde_json::json;
     let store = Arc::new(SqliteStore::open_in_memory().unwrap());
-    let core = Arc::new(Core::new(store.clone()));
+    let core = Arc::new(Core::new(store.clone()).with_history_query_program(mcp_program()));
     let dir = tempfile::tempdir().unwrap();
     directory_fixture(&core, dir.path()).await;
     register(
@@ -1703,7 +1798,7 @@ async fn bot_voice_vocabulary_tracks_installs_preferences_models_and_project_met
 #[ignore = "real Claude Code tool loop against a synthetic model inventory, no worker execution"]
 async fn bot_live_calls_catalog_and_uses_the_returned_model_key() {
     let store = Arc::new(SqliteStore::open_in_memory().unwrap());
-    let core = Arc::new(Core::new(store.clone()));
+    let core = Arc::new(Core::new(store.clone()).with_history_query_program(mcp_program()));
     register_live_claude(&core, &store).await;
     register(
         &core,
@@ -1740,7 +1835,7 @@ const SPOKEN_REQUEST: &str = "波波虾的功能还有什么不完善的？让Ch
 #[ignore = "one tool-free Claude Code turn, synthetic project names, no worker execution"]
 async fn bot_live_selects_registered_product_from_speech_without_dispatching() {
     let store = Arc::new(SqliteStore::open_in_memory().unwrap());
-    let core = Arc::new(Core::new(store.clone()));
+    let core = Arc::new(Core::new(store.clone()).with_history_query_program(mcp_program()));
     register_live_claude(&core, &store).await;
     let worker = Arc::new(FakeDriver::with_executor(executor("codex")));
     register(&core, store.as_ref(), worker.clone()).await;
@@ -1775,21 +1870,31 @@ async fn bot_message_routes_through_one_model_turn_to_two_real_scheduler_claims(
         fn supports_tool_free_session(&self) -> bool {
             true
         }
-        async fn create_tool_free_session(
+        fn supports_planning_mcp(&self) -> bool {
+            true
+        }
+        async fn create_planning_session(
             &self,
-            _: &str,
-            _: Option<&str>,
-            system: Option<&str>,
-        ) -> Result<SessionHandle, DriverError> {
-            assert!(system.unwrap().contains("\"dispatch\""));
-            Ok(SessionHandle::new("router".into()))
+            dir: &str,
+            model: Option<&str>,
+            thinking: Option<&str>,
+            system: &str,
+            server: Option<&driver_api::AppMcp>,
+        ) -> Result<driver_api::SessionHandle, driver_api::DriverError> {
+            if let Some(endpoint) = server {
+                return Ok(driver_api::SessionHandle::new(
+                    serde_json::to_string(&endpoint.args).unwrap(),
+                ));
+            }
+            self.create_orchestrator_session(dir, model, thinking, system)
+                .await
         }
         async fn create_session(&self, _: SessionRequest) -> Result<SessionHandle, DriverError> {
             unreachable!()
         }
         async fn prompt(
             &self,
-            _: &SessionHandle,
+            h: &SessionHandle,
             request: PromptRequest,
         ) -> Result<DriverEventStream, DriverError> {
             let input: serde_json::Value = serde_json::from_str(&request.prompt).unwrap();
@@ -1864,18 +1969,18 @@ async fn bot_message_routes_through_one_model_turn_to_two_real_scheduler_claims(
                 json!({"tool":"instruct_step","arguments":{"workflow":"selected","nodeId":"a","text":"核对退款口径"}}).to_string()
             } else if input["user"] == "重复工具" {
                 json!({"tool":"list_workflows","arguments":{"projectKey":key}}).to_string()
-            } else if matches!(input["user"].as_str(), Some("网页验证" | "移动验证")) {
+            } else if matches!(input["user"].as_str(), Some("网页验证" | "桌面验证")) {
                 let agent = input["agents"]
                     .as_array()
                     .unwrap()
                     .iter()
                     .find(|a| a["provider"] == "kimi")
                     .unwrap();
-                assert_eq!(agent["devices"], json!(["browser"]));
+                assert_eq!(agent["devices"], json!(["browser", "phone"]));
                 let device = if input["user"] == "网页验证" {
                     "browser"
                 } else {
-                    "phone"
+                    "computer"
                 };
                 json!({"tool":"dispatch","arguments":{"projectKey":key,"goal":"检查","nodes":[
                     {"id":"r","agent":agent["key"],"kind":"research","instruction":"检查","inputs":[],"devices":[device]}
@@ -1913,7 +2018,7 @@ async fn bot_message_routes_through_one_model_turn_to_two_real_scheduler_claims(
                 }),
                 Ok(DriverEvent::TextDelta {
                     item_id: "answer".into(),
-                    text: reply,
+                    text: fixture_turn(h, reply).await,
                 }),
                 Ok(DriverEvent::TurnCompleted {
                     summary: "ok".into(),
@@ -1928,8 +2033,11 @@ async fn bot_message_routes_through_one_model_turn_to_two_real_scheduler_claims(
         }
     }
     let store = Arc::new(SqliteStore::open_in_memory().unwrap());
-    let core =
-        Arc::new(Core::new(store.clone()).with_browser_program(std::env::current_exe().unwrap()));
+    let core = Arc::new(
+        Core::new(store.clone())
+            .with_history_query_program(mcp_program())
+            .with_browser_program(std::env::current_exe().unwrap()),
+    );
     register(&core, store.as_ref(), Arc::new(Router(executor("fake")))).await;
     let claude = Arc::new(FakeDriver::with_executor(executor("claude-code")));
     let kimi = Arc::new(FakeDriver::with_executor(executor("kimi")));
@@ -1956,7 +2064,7 @@ async fn bot_message_routes_through_one_model_turn_to_two_real_scheduler_claims(
         "重复工具",
         "未查询的模型",
         "网页验证",
-        "移动验证",
+        "桌面验证",
     ] {
         let scope = (text == "切换到波波虾").then_some(&other);
         bot(
@@ -1971,7 +2079,7 @@ async fn bot_message_routes_through_one_model_turn_to_two_real_scheduler_claims(
         let inbox = wait_bot(&core).await;
         let response = &inbox["items"][0]["data"]["response"];
         if text == "bad key" {
-            assert_eq!(response["error"], "project_required");
+            assert_eq!(response["error"], "invalid_dispatch");
         } else if text == "重复工具" {
             assert_eq!(response["error"], "tool_limit");
         } else if text == "网页验证" {
@@ -1980,7 +2088,7 @@ async fn bot_message_routes_through_one_model_turn_to_two_real_scheduler_claims(
                 json!(["browser"])
             );
             assert!(response["started"].is_null());
-        } else if matches!(text, "未查询的模型" | "移动验证") {
+        } else if matches!(text, "未查询的模型" | "桌面验证") {
             assert_eq!(response["error"], "agent_required");
         } else if text == "帮我看一下那个应用" {
             assert_eq!(response["text"], "你指的是哪一个项目？");
@@ -2055,7 +2163,7 @@ async fn bot_message_routes_through_one_model_turn_to_two_real_scheduler_claims(
     for strategy in ["single", "fixed", "auto"] {
         let dir = tempfile::tempdir().unwrap();
         let store = Arc::new(SqliteStore::open_in_memory().unwrap());
-        let core = Arc::new(Core::new(store.clone()));
+        let core = Arc::new(Core::new(store.clone()).with_history_query_program(mcp_program()));
         register(&core, store.as_ref(), Arc::new(Router(executor("fake")))).await;
         for provider in ["claude-code", "kimi"] {
             register(
@@ -2206,7 +2314,7 @@ async fn bot_live_selected_runtime() {
     )
     .await;
     let store = Arc::new(SqliteStore::open_in_memory().unwrap());
-    let core = Arc::new(Core::new(store.clone()));
+    let core = Arc::new(Core::new(store.clone()).with_history_query_program(mcp_program()));
     register(&core, store.as_ref(), driver.clone()).await;
     let runtimes = bot(&core, json!({"action":"runtimes"})).await.unwrap();
     assert_eq!(runtimes["automatic"], json!(ex));
@@ -2308,7 +2416,7 @@ async fn bot_runtime_switch_preserves_context_and_rejects_stale_or_unavailable_s
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("runtime.db");
     let store = Arc::new(SqliteStore::open(&path).unwrap());
-    let core = Arc::new(Core::new(store.clone()));
+    let core = Arc::new(Core::new(store.clone()).with_history_query_program(mcp_program()));
     let claude = executor("claude-code");
     let codex = executor("codex");
     let worker = executor("antigravity");

@@ -179,9 +179,3 @@ it("honors closure by another client without issuing a continuation", async () =
   expect(vi.mocked(invoke).mock.calls.map(([name]) => name)).toEqual(["core_review_git_operation"]);
   expect(gitOperations.entries("task")).toEqual([]);
 });
-
-it("clears an unstarted Git request when LAN consent was refused and no receipt exists", async () => {
-  vi.mocked(invoke).mockRejectedValueOnce(new Error("GitConsentDenied")).mockResolvedValueOnce(null);
-  await expect(gitOperations.run(input)).rejects.toThrow(/Git/);
-  expect(gitOperations.entries("task")).toEqual([]);
-});

@@ -11,6 +11,8 @@
     "test:release": "node --test scripts/package-desktop.test.mjs scripts/desktop-release.test.mjs scripts/website-downloads.test.mjs scripts/prepare-computer-use.test.mjs scripts/updater-manifest.test.mjs scripts/updater-signing.test.mjs",
     "test:desktop-dev": "node --test scripts/desktop-dev.test.mjs",
     "test:orchestrator": "node scripts/orchestrator/replay.mjs",
+    "test:orchestrator:live": "node scripts/orchestrator/live.mjs",
+    "test:orchestrator:soak": "node scripts/orchestrator/soak.mjs",
     "test:local": "node scripts/test-local.mjs",
     "check:release-inputs": "node scripts/check-release-inputs.mjs",
     "build": "pnpm --filter @dogcodes/desktop build",

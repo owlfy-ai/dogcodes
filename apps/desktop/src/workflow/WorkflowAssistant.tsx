@@ -9,7 +9,8 @@ import { MemoryPanel } from "./MemoryPanel";
 import type { MemoryEntry, Workflow, WorkflowRequest } from "./types";
 import "./assistant.css";
 import { ProjectPicker } from "../ProjectPicker";
-import { BotTools, BotHistory, BotIcon, botRequest } from "./BotNavigation";
+import { BotTools, BotIcon, botRequest } from "./BotNavigation";
+import { TaskCenter } from "./TaskCenter";
 import { BotHome } from "./BotHome";
 import { botCopy } from "../i18n/bot";
 
@@ -20,7 +21,7 @@ export function WorkflowAssistant({
   tasks,
   onOpenTask,
   page,
-  tools,
+  tools, heading,
   onName,
   onOpenFolder,
 }: {
@@ -28,13 +29,14 @@ export function WorkflowAssistant({
   focus?: {id:string};
   botId?: string | null;
   onFocused?: () => void;
+  heading?: HTMLElement | null;
   tools?: HTMLElement | null;
   onName?: (name: string) => void;
   onOpenFolder?: () => void;
   client: CoreClient;
   projects: ProjectSummary[];
   tasks?: TaskSummary[];
-  onOpenTask: (id: string) => void;
+  onOpenTask: (id: string, flowId?:string) => void;
 }) {
   const { resolvedLanguage } = useI18n();
   const c = assistantCopy(resolvedLanguage);
@@ -44,6 +46,7 @@ export function WorkflowAssistant({
     [client, botId]
   );
   const returnKey = botId ? "dogcodes.workflow.return." + botId : "dogcodes.workflow.return";
+  const [container,setContainer] = useState<HTMLElement | null>(null);
   const [history, setHistory] = useState<Workflow[]>([]);
   const [id, setId] = useState<string | null>(() => {
     try {
@@ -68,8 +71,7 @@ export function WorkflowAssistant({
     setMemory(false);
     setError("");
   }
-  function chat(link: string | null) {
-    setLinked(link);
+  function chat() {
     setId(null);
     setHome(true);
     setMemory(false);
@@ -155,9 +157,9 @@ export function WorkflowAssistant({
   useEffect(() => {
     if (page !== previousPage.current) {
       previousPage.current = page;
-      chat(linked);
+      chat();
     }
-  }, [page, linked]);
+  }, [page]);
 
   function showMemory(projectId: string) {
     selectProject(projectId);
@@ -167,40 +169,19 @@ export function WorkflowAssistant({
     setMemory(true);
   }
   return (
-    <section className="wf-assistant">
+    <section ref={setContainer} className="wf-assistant">
       <BotTools target={tools}>
-        {!home && (
-          <button
-            type="button"
-            className="bot-plain bot-nav"
-            aria-label={b.chat}
-            data-tooltip={b.chat}
-            onClick={() => chat(id ?? linked)}
-          >
-            <BotIcon name="back" />
-          </button>
-        )}
-        <BotHistory rows={history} projects={projects} select={openWorkflow} disabled={false} />
-        <button
-          type="button"
-          className="bot-plain"
-          aria-pressed={memory}
-          data-tooltip={c.memory}
-          aria-label={c.memory}
-          onClick={() => {
-            if (memory) {
-              chat(linked);
-              return;
-            }
-            showMemory(selected?.plan.projectId ?? history.find((w) => w.id === linked)?.plan.projectId ?? scope);
+        {container && <TaskCenter target={container} rows={history} projects={projects} tasks={tasks}
+          adjust={chatDraft.trim() ? undefined : (row) => {
+            chat();
+            setLinked(row.id);
+            setScope(row.plan.projectId);
+            requestAnimationFrame(() => container.querySelector<HTMLTextAreaElement>(".bot-composer textarea")?.focus());
           }}
-        >
-          <BotIcon name="memory" />
-        </button>
+          select={openWorkflow} request={request} merge={merge} loading={!historyReady} error={historyError}/>}
       </BotTools>
-      {home ? (
-        <BotHome botId={botId}
-          tools={tools}
+      <BotHome botId={botId}
+          tools={tools} heading={heading} home={home} showChat={chat}
           onName={onName}
           onOpenFolder={onOpenFolder}
           page={page}
@@ -218,12 +199,15 @@ export function WorkflowAssistant({
           open={openWorkflow}
           merge={merge}
           historyReady={historyReady}
-          onOpenTask={onOpenTask}
+          onOpenTask={taskId => onOpenTask(taskId, history.find(row =>
+            Object.values(row.attempts).some(attempts=>attempts.some(item=>item.taskId===taskId)))?.id)}
           historyError={historyError}
           editMemory={showMemory}
         />
-      ) : (
+      {!home && (
         <div className="wf-main" ref={scroll}>
+          <button className="bot-plain bot-nav" aria-label={b.chat} data-tooltip={b.chat}
+            onClick={chat}><BotIcon name="back" /></button>
           <div className="wf-content">
             {historyError && <p role="alert">{historyError}</p>}
             {error && <p role="alert">{error}</p>}
@@ -240,7 +224,7 @@ export function WorkflowAssistant({
                   } catch {
                     /* History stays available. */
                   }
-                  onOpenTask(taskId);
+                  onOpenTask(taskId, selected.id);
                 }}
                 readReport={(nodeId, attempt) =>
                   request<string>({ type: "report", id: selected.id, nodeId, attempt })

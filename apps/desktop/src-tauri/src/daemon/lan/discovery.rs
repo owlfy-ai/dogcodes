@@ -102,7 +102,7 @@ impl Discovery {
         let nonce = uuid::Uuid::new_v4().simple().to_string();
         let fingerprint = tag(&public, &nonce);
         let properties = [
-            ("v", "2"),
+            ("v", "3"),
             ("label", name),
             ("instance", nonce.as_str()),
             ("tag", fingerprint.as_str()),
@@ -149,7 +149,7 @@ impl Discovery {
                         let Some(name) = s.get_property_val_str("label").and_then(label) else {
                             continue;
                         };
-                        if s.get_property_val_str("v") != Some("2")
+                        if s.get_property_val_str("v") != Some("3")
                             || instance == nonce
                             || uuid::Uuid::parse_str(instance).is_err()
                             || proof.len() != 64

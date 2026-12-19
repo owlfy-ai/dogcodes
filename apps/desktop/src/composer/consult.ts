@@ -6,7 +6,7 @@ import { reviewStartOperations } from "../reviewStartOperations";
 import { enabledAgents, readAgentPreferences } from "../agentPreferences";
 import { executorKey } from "../agentOptions";
 import { lanCall } from "../lanApi";
-import { fail, identity, query, type Env, type Ref, type Binding } from "./context";
+import { fail, identity, peerProject, query, type Env, type Ref, type Binding } from "./context";
 import { phrase } from "../i18n/composer";
 
 export type Peer = Extract<Ref, { kind: "peer" }>;
@@ -39,10 +39,7 @@ export function peers(bindings: Binding[]) {
 }
 export function destination(ctx: Env, peer?: Peer): Destination {
   if (peer) {
-    const catalog = ctx.lan?.catalogs.get(peer.key);
-    const link = ctx.lan?.status?.enabled && ctx.lan.status.links.find((l) => l.key === peer.key);
-    const p = catalog?.projects.find((p) => p.id === peer.id && p.version === peer.version && p.allowed);
-    if (!p || catalog?.error || !link || peer.revision !== link.revision) return fail();
+    const p = peerProject(ctx, peer);
     if (!peer.task) throw new Error(phrase.startTargetChat());
     const runtime = new ProjectRuntime({ key: p.key, project: p.id, task: peer.task }, p.target);
     return { ctx, runtime, client: runtime.client, peer, task: runtime.id, name: p.machine + " · " + p.name };
@@ -88,11 +85,13 @@ export async function dispatch(
   mode: Mode,
   snap: ReviewSnapshot,
   question: string,
-  chosen: ExecutorRef[]
+  chosen: ExecutorRef[],
+  current?: () => Env
 ) {
   const available = await ready(target);
   if (!chosen.length || chosen.some((e) => !available.some((a) => executorKey(a) === executorKey(e)))) return fail();
   if ((mode === "review" || mode === "compare") && fingerprint(snap) !== fingerprint(await freeze(target, mode))) return fail();
+  if (current) destination(current(), target.peer);
   const batch = chosen.map((executor) => {
     const request: ProjectReviewRequest = {
       taskId: target.task,

@@ -83,13 +83,6 @@ pub enum WorkflowCall {
         kind: MemoryKind,
         version: u64,
     },
-    Planners {},
-    Propose {
-        text: String,
-        executor: agent_domain::ExecutorRef,
-        model: Option<String>,
-        allow_write: bool,
-    },
     ResolveProject {
         text: String,
     },
@@ -141,6 +134,11 @@ pub enum WorkflowCall {
         version: u64,
         head: String,
     },
+    UndoAdoption {
+        id: WorkflowId,
+        version: u64,
+        head: String,
+    },
     AdoptDelivery {
         id: WorkflowId,
         version: u64,
@@ -151,6 +149,12 @@ pub enum WorkflowCall {
         head: String,
         round: u16,
         tag: String,
+    },
+    ReviewCandidate {
+        id: WorkflowId,
+        version: u64,
+        head: String,
+        notes: Vec<super::ReviewNote>,
     },
     DeliveryDiff {
         id: WorkflowId,
@@ -221,8 +225,10 @@ impl Core {
             | WorkflowCall::PublicationTarget { id, .. }
             | WorkflowCall::PublishCandidate { id, .. }
             | WorkflowCall::AdoptGroup { id, .. }
+            | WorkflowCall::UndoAdoption { id, .. }
             | WorkflowCall::AdoptDelivery { id, .. }
             | WorkflowCall::Screenshot { id, .. }
+            | WorkflowCall::ReviewCandidate { id, .. }
             | WorkflowCall::DeliveryDiff { id, .. }
             | WorkflowCall::Report { id, .. } => {
                 if self.workflow(id).await?.plan.bot_id != bot_id {
@@ -284,18 +290,7 @@ impl Core {
                     .collect::<Vec<_>>();
                 json!({"cursor":cursor,"more":more,"rows":cards})
             }
-            WorkflowCall::Bots {} => {
-                let default = self.bot_profile(None).await?.1;
-                let mut rows = vec![json!({"id":null,"name":default.name,"avatar":default.avatar})];
-                rows.extend(
-                    self.repository
-                        .bot_names()
-                        .await?
-                        .into_iter()
-                        .map(|(id, name, avatar)| json!({"id":id,"name":name,"avatar":avatar})),
-                );
-                json!(rows)
-            }
+            WorkflowCall::Bots {} => json!(self.bot_directory().await?),
             WorkflowCall::Metrics { id } => {
                 if actor != ActorRef::LocalUser {
                     return Err(invalid("local metrics required"));
@@ -556,39 +551,6 @@ impl Core {
                 self.repository.edit_workflow_memory(&item, true).await?;
                 Value::Null
             }
-            WorkflowCall::Planners {} => {
-                let mut candidates = vec![];
-                for executor in self.available_execution_candidates().await? {
-                    if let Ok(admission) = self.admit_execution(&executor).await
-                        && admission.execution().driver.supports_tool_free_session()
-                    {
-                        candidates.push(executor);
-                    }
-                }
-                json!(candidates)
-            }
-            WorkflowCall::Propose {
-                text,
-                executor,
-                model,
-                allow_write,
-            } => {
-                let intent = self
-                    .propose_intent(executor, model.as_deref(), &text, allow_write)
-                    .await?;
-                // A model can point to a literal span of the current input,
-                // never supply an ID or path outside the local registry.
-                let mut intent = intent;
-                let mention = super::intent::split_project(&text)
-                    .0
-                    .or(intent.project_mention.take());
-                let selection = match mention.as_ref() {
-                    Some(name) => self.resolve_mention(&actor, name.clone(), owner).await?,
-                    None => ProjectResolution::Missing,
-                };
-                intent.project_mention = mention;
-                json!({"id":WorkflowId::new(),"intent":intent,"project":project_selection(selection)})
-            }
             WorkflowCall::ResolveProject { text } => {
                 if actor != ActorRef::LocalUser || text.len() > 16384 {
                     return Err(invalid("invalid project lookup"));
@@ -669,6 +631,12 @@ impl Core {
                 }
                 json!(self.adopt_group(&id, version, &head).await?)
             }
+            WorkflowCall::UndoAdoption { id, version, head } => {
+                if actor != ActorRef::LocalUser {
+                    return Err(invalid("desktop confirmation required"));
+                }
+                json!(self.undo_adoption(id, version, head).await?)
+            }
             WorkflowCall::AdoptDelivery { id, version, head } => {
                 if actor != ActorRef::LocalUser {
                     return Err(invalid("desktop confirmation required"));
@@ -686,6 +654,17 @@ impl Core {
                 }
                 let workflow = self.workflow(&id).await?;
                 json!(super::delivery::evidence::read(&workflow, &head, round, &tag).await?)
+            }
+            WorkflowCall::ReviewCandidate {
+                id,
+                version,
+                head,
+                notes,
+            } => {
+                if actor != ActorRef::LocalUser {
+                    return Err(invalid("desktop confirmation required"));
+                }
+                json!(self.review_candidate(&id, version, head, notes).await?)
             }
             WorkflowCall::DeliveryDiff { id, head } => {
                 if actor != ActorRef::LocalUser {

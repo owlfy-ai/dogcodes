@@ -799,3 +799,53 @@ async fn project_runs_actual_native_close_failure_halts_batch_and_prevents_idle_
     );
     assert!(receipt.directories.iter().all(|d| d.status == "error"));
 }
+
+#[tokio::test]
+async fn project_runs_bind_checkout_without_overwriting_main_catalog() {
+    let root = tempfile::tempdir().unwrap();
+    let (host, core, mut project) = fixture(root.path());
+    let dir = root.path().canonicalize().unwrap().join("child");
+    std::fs::create_dir(&dir).unwrap();
+    project.additional_directories.push("/other".into());
+    let mut task = agent_protocol::TaskSummary {
+        task_id: agent_domain::TaskId::new(),
+        project_id: project.project_id.clone(),
+        title: "child".into(),
+        preferred_executor: ExecutorRef {
+            provider_id: agent_domain::ProviderId::parse("analysis-test").unwrap(),
+            installation_id: None,
+            account_id: None,
+        },
+        updated_at: None,
+        stream_version: 1,
+        active_primary_run: None,
+        last_turn_executor: None,
+        forked_from: None,
+        working_directory: Some(dir.to_string_lossy().into_owned()),
+    };
+    let scope = RunScope::for_task(project.clone(), &task).unwrap();
+    let key = scope.key.clone();
+    let catalog = analyze_recorded(host.clone(), core, scope, None, false, None, None)
+        .await
+        .unwrap();
+    assert_eq!(catalog.directories.len(), 1);
+    assert_eq!(Path::new(&catalog.directories[0].path), dir);
+    wait_finished(&host).await;
+    assert!(host.load(&key).unwrap().is_some());
+    assert_eq!(
+        host.load(project.project_id.as_str())
+            .unwrap()
+            .unwrap()
+            .generation,
+        "v1"
+    );
+    task.task_id = agent_domain::TaskId::new();
+    assert_ne!(RunScope::for_task(project.clone(), &task).unwrap().key, key);
+    std::fs::remove_dir(&dir).unwrap();
+    assert!(RunScope::for_task(project.clone(), &task).is_err());
+    task.working_directory = None;
+    assert_eq!(
+        RunScope::for_task(project.clone(), &task).unwrap().key,
+        project.project_id.as_str()
+    );
+}

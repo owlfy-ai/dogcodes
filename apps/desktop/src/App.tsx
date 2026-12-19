@@ -1,5 +1,6 @@
+import { LanReply } from "./composer/LanReply";
+import { moveJobs, useMentionTimeline, type MentionItem } from "./composer/mentionJobs";
 import { lanAttachmentPath } from "./lanAttachments";
-import { ConfirmDialog } from "./AppDialog";
 import { bindProjectHosts, projectHost } from "./projectRuntime";
 import { InlineError } from "./InlineError";
 import { useLanConversation } from "./useLanConversation";
@@ -53,13 +54,14 @@ import { AgentQuotaContext, AgentQuotaRing } from "./AgentQuotaRing";
 import { AgentIcon, providerLabel } from "./agentPresentation";
 import { SidebarWindowControls } from "./SidebarWindowControls";
 import { isWindowsPlatform, WindowsBrand, WindowsCaptionButtons } from "./WindowsTitleBar";
+import { SentPrompt } from "./composer/SentPrompt";
 import { ComposerForm } from "./composer/ComposerForm";
 import { unavailable as composerUnavailable, type Panel } from "./i18n/composer";
 export { ComposerInput } from "./ComposerInput";
 import { BotSettings } from "./workflow/BotSettings";
+import { assistantCopy } from "./i18n/workflowAssistant";
 import { BotEntry, botRequest } from "./workflow/BotNavigation";
 import { WorkflowAssistant } from "./workflow/WorkflowAssistant";
-import { assistantCopy } from "./i18n/workflowAssistant";
 import { SidebarNavIcon } from "./SidebarNavIcon";
 import { ActivityIcon } from "./ActivityIcon";
 import { useConversationNavigation } from "./useConversationNavigation";
@@ -211,7 +213,7 @@ const TimelineEntry = memo(function TimelineEntry({ item, active = false }: { it
     else if (item.itemId.startsWith("steer-")) feedback = { tone: "delivered", text: item.providerId ? t("composer.steerSuccess", { name }) : t("composer.steerAccepted") };
     return (
       <article className="message user-message" data-tooltip={time ? t("app.userMessageTooltip", { time }) : undefined}>
-        {item.text && <p>{item.text === REVIEW_REPAIR_PROMPT ? t("backendText.reviewRepairPrompt") : item.text === QUOTA_CONTINUE_PROMPT ? t("backendText.quotaContinuePrompt") : item.text}</p>}
+        {item.text && <SentPrompt text={item.text === REVIEW_REPAIR_PROMPT ? t("backendText.reviewRepairPrompt") : item.text === QUOTA_CONTINUE_PROMPT ? t("backendText.quotaContinuePrompt") : item.text} />}
         <SentAttachments items={item.attachments} />
         {feedback && <DeliveryNote tone={feedback.tone}>{feedback.text}</DeliveryNote>}
       </article>
@@ -523,6 +525,8 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
   const createBotTrigger = useRef<HTMLButtonElement>(null);
   const createBotRequest = useMemo(() => botRequest(client, creatingBot), [client, creatingBot]);
   const [botName,setBotName] = useState("DogCodes");
+  const [worker, setWorker] = useState<{task:string; flow?:string; bot:string|null; open:boolean}>();
+  const [botHeading,setBotHeading] = useState<HTMLDivElement | null>(null);
   const [botTools,setBotTools] = useState<HTMLDivElement | null>(null);
   const [botPage, setBotPage] = useState(0);
   const [deliveryFocus, setDeliveryFocus] = useState<{id:string}>();
@@ -1080,6 +1084,13 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
     },
     [selectedTaskId, snapshot, nextExecutors, draftProjectId, draftExecutor, agentPreferences],
   );
+
+  useEffect(() => {
+    if (!worker?.open || worker.task !== selectedTaskId || activeView !== "conversation") return;
+    selectWorkspace("changes");
+    setReviewOpen(true);
+    setWorker({ ...worker, open:false });
+  }, [worker, selectedTaskId, activeView, selectWorkspace, setReviewOpen]);
   const selectedProjectTarget = projectTarget(snapshot, selectedTask?.projectId);
   const phoneAvailable = isTauri() && Boolean(selectedTaskId);
   const workspaceOpen = reviewOpen && (!!lanTask || (activeView === "conversation" && !reviewWindow.detached));
@@ -1222,7 +1233,9 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
     }
     return undefined;
   }, [displayedTimeline]);
-  const conversationReady = displayedTimeline.length > 0 && (Boolean(selectedSubmission) || loadedTaskId === selectedTaskId);
+  const withMentions = useMentionTimeline(selectedTaskId ?? newDraftScope.current, selectedTask?.taskId ?? "tsk_draft", visibleTimeline);
+  const conversationReady = (displayedTimeline.length > 0 || withMentions.length > 0)
+    && (!selectedTaskId || Boolean(selectedSubmission) || loadedTaskId === selectedTaskId);
   const conversationLoader = useLoadingVisibility(!conversationReady && !!selectedTaskId && (timelineLoading || loadedTaskId !== selectedTaskId));
   // A loader that has appeared stays briefly, so it never flashes just before the conversation.
   const showConversation = conversationReady && !conversationLoader.lingering;
@@ -1253,6 +1266,8 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
   );
 
   const selectedProject = snapshot?.projects.find((project) => project.projectId === selectedTask?.projectId) ?? null;
+  const workerDirectory = selectedTask && "workingDirectory" in selectedTask && !selectedProjectTarget &&
+    selectedProject && selectedProject.displayName !== SCRATCH_PROJECT_NAME ? selectedTask.workingDirectory : null;
   const preferredExecutor = selectedTask?.preferredExecutor ?? (snapshot ? defaultExecutor(snapshot, agentPreferences, selectedProjectTarget) : null);
   const readyAgentCount = executorOptions.length;
 
@@ -1441,6 +1456,7 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
       setPendingSubmission(current => current?.operationId === operationId
         ? result.status === "submitted" ? { ...current, acceptedSequence: result.sequence, taskId: result.taskId } : null : current);
       await refresh();
+      if (!selectedTaskId && result.status === "submitted") moveJobs(scope, result.taskId);
       if (!selectedTaskId && result.status === "submitted" && composerContext.current === originContext && draftRevision.current === clearedRevision) {
         selectTask(result.taskId);
         activeContext = composerContext.current;
@@ -1662,8 +1678,15 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
       <div className="conversation-column global-content">
         <header className="task-header" data-tauri-drag-region="deep">
           {sidebarCollapsed && <div className="collapsed-sidebar-controls">{windowControls}</div>}
+          {activeView === "conversation" && worker && worker.task === selectedTaskId &&
+            <button className="bot-return" data-tooltip={workerDirectory ?? undefined} onClick={()=>{
+              setBotId(worker.bot);
+              setDeliveryFocus(worker.flow ? {id:worker.flow} : undefined);
+              setActiveView("workflow");
+              setWorker(undefined);
+            }}>‹ {assistantCopy(resolvedLang).back}</button>}
           {activeView === "workflow"
-            ? <div className="task-heading"><h1>{botName}</h1><span>{assistantCopy(resolvedLang).assistant}</span></div>
+            ? <div className="task-heading bot-heading" ref={setBotHeading} />
             : activeView === "quota"
             ? <div className="task-heading"><h1>{t("agentManagement.title", undefined, resolvedLang)}</h1></div>
             : activeView === "remote"
@@ -1695,9 +1718,12 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
       {selectedTaskId && <GitCredentialPrompt taskId={selectedTaskId} />}
       {isTauri() && <AppUpdateNotice running={Boolean(snapshot?.tasks.some(task => task.activePrimaryRun))} />}
       {activeView === "workflow" && client.workflow ? (
-        <WorkflowAssistant key={botId ?? "default"} botId={botId} client={client} focus={deliveryFocus} onFocused={() => setDeliveryFocus(undefined)} page={botPage} tools={botTools} onName={setBotName} onOpenFolder={openProjectFolder} projects={snapshot.projects.filter(p=>p.displayName!==SCRATCH_PROJECT_NAME)}
+        <WorkflowAssistant key={botId ?? "default"} botId={botId} client={client} focus={deliveryFocus} onFocused={() => setDeliveryFocus(undefined)} page={botPage} tools={botTools} heading={botHeading} onName={setBotName} onOpenFolder={openProjectFolder} projects={snapshot.projects.filter(p=>p.displayName!==SCRATCH_PROJECT_NAME)}
           tasks={snapshot.tasks}
-          onOpenTask={taskId => { void refresh().then(() => selectHistoryTask(taskId as TaskId)); }} />
+          onOpenTask={(taskId,flow) => { void refresh().then(() => {
+            setWorker({task:taskId,flow,bot:botId,open:true});
+            selectHistoryTask(taskId as TaskId);
+          }); }} />
       ) : activeView === "quota" ? (
         <QuotaCenter views={quotaViews} installations={installationsOnTarget(snapshot.installations, null)} agentUpdates={agentUpdates} refreshProgress={agentRefreshProgress} onRefresh={() => refreshAgentStatus.current()} onRecheck={(id, provider) => recheckAgent.current(id, provider)} onDetect={detectAgents} lang={resolvedLang} client={client} />
       ) : activeView === "lanProject" && lanProject ? (
@@ -1717,13 +1743,13 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
         {draggingFiles && <div className="attachment-drop-overlay">{t("welcome.dropFiles", undefined, resolvedLang)}</div>}
         <input ref={attachmentInput} type="file" multiple hidden onChange={event => { if (!sending) void attachments.add(Array.from(event.target.files ?? [])); event.target.value = ""; }} />
 
-        <RemoteConversationContext.Provider value={!!selectedProjectTarget}><PendingExecutorContext.Provider value={pendingExecutors}><TranscriptModeContext.Provider value={transcriptMode}><ConversationTranscript transient={!selectedTaskId} taskId={showConversation ? selectedTask.taskId : null} revision={displayedTimeline} status={conversationStatus} latestUserMessageId={latestUserMessageId} onForked={openFork} taskTitle={id => snapshot.tasks.find(task => task.taskId === id)?.title} onOpenTask={id => {
+        <RemoteConversationContext.Provider value={!!selectedProjectTarget}><PendingExecutorContext.Provider value={pendingExecutors}><TranscriptModeContext.Provider value={transcriptMode}><ConversationTranscript transient={!selectedTaskId} taskId={showConversation ? selectedTask.taskId : null} revision={withMentions} status={conversationStatus} latestUserMessageId={latestUserMessageId} onForked={openFork} taskTitle={id => snapshot.tasks.find(task => task.taskId === id)?.title} onOpenTask={id => {
             selectTask(id); setActiveView("conversation"); setSubagentItemId(null);
           }} onReviewFile={path => {
             setReviewFileRequest(previous => ({ taskId: selectedTask.taskId, path, id: (previous?.id ?? 0) + 1 }));
             selectWorkspace("changes"); setSubagentItemId(null); setReviewOpen(true);
             if (!lanTask && reviewWindow.detached) void reviewWindow.dock();
-          }} pendingAgent={pendingAgent} items={visibleTimeline} client={client} activeTurnId={selectedTask.activePrimaryRun?.state === "disconnected" ? undefined : selectedTask.activePrimaryRun?.turnId} onSubagent={openSubagent} /></TranscriptModeContext.Provider></PendingExecutorContext.Provider></RemoteConversationContext.Provider>
+          }} pendingAgent={pendingAgent} items={withMentions} client={client} activeTurnId={selectedTask.activePrimaryRun?.state === "disconnected" ? undefined : selectedTask.activePrimaryRun?.turnId} onSubagent={openSubagent} /></TranscriptModeContext.Provider></PendingExecutorContext.Provider></RemoteConversationContext.Provider>
         {!showConversation && selectedTaskId && conversationLoader.pending ? <ConversationLoading visible={conversationLoader.visible} />
         : !showConversation && timelineError ? <div className="conversation-loading"><InlineError onRetry={() => { setTimelineLoading(true); void loadConversation(selectedTask.taskId); }} retryLabel={t("welcome.retry", undefined, resolvedLang)}>{timelineError}</InlineError></div>
         : <ConversationStage history={showConversation} ready={readyAgentCount > 0} provider={selectedTask.preferredExecutor.providerId}
@@ -1738,7 +1764,12 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
             onOpenFolder={() => void openProjectFolder()}
             onChooseHost={isTauri() ? entry => setHostFlow({ entry }) : undefined} onNewHost={isTauri() ? () => setHostFlow({ entry: null }) : undefined} />}>
           <ConversationComposer context={{
-            scope: selectedTaskId ?? newDraftScope.current, project: selectedProject,
+            startMentionThread: selectedTaskId ? undefined : async title => {
+              const id = await client.createTask(selectedTask.projectId, title, selectedTask.preferredExecutor);
+              await refresh();
+              return id;
+            },
+            scope: selectedTaskId ?? newDraftScope.current, project: selectedProject, hasAttachments: attachments.items.length > 0,
             projects: snapshot.projects.filter(p => p.displayName !== SCRATCH_PROJECT_NAME), task: selectedTaskId,
             tasks: snapshot.tasks, timeline: displayedTimeline, client, agents: executorOptions, current: selectedTask.preferredExecutor,
             fresh: text => { if (selectedProject) { createProjectConversation(selectedProject); setDraft(text); } }, start: startConversation, open: openComposerPanel, openTask: selectHistoryTask, onFork: openFork,
@@ -1776,8 +1807,9 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
       {targetsOpened.current && <ExecutionTargets visible={activeView === "targets"} onProjectReady={async projectId => { await refresh(); createConversation(projectId as ProjectId); }} />}
       {terminalLoaded && lanTask && terminalOpen && <LanTerminal key={lanTask} onClose={() => setTerminalOpen(false)} />}
       {terminalLoaded && selectedProject && <Suspense fallback={activeView === "conversation" && terminalOpen ? <LoadingStatus>{t("app.loadingTerminal")}</LoadingStatus> : null}><TerminalDock
-        key={selectedProject.projectId} projectId={selectedProject.projectId}
-        directories={[selectedProject.path, ...selectedProject.additionalDirectories]}
+        key={workerDirectory ? selectedTaskId : selectedProject.projectId} projectId={selectedProject.projectId}
+        taskId={workerDirectory ? selectedTaskId ?? undefined : undefined}
+        directories={workerDirectory ? [workerDirectory] : [selectedProject.path, ...selectedProject.additionalDirectories]}
         open={activeView === "conversation" && terminalOpen} onClose={() => setTerminalOpen(false)}
         onEditProject={client.updateProject ? () => setEditingProject(selectedProject) : undefined} /></Suspense>}
       </div>
@@ -2066,7 +2098,9 @@ function ConversationTranscript({ taskId, revision, status, latestUserMessageId,
   return <ConversationPages taskId={taskId} revision={revision} status={status} latestUserMessageId={latestUserMessageId} transient={transient}>
     {earlier}
     <ConversationContent {...content} renderAgent={renderResponseAgent}
-      renderEntry={item => <TimelineEntry item={item} active={!!content.activeTurnId && item.turnId === content.activeTurnId} key={item.itemId} />} />
+      renderEntry={item => item.kind === "lan_mention" && "job" in item
+        ? <LanReply key={item.itemId} job={(item as MentionItem).job} origin={(item as MentionItem).origin} />
+        : <TimelineEntry item={item} active={!!content.activeTurnId && item.turnId === content.activeTurnId} key={item.itemId} />} />
   </ConversationPages>;
 }
 
@@ -2102,7 +2136,6 @@ function LanDevice({ device, onClose }: { device: "phone" | "browser"; onClose: 
   const copy = lanCopy(resolvedLanguage);
   const [revision, retry] = useState(0);
   const [local, setLocal] = useState(false);
-  const [confirm, setConfirm] = useState(false);
   const [status, setStatus] = useState<"pending" | "ready" | "error">("pending");
   const machine = lan.selected!.machine;
   const current = lan.histories.get(runtime.scope.key)?.find(t => t.id === runtime.scope.task);
@@ -2124,18 +2157,15 @@ function LanDevice({ device, onClose }: { device: "phone" | "browser"; onClose: 
     void connect().catch(() => { if (!stopped) setStatus("error"); });
     return () => { stopped = true; release?.(); };
   }, [runtime, device, local, revision]);
-  const select = (value: boolean) => { setConfirm(false); setStatus("pending"); setLocal(value); };
+  const select = (value: boolean) => { setStatus("pending"); setLocal(value); };
   return <>
     <div className="workspace-toolbar">
       <label>{copy.source} <select value={local ? "local" : "host"}
-        onChange={e => e.target.value === "local" ? setConfirm(true) : select(false)}>
+        onChange={e => select(e.target.value === "local")}>
         <option value="host">{machine}</option><option value="local">{copy.local}</option>
       </select></label>
+      {local && status === "ready" && <small data-tooltip={copy.lendDevice}>{copy.sharingDevice}</small>}
     </div>
-    {confirm && <ConfirmDialog title={<><bdi>{machine}</bdi> · {copy.deviceRequest[device]}</>}
-      confirmLabel={copy.once} onConfirm={() => select(true)} onCancel={() => setConfirm(false)}>
-      <p>{copy.lendDevice}</p>
-    </ConfirmDialog>}
     {status === "pending" ? <LoadingStatus layout="panel">{local ? copy.connectDevice : copy.deviceWaiting}</LoadingStatus>
       : status === "error" ? <InlineError onRetry={() => retry(n => n + 1)} retryLabel={t("welcome.retry")}>{local ? copy.localUnavailable : copy.deviceDenied}</InlineError>
       : device === "phone" ? <PhonePanel taskId={runtime.id} onClose={onClose} />
@@ -2230,22 +2260,13 @@ function ConnectedConversation({ hub, openPanel, shell, workspaceOpen, onOpenSub
     .map(item => ({ ...item, taskId: task.taskId, itemId: item.itemId.replace("tool:" + selected.task?.id + ":", "tool:" + task.taskId + ":"),
       attachments: (item.attachments ?? []).map((file, index) => ({ name: file.name, mimeType: file.mimeType, integrity: file.integrity,
         path: lanAttachmentPath(task.taskId, item.itemId, index) })) })), [task.taskId, conversation, selected.task?.id]);
+  const withMentions = useMentionTimeline(session.scope, task.taskId, messages);
   const pendingAgent = active && !conversation?.waiting
     ? { providerId: active.executor.providerId, turnId: active.turnId, connecting: false }
     : sending || session.syncing ? { providerId: provider, connecting: true } : undefined;
-  const needPermission = session.preview && !allowed && !session.missing;
   const unavailable = session.missing || !session.preview || (history && !conversation);
   const picker = <ProjectPicker showLan projects={projects} selectedProject={lanSummary(selected)}
     disabled={sending} onSelect={onSelect} onOpenFolder={onOpenFolder} />;
-  if (needPermission) return <section className="workspace empty-workspace">
-    <div className="welcome-stage">
-      <h2><bdi>{selected.name}</bdi></h2><p>{copy.requestHint}</p>
-      <button type="button" className="primary" disabled={session.asking || session.asked} onClick={session.request}>
-        {session.asked ? copy.awaitChat : copy.askChat}
-      </button>
-      {error && <p role="alert">{error}</p>}
-    </div>
-  </section>;
   if (unavailable || loading.lingering) return <section className="workspace">
     {error ? <div className="conversation-loading"><InlineError onRetry={session.missing ? lan.refresh : session.refresh}
       retryLabel={t("welcome.retry")}>{error}</InlineError></div>
@@ -2269,8 +2290,8 @@ function ConnectedConversation({ hub, openPanel, shell, workspaceOpen, onOpenSub
       <ConversationTranscript client={lan.runtime?.client} onReviewFile={onReviewFile}
         earlier={conversation?.before && <button type="button" className="page-button lan-older" disabled={session.paging} onClick={session.loadOlder}>{copy.older}</button>}
         onForked={openFork}
-        taskId={history ? task.taskId : null} revision={messages} status={String(active?.turnId ?? (pendingAgent ? "connecting" : "")) + ":" + session.paging}
-        items={messages} activeTurnId={active?.turnId} pendingAgent={pendingAgent}
+        taskId={history ? task.taskId : null} revision={withMentions} status={String(active?.turnId ?? (pendingAgent ? "connecting" : "")) + ":" + session.paging}
+        items={withMentions} activeTurnId={active?.turnId} pendingAgent={pendingAgent}
         latestUserMessageId={[...messages].reverse().find(item => item.kind === "user_message")?.itemId} onSubagent={id => { onOpenSubagent?.(); setSubagent(id); }} />
     </TranscriptModeContext.Provider></RemoteConversationContext.Provider>
     {child && lan.runtime && shell?.current && !workspaceOpen && createPortal(<SubagentPanel client={lan.runtime.client} key={child.itemId} item={child} items={messages}
@@ -2284,7 +2305,7 @@ function ConnectedConversation({ hub, openPanel, shell, workspaceOpen, onOpenSub
       </div> : null}>
       <ConversationComposer draft={draft} edit={session.edit} disabled={sending}
         context={{
-          scope: session.scope, remote: selected, project: lanSummary(selected), projects,
+          scope: session.scope, remote: selected, project: lanSummary(selected), projects, hasAttachments: session.files.items.length > 0,
           task: history ? task.taskId : null, timeline: messages, client: lan.runtime?.client, hub,
           agents: options, current: task.preferredExecutor, start: () => lan.open({ ...selected, task: undefined }),
           fresh: text => {

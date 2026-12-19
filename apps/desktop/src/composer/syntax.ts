@@ -25,7 +25,8 @@ export function parseCommand(value: string) {
   return null;
 }
 export const marker = (label: string) => "@【" + label.replace(/[【】\r\n]/g, " ") + "】";
-export const markers = (text: string) => Array.from(new Set(text.match(/@【[^【】\r\n]+】/gu) ?? []));
+export const markerPattern = /@【[^【】\r\n]+】/gu;
+export const markers = (text: string) => Array.from(new Set(text.match(markerPattern) ?? []));
 export function rank(label: string, query: string) {
   const q = query.trim().toLowerCase(),
     name = label.toLowerCase();
@@ -44,4 +45,15 @@ export function rank(label: string, query: string) {
 export function replaceAt(text: string, token: Trigger, inserted: string) {
   const left = text.slice(0, token.start) + inserted;
   return { text: left + text.slice(token.end), caret: left.length };
+}
+
+const contextStart = "\n\n<dogcodes-context>\n";
+const contextEnd = "\n</dogcodes-context>";
+export function withContext(message: string, context: string) {
+  return context ? message + contextStart + context + contextEnd : message;
+}
+export function splitContext(text: string) {
+  const index = text.indexOf(contextStart);
+  if (index <= 0 || !text.endsWith(contextEnd)) return { message: text };
+  return { message: text.slice(0, index), context: text.slice(index + contextStart.length, -contextEnd.length) };
 }

@@ -21,14 +21,14 @@ function save(ctx: Env, job: Job | null) {
   else localStorage.removeItem(key(ctx));
   window.dispatchEvent(new Event("dogcodes-bot-call"));
 }
-export async function askBot(ctx: Env, bot: Binding, text: string) {
+export async function askBot(ctx: Env, bot: Binding, text: string, current: () => Env) {
   const hub = ctx.hub ?? ctx.client;
   if (!hub?.workflow || bot.ref.kind !== "bot" || pending(ctx)) return fail();
   const request = botRequest(hub, bot.ref.id);
   const settings = await request<Settings>({ type: "bot", request: { action: "profile" } });
-  await material(ctx, bot);
+  await material(current(), bot);
+  if (current().hasAttachments || pending(ctx)) return fail();
   const job = { id: "cmd_" + ulid(), bot: bot.ref.id, label: bot.label };
-  save(ctx, job);
   await request({
     type: "bot",
     request: {
@@ -40,6 +40,7 @@ export async function askBot(ctx: Env, bot: Binding, text: string) {
       requestId: job.id,
     },
   });
+  save(ctx, job);
 }
 export function BotResult({ ctx, insert }: { ctx: Env; insert: (text: string) => void }) {
   const [job, set] = useState(() => pending(ctx));

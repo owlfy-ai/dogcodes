@@ -1,3 +1,4 @@
+import { ReviewImage, ReviewPatch, useCandidateReview, type Review } from "./CandidateReview";
 import { TeamLimits, TeamPanel } from "./TeamPanel";
 import { providerLabel } from "../agentPresentation";
 import type {ProjectSummary} from "@dogcodes/protocol";
@@ -31,7 +32,8 @@ const commands: Record<string, string> = {
   unittest: "python3 -m unittest discover -s tests",
 };
 
-function Screenshot({ id, head, round, tag, request }: {
+function Screenshot({ id, head, round, tag, request, digest, review }: {
+  digest:string; review?:Review;
   id: string;
   head: string;
   round: number;
@@ -56,12 +58,13 @@ function Screenshot({ id, head, round, tag, request }: {
       <summary>{label} · <code>{head.slice(0, 8)}</code></summary>
       {loading && <LoadingStatus>{c.evidence}</LoadingStatus>}
       {failed && <p role="alert">{c.imageFailed}</p>}
-      {image && <img alt={label} src={`data:image/jpeg;base64,${image}`} />}
+      {image && (review ? <ReviewImage image={image} label={label} tag={tag} digest={digest} review={review}/> :
+        <img alt={label} src={`data:image/jpeg;base64,${image}`} />)}
     </details>
   );
 }
 
-function Diff({ id, head, request }: { id: string; head: string; request: WorkflowRequest }) {
+function Diff({ id, head, request, review }: { review?: Review; id: string; head: string; request: WorkflowRequest }) {
   const { resolvedLanguage: lang } = useI18n();
   const c = deliveryCopy(lang);
   const [diff, setDiff] = useState<string>();
@@ -80,7 +83,7 @@ function Diff({ id, head, request }: { id: string; head: string; request: Workfl
       <summary>
         {c.diffLabel} · <code>{head.slice(0, 8)}</code>
       </summary>
-      {loading ? <LoadingStatus>{c.reading}</LoadingStatus> : <pre>{diff}</pre>}
+      {loading ? <LoadingStatus>{c.reading}</LoadingStatus> : review && diff ? <ReviewPatch review={review} diff={diff}/> : <pre>{diff}</pre>}
     </details>
   );
 }
@@ -95,17 +98,19 @@ function Adopt({ flow, head, request, projects }: { flow: Workflow; head: string
   const [group, setGroup] = useState(false);
   const imports = flow.desk?.imports ?? [];
   const snapshot = flow.plan.delivery?.sourceHead || flow.plan.delivery?.shadow;
-  if (!flow.delivery?.ready || flow.delivery.adopted) return null;
+  if (!flow.delivery?.ready || (flow.delivery.adopted && flow.delivery.adopted !== head)) return null;
+  const undo = flow.delivery.adopted === head;
+  const label = undo ? c.undo : c.adopt;
   async function apply() {
     setPending(true);
     setFailed("");
     try {
-      await request<Workflow>({ type: group ? "adopt_group" : "adopt_delivery", id: flow.id, version: flow.version, head });
+      await request<Workflow>({ type: undo ? "undo_adoption" : group ? "adopt_group" : "adopt_delivery", id: flow.id, version: flow.version, head });
       setSaved(true);
       setConfirm(false);
     } catch (error) {
       setFailed(String(error).includes("rollback_conflict")
-        ? c.rollbackConflict : snapshot ? c.snapshotFailed : c.adoptionFailed);
+        ? c.rollbackConflict : undo ? c.undoFailed : snapshot ? c.snapshotFailed : c.adoptionFailed);
     } finally {
       setPending(false);
     }
@@ -113,16 +118,17 @@ function Adopt({ flow, head, request, projects }: { flow: Workflow; head: string
   return (
     <div className="br-adopt">
       {saved ? (
-        <strong>{c.adopted}</strong>
+        <strong>{undo ? c.undone : c.adopted}</strong>
       ) : (
         <button type="button" ref={trigger} onClick={() => setConfirm(true)}>
-          {c.adopt} · {head.slice(0, 8)}
+          {label} · {head.slice(0, 8)}
         </button>
       )}
       {confirm && (
         <ConfirmDialog
-          title={c.confirm}
-          confirmLabel={c.adopt}
+          title={undo ? c.undoConfirm : c.confirm}
+          tone={undo ? "danger" : "primary"}
+          confirmLabel={label}
           busy={pending}
           returnFocus={trigger}
           onConfirm={() => void apply()}
@@ -131,8 +137,9 @@ function Adopt({ flow, head, request, projects }: { flow: Workflow; head: string
           <p>
             {flow.plan.goal} · <code>{head.slice(0, 8)}</code>
           </p>
-          <p>{snapshot ? c.snapshotAdoption : c.adoption}</p>
-          {!!imports.length && <>
+          <p>{undo ? c.undoHint : snapshot ? c.snapshotAdoption : c.adoption}</p>
+          <div className="br-confirm-diff"><Diff id={flow.id} head={head} request={request} /></div>
+          {!undo && !!imports.length && <>
             <label><input type="checkbox" checked={group} disabled={pending} onChange={e => setGroup(e.target.checked)} /> {c.adoptGroup}</label>
             {group && imports.map(child => {
               const plan = flow.plan.supervision?.companions.find(row => row.id === child.id)?.plan;
@@ -218,13 +225,10 @@ function Publish({flow,head,request}:{flow:Workflow;head:string;request:Workflow
   </div>
 }
 
-export function DeliveryPanel({
-  allowPublish,
-  projects, workflows, onOpen,
-  plan,
-  flow,
-  request,
-}: {
+export function DeliveryPanel(props:DeliveryProps) {
+  return <VersionPanel key={[props.flow?.id,props.flow?.status==="completed" ? props.flow.version : ""].join("/")} {...props}/>;
+}
+type DeliveryProps = {
   allowPublish?: boolean;
   plan: Plan;
   projects?:ProjectSummary[];
@@ -232,13 +236,24 @@ export function DeliveryPanel({
   onOpen?:(id:string)=>void;
   flow?: Workflow;
   request?: WorkflowRequest;
-}) {
+};
+function VersionPanel({
+  allowPublish,
+  projects, workflows, onOpen,
+  plan,
+  flow,
+  request,
+}: DeliveryProps) {
+  const { review,footer }=useCandidateReview(flow, request);
   const { resolvedLanguage: lang } = useI18n();
   const c = deliveryCopy(lang);
   const policy = plan.delivery;
   if (!policy) return null;
   const d = flow?.delivery;
   const candidates = policy.candidates;
+  const current = d?.checks.filter(v => v.head === d.head && v.round === d.round) ?? [];
+  const checks = new Map(current.map(v => [v.check, v.exit]));
+  const passing = policy.checks.filter(name => checks.get(name) === 0).length;
   const scopes = [plan, ...(plan.supervision?.companions ?? []).map((scope) => scope.plan)];
   const previews = scopes.flatMap((scope) => {
     const runtime = scope.delivery?.uiRuntime;
@@ -299,6 +314,9 @@ export function DeliveryPanel({
               </code>
               {!candidates && <span>{c.rework} {d ? d.round - 1 : 0} / {policy.maxReworks}</span>}
             </div>
+            {d?.directory && (d.issue || d.ready) && (
+              <code>{d.ready && !candidates ? d.directory + "/integration-" + d.head : d.directory}</code>
+            )}
             <TeamLimits plan={plan} flow={flow} />
             {previews.map(({ id, name, tool, runtime, reviewers }) => (
               <p key={id}>
@@ -339,25 +357,34 @@ export function DeliveryPanel({
           ))}
         </details>
       )}
-      {d?.checks.map((v) => (
-        <details key={v.round + v.command}>
+      {!!d?.checks.length && (
+        <details className="br-checks">
           <summary>
-            <span className={v.exit === 0 ? "br-gate-ok" : "br-gate-issue"}>
-              {v.exit === null ? c.unverified : v.exit === 0 ? c.passed : c.failed}
-            </span>
-            {" · "}
-            {c.round(v.round)} · <code>{v.command}</code> · {v.head.slice(0, 8)}
+            {c.checkHistory}
+            {!!checks.size && !!policy.checks.length && !candidates && <span> · {c.passedCount(passing, policy.checks.length)}</span>}
           </summary>
-          <small>
-            {v.environment}{v.exit !== null && ` · exit ${v.exit}`} · {new Date(v.at).toLocaleString(lang)}
-          </small>
-          <pre>{v.output}</pre>
+          {d.checks.slice().reverse().map((v) => (
+            <details key={[v.round, v.head, v.command, v.at].join("-")}>
+              <summary>
+                <span className={v.exit === 0 ? "br-gate-ok" : "br-gate-issue"}>
+                  {v.exit === null ? c.unverified : v.exit === 0 ? c.passed : c.failed}
+                </span>
+                {" · "}
+                {c.round(v.round)} · <code>{v.command}</code> · {v.head.slice(0, 8)}
+              </summary>
+              <small>
+                {v.environment}{v.exit !== null && ` · exit ${v.exit}`} · {new Date(v.at).toLocaleString(lang)}
+              </small>
+              <pre>{v.output}</pre>
+            </details>
+          ))}
         </details>
-      ))}
+      )}
       {flow && request && d?.checks.flatMap((v) =>
         Object.entries(v.screenshots ?? {}).map(([tag, digest]) => (
           <Screenshot key={`${flow.id}-${v.round}-${v.head}-${tag}-${digest}`} request={request}
-            id={flow.id} head={v.head} round={v.round} tag={tag} />
+            id={flow.id} head={v.head} round={v.round} tag={tag} digest={digest}
+            review={v.head===d.head && v.round===d.round ? review : undefined} />
         ))
       )}
       {d?.feedback.map((feedback, i) => (
@@ -379,12 +406,10 @@ export function DeliveryPanel({
           {deliveryLabel(lang, plan, d.adopted)}
         </strong>
       )}
-      {d?.directory && (d.issue || d.ready) && (
-        <code>{d.ready && !candidates ? d.directory + "/integration-" + d.head : d.directory}</code>
-      )}
       {d && flow && request && !candidates && d.head !== policy.base && (
-        <Diff key={d.head} id={flow.id} head={d.head} request={request} />
+        <Diff review={review} key={d.head} id={flow.id} head={d.head} request={request} />
       )}
+      {footer}
       {flow?.desk?.publication && request && <Published flow={flow} request={request} />}
       {allowPublish && flow?.actor.kind !== "paired_device" && !policy.sourceHead && !policy.shadow && flow && !flow.desk?.publication && request && d?.ready && !d.adopted && !candidates && flow.desk?.approved===d.head && (
         <Publish key={"publish-" + flow.version} flow={flow} head={d.head} request={request} />

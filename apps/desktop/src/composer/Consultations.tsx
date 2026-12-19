@@ -89,7 +89,7 @@ function Card({ ctx, ticket, edit, draft }: Props & { ticket: Ticket }) {
   const valid = ticket.peer
     ? ctx.lan?.catalogs
         .get(ticket.peer.key)
-        ?.projects.some((p) => p.id === ticket.peer?.id && p.version === ticket.peer.version && p.allowed)
+        ?.projects.some((p) => p.id === ticket.peer?.id && p.version === ticket.peer.version)
     : true;
   useEffect(() => {
     let live = true,

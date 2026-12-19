@@ -264,6 +264,13 @@ pub trait CoreRepository: Send + Sync {
     async fn bot_names(&self) -> Result<Vec<(String, String, Option<u8>)>, RepositoryError> {
         Ok(vec![])
     }
+    /// (first sequence, conversation id) of each contiguous chat segment, newest first.
+    async fn bot_chat_segments(
+        &self,
+        _owner: Option<&str>,
+    ) -> Result<Vec<(u64, u64)>, RepositoryError> {
+        Ok(Vec::new())
+    }
     async fn bot_events(
         &self,
         _owner: Option<&str>,
@@ -1237,6 +1244,20 @@ impl Core {
     ) -> Result<CommandAck, CoreError> {
         self.execute_scoped(envelope, followup_id, workflow_id, None)
             .await
+    }
+
+    /// Identify only the user turn durably admitted for this LAN operation.
+    pub async fn lan_turn_range(
+        &self,
+        operation: &str,
+    ) -> Result<Option<std::ops::RangeInclusive<u64>>, CoreError> {
+        let ack = self
+            .repository
+            .command_ack(&format!("lan:turn:{operation}"))
+            .await?;
+        Ok(ack
+            .filter(|ack| ack.accepted)
+            .and_then(|ack| Some(ack.first_sequence?..=ack.last_sequence?)))
     }
 
     pub async fn execute_lan_turn(
@@ -4050,7 +4071,11 @@ impl Core {
             .map(|lease| lease.descriptor())
             .into_iter()
             .collect();
-        app_mcps.extend(notes_lease.as_ref().map(|lease| lease.descriptor()));
+        app_mcps.extend(
+            notes_lease
+                .as_ref()
+                .map(history_bridge::HistoryLease::descriptor),
+        );
         app_mcps.extend(browser_lease.as_ref().map(|lease| lease.descriptor.clone()));
         app_mcps.extend(computer_lease.as_ref().map(|lease| lease.descriptor()));
         app_mcps.extend(phone_lease.as_ref().map(|lease| lease.descriptor.clone()));

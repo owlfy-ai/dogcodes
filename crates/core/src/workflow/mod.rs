@@ -3,7 +3,7 @@ mod api;
 mod bot;
 pub mod coordinator;
 pub use api::WorkflowCall;
-pub use bot::{Autonomy, BotCall, BotProfile};
+pub use bot::{Autonomy, BotCall, BotListing, BotProfile};
 pub mod delivery;
 pub(crate) mod devices;
 pub use devices::matches_device_tool;
@@ -14,6 +14,7 @@ mod folders;
 mod handoff;
 pub mod intent;
 pub(crate) mod journey;
+pub(crate) mod mcp;
 mod memory;
 mod messaging;
 mod metrics;
@@ -22,6 +23,8 @@ mod planner;
 mod profile;
 pub mod project;
 mod publish;
+mod review;
+pub use review::ReviewNote;
 mod routing;
 mod runtime;
 pub use runtime::Takeover;
@@ -60,6 +63,14 @@ pub enum Change {
     },
     Published {
         receipt: agent_protocol::workflow::Publication,
+    },
+    ReviewRequested {
+        head: String,
+        owners: std::collections::BTreeSet<String>,
+        feedback: String,
+    },
+    AdoptionUndone {
+        head: String,
     },
     Adopted {
         head: String,
@@ -150,6 +161,8 @@ impl Change {
         match self {
             Self::Tick { .. } => "workflow.tick",
             Self::Published { .. } => "workflow.published",
+            Self::ReviewRequested { .. } => "workflow.rework",
+            Self::AdoptionUndone { .. } => "workflow.adoption_undone",
             Self::Adopted { .. } => "workflow.adopted",
             Self::Coordination { event } => event.name(),
             Self::Delivery { step } => step.event_type(),
@@ -220,6 +233,19 @@ pub fn apply(
         state.version += 1;
         return Ok(state);
     }
+    if let Change::AdoptionUndone { head } = &change {
+        let d = state
+            .delivery
+            .as_mut()
+            .ok_or_else(|| invalid("missing delivery"))?;
+        if state.id != id || state.status != Status::Completed || d.adopted.as_ref() != Some(head) {
+            return Err(invalid("invalid undo"));
+        }
+        d.adopted = None;
+        state.updated_at = at;
+        state.version += 1;
+        return Ok(state);
+    }
     if let Change::Adopted { head } = &change {
         if state.id != id || state.status != Status::Completed || !delivery::adoptable(&state, head)
         {
@@ -230,6 +256,20 @@ pub fn apply(
             .as_mut()
             .ok_or_else(|| invalid("missing delivery"))?
             .adopted = Some(head.clone());
+        state.updated_at = at;
+        state.version += 1;
+        return Ok(state);
+    }
+    if let Change::ReviewRequested {
+        head,
+        owners,
+        feedback,
+    } = change
+    {
+        if state.id != id {
+            return Err(invalid("invalid workflow"));
+        }
+        review::apply(&mut state, &head, owners, feedback, at)?;
         state.updated_at = at;
         state.version += 1;
         return Ok(state);
@@ -249,7 +289,11 @@ pub fn apply(
             delivery::apply(&mut state, step)?;
         }
         Change::Coordination { event } => coordinator::apply(&mut state, event, at)?,
-        Change::Published { .. } | Change::Adopted { .. } | Change::Started { .. } => {
+        Change::ReviewRequested { .. }
+        | Change::Published { .. }
+        | Change::AdoptionUndone { .. }
+        | Change::Adopted { .. }
+        | Change::Started { .. } => {
             return Err(invalid("unexpected workflow change"));
         }
         Change::Message {

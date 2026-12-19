@@ -221,7 +221,7 @@ pub(super) fn covered(shots: &Shots, visual: &BTreeMap<String, String>) -> bool 
         })
 }
 
-pub(super) async fn verify_current(w: &Workflow) -> Result<(), CoreError> {
+pub(in crate::workflow) async fn verify_current(w: &Workflow) -> Result<(), CoreError> {
     let items = review(w, NodeKind::Review).await?;
     driver_api::attachments::validate(&items)
         .await

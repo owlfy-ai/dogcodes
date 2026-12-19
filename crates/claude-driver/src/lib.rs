@@ -894,7 +894,8 @@ async fn spawn_selected(
     if tool_free {
         if resume
             || !additional_directories.is_empty()
-            || !app_mcps.is_empty()
+            || !(app_mcps.is_empty()
+                || bot_system.is_some() && matches!(app_mcps,[s] if s.is_planner()))
             || (thinking.is_some() && bot_system.is_none())
         {
             return Err(DriverError::Protocol(
@@ -915,7 +916,7 @@ async fn spawn_selected(
             "--no-session-persistence",
             "--disable-slash-commands",
             "--max-turns",
-            "1",
+            if app_mcps.is_empty() { "1" } else { "16" },
         ]);
     }
     if analysis_only || tool_free {
@@ -926,15 +927,26 @@ async fn spawn_selected(
         command.args([
             "--tools",
             if tool_free { "" } else { "Read,Glob,Grep,Bash" },
-            "--strict-mcp-config",
-            "--mcp-config",
-            "{\"mcpServers\":{}}",
             // Preserve account/model routing in user settings. Project/local
             // settings remain excluded; hooks and MCP stay disabled.
             "--setting-sources",
             "user",
             "--settings",
             &settings.to_string(),
+        ]);
+    }
+    if (analysis_only || tool_free) && app_mcps.is_empty() {
+        command.args([
+            "--strict-mcp-config",
+            "--mcp-config",
+            r#"{"mcpServers":{}}"#,
+        ]);
+    }
+    if tool_free && !app_mcps.is_empty() {
+        command.args([
+            "--strict-mcp-config",
+            "--allowedTools",
+            "mcp__dogcodes_orchestrator__*",
         ]);
     }
     if let Some(mcp) = app_mcps.first() {
@@ -1675,6 +1687,7 @@ impl ClaudeDriver {
         model: Option<&str>,
         thinking: Option<&str>,
         system: Option<&str>,
+        server: Option<&driver_api::AppMcp>,
     ) -> Result<SessionHandle, DriverError> {
         // System instructions require a local file. A consultation has no
         // system file and still launches with tools, hooks, MCP and persistence off.
@@ -1700,7 +1713,7 @@ impl ClaudeDriver {
                 thinking,
                 ..SessionSelection::default()
             },
-            &[],
+            server.map_or(&[], std::slice::from_ref),
         )
         .await?;
         let process = self
@@ -1736,7 +1749,8 @@ impl AgentDriver for ClaudeDriver {
         model: Option<&str>,
         system: Option<&str>,
     ) -> Result<SessionHandle, DriverError> {
-        self.isolated_session(directory, model, None, system).await
+        self.isolated_session(directory, model, None, system, None)
+            .await
     }
     async fn create_orchestrator_session(
         &self,
@@ -1745,7 +1759,26 @@ impl AgentDriver for ClaudeDriver {
         thinking: Option<&str>,
         system: &str,
     ) -> Result<SessionHandle, DriverError> {
-        self.isolated_session(directory, model, thinking, Some(system))
+        self.create_planning_session(directory, model, thinking, system, None)
+            .await
+    }
+    fn supports_planning_mcp(&self) -> bool {
+        self.execution_target().is_local()
+    }
+    async fn create_planning_session(
+        &self,
+        directory: &str,
+        model: Option<&str>,
+        thinking: Option<&str>,
+        system: &str,
+        server: Option<&driver_api::AppMcp>,
+    ) -> Result<SessionHandle, DriverError> {
+        if server.is_some_and(|s| !s.is_planner() || !self.supports_planning_mcp()) {
+            return Err(DriverError::CapabilityUnavailable(
+                "invalid planning capability".into(),
+            ));
+        }
+        self.isolated_session(directory, model, thinking, Some(system), server)
             .await
     }
     fn supports_consultation(&self) -> bool {
@@ -1757,7 +1790,7 @@ impl AgentDriver for ClaudeDriver {
         model: Option<&str>,
         thinking: Option<&str>,
     ) -> Result<SessionHandle, DriverError> {
-        self.isolated_session(directory, model, thinking, None)
+        self.isolated_session(directory, model, thinking, None, None)
             .await
     }
     fn supports_readonly_analysis(&self) -> bool {

@@ -3,10 +3,11 @@
 //! temporary repository, integration trees and run.json for inspection.
 //!
 //! `cargo run --locked -p agent-store --example live_project_acceptance -- --run`
+//! Append --review to request a targeted change after automatic repair and reverify it.
 //! Set `DOGCODES_TEST_CEF_PROFILES` to the desktop browser-profiles directory
 //! to use its installed CEF. Only isolated test screenshots go to the reviewer.
-#[path = "support/installation.rs"]
-mod installation;
+#[path = "support/public_project.rs"]
+mod public_project;
 use agent_core::{Core, workflow::WorkflowCall};
 use agent_domain::{DeviceId, ExecutorRef, ProjectId, WorkflowId};
 use agent_protocol::{
@@ -16,75 +17,12 @@ use agent_protocol::{
         Requirement, Status, Supervision, UiRuntime,
     },
 };
-use agent_registry::{DiscoveryContext, ProviderManifest};
 use agent_store::SqliteStore;
-use driver_api::{AgentDriver, SessionResumeCapability};
+use public_project::{git, register};
 use sha2::{Digest, Sha256};
 use std::{path::Path, process::Command, sync::Arc, time::Duration};
 type Error = Box<dyn std::error::Error>;
 
-fn git(dir: &Path, args: &[&str]) -> Result<String, Error> {
-    let output = Command::new("git")
-        .current_dir(dir)
-        .args([
-            "-c",
-            "user.name=Test",
-            "-c",
-            "user.email=test@localhost",
-            "-c",
-            "core.hooksPath=/dev/null",
-            "-c",
-            "commit.gpgSign=false",
-        ])
-        .args(args)
-        .output()?;
-    if !output.status.success() {
-        return Err(format!("git {} failed", args[0]).into());
-    }
-    Ok(String::from_utf8(output.stdout)?.trim().to_owned())
-}
-
-async fn register(core: &Arc<Core>, name: &str) -> Result<ExecutorRef, Error> {
-    let manifest = agent_registry::BUILTIN_MANIFESTS
-        .iter()
-        .filter_map(|s| ProviderManifest::parse_toml(s).ok())
-        .find(|m| m.id.as_str() == name)
-        .ok_or("installation missing")?;
-    let report =
-        agent_registry::discover_and_probe(&manifest, &DiscoveryContext::from_current_process())
-            .await?
-            .into_iter()
-            .find(|p| {
-                p.version.is_some()
-                    && matches!(
-                        p.status,
-                        agent_registry::InstallationStatus::Installed
-                            | agent_registry::InstallationStatus::Ready
-                    )
-            })
-            .ok_or("agent unavailable")?;
-    let version = report.version.ok_or("version missing")?.to_string();
-    let id = installation::identity(core, name).await?;
-    println!("agent {name} {version}");
-    let driver: Arc<dyn AgentDriver> = match name {
-        "codex" => Arc::new(codex_driver::CodexDriver::new(
-            &report.executable,
-            id,
-            version,
-        )?),
-        "claude-code" => Arc::new(claude_driver::ClaudeDriver::new(
-            name,
-            &id,
-            report.executable,
-            Some(version),
-            SessionResumeCapability::Supported,
-        )?),
-        _ => return Err("unknown driver".into()),
-    };
-    let executor = driver.executor().clone();
-    installation::register(core, driver).await?;
-    Ok(executor)
-}
 fn node(
     id: &str,
     executor: &ExecutorRef,
@@ -115,9 +53,14 @@ fn node(
 
 #[tokio::main]
 async fn main() -> Result<(), Error> {
+    if agent_core::history_bridge::run_query_if_requested() {
+        return Ok(());
+    }
     if std::env::args().nth(1).as_deref() != Some("--run") {
         return Err("Pass --run to use real model quota in a temporary website repository".into());
     }
+    let review = std::env::args().nth(2).as_deref() == Some("--review");
+    let mut reviewed = None;
     let temp = tempfile::Builder::new().prefix("dc-live-site-").tempdir()?;
     let root = temp.path().canonicalize()?;
     let dir = root.join("website");
@@ -159,6 +102,7 @@ async fn main() -> Result<(), Error> {
     let base = git(&dir, &["rev-parse", "HEAD"])?;
     println!("source {source}:website base {base}");
     let core = Core::new(Arc::new(SqliteStore::open_in_memory()?))
+        .with_history_query_program(std::env::current_exe()?)
         .with_conversation_drafts(root.join("drafts"));
     let profiles = std::env::var_os("DOGCODES_TEST_CEF_PROFILES");
     let require_cef = profiles.is_some();
@@ -189,7 +133,7 @@ async fn main() -> Result<(), Error> {
             NodeKind::Implement,
             "default",
             &[],
-            "Modify only index.html. Add a visible details#platforms with summary and child p. No JS or inline scripts. On round 1 only, the p must say macOS only (intentional failure injection). On subsequent rounds correct this p to exactly macOS and Windows. No other changes. Do not run tests. Return a short report.",
+            "Modify only index.html. Add a visible details#platforms with summary and child p. No JS or inline scripts. On round 1 only, the p must say macOS only (intentional failure injection). On subsequent rounds correct this p to exactly macOS and Windows. Only apply further changes if explicitly requested in user review feedback. Do not run tests. Return a short report.",
         ),
         node(
             "tests",
@@ -411,6 +355,87 @@ async fn main() -> Result<(), Error> {
                 || std::fs::read(repo.join("website/index.html"))? != original_html
             {
                 return Err("original site changed".into());
+            }
+            if review {
+                let marker = "Available desktop builds";
+                let html = git(&db, &["show", &format!("{}:index.html", d.head)])?;
+                if let Some((head, round, attempt)) = &reviewed {
+                    if &d.head == head
+                        || d.round != round + 1
+                        || !html.split("<summary").skip(1).any(|part| {
+                            part.split('>').next().is_some_and(|attrs| {
+                                attrs.contains(&format!("title=\"{marker}\""))
+                                    || attrs.contains(&format!("title='{marker}'"))
+                            })
+                        })
+                        || w.current("ui").is_none_or(|a| a.number != attempt + 1)
+                        || !d
+                            .feedback
+                            .iter()
+                            .any(|f| f.contains("index.html:") && f.contains(marker))
+                    {
+                        return Err("missing targeted review or fresh verification".into());
+                    }
+                } else {
+                    if html.contains(marker) {
+                        return Err("review marker already present".into());
+                    }
+                    let patch = core
+                        .workflow_call(
+                            ActorRef::LocalUser,
+                            WorkflowCall::DeliveryDiff {
+                                id: id.clone(),
+                                head: d.head.clone(),
+                            },
+                        )
+                        .await?;
+                    let row = patch
+                        .as_str()
+                        .ok_or("missing diff")?
+                        .lines()
+                        .position(|line| line.starts_with('+') && line.contains("<summary"))
+                        .ok_or("missing summary in added lines")?;
+                    let text = format!(
+                        "Add title=\"{marker}\" to the summary element. Preserve its label, platform text and all tests."
+                    );
+                    let request = || WorkflowCall::ReviewCandidate {
+                        id: id.clone(),
+                        head: d.head.clone(),
+                        version: w.version,
+                        notes: serde_json::from_value(serde_json::json!([{
+                            "owner": "ui", "anchor": {"kind":"line", "row":row}, "text": text,
+                        }]))
+                        .expect("valid line note"),
+                    };
+                    std::fs::write(
+                        evidence.join("before-review.json"),
+                        serde_json::to_vec_pretty(&w)?,
+                    )?;
+                    core.workflow_call(ActorRef::LocalUser, request()).await?;
+                    let reopened = core.workflow(&id).await?;
+                    if reopened.status != Status::Active
+                        || reopened.delivery.as_ref().is_none_or(|d| d.ready)
+                        || reopened.desk.as_ref().is_none_or(|s| s.approved.is_some())
+                        || core
+                            .workflow_call(ActorRef::LocalUser, request())
+                            .await
+                            .is_ok()
+                    {
+                        return Err(
+                            "review did not invalidate approval or accepted stale note".into()
+                        );
+                    }
+                    reviewed = Some((
+                        d.head.clone(),
+                        d.round,
+                        w.current("ui").ok_or("missing UI attempt")?.number,
+                    ));
+                    println!(
+                        "Review requested on {} row {row}, stale note rejected",
+                        d.head
+                    );
+                    continue;
+                }
             }
             println!("PASS accepted {} original unchanged", d.head);
             return Ok(());

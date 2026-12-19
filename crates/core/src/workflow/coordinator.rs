@@ -13,7 +13,6 @@ use std::collections::{BTreeMap, BTreeSet};
 mod background;
 pub(super) mod github;
 mod runner;
-#[cfg(test)]
 pub(super) use runner::checked_decision;
 pub(super) use runner::intercept;
 mod mailbox;
@@ -71,7 +70,6 @@ impl Event {
         match self {
             Self::Interrupt { .. } => "workflow.interrupting",
             Self::Lease | Self::Takeover { .. } => "workflow.consulting",
-            Self::AwaitQuota { .. } => "workflow.retry_consult",
             Self::Import { .. } => "workflow.imported",
             Self::Observed {
                 observation: Some(o),
@@ -87,7 +85,9 @@ impl Event {
             Self::Escalate { .. } => "workflow.escalated",
             Self::Resolve { .. } => "workflow.answered",
             Self::Patrol => "workflow.patrol",
-            Self::CoordinatorQuota { .. } | Self::RetryConsult => "workflow.retry_consult",
+            Self::AwaitQuota { .. } | Self::CoordinatorQuota { .. } | Self::RetryConsult => {
+                "workflow.retry_consult"
+            }
             Self::RecoverCheck | Self::Recheck | Self::ResumeTest { .. } => "workflow.recheck",
         }
     }
@@ -348,6 +348,9 @@ fn edit(w: &mut Workflow, edits: &[Edit]) -> Result<()> {
                 .iter()
                 .position(|old| &old.id == target)
                 .ok_or_else(|| invalid("unknown consumer"))?;
+            if !w.plan.nodes[index].devices.is_empty() {
+                return Err(invalid("cannot change approved device inputs"));
+            }
             // Newly proposed roles have no user-specified identity.
             n.pinned = false;
             n.routing = None;

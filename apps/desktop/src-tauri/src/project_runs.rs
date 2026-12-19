@@ -486,10 +486,47 @@ pub async fn analyze(
     .await
     .map_err(|e| e.to_string())
 }
+// A workflow checkout has its own manifests, commands and generation.
+// Keep the original project ID on the wire for terminal subscriptions.
+struct RunScope {
+    project: ProjectSummary,
+    key: String,
+}
+impl From<ProjectSummary> for RunScope {
+    fn from(project: ProjectSummary) -> Self {
+        Self {
+            key: project.project_id.to_string(),
+            project,
+        }
+    }
+}
+impl RunScope {
+    fn for_task(
+        mut project: ProjectSummary,
+        task: &agent_protocol::TaskSummary,
+    ) -> Result<Self, String> {
+        if project.target_id.is_none()
+            && project.display_name != agent_domain::SCRATCH_PROJECT_NAME
+            && let Some(path) = &task.working_directory
+        {
+            let root = Path::new(path);
+            if !root.is_dir() || root.canonicalize().ok().as_deref() != Some(root) {
+                return Err("backendText.mdfacbea4".into());
+            }
+            project.path.clone_from(path);
+            project.additional_directories.clear();
+            return Ok(Self {
+                key: format!("{}-{}", project.project_id, task.task_id),
+                project,
+            });
+        }
+        Ok(project.into())
+    }
+}
 async fn analyze_recorded(
     host: ProjectRunHost,
     core: Arc<Core>,
-    project: ProjectSummary,
+    scope: impl Into<RunScope>,
     executor: Option<ExecutorRef>,
     force: bool,
     overwrite_generation: Option<String>,
@@ -497,7 +534,7 @@ async fn analyze_recorded(
 ) -> Result<RunCatalog, MutationError> {
     let admission = host.admission.clone();
     let _admission = admission.lock().await;
-    let id = project.project_id.to_string();
+    let RunScope { project, key: id } = scope.into();
     let paths = roots(&project);
     let cached = host.load(&id)?;
     if let Some(request) = &operation {
@@ -766,15 +803,12 @@ pub async fn schedule(
         .ok_or("backendText.projectMissing")?;
     analyze(host.clone(), core, project, None, false, None).await
 }
-async fn task_project(core: &Core, task_id: &str) -> Result<ProjectSummary, String> {
+async fn task_project(core: &Core, task_id: &str) -> Result<RunScope, String> {
     task_project_for_mutation(core, task_id)
         .await
         .map_err(|e| e.to_string())
 }
-async fn task_project_for_mutation(
-    core: &Core,
-    task_id: &str,
-) -> Result<ProjectSummary, MutationError> {
+async fn task_project_for_mutation(core: &Core, task_id: &str) -> Result<RunScope, MutationError> {
     let snapshot = core.bootstrap().await.map_err(|e| e.to_string())?;
     let task = snapshot
         .tasks
@@ -783,12 +817,13 @@ async fn task_project_for_mutation(
         .ok_or_else(|| {
             MutationError::rejected("task_missing", "backendText.conversationMissing")
         })?;
-    snapshot
+    let project = snapshot
         .projects
         .iter()
         .find(|project| project.project_id == task.project_id)
         .cloned()
-        .ok_or_else(|| MutationError::rejected("project_missing", "backendText.projectMissing"))
+        .ok_or_else(|| MutationError::rejected("project_missing", "backendText.projectMissing"))?;
+    RunScope::for_task(project, task).map_err(Into::into)
 }
 
 // Only desktop entry-point checks live here. The same business operations run in
@@ -874,10 +909,8 @@ async fn launch(
     if let Some(existing) = terminals.existing_project_launch(&request)? {
         return Ok(existing);
     }
-    let project = task_project(core, &request.task_id).await?;
-    let catalog = host
-        .load(project.project_id.as_str())?
-        .ok_or("backendText.m97d54518")?;
+    let RunScope { project, key } = task_project(core, &request.task_id).await?;
+    let catalog = host.load(&key)?.ok_or("backendText.m97d54518")?;
     if catalog.generation != request.generation
         || catalog.platform != platform(&project)
         || !catalog
@@ -934,17 +967,14 @@ pub async fn dispatch(
     match method {
         "project_runs" => {
             let task_id: String = from_value(args).map_err(|e| e.to_string())?;
-            Ok(json!(
-                analyze(
-                    host.clone(),
-                    core.clone(),
-                    task_project(core, &task_id).await?,
-                    None,
-                    false,
-                    None
-                )
-                .await?
-            ))
+            let scope = task_project(core, &task_id).await?;
+            let project_id = scope.project.project_id.to_string();
+            let mut catalog =
+                analyze_recorded(host.clone(), core.clone(), scope, None, false, None, None)
+                    .await
+                    .map_err(|e| e.to_string())?;
+            catalog.project_id = project_id;
+            Ok(json!(catalog))
         }
         "project_runs_analyze" => {
             let result: Result<RunCatalog, MutationError> = async {
@@ -957,16 +987,20 @@ pub async fn dispatch(
                         ),
                     )
                 })?;
-                analyze_recorded(
+                let scope = task_project_for_mutation(core, &request.task_id).await?;
+                let project_id = scope.project.project_id.to_string();
+                let mut catalog = analyze_recorded(
                     host.clone(),
                     core.clone(),
-                    task_project_for_mutation(core, &request.task_id).await?,
+                    scope,
                     request.executor.clone(),
                     true,
                     request.overwrite_generation.clone(),
                     Some(request),
                 )
-                .await
+                .await?;
+                catalog.project_id = project_id;
+                Ok(catalog)
             }
             .await;
             // Domain outcomes stay inside the response; outer RPC errors are
@@ -985,15 +1019,17 @@ pub async fn dispatch(
                     )
                 })?;
                 let _admission = host.admission.lock().await;
-                let project = task_project_for_mutation(core, &request.task_id).await?;
-                host.edit_recorded(
-                    project.project_id.as_str(),
+                let scope = task_project_for_mutation(core, &request.task_id).await?;
+                let mut catalog = host.edit_recorded(
+                    &scope.key,
                     &request.generation,
                     request.directory_index,
                     &request.command_id,
                     request.edit.clone(),
                     Some((&request.operation_id, json!(request))),
-                )
+                )?;
+                catalog.project_id = scope.project.project_id.to_string();
+                Ok(catalog)
             }
             .await;
             Ok(json!(result))
@@ -1001,8 +1037,8 @@ pub async fn dispatch(
         "project_run_operation" => {
             let (task_id, operation_id): (String, String) =
                 from_value(args).map_err(|e| e.to_string())?;
-            let project = task_project(core, &task_id).await?;
-            let catalog = host.load(project.project_id.as_str())?;
+            let scope = task_project(core, &task_id).await?;
+            let catalog = host.load(&scope.key)?;
             Ok(json!(catalog.and_then(|c| {
                 c.operations
                     .get(&operation_id)

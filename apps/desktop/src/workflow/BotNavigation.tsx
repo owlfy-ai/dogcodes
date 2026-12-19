@@ -1,18 +1,16 @@
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
-import type { CoreClient, ProjectSummary } from "@dogcodes/protocol";
+import type { CoreClient } from "@dogcodes/protocol";
 import { useI18n } from "../i18n";
 import { botCopy } from "../i18n/bot";
 import { assistantCopy } from "../i18n/workflowAssistant";
-import { pickCopy } from "../i18n/workflowDetail";
 import { FloatingPopover } from "../FloatingPopover";
-import type { Workflow } from "./types";
-import type { WorkflowRequest } from "./types";
+import type { Workflow, WorkflowRequest } from "./types";
 
 import { BotAvatar } from "./BotAvatar";
 const paths = {
   edit: "M13 5H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8M18 3a2.1 2.1 0 0 1 3 3L11 16l-4 1 1-4Z",
-  history: "M3 11a9 9 0 1 1 2 7M3 5v6h6m3-4v5l3 2",
+  tasks: "M9 6h12M9 12h12M9 18h12M2 5l1.6 1.6L6 4M2 11l1.6 1.6L6 10M2 17l1.6 1.6L6 16",
   memory: "M5 19a2 2 0 0 1 2-2h12V3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12m-9-13h5m-5 4h3",
   settings: "M3 7h5m4 0h9M3 17h9m4 0h5M12 7a2 2 0 1 1-4 0 2 2 0 1 1 4 0M16 17a2 2 0 1 1-4 0 2 2 0 1 1 4 0",
   plan: "M3 3h6v6H3zm12 12h6v6h-6zM6 9v7a2 2 0 0 0 2 2h7m-6-12h7a2 2 0 0 1 2 2v7",
@@ -155,100 +153,109 @@ function BotRow({ client, active, botId, name, open, avatar }: {
   );
 }
 
-export function BotHistory({
-  rows,
-  projects,
-  select,
+export function BotMenu({
+  target,
+  name,
   disabled,
+  edit,
+  memory,
+  recent,
+  more,
+  older,
 }: {
-  rows: Workflow[];
-  projects: ProjectSummary[];
-  select: (id: string) => void;
+  target?: HTMLElement | null;
+  name: string;
   disabled: boolean;
+  edit: (trigger: HTMLButtonElement) => void;
+  memory: () => void;
+  recent: { id: number; label: string; current: boolean; select: () => void }[];
+  more: boolean;
+  older: () => void;
 }) {
-  const { resolvedLanguage } = useI18n(),
-    a = assistantCopy(resolvedLanguage),
-    labels = pickCopy(resolvedLanguage);
-  const [open, setOpen] = useState(false),
-    [query, setQuery] = useState("");
+  const { resolvedLanguage: lang } = useI18n();
+  const a = assistantCopy(lang),
+    c = botCopy(lang);
+  const [open, toggle] = useState(false);
   const root = useRef<HTMLDivElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (!open) return;
-    const close = (event: PointerEvent) => {
-      if (!root.current?.contains(event.target as Node)) setOpen(false);
-    };
+    function close(e: PointerEvent) {
+      if (!root.current?.contains(e.target as Node)) toggle(false);
+    }
     document.addEventListener("pointerdown", close);
     return () => document.removeEventListener("pointerdown", close);
   }, [open]);
-  const name = (w: Workflow) => projects.find((p) => p.projectId === w.plan.projectId)?.displayName ?? "";
-  const filtered = rows.filter((w) =>
-    (w.plan.goal + " " + name(w)).toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())
-  );
-  return (
+  const content = (
     <div
+      className="bot-menu"
       ref={root}
       onKeyDown={(e) => {
         if (e.key === "Escape") {
-          setOpen(false);
-          root.current?.querySelector("button")?.focus();
+          toggle(false);
+          button.current?.focus();
         }
       }}
       onBlur={(e) => {
-        if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) setOpen(false);
+        if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) toggle(false);
       }}
     >
       <button
-        type="button"
-        className="bot-plain"
-        aria-label={a.history}
-        data-tooltip={a.history}
-        disabled={disabled}
+        ref={button}
+        className="bot-menu-trigger"
+        aria-label={a.manage}
+        data-tooltip={a.manage}
         aria-expanded={open}
-        onClick={() => {
-          setOpen(!open);
-          setQuery("");
-        }}
+        onClick={() => toggle(!open)}
       >
-        <BotIcon name="history" />
+        <strong>{name}</strong>
+        <BotIcon name="next" />
       </button>
       {open && (
-        <FloatingPopover
-          placement="bottom"
-          className="project-picker-menu bot-history"
-          role="dialog"
-          aria-label={a.history}
-        >
-          <label className="project-picker-search">
-            <input
-              autoFocus
-              aria-label={a.history}
-              placeholder={a.history}
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-            />
-          </label>
-          <div className="project-picker-list">
-            {!filtered.length && <p className="project-picker-empty">{a.empty}</p>}
-            {filtered.map((w) => (
-              <button
-                type="button"
-                key={w.id}
-                onClick={() => {
-                  setOpen(false);
-                  select(w.id);
-                }}
-              >
-                <span className="project-picker-copy">
-                  {w.plan.goal}
-                  <small>
-                    {name(w)} · {labels.statusLabel[w.status]}
-                  </small>
-                </span>
-              </button>
-            ))}
-          </div>
+        <FloatingPopover placement="bottom" align="start" className="project-picker-menu bot-menu-list">
+          <button
+            disabled={disabled}
+            onClick={() => {
+              toggle(false);
+              edit(button.current!);
+            }}
+          >
+            <BotIcon name="settings" />
+            {c.settings}
+          </button>
+          <button
+            onClick={() => {
+              toggle(false);
+              memory();
+            }}
+          >
+            <BotIcon name="memory" />
+            {a.memory}
+          </button>
+          {(recent.length > 0 || more) && <small>{a.recent}</small>}
+          {recent.map((chat) => (
+            <button
+              key={chat.id}
+              aria-current={chat.current || undefined}
+              disabled={disabled}
+              onClick={() => {
+                toggle(false);
+                chat.select();
+              }}
+            >
+              <span data-tooltip={chat.label} data-tooltip-overflow="">
+                {chat.label}
+              </span>
+            </button>
+          ))}
+          {more && (
+            <button disabled={disabled} onClick={older}>
+              {c.more}
+            </button>
+          )}
         </FloatingPopover>
       )}
     </div>
   );
+  return target ? createPortal(content, target) : content;
 }

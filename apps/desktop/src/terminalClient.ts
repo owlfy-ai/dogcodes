@@ -46,11 +46,11 @@ export function followTerminal(info: TerminalInfo, receive: (event: TerminalOutp
 }
 export const terminalClient = {
   open: async (projectId: string, directoryIndex: number, cols: number, rows: number,
-    receive: (event: TerminalOutput) => void, operationId: string): Promise<TerminalConnection> => {
+    receive: (event: TerminalOutput) => void, operationId: string, taskId?:string): Promise<TerminalConnection> => {
     let existing: TerminalInfo | undefined;
     try { existing = await invoke<TerminalInfo>("core_terminal_get", { id: operationId }); } catch { /* same-ID launch below */ }
-    if (existing && (existing.projectId !== projectId || existing.directoryIndex !== directoryIndex || existing.taskId !== null)) throw new Error(t("terminalClient.idInUse"));
-    const info = existing ?? await invoke<TerminalInfo>("core_terminal_open", { projectId, directoryIndex, cols, rows, operationId });
+    if (existing && (existing.projectId !== projectId || existing.directoryIndex !== directoryIndex || existing.taskId !== (taskId ?? null))) throw new Error(t("terminalClient.idInUse"));
+    const info = existing ?? await invoke<TerminalInfo>("core_terminal_open", { projectId, directoryIndex, cols, rows, operationId, taskId });
     return followTerminal(info, receive);
   },
   attach: async (id: string, receive: (event: TerminalOutput) => void): Promise<TerminalConnection> =>

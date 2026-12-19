@@ -2,132 +2,31 @@
 //! Requires Node 22+ and signed-in Codex and Claude Code installations.
 //! Only the two exported files can receive individual native edit approvals.
 //! `cargo run --locked -p agent-store --example live_autonomous_goal -- --run`
-#[path = "support/installation.rs"]
-mod installation;
+#[path = "support/public_project.rs"]
+mod public_project;
 use agent_core::{
     Core,
-    workflow::{BotCall, BotProfile, WorkflowCall},
+    workflow::{BotCall, BotProfile},
 };
-use agent_domain::{CommandId, ExecutorRef, ProjectId, WorkflowId};
+use agent_domain::{ProjectId, WorkflowId};
 use agent_protocol::{
     ActorRef, CommandEnvelope, CoreCommand, RegisterProject,
     workflow::{Check, Control, NodeKind, Phase, Plan, Status},
 };
-use agent_registry::{DiscoveryContext, ProviderManifest};
 use agent_store::SqliteStore;
-use driver_api::{AgentDriver, SessionResumeCapability};
-use serde_json::Value;
+use public_project::{git, register};
+
 use std::{path::Path, process::Command, sync::Arc, time::Duration};
 type Error = Box<dyn std::error::Error>;
 
-fn git(dir: &Path, args: &[&str]) -> Result<String, Error> {
-    let output = Command::new("git")
-        .current_dir(dir)
-        .args([
-            "-c",
-            "user.name=Test",
-            "-c",
-            "user.email=test@localhost",
-            "-c",
-            "core.hooksPath=/dev/null",
-            "-c",
-            "commit.gpgSign=false",
-        ])
-        .args(args)
-        .output()?;
-    if !output.status.success() {
-        return Err(format!("git {} failed", args[0]).into());
-    }
-    Ok(String::from_utf8(output.stdout)?.trim().to_owned())
-}
-
-async fn register(core: &Arc<Core>, name: &str) -> Result<ExecutorRef, Error> {
-    let manifest = agent_registry::BUILTIN_MANIFESTS
-        .iter()
-        .filter_map(|s| ProviderManifest::parse_toml(s).ok())
-        .find(|m| m.id.as_str() == name)
-        .ok_or("installation missing")?;
-    let report =
-        agent_registry::discover_and_probe(&manifest, &DiscoveryContext::from_current_process())
-            .await?
-            .into_iter()
-            .find(|p| {
-                p.version.is_some()
-                    && matches!(
-                        p.status,
-                        agent_registry::InstallationStatus::Installed
-                            | agent_registry::InstallationStatus::Ready
-                    )
-            })
-            .ok_or("agent unavailable")?;
-    let version = report.version.ok_or("version missing")?.to_string();
-    let id = installation::identity(core, name).await?;
-    println!("agent {name} {version}");
-    let driver: Arc<dyn AgentDriver> = match name {
-        "codex" => Arc::new(codex_driver::CodexDriver::new(
-            &report.executable,
-            id,
-            version,
-        )?),
-        "claude-code" => Arc::new(claude_driver::ClaudeDriver::new(
-            name,
-            &id,
-            report.executable,
-            Some(version),
-            SessionResumeCapability::Supported,
-        )?),
-        _ => return Err("unknown driver".into()),
-    };
-    let executor = driver.executor().clone();
-    installation::register(core, driver).await?;
-    Ok(executor)
-}
-
-async fn bot(core: &Arc<Core>, request: BotCall) -> Result<Value, Error> {
-    Ok(core
-        .workflow_call(ActorRef::LocalUser, WorkflowCall::Bot { request })
-        .await?)
-}
-fn is_scoped_edit(
-    approval: &agent_protocol::PendingApproval,
-    provider: &str,
-    kind: NodeKind,
-    tracked: &[&str; 2],
-) -> bool {
-    // Simulate the user's one-file consent. No shell, move, new files,
-    // session grants, ambiguous summaries or broad write approvals.
-    let summary: Value = serde_json::from_str(&approval.command_summary).unwrap_or_default();
-    let input = summary.get("input").unwrap_or(&summary);
-    let allowed_path = match kind {
-        NodeKind::Implement => Some(tracked[0]),
-        NodeKind::Test => Some(tracked[1]),
-        _ => None,
-    };
-    allowed_path.is_some_and(|path| match (provider, approval.tool_name.as_str()) {
-        ("claude-code", "Edit") => {
-            input["file_path"] == path
-                && input["new_string"].is_string()
-                && input["old_string"].is_string()
-        }
-        ("codex", "fileChange") => {
-            input["scope"] == "reported_files"
-                && input["detailsSource"] == "matching_item_started"
-                && input["grantRoot"].is_null()
-                && input["files"].as_array().is_some_and(|files| {
-                    files.len() == 1
-                        && files[0]["path"]["path"] == path
-                        && files[0]["path"]["relativeTo"] == "current_working_directory"
-                        && files[0]["kind"]["type"] == "update"
-                        && files[0]["kind"]["movePath"].is_null()
-                        && files[0]["diff"].is_string()
-                })
-        }
-        _ => false,
-    })
-}
-
+#[path = "support/bot_fixture.rs"]
+mod bot_fixture;
+use bot_fixture::{approve_edits, bot, propose};
 #[tokio::main]
 async fn main() -> Result<(), Error> {
+    if agent_core::history_bridge::run_query_if_requested() {
+        return Ok(());
+    }
     if std::env::args().nth(1).as_deref() != Some("--run") {
         return Err(
             "Pass --run to spend real model quota in an isolated public website module".into(),
@@ -139,33 +38,52 @@ async fn main() -> Result<(), Error> {
     std::fs::create_dir(&dir)?;
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let source = "b7aa70498cbd08d7663461cbfb3c6c81fff39d48";
-    let tracked = [
-        "website/downloads.mjs",
-        "scripts/website-downloads.test.mjs",
-    ];
+    let (center, plan_only) = match std::env::args().nth(2).as_deref() {
+        Some("--center") => (true, false),
+        Some("--routing") => (true, true),
+        None => (false, false),
+        _ => return Err("expected --center, --routing or no scenario".into()),
+    };
+    let tracked = if center {
+        ["taskSearch.ts", "taskSearch.test.mjs"]
+    } else {
+        [
+            "website/downloads.mjs",
+            "scripts/website-downloads.test.mjs",
+        ]
+    };
     let snapshot = || tracked.map(|p| std::fs::read(repo.join(p)).ok());
     let original = snapshot();
-    let archive = root.join("module.tar");
-    git(
-        &repo,
-        &[
-            "archive",
-            "--format=tar",
-            "-o",
-            archive.to_str().ok_or("bad path")?,
-            source,
-            tracked[0],
-            tracked[1],
-        ],
-    )?;
-    if !Command::new("tar")
-        .arg("-xf")
-        .arg(archive)
-        .current_dir(&dir)
-        .status()?
-        .success()
-    {
-        return Err("archive extraction failed".into());
+    if center {
+        for path in tracked {
+            std::fs::copy(
+                repo.join("scripts/orchestrator/task-center").join(path),
+                dir.join(path),
+            )?;
+        }
+    } else {
+        let archive = root.join("module.tar");
+        git(
+            &repo,
+            &[
+                "archive",
+                "--format=tar",
+                "-o",
+                archive.to_str().ok_or("bad path")?,
+                source,
+                tracked[0],
+                tracked[1],
+            ],
+        )?;
+        if !Command::new("tar")
+            .arg("-xf")
+            .arg(archive)
+            .current_dir(&dir)
+            .status()?
+            .success()
+        {
+            return Err("archive extraction failed".into());
+        }
     }
     std::fs::write(
         dir.join("package.json"),
@@ -191,12 +109,18 @@ async fn main() -> Result<(), Error> {
         ],
     )?;
     let base = git(&dir, &["rev-parse", "HEAD"])?;
-    println!("source {source}:website/downloads.mjs base {base}");
+    if center {
+        println!("source task-center base {base}");
+    } else {
+        println!("source {source}:website/downloads.mjs base {base}");
+    }
     let core = Core::new(Arc::new(SqliteStore::open_in_memory()?))
+        .with_history_query_program(std::env::current_exe()?)
         .with_conversation_drafts(root.join("drafts"));
     let core = Arc::new(core);
     let codex = register(&core, "codex").await?;
-    register(&core, "claude-code").await?;
+    let claude = register(&core, "claude-code").await?;
+    let probe = std::env::var_os("DOGCODES_PROBE_CLAUDE_MCP").is_some();
     let project_id = ProjectId::new();
     core.execute(CommandEnvelope::local(CoreCommand::RegisterProject(
         RegisterProject {
@@ -211,61 +135,53 @@ async fn main() -> Result<(), Error> {
 
     let evidence = temp.keep();
     println!("evidence {}", evidence.display());
-    let goal = "请为 DogCodes 官网下载模块新增并导出纯函数 countAvailableDownloads，统计已有平台中具备非空下载链接的平台数，缺少数据时返回零，自主完成开发和验收。";
+    let goal = if plan_only {
+        "修复 DogCodes 任务中心搜索不识别 U+0085 的问题。自动选择执行者，安排不同的 Agent 分别负责实现和独立测试，最后审查。只修改 taskSearch.ts 和 taskSearch.test.mjs，运行 node --test 验收。"
+    } else if center {
+        "改进 DogCodes 任务中心搜索。指定 Codex 实现，Claude Code 独立测试，Codex 审查。仅用 taskSearch.ts 的 matchesTask(query: string, fields: readonly string[]) （保持类型签名）实现跨项目名、任务名、Agent 字段的多关键词筛选。修复当前遗漏的 U+0085 空白字符，分词必须覆盖 Unicode White_Space 集合和 U+FEFF，先分词再归一化。保持现有语义：顺序不限，每个词必须命中至少一个字段，NFKC 后使用 JS toLowerCase 并统一希腊词尾 sigma，按字面量子串匹配，空查询显示全部。新增 U+0085 和 U+FEFF 的纯空白与跨字段混合回归测试。只修改 taskSearch.ts 和 taskSearch.test.mjs，独立补测试并审查，运行 node --test 验收，无需操作 UI。"
+    } else {
+        "请为 DogCodes 官网下载模块新增并导出纯函数 countAvailableDownloads，统计已有平台中具备非空下载链接的平台数，缺少数据时返回零，自主完成开发和验收。"
+    };
     std::fs::write(evidence.join("goal.txt"), goal)?;
     let instructions = concat!(
         "Inspect the selected project with inspect_project before autonomous dispatch. ",
-        "Require independent testing by a different provider from implementation. ",
-        "Use default models. This isolated offline module needs only native file reads ",
-        "and edits within each worktree; require edits only in the existing relevant ",
-        "files through the native file editing tool. No shell execution, network, ",
-        "installs, commits or external writes. Core runs the Node tests. Keep responses concise."
+        "Use auto allocation only for unspecified roles. Core checks that implementation and testing use different providers. ",
+        "Review the feature and test results. Keep assignments under 100 words. ",
+        "Allow read-only inspection, including git diff in this worktree. Only edit the relevant ",
+        "existing files with native edit tools. No shell writes, network, installs, commits or ",
+        "external actions. Core runs Node tests."
     );
     bot(
         &core,
         BotCall::Save {
             version: 0,
             profile: BotProfile {
-                executor: Some(codex),
-                system_prompt: instructions.into(),
+                executor: Some(if probe {claude}else{codex}),
+                system_prompt: if probe {format!("{instructions} Use the orchestrator MCP for planning. Call create_plan, add_tasks then submit_plan in separate tool calls.")}else{instructions.into()},
                 ..BotProfile::default()
             },
         },
     )
     .await?;
-    bot(
+    let reply = propose(
         &core,
-        BotCall::Send {
-            request_id: CommandId::new(),
-            version: 1,
-            project_id: Some(project_id.clone()),
-            workflow_id: None,
-            text: goal.into(),
-        },
+        Some(project_id.clone()),
+        goal,
+        &evidence.join("reply.json"),
     )
     .await?;
-    let reply = tokio::time::timeout(Duration::from_mins(6), async {
-        loop {
-            let inbox = bot(
-                &core,
-                BotCall::Inbox {
-                    before: None,
-                    after: None,
-                },
-            )
-            .await?;
-            if inbox["pending"] == false {
-                break Ok::<_, Error>(inbox["items"][0]["data"]["response"].clone());
-            }
-            tokio::time::sleep(Duration::from_millis(300)).await;
-        }
-    })
-    .await??;
-    std::fs::write(
-        evidence.join("reply.json"),
-        serde_json::to_vec_pretty(&reply)?,
-    )?;
-    println!("tool trace {} error {}", reply["tools"], reply["error"]);
+    println!("planning MCP {}", reply["planningTools"]);
+    if probe
+        && !["create_plan", "add_tasks", "submit_plan"]
+            .iter()
+            .all(|name| {
+                reply["planningTools"]
+                    .as_array()
+                    .is_some_and(|v| v.iter().any(|s| s == name))
+            })
+    {
+        return Err("incremental MCP plan was not observed".into());
+    }
     if reply["tools"].as_array().is_none_or(|tools| {
         !tools.iter().any(|v| v == "inspect_project")
             || tools.last().is_none_or(|v| v != "dispatch")
@@ -276,8 +192,12 @@ async fn main() -> Result<(), Error> {
     let plan: Plan = serde_json::from_value(reply["dispatch"]["plan"].clone())?;
     for n in &plan.nodes {
         println!(
-            "{} {:?} {} {}",
-            n.id, n.kind, n.executor.provider_id, n.permission_mode
+            "{} {:?} {} {} candidates={:?}",
+            n.id,
+            n.kind,
+            n.executor.provider_id,
+            n.permission_mode,
+            n.routing.as_ref().map(|r| r.candidates)
         );
     }
     let independent = plan.nodes.iter().any(|i| {
@@ -289,6 +209,8 @@ async fn main() -> Result<(), Error> {
     if !independent
         || plan.project_id != project_id
         || plan.requires_devices()
+        || plan.full_access
+        || plan.schedule.is_some()
         || plan
             .delivery
             .as_ref()
@@ -299,6 +221,18 @@ async fn main() -> Result<(), Error> {
         || !plan.nodes.iter().any(|n| n.kind == NodeKind::Review)
     {
         return Err("autonomous development plan failed confirmation checks".into());
+    }
+    if plan_only {
+        if plan
+            .nodes
+            .iter()
+            .filter(|n| matches!(n.kind, NodeKind::Implement | NodeKind::Test))
+            .any(|n| n.routing.as_ref().is_none_or(|r| r.candidates < 2))
+        {
+            return Err("expected two eligible agents and automatic routing".into());
+        }
+        println!("PASS automatic routing, no tasks dispatched");
+        return Ok(());
     }
     // Confirm the exact plan emitted by the Bot, unchanged.
     core.start_workflow(&id, ActorRef::LocalUser, plan).await?;
@@ -370,6 +304,31 @@ async fn main() -> Result<(), Error> {
             {
                 return Err("missing implementation/tests or original changed".into());
             }
+            if center {
+                if changed.lines().any(|p| !tracked.contains(&p)) {
+                    return Err("unexpected change".into());
+                }
+                for path in tracked {
+                    std::fs::write(
+                        evidence.join(path),
+                        git(&db, &["show", &format!("{}:{path}", d.head)])?,
+                    )?;
+                }
+                let assertions = r"import {matchesTask as m} from './taskSearch.ts';
+                    const fields = ['DogCodes', '修复订单', 'Claude Code'];
+                    if (!m('订单  ＤＯＧ\tclaude', fields) || m('订单 grok', fields)
+                        || m('.*', fields) || !m(' ', []) || !m('\u0085', []) || !m('订单\u0085dog',fields)
+                        || !m('订单\uFEFFdog',fields) || m('dog￣codes', ['dog','￣codes'])
+                        || !m('ΚΟΣ agent',['ΚΟΣΜΟΣ','Agent-1'])) process.exit(1)";
+                if !Command::new("node")
+                    .current_dir(&evidence)
+                    .args(["--input-type=module", "-e", assertions])
+                    .status()?
+                    .success()
+                {
+                    return Err("independent task search assertions failed".into());
+                }
+            }
             println!("PASS accepted {} original unchanged", d.head);
             return Ok(());
         }
@@ -384,41 +343,7 @@ async fn main() -> Result<(), Error> {
                 continue;
             };
             if matches!(attempt.phase, Phase::Running) && !stop {
-                for approval in core.pending_approvals(&attempt.task_id, 1).await? {
-                    let allowed = is_scoped_edit(
-                        &approval,
-                        step.executor.provider_id.as_str(),
-                        step.kind,
-                        &tracked,
-                    );
-                    let option = approval
-                        .options
-                        .iter()
-                        .find(|o| o.semantic_role == "approve_once");
-                    println!("native approval {} allowed={allowed}", approval.tool_name);
-                    let Some(option) = option.filter(|_| allowed) else {
-                        stop = true;
-                        break;
-                    };
-                    let mut command = CommandEnvelope::local(CoreCommand::RespondToApproval(
-                        agent_protocol::RespondToApproval {
-                            task_id: attempt.task_id.clone(),
-                            turn_id: approval.turn_id,
-                            approval_id: approval.approval_id,
-                            requested_at_sequence: approval.requested_at_sequence,
-                            option_id: option.option_id.clone(),
-                            answer: None,
-                        },
-                    ));
-                    command.expected_stream_version = core
-                        .bootstrap()
-                        .await?
-                        .tasks
-                        .iter()
-                        .find(|task| task.task_id == attempt.task_id)
-                        .map(|task| task.stream_version);
-                    core.execute(command).await?;
-                }
+                stop = !approve_edits(&core, step, attempt, &tracked).await?;
             }
             if matches!(attempt.phase, Phase::Unknown { .. })
                 || matches!(attempt.phase, Phase::Failed { .. })

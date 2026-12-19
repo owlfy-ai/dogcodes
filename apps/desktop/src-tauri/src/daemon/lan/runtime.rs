@@ -81,7 +81,7 @@ impl Shared {
                 | Operation::WatchChanges
                 | Operation::WatchDirectory(_)
         );
-        let mut gate = if wait {
+        let gate = if wait {
             None
         } else {
             Some(self.project_gate.read().await)
@@ -98,44 +98,6 @@ impl Shared {
             .ok_or(Error::Denied)?;
         let snapshot = catalog::snapshot(&self.core).await?;
         let row = chat::checked_task(&snapshot, &grant, project, task)?;
-        // Pull is inbound only. Sync and workflow continuation can both push.
-        let git = match &op {
-            Operation::Review(call) if call.task_id().as_deref() == Some(task) => match &**call {
-                ReviewCall::GitAction(req) => match req.action.as_str() {
-                    "commit" => Some("git commit"),
-                    "push" => Some("git push"),
-                    "sync" => Some("git pull + git push"),
-                    _ => None,
-                },
-                ReviewCall::GitAdvance { .. } => Some("git push"),
-                _ => None,
-            },
-            _ => None,
-        };
-        if let Some(action) = git
-            && !grant.trusted
-        {
-            let p = catalog::projects(&snapshot)
-                .find(|p| p.id == project)
-                .ok_or(Error::Denied)?;
-            // Never hold the project lock while waiting for a person.
-            drop(gate.take());
-            if self
-                .consent(peer, &grant, &p, super::access::Device::Git, action.into())
-                .await
-                .is_err()
-            {
-                return Ok(Reply::Runtime(json!({"error":"GitConsentDenied"})));
-            }
-            gate = Some(self.project_gate.read().await);
-            let current = catalog::snapshot(&self.core).await?;
-            chat::checked_task(&current, &grant, project, task)?;
-            if self.state.lock().await.config.grants.get(peer) != Some(&grant)
-                || !catalog::projects(&current).any(|entry| entry == p)
-            {
-                return Err(Error::Denied);
-            }
-        }
         // A paired desktop may choose among the host's advertised agents,
         // never a separate sign-in or an installation on a third computer.
         let executor = match &op {
@@ -164,7 +126,7 @@ impl Shared {
         }
         let response = match op {
             Operation::Answer { expected, response } => {
-                if !grant.delegate || response.task_id.as_str() != task {
+                if response.task_id.as_str() != task {
                     return Err(Error::Denied);
                 }
                 let state = self.state.lock().await;
@@ -378,14 +340,7 @@ impl Shared {
             .config
             .grants
             .get(peer)
-            .is_some_and(|v| {
-                v == &grant
-                    || (v.id == grant.id
-                        && v.trusted == grant.trusted
-                        && v.approved == grant.approved
-                        && v.all_projects == grant.all_projects
-                        && v.terminal == super::access::Policy::Allow)
-            })
+            .is_some_and(|v| v == &grant)
         {
             return Err(Error::Denied);
         }

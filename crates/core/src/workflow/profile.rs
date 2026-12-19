@@ -216,7 +216,7 @@ fn inspect_folder(
         .git_global(false)
         .follow_links(false)
         .max_depth(Some(32))
-        .sort_by_file_path(|a, b| a.cmp(b))
+        .sort_by_file_path(std::cmp::Ord::cmp)
         .filter_entry(|e| {
             e.depth() == 0
                 || !e.file_type().is_some_and(|kind| kind.is_dir())

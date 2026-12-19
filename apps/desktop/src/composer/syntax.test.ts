@@ -1,5 +1,5 @@
 import { it, expect } from "vitest";
-import { parseCommand, triggerAt, marker, markers, replaceAt, rank } from "./syntax";
+import { splitContext, withContext, parseCommand, triggerAt, marker, markers, replaceAt, rank } from "./syntax";
 import { isTest } from "./runFilter";
 it.each([
   "someone@example.com",
@@ -38,4 +38,11 @@ it("filters existing tests without constructing shell commands", () => {
   expect(isTest(command)).toBe(false);
   for (const value of ["pnpm test:unit", "pytest", "cargo test --workspace", "./gradlew check"])
     expect(isTest({ ...command, command: value })).toBe(true);
+});
+
+it("keeps sent evidence accessible without repeating it in the visible question", () => {
+  const message = "inspect @changes";
+  expect(splitContext(withContext(message, "src/a.ts"))).toEqual({ message, context: "src/a.ts" });
+  expect(withContext(message, "")).toBe(message);
+  expect(splitContext("an ordinary message")).toEqual({ message: "an ordinary message" });
 });

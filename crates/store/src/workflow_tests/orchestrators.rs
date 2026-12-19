@@ -9,6 +9,20 @@ import json, os, sys
 from pathlib import Path
 agent=Path(__file__).name
 args=sys.argv[1:]
+probe=Path(__file__).with_suffix('.probe').exists()
+def ping(argv,name='list_agents',params=None):
+ global endpoint
+ endpoint=argv
+ import socket
+ assert argv[0]=='--orchestrator-mcp'
+ host,port=argv[1].split(':')
+ assert host=='127.0.0.1'
+ with socket.create_connection((host,int(port)),timeout=3) as s:
+  query=dict(method='tools/call',id=1,params=dict(name=name,arguments=params or {}))
+  s.sendall((json.dumps(dict(token=argv[2],query=query))+'\n').encode())
+  result=json.loads(s.makefile().readline())['result']['result']
+  assert not result['isError']
+  return json.loads(result['content'][0]['text'])
 if agent=='antigravity' and args==['models']:
  print('chosen-low\tChosen (Low)')
  sys.exit(0)
@@ -29,7 +43,7 @@ def catalog():
 def answer(text):
  assert not any('SECRET_PERSONA' in s for s in args)
  if agent=='muse':
-  assert args[0]=='acp' and arg('--preset')=='empty' and '--trust-workspace' not in args
+  assert args[0]=='acp' and arg('--preset')=='empty' and ('--trust-workspace' in args)==probe
   assert all(k in args for k in ['--disable-shell','--disable-write','--no-session-log','--disable-request-user-input'])
   assert permission=='denyUnmatched' and 'SECRET_PERSONA' in text and os.getenv('MUSE_NO_AUTO_UPDATE')=='1'
   text=text.split('DogCodes request JSON:\n',1)[1]
@@ -42,7 +56,7 @@ def answer(text):
   assert arg('--agent-engine')=='v2' and arg('--agent')==name
   assert arg('--model')=='chosen' and arg('--effort')=='low'
   cfg=json.loads(Path('.kiro/agents/'+name+'.json').read_text())
-  assert 'SECRET_PERSONA' in cfg['prompt'] and cfg['tools']==[] and not cfg['includeMcpJson']
+  assert 'SECRET_PERSONA' in cfg['prompt'] and cfg['tools']==(['@dogcodes_orchestrator'] if probe else []) and not cfg['includeMcpJson']
  elif agent=='deepseek-harness':
   plugins={entry['id']:entry for entry in json.loads(Path(arg('--patch')).read_text())}
   assert 'SECRET_PERSONA' in plugins['system-prompt']['config']['personaPrefix']
@@ -59,6 +73,19 @@ def answer(text):
   if agent=='codebuddy':assert '--no-session-persistence' in args and arg('--tools')==''
   assert 'SECRET_PERSONA' in Path(arg('--system-prompt-file')).read_text()
  data=json.loads(text)
+ if data['user']=='checkpoint':
+  marker=Path(__file__).with_suffix('.checkpoint')
+  if not marker.exists():
+   argv=server['args']
+   ping(argv,'create_plan',dict(projectKey=data['projects'][0]['key'],goal='check'))
+   ping(argv,'add_tasks',dict(nodes=[dict(id='a',agent='auto',kind='research',inputs=[],instruction='PRIVATE-NODE')]))
+   marker.touch()
+   sys.exit(1)
+  if 'planDraft' in data:
+   assert data['planDraft']['draft']['nodes'][0]['instruction']=='PRIVATE-NODE'
+   assert ping(endpoint,'submit_plan')['accepted']
+   return 'submitted'
+  return 'FRESH'
  if data['user']=='block':
   update(dict(sessionUpdate='tool_call',toolCallId='denied',title='Prohibited tool',status='pending'))
   return 'ignored'
@@ -67,11 +94,17 @@ def answer(text):
       toolCall=dict(toolCallId='denied',title='Denied'),options=[dict(optionId='go',name='Approve',kind='allow_once')])))
   return 'ignored'
  key=data['agents'][0]['key']
- if not data['toolResults']:return json.dumps(dict(tool='list_models',arguments=dict(agents=[key])))
+ if not data['toolResults']:
+  ping(endpoint,'list_models',dict(agents=[key]))
+  return 'queued'
  assert 'chosen' in [m['id'] for m in data['toolResults'][0]['result'][key]]
- return json.dumps(dict(answer='RESULT-251'))
+ return 'RESULT-251'
 if agent=='grok' and '-p' in args:
- assert arg('--tools')=='' and arg('--deny')=='*' and arg('--max-turns')=='1'
+ if probe:
+  assert arg('--tools')=='' and arg('--permission-mode')=='dontAsk' and arg('--allow')=='mcp__dogcodes_orchestrator__*'
+  cfg=Path('.grok/config.toml').read_text()
+  ping(json.loads(cfg.split('args = ')[1].splitlines()[0]))
+ else:assert arg('--tools')=='' and arg('--deny')=='*' and arg('--max-turns')=='1'
  assert arg('--model')=='chosen' and arg('--reasoning-effort')=='low'
  out(dict(text=answer(sys.stdin.read()),stopReason='end_turn'))
  sys.exit(0)
@@ -82,7 +115,13 @@ for line in sys.stdin:
  if 'id' not in req:continue
  if m=='initialize':result(dict(protocolVersion=1,agentCapabilities={},authMethods=[]))
  elif m=='session/new':
-  assert not p.get('mcpServers')
+  if probe and p.get('mcpServers'):
+   server,=p['mcpServers']
+   assert server['name']=='dogcodes_orchestrator'
+   if agent in ['codebuddy','workbuddy','qoder','qoder-cn']:
+    assert json.loads(Path(arg('--mcp-config')).read_text())['mcpServers'][server['name']]['args']==server['args']
+   assert ping(server['args'])[0]['key']
+  else:assert not p.get('mcpServers')
   result(dict(sessionId='isolated',**catalog()))
  elif m=='session/set_config_option':
   if p['configId'] in ('permissionMode','mode'):permission=p['value']
@@ -118,6 +157,7 @@ async fn bot_drivers_use_private_sessions_and_complete_the_core_tool_loop() {
         let core = Arc::new(Core::new(store.clone()));
         register(&core, store.as_ref(), driver.clone()).await;
         assert!(driver.supports_orchestrator(), "{provider}");
+        assert!(driver.supports_planning_mcp(), "{provider}");
         assert_eq!(
             bot(&core, json!({"action":"runtimes"})).await.unwrap()["choices"],
             json!([ex])
@@ -133,6 +173,19 @@ async fn bot_drivers_use_private_sessions_and_complete_the_core_tool_loop() {
         )
         .await
         .unwrap_or_else(|error| panic!("{provider} failed to save: {error:?}"));
+        bot(&core,json!({"action":"send","requestId":agent_domain::CommandId::new(),"version":1,"text":"catalog"})).await.unwrap();
+        let inbox = wait_bot(&core).await;
+        assert_eq!(
+            inbox["items"][0]["data"]["response"]["error"], "mcp_unavailable",
+            "{provider} {inbox}"
+        );
+        assert!(core.bootstrap().await.unwrap().tasks.is_empty());
+        std::fs::write(root.path().join(format!("{provider}.probe")), "").unwrap();
+        let core = Arc::new(
+            Arc::try_unwrap(core)
+                .unwrap_or_else(|_| panic!("leaked {provider}"))
+                .with_history_query_program(std::env::current_exe().unwrap()),
+        );
         for text in ["catalog", "block", "ask"] {
             if text != "catalog" && provider == "grok" {
                 continue;
@@ -144,11 +197,43 @@ async fn bot_drivers_use_private_sessions_and_complete_the_core_tool_loop() {
                 assert_eq!(response["text"], "RESULT-251", "{provider} {response}");
                 assert_eq!(response["orchestrator"], provider);
                 assert_eq!(response["tools"], json!(["list_models"]));
+                assert_eq!(
+                    response["planningTools"],
+                    json!(["list_agents", "list_models", "list_agents"]),
+                    "{provider}"
+                );
             } else {
                 assert_eq!(
                     response["error"], "unavailable",
                     "{provider} {text} {response}"
                 );
+            }
+        }
+        if provider == "muse" {
+            let project = tempfile::tempdir().unwrap();
+            test_plan(&core, project.path().to_str().unwrap()).await;
+            for expected in [None, Some("RESTORED"), Some("FRESH")] {
+                let send = json!({"action":"send","requestId":agent_domain::CommandId::new(),"version":1,"text":"checkpoint"});
+                bot(&core, send.clone()).await.unwrap();
+                bot(&core, send).await.unwrap();
+                let inbox = wait_bot(&core).await;
+                let answer = &inbox["items"][0]["data"]["response"];
+                if expected == Some("RESTORED") {
+                    assert!(answer["dispatch"].is_object(), "{inbox}");
+                } else if let Some(expected) = expected {
+                    assert_eq!(answer["text"], expected, "{inbox}");
+                } else {
+                    assert!(answer["error"].is_string());
+                    let entries = inbox["items"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .filter(|e| e["event"] == "bot.plan")
+                        .collect::<Vec<_>>();
+                    assert_eq!(entries.len(), 2, "{inbox}");
+                    assert_eq!(entries[0]["data"]["nodes"][0]["id"], "a");
+                    assert!(!inbox.to_string().contains("PRIVATE-NODE"));
+                }
             }
         }
         assert!(core.bootstrap().await.unwrap().tasks.is_empty());

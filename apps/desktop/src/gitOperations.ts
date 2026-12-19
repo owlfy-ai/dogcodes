@@ -1,6 +1,5 @@
 import { invoke } from "./projectRuntime";
-import { getGlobalResolvedLanguage, translate as t } from "./i18n";
-import { lanCopy } from "./i18n/lan";
+import { translate as t } from "./i18n";
 import { GitCommandFailed } from "./reviewGitError";
 export type GitAction = "commit" | "push" | "pull" | "sync";
 export interface GitWorkflow { nextOperationId: string; parentOperationId?: string | null }
@@ -65,9 +64,6 @@ function settle(value: PendingGit, result: GitReceipt): boolean {
   }
   throw new GitResultUnknown();
 }
-function consentDenied(cause: unknown) {
-  return cause instanceof Error && cause.message === "GitConsentDenied";
-}
 async function sendRequest(value: PendingGit): Promise<boolean> {
   let completed: boolean;
   try {
@@ -77,10 +73,6 @@ async function sendRequest(value: PendingGit): Promise<boolean> {
     let result: GitReceipt | null;
     try { result = await receipt(value); } catch { throw new GitResultUnknown(detail); }
     if (result) return settle(value, result);
-    if (consentDenied(cause)) {
-      remove(value);
-      throw new Error(lanCopy(getGlobalResolvedLanguage()).gitDenied);
-    }
     throw new GitResultUnknown(detail);
   }
   // A successful response is sent only after the service persists the receipt.
@@ -118,14 +110,13 @@ async function advanceWorkflow(parent: PendingGit): Promise<GitReceipt> {
   sending.add(parent.request.operationId); notify();
   try {
     result = await invoke<GitReceipt>("core_review_git_advance", { taskId: parent.request.taskId, operationId: parent.request.operationId });
-  } catch (cause) {
+  } catch {
     let known: GitReceipt | null, current: GitReceipt | null;
     try {
       current = await receipt(parent);
       if (current?.closed) { remove(parent); throw new GitWorkflowClosed(); }
       known = await invoke<GitReceipt | null>("core_review_git_operation", { taskId: parent.request.taskId, operationId: parent.request.workflow.nextOperationId });
     } catch (error) { if (error instanceof GitWorkflowClosed) throw error; throw new GitResultUnknown(); }
-    if (!known && consentDenied(cause)) throw new Error(lanCopy(getGlobalResolvedLanguage()).gitDenied);
     if (!known) throw new GitResultUnknown();
     result = known;
   } finally { sending.delete(parent.request.operationId); notify(); }

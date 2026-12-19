@@ -3,6 +3,7 @@ import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
+import { readEditor, setCaret } from "./InlinePrompt";
 import { ComposerForm } from "./ComposerForm";
 import { type Context } from "./context";
 import { setGlobalResolvedLanguage } from "../i18n";
@@ -15,6 +16,8 @@ const submit = vi.fn(),
   open = vi.fn(),
   picker = vi.fn();
 const input = () => container.querySelector("textarea")!;
+const editor = () => container.querySelector<HTMLElement>("textarea, .composer-inline")!;
+const value = () => readEditor(editor()).value;
 const type = async (text: string) =>
   act(async () => {
     const el = input();
@@ -23,7 +26,7 @@ const type = async (text: string) =>
   });
 const press = async (key: string, options: KeyboardEventInit = {}) =>
   act(async () => {
-    input().dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...options }));
+    editor().dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...options }));
   });
 const click = async (selector: string) =>
   act(async () => {
@@ -108,35 +111,36 @@ it("keeps input mounted when changing scope, closes during IME and routes shortc
   expect(picker).toHaveBeenCalledTimes(3);
   expect(submit).not.toHaveBeenCalled();
 });
-it("recognizes only a selected root, supports undo/remount and checks the version again at send", async () => {
-  let version = "1";
+it("recognizes only a selected root, supports undo/remount and sends the path only without a preview", async () => {
   vi.mocked(invoke).mockImplementation(async (_name, args: any) =>
     args.query.action.kind === "files"
       ? { files: [0, 1].map((root) => ({ root, path: "src/index.ts", directory: false })) }
-      : ({ version, text: "token=secret" } as any)
+      : ({ version: "1", text: "token=secret" } as any)
   );
   await type("看看@index");
   await flush();
   await press("ArrowDown");
   await press("Enter");
   await flush();
-  expect(input().value).toContain("#2/src/index.ts");
+  expect(value()).toContain("#2/src/index.ts");
+  expect(editor().textContent).not.toContain("@【");
+  expect(editor().querySelector("bdi")?.textContent).toBe("index.ts");
+  expect(editor().querySelectorAll(".composer-ref")).toHaveLength(1);
+  expect(editor().querySelector(".composer-ref button")?.getAttribute("data-tooltip")).toContain("#2");
   await press("z", { ctrlKey: true });
-  expect(input().value).toBe("看看@index");
+  expect(value()).toBe("看看@index");
   await press("z", { ctrlKey: true, shiftKey: true });
-  expect(input().value).toContain("#2/src/index.ts");
+  expect(value()).toContain("#2/src/index.ts");
   await act(async () => root.render(<Fixture key="restore" context={ctx} />));
-  expect(input().value).toContain("#2/src/index.ts");
+  expect(value()).toContain("#2/src/index.ts");
+  vi.mocked(invoke).mockClear();
   await click(".send");
-  expect(document.querySelector("dialog")?.textContent).toContain("/second");
-  version = "2";
-  await click("dialog .app-dialog-button--primary");
-  expect(submit).not.toHaveBeenCalled();
-  await click("dialog .app-dialog-button--primary");
-  expect(submit.mock.calls[0][1]).toContain("#2/src/index.ts (/second)");
-  expect(submit.mock.calls[0][1]).not.toContain("secret");
+  expect(document.querySelector("dialog")).toBeNull();
+  expect(invoke).not.toHaveBeenCalled();
+  expect(submit).toHaveBeenCalledTimes(1);
+  expect(submit.mock.calls[0][1]).toBe("看看/second/src/index.ts");
 });
-it("cancels stale searches and never silently routes pasted display names or unknown commands", async () => {
+it("cancels stale searches, rejects unbound references and sends unknown commands as text", async () => {
   let finish!: (data: unknown) => void;
   vi.mocked(invoke).mockImplementationOnce(
     () =>
@@ -156,9 +160,8 @@ it("cancels stale searches and never silently routes pasted display names or unk
   expect(container.querySelector('[role="alert"]')).toBeTruthy();
   await type("/nonesuch");
   await click(".send");
-  expect(submit).not.toHaveBeenCalled();
-  await click("dialog .app-dialog-button--primary");
-  expect(submit.mock.calls[0][1]).toBe("/nonesuch");
+  expect(document.querySelector("dialog")).toBeNull();
+  expect(submit).toHaveBeenCalledTimes(1);
 });
 it("inserts skills from a partial slash selection and preserves their source", async () => {
   const skill = {
@@ -180,8 +183,8 @@ it("inserts skills from a partial slash selection and preserves their source", a
     .mockResolvedValueOnce({ version: "sha", text: "inspect the selected change" });
   await click(".composer-choice-list button");
   await click("dialog .app-dialog-button--primary");
-  expect(input().value).toContain("@【review · #1/.agents/skills】");
-  expect(input().value).not.toContain("/ski ");
+  expect(value()).toContain("@【review · #1/.agents/skills】");
+  expect(value()).not.toContain("/ski ");
   expect(submit).not.toHaveBeenCalled();
 });
 it("never interprets a typed machine label as permission to dispatch locally", async () => {
@@ -191,15 +194,13 @@ it("never interprets a typed machine label as permission to dispatch locally", a
   expect(invoke).not.toHaveBeenCalled();
   expect(submit).not.toHaveBeenCalled();
 });
-it("requires explicit confirmation for handoff and uses the selected destination without a separate switch", async () => {
+it("hands off directly to the selected destination without a separate switch or preview", async () => {
   const executor = { providerId: "claude-code", installationId: "B" };
   const context = { ...ctx, client: {} as any, agents: [...ctx.agents, { executor }], switchAgent: vi.fn() };
   await act(async () => root.render(<Fixture context={context} />));
   await type("/handoff check this");
   await click(".send");
-  expect(document.querySelector("dialog textarea")).toBeTruthy();
-  expect(submit).not.toHaveBeenCalled();
-  await click("dialog .app-dialog-button--primary");
+  expect(document.querySelector("dialog")).toBeNull();
   expect(submit).toHaveBeenCalledWith(expect.anything(), expect.stringContaining("check this"), executor);
   expect(context.switchAgent).not.toHaveBeenCalled();
 });
@@ -220,7 +221,7 @@ it("does not allow a pass with no verification method, no evidence or a missing 
   await click(".send");
   expect(document.querySelector<HTMLOptionElement>("dialog select option[value='1']")?.disabled).toBe(true);
   await click("dialog .app-dialog-button--primary");
-  expect(input().value).toContain("Unverified");
+  expect(value()).toContain("Unverified");
   expect(submit).not.toHaveBeenCalled();
 });
 it("only notifies an explicitly requested Bot and correlates the reply to the same request", async () => {
@@ -249,11 +250,196 @@ it("only notifies an explicitly requested Bot and correlates the reply to the sa
   await press("Enter");
   await flush();
   await click(".send");
-  expect(sent).toEqual([]);
-  await click("dialog .app-dialog-body button");
+  expect(document.querySelector("dialog")).toBeNull();
   expect(sent).toHaveLength(1);
   await flush();
   await click(".composer-results button");
   expect(document.querySelector("dialog")?.textContent).toContain("Verified reply");
+  expect(submit).not.toHaveBeenCalled();
+});
+
+it("appends delayed results without moving or reselecting an existing suggestion", async () => {
+  let resolve!: (data: unknown) => void;
+  vi.mocked(invoke).mockImplementationOnce(
+    () =>
+      new Promise((done) => {
+        resolve = done;
+      })
+  );
+  await type("@");
+  await press("ArrowDown");
+  const items = () => Array.from(document.querySelectorAll('[role="option"]'));
+  const before = items();
+  const active = document.querySelector('[aria-selected="true"]');
+  expect(before[1]).toBe(active);
+  await flush();
+  await act(async () => resolve({ files: [{ root: 0, path: "README.md", directory: false }] }));
+  expect(items().at(-1)?.textContent).toContain("README.md");
+  before.forEach((option, index) => expect(items()[index]).toBe(option));
+  expect(document.querySelector('[aria-selected="true"]')).toBe(active);
+  expect(document.querySelector<HTMLElement>('[role="listbox"]')?.style.height).toBeTruthy();
+});
+
+it("edits around inline references and removes only the chosen occurrence", async () => {
+  await type("check @");
+  await press("Enter");
+  await flush();
+  const one = value();
+  const inline = editor();
+  await act(async () => {
+    inline.append("and @");
+    setCaret(inline, one.length + 5);
+    inline.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await press("Enter");
+  await flush();
+  expect(editor().querySelectorAll(".composer-ref")).toHaveLength(2);
+  await click(".composer-ref:last-of-type button + button");
+  await flush();
+  expect(value()).toBe(one + "and ");
+  setCaret(editor(), one.length);
+  await press("Backspace");
+  await flush();
+  expect(input().value).toBe("check and ");
+  expect(input().selectionStart).toBe(6);
+  expect(submit).not.toHaveBeenCalled();
+});
+
+it("keeps plain-text paste, IME, multiline and clipboard edits independent of reference metadata", async () => {
+  await type("@");
+  await press("Enter");
+  const token = value();
+  await press("Enter", { isComposing: true });
+  expect(document.querySelector("dialog")).toBeNull();
+  await press("Enter", { shiftKey: true });
+  const clipboard = { files: [], getData: () => "one\r\ntwo", setData: vi.fn() };
+  const dispatch = (name: string) =>
+    act(async () => {
+      const e = new Event(name, { bubbles: true, cancelable: true });
+      Object.defineProperty(e, "clipboardData", { value: clipboard });
+      editor().dispatchEvent(e);
+    });
+  await dispatch("paste");
+  expect(value()).toBe(token + "\none\ntwo");
+  window.getSelection()!.selectAllChildren(editor());
+  await dispatch("copy");
+  expect(clipboard.setData).toHaveBeenCalledWith("text/plain", "Current changes \none\ntwo");
+  await dispatch("cut");
+  expect(input().value).toBe("");
+  await press("z", { ctrlKey: true });
+  expect(value()).toBe(token + "\none\ntwo");
+});
+
+it("keeps matching files mounted and highlighted through debounce, slow reads and out-of-order results", async () => {
+  const file = (path: string) => ({ root: 0, path, directory: false });
+  const pending = new Map<string, (result: unknown) => void>();
+  vi.mocked(invoke).mockImplementation((_name, args: any) => new Promise((done) => pending.set(args.query.action.query, done)));
+  const finish = (query: string, ...paths: string[]) => act(async () => pending.get(query)!({ files: paths.map(file) }));
+  const options = () => Array.from(document.querySelectorAll('[role="option"]'));
+  await type("@zz");
+  await flush();
+  await finish("zz", "zzabc.ts", "zzabcd.ts");
+  await press("ArrowDown");
+  const [first, second] = options();
+  expect(second.getAttribute("aria-selected")).toBe("true");
+  for (const query of ["zza", "zzab", "zzabc"]) {
+    await type("@" + query);
+    expect(options()[0]).toBe(first);
+    expect(options()[1]).toBe(second);
+    await flush();
+    expect(options()[1]).toBe(second);
+    expect(second.getAttribute("aria-selected")).toBe("true");
+    expect(document.querySelector('[role="listbox"] [role="status"]')).toBeNull();
+  }
+  await finish("zzabc", "zzabc.ts", "zzabcd.ts", "zzabc-new.ts");
+  await finish("zzab", "zzab-old.ts");
+  await finish("zza", "zza-old.ts");
+  expect(options()).toHaveLength(3);
+  expect(options()[1]).toBe(second);
+  expect(options()[2].textContent).toContain("zzabc-new.ts");
+  await press("Enter");
+  expect(value()).toContain("#1/zzabcd.ts");
+});
+
+it("holds a non-matching page without allowing stale picks and clears it on no matches, failure or dismissal", async () => {
+  const files = [{ root: 0, path: "zzabc.ts", directory: false }];
+  vi.mocked(invoke)
+    .mockResolvedValueOnce({ files })
+    .mockResolvedValueOnce({ files: [] })
+    .mockResolvedValueOnce({ files })
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockResolvedValueOnce({ files });
+  const option = () => document.querySelector<HTMLButtonElement>('[role="option"]');
+  for (const suffix of ["x", "y", "z"]) {
+    await type("@zz");
+    await flush();
+    const old = option();
+    expect(old?.textContent).toContain("zzabc.ts");
+    await type("@zz" + suffix);
+    expect(option()).toBe(old);
+    expect(old?.getAttribute("aria-disabled")).toBe("true");
+    await press("Enter");
+    await click('[role="option"]');
+    expect(value()).toBe("@zz" + suffix);
+    expect(submit).not.toHaveBeenCalled();
+    if (suffix === "z") {
+      await press("Escape");
+      await type("@zza");
+      expect(option()).toBeNull();
+    } else {
+      await flush();
+      expect(option()).toBeNull();
+      expect(document.querySelector('[role="status"]')).toBeTruthy();
+    }
+  }
+});
+
+it("does not flash filtered files back into the list between rapid edits", async () => {
+  vi.mocked(invoke).mockResolvedValue({ files: ["zzone.ts", "zztwo.ts"].map((path) => ({ root: 0, path, directory: false })) });
+  await type("@zz");
+  await flush();
+  const file = document.querySelector('[role="option"]');
+  for (const query of ["zzon", "zzonx", "zzon", "zz", "z", ""]) {
+    await type("@" + query);
+    expect(file?.isConnected).toBe(true);
+    expect(document.querySelector('[role="listbox"]')?.textContent).not.toContain("zztwo.ts");
+  }
+  await flush();
+  expect(document.querySelector('[role="listbox"]')?.textContent).toContain("zztwo.ts");
+});
+
+it("sends a project mention with Enter and never scans the project or opens a confirmation dialog", async () => {
+  const project = {
+    ...ctx.project!,
+    projectId: "prj_two" as const,
+    displayName: "icmingjia",
+    path: "/work/icmingjia",
+    additionalDirectories: [],
+  };
+  const client = { bootstrap: async () => ({ projects: [project] }) };
+  await act(async () => root.render(<Fixture context={{ ...ctx, projects: [project], client: client as any }} />));
+  await type("explain @icming");
+  await press("Enter");
+  await flush();
+  expect(editor().querySelector(".composer-ref")).toBeTruthy();
+  await press("Enter");
+  expect(submit).toHaveBeenCalledWith(expect.anything(), "explain /work/icmingjia", undefined);
+  expect(submit).toHaveBeenCalledTimes(1);
+  expect(invoke).not.toHaveBeenCalled();
+  expect(document.querySelector("dialog")).toBeNull();
+});
+it("keeps the draft if the project becomes inaccessible and never falls back to a different project", async () => {
+  const project = { ...ctx.project!, displayName: "OtherProject" };
+  await act(async () =>
+    root.render(
+      <Fixture context={{ ...ctx, projects: [project], client: { bootstrap: async () => ({ projects: [] }) } as any }} />
+    )
+  );
+  await type("explain @OtherProject");
+  await press("Enter");
+  await click(".send");
+  expect(document.querySelector("dialog")).toBeNull();
+  expect(container.querySelector('[role="alert"]')).toBeTruthy();
+  expect(editor().querySelector(".composer-ref")).toBeTruthy();
   expect(submit).not.toHaveBeenCalled();
 });

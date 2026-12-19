@@ -81,6 +81,28 @@ pub(crate) async fn dispatch(
                 let target = targets.target(target)?;
                 return Ok(json!(terminals.start_on(intent, target).await?));
             }
+            // Only a desktop shell bound to this task can use its private checkout.
+            // Never accept a directory supplied by the renderer as a trusted root.
+            let isolated = intent.task_id.as_ref().and_then(|id| {
+                snapshot
+                    .tasks
+                    .iter()
+                    .find(|t| t.task_id.as_str() == id && t.project_id == project.project_id)
+                    .and_then(|t| t.working_directory.as_ref())
+            });
+            let root = if let Some(path) =
+                isolated.filter(|_| intent.command.is_none() && intent.command_id.is_none())
+            {
+                if intent.directory_index != 0
+                    || intent.cwd != std::path::Path::new(path)
+                    || std::fs::canonicalize(path).ok().as_ref() != Some(&intent.cwd)
+                {
+                    return Err("backendText.mdfacbea4".into());
+                }
+                path
+            } else {
+                root
+            };
             let root = std::fs::canonicalize(root).map_err(|e| e.to_string())?;
             let cwd = std::fs::canonicalize(&intent.cwd).map_err(|e| e.to_string())?;
             if !cwd.starts_with(&root) || !cwd.is_dir() {

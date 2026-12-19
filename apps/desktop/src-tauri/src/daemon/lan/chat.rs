@@ -39,6 +39,22 @@ pub(super) async fn executors(
         .find(|p| p.project_id.as_str() == project)
         .ok_or(Error::Denied)?
         .target_id;
+    target_executors(core, snapshot, target).await
+}
+
+pub(super) async fn local_agents(core: &Core, snapshot: &BootstrapSnapshot) -> Result<Vec<String>> {
+    Ok(target_executors(core, snapshot, &None)
+        .await?
+        .into_iter()
+        .map(|e| e.provider_id.to_string())
+        .collect())
+}
+
+async fn target_executors(
+    core: &Core,
+    snapshot: &BootstrapSnapshot,
+    target: &Option<agent_domain::TargetId>,
+) -> Result<Vec<ExecutorRef>> {
     Ok(core
         .available_execution_candidates()
         .await
@@ -253,6 +269,7 @@ impl Shared {
         link: &str,
         turn: Turn,
         check: bool,
+        machine_grant: Option<&Grant>,
     ) -> Result<Reply> {
         let operation = uuid::Uuid::parse_str(&turn.operation).map_err(|_| Error::Invalid)?;
         if turn.prompt.trim().is_empty()
@@ -272,12 +289,23 @@ impl Shared {
             .filter(|g| g.id == link)
             .ok_or(Error::Denied)?;
         let snapshot = catalog::snapshot(&self.core).await?;
-        let project = catalog::projects(&snapshot)
-            .find(|p| p.id == turn.project && p.version == turn.version && grant.can_operate(p))
-            .ok_or(Error::Denied)?;
+        let project = if let Some(approved) = machine_grant {
+            if grant != approved || turn.task.is_some() || !turn.attachments.is_empty() {
+                return Err(Error::Denied);
+            }
+            self.assistant_project(&snapshot, !check).await?
+        } else {
+            catalog::projects(&snapshot)
+                .find(|p| p.id == turn.project && p.version == turn.version && grant.can_operate(p))
+                .ok_or(Error::Denied)?
+        };
         let attachments = self.uploaded(turn.attachments, link, &project).await?;
-        let executor = executors(&self.core, &snapshot, &project.id)
-            .await?
+        let candidates = if machine_grant.is_some() {
+            target_executors(&self.core, &snapshot, &None).await?
+        } else {
+            executors(&self.core, &snapshot, &project.id).await?
+        };
+        let executor = candidates
             .into_iter()
             .find(|e| e.provider_id.as_str() == turn.provider)
             .ok_or(Error::AgentUnavailable)?;
@@ -304,11 +332,7 @@ impl Shared {
         }
         let actor =
             super::super::remote::device_actor(&decode_key(peer)?).map_err(|_| Error::Denied)?;
-        let digest = Sha256::digest(format!(
-            "lan/v1/{peer}/{link}/{}/{}/{operation}",
-            project.id, project.version
-        ));
-        let key = hex::encode(digest);
+        let (new_task, key) = operation_identity(peer, link, &project, operation)?;
         let envelope = |stage: &str, command| {
             let mut request = CommandEnvelope::local(command);
             request.actor = actor.clone();
@@ -322,9 +346,7 @@ impl Shared {
         } else {
             // The peer cannot choose a local task id. The same operation always
             // resolves to the same create and submit receipts after a lost reply.
-            let bytes = digest[..16].try_into().map_err(|_| Error::Invalid)?;
-            let task_id = TaskId::parse(format!("tsk_{}", ulid::Ulid::from_bytes(bytes)))
-                .map_err(|_| Error::Invalid)?;
+            let task_id = new_task;
             let title = turn
                 .prompt
                 .split_whitespace()
@@ -354,7 +376,11 @@ impl Shared {
             "turn",
             CoreCommand::SubmitTurn(SubmitTurn {
                 task_id: task_id.clone(),
-                prompt: turn.prompt,
+                prompt: if machine_grant.is_some() {
+                    turn.prompt + super::mention::HOST_CONTEXT
+                } else {
+                    turn.prompt
+                },
                 executor_override: Some(executor),
                 attachments,
                 review_fix: None,
@@ -384,6 +410,22 @@ impl Shared {
             task: task_id.to_string(),
         })
     }
+}
+
+pub(super) fn operation_identity(
+    peer: &str,
+    link: &str,
+    project: &super::Project,
+    operation: uuid::Uuid,
+) -> Result<(TaskId, String)> {
+    let digest = Sha256::digest(format!(
+        "lan/v1/{peer}/{link}/{}/{}/{operation}",
+        project.id, project.version
+    ));
+    let bytes = digest[..16].try_into().map_err(|_| Error::Invalid)?;
+    let id = TaskId::parse(format!("tsk_{}", ulid::Ulid::from_bytes(bytes)))
+        .map_err(|_| Error::Invalid)?;
+    Ok((id, hex::encode(digest)))
 }
 
 pub(super) fn checked_task<'a>(
@@ -435,7 +477,7 @@ pub(super) async fn conversation(
             )
         })
         .is_some_and(|m| m.kind != "user_message");
-    let approvals = if grant.delegate && task.active_primary_run.is_some() && before.is_none() {
+    let approvals = if task.active_primary_run.is_some() && before.is_none() {
         core.pending_approvals(&task.task_id, 50)
             .await
             .map_err(|_| Error::Storage)?

@@ -5,17 +5,18 @@ export function latestRework(flow?: Workflow) {
   const history = flow?.desk?.history.filter((entry) => entry.decision.action === "repair") ?? [];
   const latest = history.at(-1);
   if (!flow) return null;
-  if (!latest) {
+  if (!latest || flow.delivery?.feedback.at(-1)?.startsWith("Review · ")) {
     const delivery = flow.delivery;
-    const reason = delivery?.feedback.at(-1);
+    const reason = delivery?.feedback.at(-1)?.replace(/^Review · [a-f0-9]+\n/, "");
     if (!reason || !delivery?.reworkOwners?.length) return null;
-    return { round: delivery.round - 1, owners: delivery.reworkOwners, sources: [], reason };
+    return { round: delivery.round - 1, owners: delivery.reworkOwners, sources: [], reason, user: delivery.feedback.at(-1)?.startsWith("Review · ") };
   }
   const { signal } = latest.wake;
   const sources = signal.tasks ? Object.keys(signal.tasks)
     : signal.review ? flow.plan.nodes.filter((node) => node.kind === "review").map((node) => node.id)
     : [];
   return {
+    user: false,
     round: Math.max(history.length, (flow.delivery?.round ?? 1) - 1),
     owners: latest.decision.owners,
     sources,

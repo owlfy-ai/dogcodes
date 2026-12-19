@@ -39,7 +39,6 @@
 .lan-manual:has([aria-invalid="true"]) .page-row-meta { color: color-mix(in srgb, #c35b4a 80%, CanvasText); }
 .lan-manual .lan-address-input { width: 220px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .75rem; }
 
-.lan-page .page-row-actions .page-select { max-width: 180px; }
 
 /* Pairing dialog: the code to compare is the thing to look at. */
 .lan-verify { display: grid; justify-items: center; gap: 8px; margin: 4px 0 14px; padding: 14px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel-raised); color: var(--muted); font-size: .75rem; }
@@ -49,19 +48,8 @@
 .lan-grant > .page-row { flex-wrap: wrap; }
 .lan-grant > .page-row .page-row-main { flex-basis: 120px; }
 .lan-grant .page-row-actions { flex-wrap: wrap; max-width: 100%; }
-.lan-terminal-grant, .lan-terminal-policy { display: flex; gap: 8px; align-items: center; font-size: .8125rem; }
-.lan-terminal-grant input[type=checkbox] { width: auto; margin: 0; accent-color: var(--green); }
 .lan-dialog-note { color: var(--muted); font-size: .75rem; line-height: 1.6; }
 .lan-dialog-error { color: #c35b4a; font-size: .75rem; }
-.lan-scope { display: grid; gap: 8px; min-width: 0; padding: 0; margin: 0 0 14px; border: 0; }
-.lan-scope legend { margin-bottom: 8px; font-weight: 550; }
-.lan-scope label { display: grid; grid-template-columns: auto 1fr; gap: 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 9px; cursor: pointer; transition: border-color .15s, background .15s; }
-.lan-scope label:hover { border-color: color-mix(in srgb, var(--muted) 60%, var(--line)); }
-.lan-scope label:has(:checked) { border-color: var(--green); background: color-mix(in srgb, var(--green) 7%, transparent); }
-.lan-scope input[type=radio] { width: auto; margin: 3px 0 0; padding: 0; align-self: start; accent-color: var(--green); }
-.lan-scope input:focus-visible { outline: 2px solid var(--green); }
-.lan-scope span { display: grid; gap: 2px; }
-.lan-scope small { display: block; color: var(--muted); line-height: 1.5; }
 
 /* Shared LAN projects in pickers and the sidebar. */
 .lan-picker-row .sidebar-nav-icon { width: 16px; height: 16px; flex: none; }

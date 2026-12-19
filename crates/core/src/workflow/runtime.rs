@@ -78,7 +78,8 @@ pub(super) struct OrchestratorRuntime {
     remaining: Option<VecDeque<ExecutorRef>>,
     model: Option<String>,
     thinking: Option<String>,
-    driver: Arc<dyn driver_api::AgentDriver>,
+    pub(super) server: Option<driver_api::AppMcp>,
+    pub(super) driver: Arc<dyn driver_api::AgentDriver>,
 }
 
 impl Core {
@@ -163,6 +164,7 @@ impl Core {
         for ex in self.available_execution_candidates().await? {
             if let Ok(a) = self.admit_execution(&ex).await
                 && a.execution().driver.supports_orchestrator()
+                && a.execution().driver.supports_planning_mcp()
             {
                 rows.push(ex);
             }
@@ -195,7 +197,7 @@ impl OrchestratorRuntime {
                 .ok_or_else(|| invalid("choose an orchestrator installation"))?,
         };
         let driver = core.admit_execution(&executor).await?.execution().driver;
-        if !driver.supports_orchestrator() {
+        if !driver.supports_orchestrator() || !driver.supports_planning_mcp() {
             return Err(invalid("isolated orchestrator unavailable"));
         }
         if let Some(id) = &profile.model {
@@ -218,12 +220,13 @@ impl OrchestratorRuntime {
             remaining: None,
             executor,
             driver,
+            server: None,
             model: profile.model.clone(),
             thinking: profile.thinking.clone(),
         })
     }
 
-    // Planning and exploration have no durable ticket. Retry only this
+    // Memory recall and UI exploration have no durable ticket. Retry only this
     // tool-free inference, never a prior dispatch, click or tool action.
     pub async fn invoke_with_takeover(
         &mut self,
@@ -236,35 +239,41 @@ impl OrchestratorRuntime {
                 Err(err @ CoreError::Driver(driver_api::DriverError::QuotaExhausted { .. })) => err,
                 result => return result,
             };
-            if self.remaining.is_none() {
-                self.remaining = Some(
-                    core.takeover_choices(&self.executor, &self.takeover)
-                        .await
-                        .0
-                        .into(),
-                );
+            if !self.take_over(core).await {
+                return Err(err);
             }
-            let mut remaining = self.remaining.take().unwrap_or_default();
-            loop {
-                let Some(executor) = remaining.pop_front() else {
-                    return Err(err);
-                };
-                // Availability is checked again in case the user disabled
-                // an installation between discovery and admission.
-                if let Ok(mut next) = Self::resolve(
-                    core,
-                    &BotProfile {
-                        executor: Some(executor),
-                        takeover: Takeover::Off,
-                        ..Default::default()
-                    },
-                )
-                .await
-                {
-                    next.remaining = Some(remaining);
-                    *self = next;
-                    break;
-                }
+        }
+    }
+
+    pub(super) async fn take_over(&mut self, core: &Core) -> bool {
+        if self.remaining.is_none() {
+            self.remaining = Some(
+                core.takeover_choices(&self.executor, &self.takeover)
+                    .await
+                    .0
+                    .into(),
+            );
+        }
+        let mut remaining = self.remaining.take().unwrap_or_default();
+        loop {
+            let Some(executor) = remaining.pop_front() else {
+                return false;
+            };
+            // Availability is checked again in case the user disabled
+            // an installation between discovery and admission.
+            if let Ok(mut next) = Self::resolve(
+                core,
+                &BotProfile {
+                    executor: Some(executor),
+                    takeover: Takeover::Off,
+                    ..Default::default()
+                },
+            )
+            .await
+            {
+                next.remaining = Some(remaining);
+                *self = next;
+                return true;
             }
         }
     }
@@ -285,6 +294,7 @@ impl OrchestratorRuntime {
             self.model.as_deref(),
             Some(execution.auxiliary_activity.lease(None)),
             TextPurpose::Bot {
+                server: self.server.clone(),
                 system,
                 thinking: self.thinking.clone(),
             },

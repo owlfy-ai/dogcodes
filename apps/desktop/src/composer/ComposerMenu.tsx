@@ -1,13 +1,23 @@
-import { useId, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
-import { AgentIcon } from "../agentPresentation";
-import { FileIcon } from "../FileIcon";
+import { ReferenceIcon } from "./ReferenceIcon";
+import type { Trigger } from "./syntax";
 import { LoadingStatus } from "../LoadingStatus";
 import { group, phrase } from "../i18n/composer";
 import type { MenuItem } from "./menu";
 
+function detail(row: MenuItem) {
+  if (row.disabled) return row.disabled;
+  if (row.ref?.kind !== "file") return row.hint;
+  // Keep the full path for matching and the tooltip, omit the repeated filename.
+  const { path, root } = row.ref.file;
+  const parent = path.slice(0, path.lastIndexOf("/") + 1);
+  return [root ? "#" + (root + 1) : "", parent].filter(Boolean).join(" · ");
+}
+
 export function ComposerMenu({
   id,
+  trigger,
   anchor,
   items,
   active,
@@ -17,6 +27,7 @@ export function ComposerMenu({
   hover,
 }: {
   id: string;
+  trigger: Trigger;
   anchor: RefObject<HTMLFormElement | null>;
   items: MenuItem[];
   active: number;
@@ -27,13 +38,16 @@ export function ComposerMenu({
 }) {
   const [box, setBox] = useState<DOMRect>();
   const menu = useRef<HTMLDivElement>(null);
-  const uid = useId();
+
   useLayoutEffect(() => {
     const owner = anchor.current;
     if (!owner) return;
-    const update = () => setBox(owner.getBoundingClientRect());
+    const update = (event?: Event) => {
+      if (event?.target === menu.current) return;
+      setBox(owner.getBoundingClientRect());
+    };
     update();
-    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(update);
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => update());
     observer?.observe(owner);
     window.addEventListener("resize", update);
     window.addEventListener("scroll", update, true);
@@ -44,53 +58,65 @@ export function ComposerMenu({
     };
   }, [anchor]);
   useLayoutEffect(() => {
-    menu.current?.querySelector('[aria-selected="true"]')?.scrollIntoView?.({ block: "nearest" });
-  }, [active, items]);
+    const list = menu.current;
+    const item = list?.querySelector<HTMLElement>('[aria-selected="true"]');
+    if (!list || !item) return;
+    if (active === 0) list.scrollTop = 0;
+    else if (item.offsetTop < list.scrollTop) list.scrollTop = item.offsetTop;
+    else if (item.offsetTop + item.offsetHeight > list.scrollTop + list.clientHeight)
+      list.scrollTop = item.offsetTop + item.offsetHeight - list.clientHeight;
+  }, [active, items[active]?.key, !!box]);
   if (!box) return null;
   const above = box.top > 220 || box.top > innerHeight - box.bottom;
+  const room = Math.max(96, (above ? box.top : innerHeight - box.bottom) - 18);
+  const height = `min(${room}px, calc(326px * var(--ui-scale)))`;
   return createPortal(
     <div
       ref={menu}
       id={id}
       role="listbox"
+      aria-busy={loading}
       aria-label={phrase.suggestions()}
       className="composer-suggestions"
       onMouseDown={(e) => e.preventDefault()}
       style={{
         left: Math.max(8, Math.min(box.left, innerWidth - 300)),
         width: Math.min(innerWidth - 16, Math.max(284, box.width)),
-        maxHeight: Math.min(380, Math.max(120, (above ? box.top : innerHeight - box.bottom) - 18)),
+        maxWidth: "calc(496px * var(--ui-scale))",
+        maxHeight: height,
+        // The menu opens upwards. Appending results must not push its top edge up.
+        height: trigger.kind === "@" ? height : undefined,
         ...(above ? { bottom: innerHeight - box.top + 6 } : { top: box.bottom + 6 }),
       }}
     >
       {items.map((row, i) => (
         <div key={row.key}>
-          {items[i - 1]?.category !== row.category && (
-            <div className="cs-group" id={uid + i}>
-              {group()[row.category]}
-            </div>
-          )}
+          {items[i - 1]?.category !== row.category && <div className="cs-group">{group()[row.category]}</div>}
           <button
             type="button"
             id={id + "-" + i}
             role="option"
             aria-selected={active === i}
+            aria-disabled={row.stale}
             disabled={!!row.disabled}
             tabIndex={-1}
-            onMouseMove={() => hover(i)}
+            onMouseMove={() => active !== i && hover(i)}
             onClick={() => pick(row)}
           >
-            {row.ref?.kind === "file" ? (
-              <FileIcon path={row.ref.file.path} />
-            ) : row.ref?.kind === "agent" ? (
-              <AgentIcon providerId={row.ref.executor.providerId} size="small" />
-            ) : null}
-            <bdi>{row.label}</bdi>
-            <small>{row.disabled ?? row.hint}</small>
+            {row.ref && <ReferenceIcon value={row.ref} />}
+            <bdi data-tooltip={row.label} data-tooltip-overflow="">
+              {row.label}
+            </bdi>
+            <small data-tooltip={row.hint} data-tooltip-overflow="">
+              {detail(row)}
+            </small>
+            <svg className="cs-enter" viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M13 3v5a2 2 0 0 1-2 2H3m3-3-3 3 3 3" />
+            </svg>
           </button>
         </div>
       ))}
-      {loading && <LoadingStatus layout="panel">{phrase.searching()}</LoadingStatus>}
+      {loading && !items.length && <LoadingStatus>{phrase.searching()}</LoadingStatus>}
       {!loading && !items.length && <p role="status">{error || phrase.noMatches()}</p>}
     </div>,
     document.body

@@ -232,7 +232,8 @@ svg.preferences-icon { width: calc(16px * var(--ui-scale)); height: calc(16px * 
 .composer-project { height: 39px; display: flex; align-items: center; gap: 7px; padding: 0 16px; color: #adada8; }
 .composer-project b { font-size: calc(13px * var(--ui-scale)); font-weight: 600; }
 .composer-project small { max-width: 340px; overflow: hidden; color: #666661; font-size: calc(13px * var(--ui-scale)); text-overflow: ellipsis; white-space: nowrap; }
-.composer textarea { width: 100%; flex: 1; height: 0; min-height: calc(72px * var(--ui-scale)); display: block; resize: none; padding: 0; border: 0; outline: 0; color: #ededeb; background: transparent; font-size: calc(13px * var(--ui-scale)); line-height: 1.5; }
+/* Both editors reserve the four lines declared by ComposerInput, including at fractional UI scales. */
+.composer :is(textarea, .composer-inline) { width: 100%; flex: 1 1 auto; height: 4lh; min-height: 4lh; display: block; resize: none; padding: 0; border: 0; outline: 0; color: #ededeb; background: transparent; font-size: calc(13px * var(--ui-scale)); line-height: 1.5; }
 .composer textarea::placeholder { color: #686864; opacity: 0.7; }
 .composer footer { min-height: calc(38px * var(--ui-scale)); display: flex; align-items: center; gap: 8px; padding: 0; color: #8b8b86; font-size: calc(13px * var(--ui-scale)); }
 .composer-icon { width: calc(28px * var(--ui-scale)); height: calc(28px * var(--ui-scale)); border: 0; color: #a6a6a1; background: transparent; font-size: calc(17px * var(--ui-scale)); cursor: pointer; }
@@ -515,7 +516,7 @@ svg.preferences-icon { width: calc(16px * var(--ui-scale)); height: calc(16px * 
 
   :where(:root:not([data-theme="dark"])) .composer-project, :where(:root:not([data-theme="dark"])) .composer-icon, :where(:root:not([data-theme="dark"])) .mode-chip, :where(:root:not([data-theme="dark"])) .agent-picker > summary { color: #595955; }
   :where(:root:not([data-theme="dark"])) .composer-project small, :where(:root:not([data-theme="dark"])) .agent-picker > summary small, :where(:root:not([data-theme="dark"])) .picker-chevron { color: #94948f; }
-  :where(:root:not([data-theme="dark"])) .composer textarea { color: #292927; }
+  :where(:root:not([data-theme="dark"])) .composer :is(textarea, .composer-inline) { color: #292927; }
   :where(:root:not([data-theme="dark"])) .composer textarea::placeholder { color: #aaa9a4; }
   :where(:root:not([data-theme="dark"])) .composer footer { color: #73736e; }
   :where(:root:not([data-theme="dark"])) .mode-chip:hover, :where(:root:not([data-theme="dark"])) .agent-picker > summary:hover, :where(:root:not([data-theme="dark"])) .agent-picker[open] > summary { background: #f0f0ee; }
@@ -608,7 +609,7 @@ svg.preferences-icon { width: calc(16px * var(--ui-scale)); height: calc(16px * 
 
 :where(:root[data-theme="light"]) .composer-project, :where(:root[data-theme="light"]) .composer-icon, :where(:root[data-theme="light"]) .mode-chip, :where(:root[data-theme="light"]) .agent-picker > summary { color: #595955; }
 :where(:root[data-theme="light"]) .composer-project small, :where(:root[data-theme="light"]) .agent-picker > summary small, :where(:root[data-theme="light"]) .picker-chevron { color: #94948f; }
-:where(:root[data-theme="light"]) .composer textarea { color: #292927; }
+:where(:root[data-theme="light"]) .composer :is(textarea, .composer-inline) { color: #292927; }
 :where(:root[data-theme="light"]) .composer textarea::placeholder { color: #aaa9a4; }
 :where(:root[data-theme="light"]) .composer footer { color: #73736e; }
 :where(:root[data-theme="light"]) .mode-chip:hover, :where(:root[data-theme="light"]) .agent-picker > summary:hover, :where(:root[data-theme="light"]) .agent-picker[open] > summary { background: #f0f0ee; }
@@ -707,7 +708,7 @@ svg.preferences-icon { width: calc(16px * var(--ui-scale)); height: calc(16px * 
 :root[data-theme="light"] .tool-activity small { color: #999994; }
 :root[data-theme="light"] .composer-project, :root[data-theme="light"] .composer-icon, :root[data-theme="light"] .mode-chip, :root[data-theme="light"] .agent-picker > summary { color: #595955; }
 :root[data-theme="light"] .composer-project small, :root[data-theme="light"] .agent-picker > summary small, :root[data-theme="light"] .picker-chevron { color: #94948f; }
-:root[data-theme="light"] .composer textarea { color: #292927; }
+:root[data-theme="light"] .composer :is(textarea, .composer-inline) { color: #292927; }
 :root[data-theme="light"] .composer textarea::placeholder { color: #aaa9a4; }
 :root[data-theme="light"] .composer footer { color: #73736e; }
 :root[data-theme="light"] .mode-chip:hover, :root[data-theme="light"] .agent-picker > summary:hover, :root[data-theme="light"] .agent-picker[open] > summary { background: #f0f0ee; }
@@ -764,7 +765,7 @@ svg.preferences-icon { width: calc(16px * var(--ui-scale)); height: calc(16px * 
 :root[data-theme="dark"] .task small, :root[data-theme="dark"] .task.active small { color: #73726e; }
 :root[data-theme="dark"] .composer-project, :root[data-theme="dark"] .composer-icon, :root[data-theme="dark"] .mode-chip, :root[data-theme="dark"] .agent-picker > summary { color: #b6b8af; }
 :root[data-theme="dark"] .composer-project small, :root[data-theme="dark"] .agent-picker > summary small, :root[data-theme="dark"] .picker-chevron { color: #777b72; }
-:root[data-theme="dark"] .composer textarea { color: #e8e8e5; }
+:root[data-theme="dark"] .composer :is(textarea, .composer-inline) { color: #e8e8e5; }
 :root[data-theme="dark"] .composer textarea::placeholder { color: #777b72; }
 :root[data-theme="dark"] .composer footer { color: #9b9e95; }
 :root[data-theme="dark"] .mode-chip:hover, :root[data-theme="dark"] .agent-picker > summary:hover, :root[data-theme="dark"] .agent-picker[open] > summary { background: #30332e; }
@@ -880,7 +881,7 @@ svg.preferences-icon { width: calc(16px * var(--ui-scale)); height: calc(16px * 
 }
 
 .agent-picker > summary b { font-size: calc(14px * var(--ui-scale)); line-height: 1.4; }
-.composer textarea { font-size: calc(16px * var(--ui-scale)); }
+.composer :is(textarea, .composer-inline) { font-size: calc(16px * var(--ui-scale)); }
 .welcome-stage > p { text-align: center; line-height: 1.6; }
 .agent-picker > summary { white-space: nowrap; }
 .composer footer { flex-wrap: wrap; row-gap: 6px; }

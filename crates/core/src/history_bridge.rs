@@ -768,7 +768,8 @@ fn context_reply(
 pub fn run_query_if_requested() -> bool {
     use std::io::{BufRead, Read, Write};
     let args: Vec<String> = std::env::args().collect();
-    if args.get(1).map(String::as_str) != Some("--history-mcp") {
+    let orchestrator = args.get(1).map(String::as_str) == Some("--orchestrator-mcp");
+    if !orchestrator && args.get(1).map(String::as_str) != Some("--history-mcp") {
         return false;
     }
     let notes = args.len() == 5 && args[4] == "--project-notes";
@@ -788,6 +789,11 @@ pub fn run_query_if_requested() -> bool {
         }
         let mut receipt = None;
         let response = match serde_json::from_str::<Value>(&line) {
+            Ok(request) if orchestrator => {
+                let request: Value = request;
+                request.get("id").map(|id|remote_query(&args[2],&args[3],request.clone())
+                    .unwrap_or_else(|_|json!({"jsonrpc":"2.0","id":id,"error":{"code":-32603,"message":"planning session expired"}})))
+            }
             Ok(request) => context_reply(&request, notes, |query| {
                 let value = remote_query(&args[2], &args[3], query)?;
                 receipt = value["deliveryReceipt"].as_str().map(str::to_owned);

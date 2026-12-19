@@ -103,7 +103,7 @@ impl Connection {
         if let Some(system) = bot_system {
             if !ephemeral
                 || session.is_some()
-                || extension.is_some()
+                || (extension.is_some() && allowed_tools != Some("mcp__dogcodes_orchestrator__*"))
                 || !executable.target.is_local()
             {
                 return Err(DriverError::Protocol(
@@ -111,10 +111,11 @@ impl Connection {
                 ));
             }
             let path = driver_api::orchestrator_instructions(cwd, system)?;
+            if extension.is_none() {
+                command.args(["--no-tools", "--no-mcp"]);
+            }
             command
                 .args([
-                    "--no-tools",
-                    "--no-mcp",
                     "--no-extensions",
                     "--no-skills",
                     "--no-prompt-templates",
