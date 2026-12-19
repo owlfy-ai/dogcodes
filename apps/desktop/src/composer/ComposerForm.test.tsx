@@ -336,3 +336,81 @@ it("keeps plain-text paste, IME, multiline and clipboard edits independent of re
   await press("z", { ctrlKey: true });
   expect(value()).toBe(token + "\none\ntwo");
 });
+
+it("keeps matching files mounted and highlighted through debounce, slow reads and out-of-order results", async () => {
+  const file = (path: string) => ({ root: 0, path, directory: false });
+  const pending = new Map<string, (result: unknown) => void>();
+  vi.mocked(invoke).mockImplementation((_name, args: any) => new Promise((done) => pending.set(args.query.action.query, done)));
+  const finish = (query: string, ...paths: string[]) => act(async () => pending.get(query)!({ files: paths.map(file) }));
+  const options = () => Array.from(document.querySelectorAll('[role="option"]'));
+  await type("@zz");
+  await flush();
+  await finish("zz", "zzabc.ts", "zzabcd.ts");
+  await press("ArrowDown");
+  const [first, second] = options();
+  expect(second.getAttribute("aria-selected")).toBe("true");
+  for (const query of ["zza", "zzab", "zzabc"]) {
+    await type("@" + query);
+    expect(options()[0]).toBe(first);
+    expect(options()[1]).toBe(second);
+    await flush();
+    expect(options()[1]).toBe(second);
+    expect(second.getAttribute("aria-selected")).toBe("true");
+    expect(document.querySelector('[role="listbox"] [role="status"]')).toBeNull();
+  }
+  await finish("zzabc", "zzabc.ts", "zzabcd.ts", "zzabc-new.ts");
+  await finish("zzab", "zzab-old.ts");
+  await finish("zza", "zza-old.ts");
+  expect(options()).toHaveLength(3);
+  expect(options()[1]).toBe(second);
+  expect(options()[2].textContent).toContain("zzabc-new.ts");
+  await press("Enter");
+  expect(value()).toContain("#1/zzabcd.ts");
+});
+
+it("holds a non-matching page without allowing stale picks and clears it on no matches, failure or dismissal", async () => {
+  const files = [{ root: 0, path: "zzabc.ts", directory: false }];
+  vi.mocked(invoke)
+    .mockResolvedValueOnce({ files })
+    .mockResolvedValueOnce({ files: [] })
+    .mockResolvedValueOnce({ files })
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockResolvedValueOnce({ files });
+  const option = () => document.querySelector<HTMLButtonElement>('[role="option"]');
+  for (const suffix of ["x", "y", "z"]) {
+    await type("@zz");
+    await flush();
+    const old = option();
+    expect(old?.textContent).toContain("zzabc.ts");
+    await type("@zz" + suffix);
+    expect(option()).toBe(old);
+    expect(old?.getAttribute("aria-disabled")).toBe("true");
+    await press("Enter");
+    await click('[role="option"]');
+    expect(value()).toBe("@zz" + suffix);
+    expect(submit).not.toHaveBeenCalled();
+    if (suffix === "z") {
+      await press("Escape");
+      await type("@zza");
+      expect(option()).toBeNull();
+    } else {
+      await flush();
+      expect(option()).toBeNull();
+      expect(document.querySelector('[role="status"]')).toBeTruthy();
+    }
+  }
+});
+
+it("does not flash filtered files back into the list between rapid edits", async () => {
+  vi.mocked(invoke).mockResolvedValue({ files: ["zzone.ts", "zztwo.ts"].map((path) => ({ root: 0, path, directory: false })) });
+  await type("@zz");
+  await flush();
+  const file = document.querySelector('[role="option"]');
+  for (const query of ["zzon", "zzonx", "zzon", "zz", "z", ""]) {
+    await type("@" + query);
+    expect(file?.isConnected).toBe(true);
+    expect(document.querySelector('[role="listbox"]')?.textContent).not.toContain("zztwo.ts");
+  }
+  await flush();
+  expect(document.querySelector('[role="listbox"]')?.textContent).toContain("zztwo.ts");
+});

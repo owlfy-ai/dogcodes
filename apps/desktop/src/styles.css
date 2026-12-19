@@ -232,7 +232,8 @@ svg.preferences-icon { width: calc(16px * var(--ui-scale)); height: calc(16px * 
 .composer-project { height: 39px; display: flex; align-items: center; gap: 7px; padding: 0 16px; color: #adada8; }
 .composer-project b { font-size: calc(13px * var(--ui-scale)); font-weight: 600; }
 .composer-project small { max-width: 340px; overflow: hidden; color: #666661; font-size: calc(13px * var(--ui-scale)); text-overflow: ellipsis; white-space: nowrap; }
-.composer :is(textarea, .composer-inline) { width: 100%; flex: 1; height: 0; min-height: calc(72px * var(--ui-scale)); display: block; resize: none; padding: 0; border: 0; outline: 0; color: #ededeb; background: transparent; font-size: calc(13px * var(--ui-scale)); line-height: 1.5; }
+/* Both editors reserve the four lines declared by ComposerInput, including at fractional UI scales. */
+.composer :is(textarea, .composer-inline) { width: 100%; flex: 1 1 auto; height: 4lh; min-height: 4lh; display: block; resize: none; padding: 0; border: 0; outline: 0; color: #ededeb; background: transparent; font-size: calc(13px * var(--ui-scale)); line-height: 1.5; }
 .composer textarea::placeholder { color: #686864; opacity: 0.7; }
 .composer footer { min-height: calc(38px * var(--ui-scale)); display: flex; align-items: center; gap: 8px; padding: 0; color: #8b8b86; font-size: calc(13px * var(--ui-scale)); }
 .composer-icon { width: calc(28px * var(--ui-scale)); height: calc(28px * var(--ui-scale)); border: 0; color: #a6a6a1; background: transparent; font-size: calc(17px * var(--ui-scale)); cursor: pointer; }

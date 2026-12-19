@@ -7,7 +7,8 @@ import { order, preferences, skillEntry, skillId, skillList, searchFiles, bots, 
 import { changes, commands, type Command } from "../i18n/composer";
 import { rank, type Trigger } from "./syntax";
 
-export type MenuItem = Omit<Entry, "ref"> & { key: string; ref?: Entry["ref"]; command?: Command };
+export type MenuItem = Omit<Entry, "ref"> & { key: string; ref?: Entry["ref"]; command?: Command; stale?: boolean };
+export type FileSearch = { start: number; scope: string; files: MenuItem[] };
 export function available(ctx: Env): Command[] {
   const list: Command[] = ["agent", "model", "usage"];
   if (ctx.start) list.unshift("new");
@@ -50,14 +51,20 @@ export function refRows(all: Entry[], term: string) {
   }
   return Array.from(groups.values()).flat();
 }
-export function suggestions(ctx: Env, trigger: Trigger, provide: (rows: MenuItem[], loading: boolean, error: string) => void) {
+export function suggestions(
+  ctx: Env,
+  trigger: Trigger,
+  provide: (rows: MenuItem[], loading: boolean, error: string) => void,
+  search?: FileSearch
+) {
   let alive = true;
   const term = trigger.query;
   const command = trigger.kind === "/" ? commandRows(ctx, term) : [];
   const entries = trigger.kind === "@" ? selectable(ctx) : [];
   const tasks: (() => Promise<Entry[]>)[] = [];
+  const loadFiles = () => searchFiles(ctx, term);
   if (trigger.kind === "@") {
-    if (ctx.project || ctx.remote) tasks.push(() => searchFiles(ctx, term));
+    if (ctx.project || ctx.remote) tasks.push(loadFiles);
     if (!ctx.remote) tasks.push(() => bots(ctx));
     if (ctx.project && !ctx.bot) tasks.push(async () => (await notes(ctx)).map(noteEntry));
     const peers = ctx.lan?.catalogs;
@@ -91,28 +98,49 @@ export function suggestions(ctx: Env, trigger: Trigger, provide: (rows: MenuItem
       return (await skillList(ctx)).filter((s) => !disabled.includes(skillId(s))).map((s) => skillEntry(ctx, s));
     });
   }
-  let waiting = tasks.length,
-    error = "";
-  // Rank each batch independently. A slow project or LAN response must
-  // never move a visible row out from under the pointer or keyboard cursor.
-  let shown = [...command, ...refRows(entries, term)];
+  let waiting = tasks.length;
+  let error = "";
+  const immediate = [...command, ...refRows(entries, term)];
+  // Map preserves arrival order. Replacing the file batch in place won't
+  // move another source above it when e.g. bots finish first.
+  const batches = new Map<typeof loadFiles, MenuItem[]>();
+  if (search?.files.length) {
+    const matches = search.files.filter(
+      (row) => Number.isFinite(rank(row.label, term)) || Number.isFinite(rank(row.hint ?? "", term))
+    );
+    if (matches.length) {
+      // A subsequent keystroke can arrive before the next request even
+      // starts. Never bring already filtered-out rows back as placeholders.
+      search.files = matches;
+      batches.set(loadFiles, matches);
+    }
+  }
   const publish = () => {
-    if (alive) provide(shown, !!waiting, error);
+    let rows = immediate.concat(...batches.values());
+    // The previous page may not contain the next match. Keep it painted
+    // through debounce and I/O, but don't allow picking an unrelated file.
+    if (!rows.length && search?.files.length && !batches.has(loadFiles))
+      rows = search.files.map((row) => ({ ...row, stale: true }));
+    provide(rows, !!waiting, error);
   };
+  async function run(load: typeof loadFiles) {
+    let batch: MenuItem[] = [];
+    try {
+      const rows = await load();
+      if (!alive) return;
+      batch = refRows(rows, term);
+    } catch {
+      if (!alive) return;
+      error = "⚠ " + (ctx.remote?.machine ?? ctx.project?.displayName ?? "");
+    }
+    if (load === loadFiles && search) search.files = batch;
+    batches.set(load, batch);
+    waiting--;
+    publish();
+  }
   publish();
   const timer = setTimeout(() => {
-    for (const load of tasks)
-      void load()
-        .then((rows) => {
-          if (alive && rows.length) shown = shown.concat(refRows(rows, term));
-        })
-        .catch(() => {
-          error = "⚠ " + (ctx.remote?.machine ?? ctx.project?.displayName ?? "");
-        })
-        .finally(() => {
-          waiting--;
-          publish();
-        });
+    for (const load of tasks) void run(load);
   }, 110);
   return () => {
     alive = false;

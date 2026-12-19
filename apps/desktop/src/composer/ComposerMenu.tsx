@@ -65,7 +65,7 @@ export function ComposerMenu({
     else if (item.offsetTop < list.scrollTop) list.scrollTop = item.offsetTop;
     else if (item.offsetTop + item.offsetHeight > list.scrollTop + list.clientHeight)
       list.scrollTop = item.offsetTop + item.offsetHeight - list.clientHeight;
-  }, [active, items[active]?.key, trigger, !!box]);
+  }, [active, items[active]?.key, !!box]);
   if (!box) return null;
   const above = box.top > 220 || box.top > innerHeight - box.bottom;
   const room = Math.max(96, (above ? box.top : innerHeight - box.bottom) - 18);
@@ -75,6 +75,7 @@ export function ComposerMenu({
       ref={menu}
       id={id}
       role="listbox"
+      aria-busy={loading}
       aria-label={phrase.suggestions()}
       className="composer-suggestions"
       onMouseDown={(e) => e.preventDefault()}
@@ -84,7 +85,7 @@ export function ComposerMenu({
         maxWidth: "calc(496px * var(--ui-scale))",
         maxHeight: height,
         // The menu opens upwards. Appending results must not push its top edge up.
-        height: trigger.kind === "@" ? (trigger.query ? "calc(178px * var(--ui-scale))" : height) : undefined,
+        height: trigger.kind === "@" ? height : undefined,
         ...(above ? { bottom: innerHeight - box.top + 6 } : { top: box.bottom + 6 }),
       }}
     >
@@ -96,6 +97,7 @@ export function ComposerMenu({
             id={id + "-" + i}
             role="option"
             aria-selected={active === i}
+            aria-disabled={row.stale}
             disabled={!!row.disabled}
             tabIndex={-1}
             onMouseMove={() => active !== i && hover(i)}
@@ -114,7 +116,7 @@ export function ComposerMenu({
           </button>
         </div>
       ))}
-      {loading && <LoadingStatus>{phrase.searching()}</LoadingStatus>}
+      {loading && !items.length && <LoadingStatus>{phrase.searching()}</LoadingStatus>}
       {!loading && !items.length && <p role="status">{error || phrase.noMatches()}</p>}
     </div>,
     document.body

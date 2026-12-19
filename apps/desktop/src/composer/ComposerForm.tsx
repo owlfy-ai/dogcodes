@@ -30,7 +30,7 @@ import {
   type Material,
   type Entry,
 } from "./context";
-import { available, suggestions, type MenuItem } from "./menu";
+import { available, suggestions, type FileSearch, type MenuItem } from "./menu";
 import { marker, markers, parseCommand, replaceAt, triggerAt, type Trigger } from "./syntax";
 import { cancel, choose, commands, keepText, preview, proceed, phrase, unavailable, type Command } from "../i18n/composer";
 import { ToolsDialog, type ActionProps } from "./ToolsDialog";
@@ -78,6 +78,7 @@ export function ComposerForm({
   const input = inputRef ?? ownInput;
   const menuId = useId();
   const [token, setToken] = useState<Trigger | null>(null);
+  const fileSearch = useRef<FileSearch | null>(null);
   const [items, setItems] = useState<MenuItem[]>([]);
   const [active, setActive] = useState(0);
   const highlighted = useRef<string | null>(null);
@@ -103,21 +104,30 @@ export function ComposerForm({
     };
   }, []);
   useLayoutEffect(() => {
+    const last = fileSearch.current;
+    const continuing = token?.kind === "@" && last?.scope === scope && last.start === token.start;
+    if (!continuing) {
+      highlighted.current = null;
+      fileSearch.current = token?.kind === "@" && (ctx.project || ctx.remote) ? { scope, start: token.start, files: [] } : null;
+    }
     if (!token) return;
-    setActive(0);
-    highlighted.current = null;
-    return suggestions(current.current.ctx, token, (rows, waiting, error) => {
-      setItems(rows);
-      setLoading(waiting);
-      setMenuError(error);
-      setActive(
-        Math.max(
-          0,
-          rows.findIndex((row) => row.key === highlighted.current)
-        )
-      );
-    });
-  }, [token, signature]);
+    return suggestions(
+      current.current.ctx,
+      token,
+      (rows, waiting, error) => {
+        setItems(rows);
+        setLoading(waiting);
+        setMenuError(error);
+        setActive(
+          Math.max(
+            0,
+            rows.findIndex((row) => row.key === highlighted.current)
+          )
+        );
+      },
+      fileSearch.current ?? undefined
+    );
+  }, [token, signature, scope]);
 
   useLayoutEffect(() => {
     // Changing task or host invalidates the previous reference bindings.
@@ -304,7 +314,8 @@ export function ComposerForm({
     setDialog({ kind: "action", name, args });
   };
   const pick = (item: MenuItem) => {
-    if (!token || item.disabled || busy || draft.slice(token.start, token.end) !== token.kind + token.query) return;
+    if (!token || item.stale || item.disabled || busy || draft.slice(token.start, token.end) !== token.kind + token.query)
+      return;
     if (item.command) {
       const command = item.command;
       const rest = draft.slice(token.end).trimStart();
