@@ -1,0 +1,166 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { invoke } from "@tauri-apps/api/core";
+import { lanCall } from "../lanApi";
+import { reviewClient } from "../reviewClient";
+import { projectHost } from "../projectRuntime";
+import { identity, material, type Ref, type Binding, type Env } from "./context";
+import { sendMentions, type Delivery } from "./sendMentions";
+
+vi.mock("../lanApi", async (original) => ({ ...(await original<typeof import("../lanApi")>()), lanCall: vi.fn() }));
+vi.mock("../projectRuntime", async (original) => ({
+  ...(await original<typeof import("../projectRuntime")>()),
+  projectHost: vi.fn(),
+}));
+vi.mock("@tauri-apps/api/core", async (original) => ({
+  ...(await original<typeof import("@tauri-apps/api/core")>()),
+  invoke: vi.fn(),
+}));
+const codex = { providerId: "codex", installationId: null };
+const claude = { providerId: "claude-code", installationId: null };
+const project = {
+  projectId: "prj_x",
+  path: "/repo",
+  displayName: "Repo",
+  additionalDirectories: [],
+  streamVersion: 1,
+  taskCount: 0,
+} as const;
+const peer = { kind: "peer", key: "peer1", id: "prj_remote", task: "tsk_other", revision: "r1", version: 3 } as const;
+const projectOnPeer = { key: peer.key, id: peer.id, version: peer.version, machine: "Win", name: "remote", allowed: true };
+const open = vi.fn(),
+  refreshHistory = vi.fn(),
+  send = vi.fn(),
+  clear = vi.fn();
+let ctx: Env, delivery: Delivery;
+function bind(ref: Ref, label = ref.kind as string): Binding {
+  return { label, ref, token: "@【" + label + "】", category: "context", scope: identity(ctx) };
+}
+function deliver(...refs: Binding[]) {
+  return sendMentions(refs.map((b) => b.token).join(" ") + " inspect this", refs, delivery);
+}
+beforeEach(() => {
+  vi.clearAllMocks();
+  localStorage.clear();
+  ctx = {
+    scope: "active",
+    task: "tsk_local",
+    project: { ...project, additionalDirectories: [] },
+    projects: [],
+    timeline: [],
+    agents: [{ executor: codex }, { executor: claude }],
+    current: codex,
+    lan: {
+      status: { enabled: true, links: [{ key: peer.key, revision: "r1" }] },
+      catalogs: new Map([[peer.key, { projects: [projectOnPeer] }]]),
+      open,
+      refreshHistory,
+    } as unknown as Env["lan"],
+  };
+  delivery = { current: () => ctx, send, clear, retry: { current: null } };
+});
+afterEach(() => vi.restoreAllMocks());
+
+it("routes a named agent and passes only paths for files, folders and projects, even with spaces", async () => {
+  const other = { ...project, projectId: "prj_b", path: "/other repo", streamVersion: 3 };
+  ctx.client = { bootstrap: async () => ({ projects: [other] }) } as any;
+  ctx.tasks = [{ taskId: ctx.task, projectId: project.projectId, workingDirectory: "/worktree" }] as any;
+  await deliver(
+    bind({ kind: "agent", executor: claude }),
+    bind({ kind: "file", file: { root: 0, path: "a.ts", directory: false } }),
+    bind({ kind: "file", file: { root: 0, path: "src", directory: true } }, "src"),
+    bind({ kind: "project", id: "prj_b", version: 3 })
+  );
+  expect(send).toHaveBeenCalledWith("/worktree/a.ts /worktree/src/ /other repo inspect this", claude);
+  expect(invoke).not.toHaveBeenCalled();
+  expect(lanCall).not.toHaveBeenCalled();
+});
+it("keeps directories relative to the active LAN workspace, and preserves Windows separators on a Windows host", async () => {
+  const file = { kind: "file", file: { root: 0, path: "app/src", directory: true } } as const;
+  ctx.project!.path = "C:\\work\\project";
+  await deliver(bind(file));
+  expect(send.mock.calls[0][0]).toBe("C:\\work\\project\\app\\src\\ inspect this");
+  ctx.remote = projectOnPeer;
+  await deliver(bind(file));
+  expect(send.mock.calls[1][0]).toBe("./app/src/ inspect this");
+  expect(lanCall).not.toHaveBeenCalled();
+});
+it("creates one remote turn, opens the returned chat and never writes to the previous remote or local chat", async () => {
+  vi.mocked(lanCall)
+    .mockResolvedValueOnce({ Project: { chat: true, agents: ["codex", "claude-code"] } })
+    .mockResolvedValueOnce({ Sent: { task: "tsk_new" } });
+  await deliver(bind({ ...peer, provider: "claude-code" }));
+  const call = vi.mocked(lanCall).mock.calls[1][0] as any;
+  expect(call).toMatchObject({
+    type: "send",
+    key: peer.key,
+    turn: { project: peer.id, version: 3, provider: "claude-code", prompt: "inspect this" },
+  });
+  expect(call.turn.task).toBeUndefined();
+  expect(open).toHaveBeenCalledWith(
+    expect.objectContaining({ task: expect.objectContaining({ id: "tsk_new", provider: "claude-code" }) })
+  );
+  expect(refreshHistory).toHaveBeenCalledOnce();
+  expect(clear).toHaveBeenCalledOnce();
+  expect(send).not.toHaveBeenCalled();
+});
+it("reuses the remote operation ID when retrying a lost acknowledgement", async () => {
+  const info = { Project: { chat: true, agents: ["codex"] } };
+  vi.mocked(lanCall)
+    .mockResolvedValueOnce(info)
+    .mockRejectedValueOnce("Network")
+    .mockResolvedValueOnce(info)
+    .mockResolvedValueOnce({ Sent: { task: "tsk_new" } });
+  await expect(deliver(bind(peer))).rejects.toThrow();
+  expect(clear).not.toHaveBeenCalled();
+  await deliver(bind(peer));
+  expect(vi.mocked(lanCall).mock.calls[1][0]).toEqual(vi.mocked(lanCall).mock.calls[3][0]);
+});
+it("blocks cross-host context, attachments, stale pairings, permission loss and ambiguous recipients without fallback", async () => {
+  await expect(deliver(bind(peer), bind({ kind: "changes" }))).rejects.toThrow();
+  await expect(deliver(bind(peer), bind({ kind: "agent", executor: codex }))).rejects.toThrow();
+  ctx.hasAttachments = true;
+  await expect(deliver(bind(peer))).rejects.toThrow();
+  ctx.hasAttachments = false;
+  await expect(deliver(bind({ ...peer, revision: "old" }))).rejects.toThrow();
+  expect(lanCall).not.toHaveBeenCalled();
+  vi.mocked(lanCall).mockResolvedValueOnce({ Project: { chat: false, agents: ["codex"] } });
+  await expect(deliver(bind(peer))).rejects.toThrow();
+  expect(lanCall).toHaveBeenCalledTimes(1);
+  expect(send).not.toHaveBeenCalled();
+  expect(clear).not.toHaveBeenCalled();
+});
+it("delivers evidence from messages, notes, previous conversations, changes, latest failure and review results", async () => {
+  ctx.timeline = [{ itemId: "m", text: "current conversation", kind: "user_message" }] as any;
+  ctx.client = {
+    bootstrap: async () => ({ tasks: [{ taskId: "tsk_other", projectId: project.projectId, streamVersion: 2 }] }),
+    timeline: async () => [{ kind: "assistant_message", text: "prior answer" }],
+    workflow: async () => [{ id: "n", kind: "note", version: 1, projectId: project.projectId, text: "project rule" }],
+    turnReviews: async () => [{ createdAt: "now", request: { executor: codex }, result: "review finding" }],
+  } as any;
+  vi.spyOn(reviewClient, "query").mockResolvedValue({ roots: [{ files: [{ path: "foo.ts", kind: "added" }] }] } as any);
+  vi.mocked(projectHost).mockReturnValue({
+    terminal: () => ({ list: async () => [{ status: "failed", epoch: 3, createdAt: 5, outputEnd: 9 }] }),
+    output: async () => ({ info: { epoch: 3 }, bytes: Array.from(new TextEncoder().encode("run failed")) }),
+  } as any);
+  await deliver(
+    bind({ kind: "message", id: "m" }),
+    bind({ kind: "history", id: "tsk_other", version: 2 }),
+    bind({ kind: "memory", id: "n", version: 1 }),
+    bind({ kind: "changes" }),
+    bind({ kind: "issue" }),
+    bind({ kind: "findings" })
+  );
+  const text = send.mock.calls[0][0];
+  for (const expected of [
+    "current conversation",
+    "prior answer",
+    "project rule",
+    "review finding",
+    "foo.ts (added)",
+    "run failed",
+  ])
+    expect(text).toContain(expected);
+  expect(text).not.toContain("@【");
+  await expect(material(ctx, bind({ kind: "memory", id: "n", version: 2 }))).rejects.toThrow();
+});

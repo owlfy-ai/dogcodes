@@ -1,4 +1,4 @@
-import { BotResult, askBot } from "./BotCall";
+import { BotResult } from "./BotCall";
 import { Consultations } from "./Consultations";
 import { filterTests } from "./runFilter";
 import type { ExecutorRef } from "@dogcodes/protocol";
@@ -32,8 +32,10 @@ import {
 } from "./context";
 import { available, suggestions, type FileSearch, type MenuItem } from "./menu";
 import { marker, markers, parseCommand, replaceAt, triggerAt, type Trigger } from "./syntax";
-import { cancel, choose, commands, keepText, preview, proceed, phrase, unavailable, type Command } from "../i18n/composer";
-import { ToolsDialog, type ActionProps } from "./ToolsDialog";
+import { cancel, choose, commands, phrase, unavailable, type Command } from "../i18n/composer";
+import { discardSentDraft, draftKey } from "./draftStorage";
+import { sendMentions, type Delivery } from "./sendMentions";
+import { ToolsDialog, runCommand, type ActionProps } from "./ToolsDialog";
 import "./composer.css";
 
 type FormProps = {
@@ -48,10 +50,7 @@ type FormProps = {
   children: ReactNode;
   submit: (event: Pick<FormEvent, "preventDefault">, text?: string, executor?: ExecutorRef) => void;
 };
-type Dialog =
-  | { kind: "view"; offset: number; ref: Binding; data: Material }
-  | { kind: "confirm"; draft: string; target: string; prompt: string; data?: Material[] }
-  | { kind: "action"; name: Command; args: string };
+type Dialog = { kind: "view"; offset: number; ref: Binding; data: Material } | { kind: "action"; name: Command; args: string };
 function read(scope: string): Binding[] {
   try {
     return JSON.parse(sessionStorage.getItem("dogcodes.references." + scope) ?? "[]");
@@ -86,12 +85,13 @@ export function ComposerForm({
   const [menuError, setMenuError] = useState("");
   const [bindings, setBindings] = useState(() => read(scope));
   const previous = useRef(scope);
-  const savedKey = (key: string) => "dogcodes.ref-draft." + key;
+  const draftScope = ctx.remote ? ctx.scope : scope;
   const lastDraft = useRef<string | null>(null);
   const undo = useRef<{ before: string; after: string; cursor: number } | undefined>(undefined);
   const [dialog, setDialog] = useState<Dialog>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const retry = useRef<Delivery["retry"]["current"]>(null);
   const composing = useRef(false);
   const live = useRef(true);
   const current = useRef({ ctx, draft, submit });
@@ -141,13 +141,14 @@ export function ComposerForm({
       setError("");
       setBusy(false);
       undo.current = undefined;
+      retry.current = null;
     }
     const carried = changed && draft === lastDraft.current && markers(draft).length > 0;
     lastDraft.current = draft;
     if ((first || changed) && (carried || !draft)) {
       let restored = "";
       try {
-        restored = sessionStorage.getItem(savedKey(scope)) ?? "";
+        restored = sessionStorage.getItem(draftKey(draftScope)) ?? "";
       } catch {
         /* session storage disabled */
       }
@@ -155,12 +156,12 @@ export function ComposerForm({
       return;
     }
     try {
-      if (markers(draft).length) sessionStorage.setItem(savedKey(scope), draft);
-      else sessionStorage.removeItem(savedKey(scope));
+      if (markers(draft).length) sessionStorage.setItem(draftKey(draftScope), draft);
+      else sessionStorage.removeItem(draftKey(draftScope));
     } catch {
       /* optional draft recovery */
     }
-  }, [scope, draft]);
+  }, [scope, draft, draftScope]);
   const tokens = markers(draft);
   const selected = tokens.flatMap((t) => bindings.filter((row) => row.token === t && row.scope === scope));
   useEffect(() => {
@@ -311,7 +312,11 @@ export function ComposerForm({
       ctx.open?.(name === "diff" ? "changes" : name);
       return;
     }
-    setDialog({ kind: "action", name, args });
+    if (["skills", "memory", "verify", "fork"].includes(name)) {
+      setDialog({ kind: "action", name, args });
+      return;
+    }
+    void guard(() => runCommand(name, args, selected, delivery));
   };
   const pick = (item: MenuItem) => {
     if (!token || item.stale || item.disabled || busy || draft.slice(token.start, token.end) !== token.kind + token.query)
@@ -325,42 +330,30 @@ export function ComposerForm({
       } else dispatch(command, rest);
     } else if (item.ref) insert({ ...item, ref: item.ref });
   };
-  function send(text: string, executor?: ExecutorRef) {
-    if (!live.current || scope !== identity(current.current.ctx) || draft !== current.current.draft)
-      throw new Error(unavailable());
-    if (ctx.remote && new TextEncoder().encode(text).length > 12000) throw new Error(phrase.approachingLimit());
-    setDialog(undefined);
-    current.current.submit({ preventDefault() {} }, text, executor);
-  }
-  const target = executorKey(ctx.current);
-  const bot = selected.filter((b) => b.ref.kind === "bot");
-  const prepare = async (confirm?: Extract<Dialog, { kind: "confirm" }>, invite = false) => {
-    if (selected.length !== tokens.length) throw new Error(unavailable());
-    const data = await Promise.all(selected.map((b) => material(ctx, b)));
-    const request = selected.reduce(
-      (text, b, i) => (b.ref.kind === "skill" ? text.replaceAll(b.token, data[i].text.split(" ")[0]) : text),
-      draft.trim()
-    );
-    const prompt = request + "\n\n" + data.map((d, i) => tokens[i] + "\n" + d.text).join("\n\n");
+  function currentContext() {
+    const latest = current.current;
     if (
       !live.current ||
-      scope !== identity(current.current.ctx) ||
-      current.current.draft !== draft ||
-      executorKey(current.current.ctx.current) !== target
+      scope !== identity(latest.ctx) ||
+      draft !== latest.draft ||
+      executorKey(ctx.current) !== executorKey(latest.ctx.current) ||
+      ctx.hasAttachments !== latest.ctx.hasAttachments
     )
-      return;
-    if (
-      confirm &&
-      confirm.draft === draft &&
-      confirm.target === target &&
-      JSON.stringify(confirm.data) === JSON.stringify(data)
-    ) {
-      if (invite) {
-        await askBot(ctx, bot[0], prompt);
-        if (live.current && draft === current.current.draft && identity(current.current.ctx) === scope) put("");
-        setDialog(undefined);
-      } else send(prompt);
-    } else setDialog({ kind: "confirm", draft, target, data, prompt });
+      throw new Error(unavailable());
+    return latest.ctx;
+  }
+  const delivery: Delivery = {
+    current: currentContext,
+    retry,
+    send(text, executor) {
+      currentContext();
+      if (ctx.remote && new TextEncoder().encode(text).length > 12000) throw new Error(phrase.approachingLimit());
+      current.current.submit({ preventDefault() {} }, text, executor);
+    },
+    clear() {
+      discardSentDraft(draftScope, draft);
+      if (live.current && scope === identity(current.current.ctx) && current.current.draft === draft) put("");
+    },
   };
   function onSubmit(event: FormEvent) {
     event.preventDefault();
@@ -368,13 +361,8 @@ export function ComposerForm({
     setToken(null);
     setError("");
     const command = parseCommand(draft);
-    if (command) {
-      if (!Object.hasOwn(commands(), command.name)) {
-        setDialog({ kind: "confirm", draft, target, prompt: draft });
-        return;
-      }
-      dispatch(command.name as Command, command.args);
-    } else if (tokens.length) void guard(() => prepare());
+    if (command && Object.hasOwn(commands(), command.name)) dispatch(command.name as Command, command.args);
+    else if (tokens.length) void guard(() => sendMentions(draft, selected, delivery));
     else submit(event);
   }
   const dismiss = () => {
@@ -398,7 +386,6 @@ export function ComposerForm({
           ctx,
           name: dialog.name,
           args: dialog.args,
-          selected,
           close: dismiss,
           edit: (text) => {
             dismiss();
@@ -409,7 +396,6 @@ export function ComposerForm({
             const prefix = /^\s*\/[^\s]*\s*/.exec(draft);
             insert(row, prefix ? { kind: "/", query: dialog.name, start: 0, end: prefix[0].length } : null);
           },
-          send,
         }
       : undefined;
   const events: HTMLAttributes<HTMLElement> = {
@@ -492,7 +478,7 @@ export function ComposerForm({
             put={put}
             remove={(t, i) => change(t, false, i)}
             view={(ref, offset) =>
-              void guard(async () => setDialog({ kind: "view", ref, offset, data: await material(ctx, ref) }))
+              void guard(async () => setDialog({ kind: "view", ref, offset, data: await material(ctx, ref, true) }))
             }
           />
         ) : (
@@ -547,52 +533,6 @@ export function ComposerForm({
         >
           <pre className="composer-review-data">{dialog.data.text}</pre>
           {dialog.data.preview && <pre className="composer-review-data">{dialog.data.preview}</pre>}
-        </AppDialog>
-      )}
-      {dialog?.kind === "confirm" && (
-        <AppDialog
-          title={dialog.data ? preview() : phrase.unknownCommand()}
-          onCancel={dismiss}
-          actions={
-            <>
-              {cancelButton}
-              <DialogButton
-                tone="primary"
-                disabled={busy}
-                onClick={() =>
-                  void guard(async () => {
-                    if (!dialog.data) {
-                      if (target !== dialog.target) throw new Error(unavailable());
-                      send(dialog.prompt);
-                    } else await prepare(dialog);
-                  })
-                }
-              >
-                {dialog.data
-                  ? selected.some((b) => ["agent", "bot", "peer"].includes(b.ref.kind))
-                    ? phrase.sendAsReferenceOnly()
-                    : proceed()
-                  : keepText()}
-              </DialogButton>
-            </>
-          }
-        >
-          <p>{[ctx.remote?.machine, ctx.project?.displayName, ctx.current?.providerId].filter(Boolean).join(" · ")}</p>
-          <pre className="composer-review-data">{dialog.prompt}</pre>
-          {dialog.data && bot.length === 1 && (
-            <DialogButton disabled={busy} onClick={() => void guard(() => prepare(dialog, true))}>
-              {phrase.sendToBotChat() + " · " + bot[0].label}
-            </DialogButton>
-          )}
-          {dialog.data && ctx.task && selected.some((b) => b.ref.kind === "agent" || b.ref.kind === "peer") && (
-            <div className="composer-agent-choice">
-              <DialogButton onClick={() => dispatch("review", draft)}>{commands().review}</DialogButton>
-              {!selected.some((b) => b.ref.kind === "peer") && (
-                <DialogButton onClick={() => dispatch("handoff", draft)}>{commands().handoff}</DialogButton>
-              )}
-            </div>
-          )}
-          {alert}
         </AppDialog>
       )}
       {actions && <ToolsDialog {...actions} />}

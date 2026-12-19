@@ -4,7 +4,7 @@ import { providerLabel } from "../agentPresentation";
 import { disabledKey, notes, noteEntry } from "./library";
 import type { Entry, Env } from "./context";
 import { order, preferences, skillEntry, skillId, skillList, searchFiles, bots, selectable } from "./context";
-import { changes, commands, type Command } from "../i18n/composer";
+import { phrase, commands, type Command } from "../i18n/composer";
 import { rank, type Trigger } from "./syntax";
 
 export type MenuItem = Omit<Entry, "ref"> & { key: string; ref?: Entry["ref"]; command?: Command; stale?: boolean };
@@ -76,9 +76,9 @@ export function suggestions(
           const revision = ctx.lan?.status?.enabled ? ctx.lan.status.links.find((l) => l.key === key)?.revision : undefined;
           const ref = { kind: "peer" as const, key, id: p.id, version: p.version, task: task?.id, revision };
           entries.push({
-            label: p.machine + " · " + p.name + " · " + changes(),
+            label: p.machine + " · " + p.name,
             category: "machine",
-            hint: p.target ? "SSH" : "LAN",
+            hint: phrase.remoteChat(),
             disabled: catalog.error,
             ref,
           });
@@ -87,6 +87,7 @@ export function suggestions(
               const { Project } = await lanCall<{ Project: { agents: string[] } }>({ type: "read", key, project: p.id });
               return enabledAgents(Project.agents, (v) => v, readAgentPreferences()).map((provider) => ({
                 label: p.machine + " · " + p.name + " · " + providerLabel(provider),
+                hint: phrase.remoteChat(),
                 category: "machine" as const,
                 ref: { ...ref, provider },
               }));

@@ -524,6 +524,37 @@ describe("LAN remote chats", () => {
     expect(button("申请项目授权").disabled).toBe(false);
   });
 
+  it("sends an @Agent mention directly on the remote host and uses the same agent for the follow-up", async () => {
+    vi.useFakeTimers();
+    invoke.mockImplementation(async (_, { call }) => {
+      if (call.type === "startup" || call.type === "status") return linked;
+      if (call.type === "catalog") return catalog;
+      if (call.type === "history") return { History: { tasks: [], next: null } };
+      if (call.type === "read") return { Project: { chat: true, agents: ["codex", "claude-code"] } };
+      if (call.type === "models") return { Models: { models: [], defaultModel: null } };
+      if (call.type === "quota") return { Quota: null };
+      if (call.type === "send") return { Sent: { task: "new-chat" } };
+      if (call.type === "conversation") return { Conversation: { task: "new-chat", version: 7, provider: "claude-code", running: false, messages } };
+      if (call.type === "runtime") return { Runtime: { data: false } };
+      throw Error(call.type);
+    });
+    await mount(<LanHistory />);
+    await click(".project-group .history-show-more");
+    await typeMessage("first @Claude");
+    await act(async () => document.querySelector<HTMLButtonElement>('.composer-suggestions [role=option]')!.click());
+    await act(async () => button("发送").click());
+    expect(document.querySelector("dialog[open]")).toBeNull();
+    await typeMessage("next");
+    await act(async () => button("发送").click());
+    const calls = invoke.mock.calls.map(([,args]) => args.call).filter(c => c.type === "send");
+    expect(calls).toHaveLength(2);
+    expect(calls[0].turn).toMatchObject({ provider: "claude-code", prompt: "first" });
+    expect(calls[1].turn).toMatchObject({ provider: "claude-code", prompt: "next", task: "new-chat" });
+    await click(".sidebar-start-test");
+    expect(node.querySelector("textarea")?.value).toBe("");
+    expect(node.querySelector(".composer-ref")).toBeNull();
+  });
+
   it("asks once, sends to the selected host, reads the reply and follows up on that same task", async () => {
     vi.useFakeTimers();
     let chat = false, sent = 0, asking = false;

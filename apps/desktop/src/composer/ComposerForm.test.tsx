@@ -111,12 +111,11 @@ it("keeps input mounted when changing scope, closes during IME and routes shortc
   expect(picker).toHaveBeenCalledTimes(3);
   expect(submit).not.toHaveBeenCalled();
 });
-it("recognizes only a selected root, supports undo/remount and checks the version again at send", async () => {
-  let version = "1";
+it("recognizes only a selected root, supports undo/remount and sends the path only without a preview", async () => {
   vi.mocked(invoke).mockImplementation(async (_name, args: any) =>
     args.query.action.kind === "files"
       ? { files: [0, 1].map((root) => ({ root, path: "src/index.ts", directory: false })) }
-      : ({ version, text: "token=secret" } as any)
+      : ({ version: "1", text: "token=secret" } as any)
   );
   await type("看看@index");
   await flush();
@@ -134,16 +133,14 @@ it("recognizes only a selected root, supports undo/remount and checks the versio
   expect(value()).toContain("#2/src/index.ts");
   await act(async () => root.render(<Fixture key="restore" context={ctx} />));
   expect(value()).toContain("#2/src/index.ts");
+  vi.mocked(invoke).mockClear();
   await click(".send");
-  expect(document.querySelector("dialog")?.textContent).toContain("/second");
-  version = "2";
-  await click("dialog .app-dialog-button--primary");
-  expect(submit).not.toHaveBeenCalled();
-  await click("dialog .app-dialog-button--primary");
-  expect(submit.mock.calls[0][1]).toContain("#2/src/index.ts (/second)");
-  expect(submit.mock.calls[0][1]).not.toContain("secret");
+  expect(document.querySelector("dialog")).toBeNull();
+  expect(invoke).not.toHaveBeenCalled();
+  expect(submit).toHaveBeenCalledTimes(1);
+  expect(submit.mock.calls[0][1]).toBe("看看/second/src/index.ts");
 });
-it("cancels stale searches and never silently routes pasted display names or unknown commands", async () => {
+it("cancels stale searches, rejects unbound references and sends unknown commands as text", async () => {
   let finish!: (data: unknown) => void;
   vi.mocked(invoke).mockImplementationOnce(
     () =>
@@ -163,9 +160,8 @@ it("cancels stale searches and never silently routes pasted display names or unk
   expect(container.querySelector('[role="alert"]')).toBeTruthy();
   await type("/nonesuch");
   await click(".send");
-  expect(submit).not.toHaveBeenCalled();
-  await click("dialog .app-dialog-button--primary");
-  expect(submit.mock.calls[0][1]).toBe("/nonesuch");
+  expect(document.querySelector("dialog")).toBeNull();
+  expect(submit).toHaveBeenCalledTimes(1);
 });
 it("inserts skills from a partial slash selection and preserves their source", async () => {
   const skill = {
@@ -198,15 +194,13 @@ it("never interprets a typed machine label as permission to dispatch locally", a
   expect(invoke).not.toHaveBeenCalled();
   expect(submit).not.toHaveBeenCalled();
 });
-it("requires explicit confirmation for handoff and uses the selected destination without a separate switch", async () => {
+it("hands off directly to the selected destination without a separate switch or preview", async () => {
   const executor = { providerId: "claude-code", installationId: "B" };
   const context = { ...ctx, client: {} as any, agents: [...ctx.agents, { executor }], switchAgent: vi.fn() };
   await act(async () => root.render(<Fixture context={context} />));
   await type("/handoff check this");
   await click(".send");
-  expect(document.querySelector("dialog textarea")).toBeTruthy();
-  expect(submit).not.toHaveBeenCalled();
-  await click("dialog .app-dialog-button--primary");
+  expect(document.querySelector("dialog")).toBeNull();
   expect(submit).toHaveBeenCalledWith(expect.anything(), expect.stringContaining("check this"), executor);
   expect(context.switchAgent).not.toHaveBeenCalled();
 });
@@ -256,8 +250,7 @@ it("only notifies an explicitly requested Bot and correlates the reply to the sa
   await press("Enter");
   await flush();
   await click(".send");
-  expect(sent).toEqual([]);
-  await click("dialog .app-dialog-body button");
+  expect(document.querySelector("dialog")).toBeNull();
   expect(sent).toHaveLength(1);
   await flush();
   await click(".composer-results button");
@@ -413,4 +406,40 @@ it("does not flash filtered files back into the list between rapid edits", async
   }
   await flush();
   expect(document.querySelector('[role="listbox"]')?.textContent).toContain("zztwo.ts");
+});
+
+it("sends a project mention with Enter and never scans the project or opens a confirmation dialog", async () => {
+  const project = {
+    ...ctx.project!,
+    projectId: "prj_two" as const,
+    displayName: "icmingjia",
+    path: "/work/icmingjia",
+    additionalDirectories: [],
+  };
+  const client = { bootstrap: async () => ({ projects: [project] }) };
+  await act(async () => root.render(<Fixture context={{ ...ctx, projects: [project], client: client as any }} />));
+  await type("explain @icming");
+  await press("Enter");
+  await flush();
+  expect(editor().querySelector(".composer-ref")).toBeTruthy();
+  await press("Enter");
+  expect(submit).toHaveBeenCalledWith(expect.anything(), "explain /work/icmingjia", undefined);
+  expect(submit).toHaveBeenCalledTimes(1);
+  expect(invoke).not.toHaveBeenCalled();
+  expect(document.querySelector("dialog")).toBeNull();
+});
+it("keeps the draft if the project becomes inaccessible and never falls back to a different project", async () => {
+  const project = { ...ctx.project!, displayName: "OtherProject" };
+  await act(async () =>
+    root.render(
+      <Fixture context={{ ...ctx, projects: [project], client: { bootstrap: async () => ({ projects: [] }) } as any }} />
+    )
+  );
+  await type("explain @OtherProject");
+  await press("Enter");
+  await click(".send");
+  expect(document.querySelector("dialog")).toBeNull();
+  expect(container.querySelector('[role="alert"]')).toBeTruthy();
+  expect(editor().querySelector(".composer-ref")).toBeTruthy();
+  expect(submit).not.toHaveBeenCalled();
 });

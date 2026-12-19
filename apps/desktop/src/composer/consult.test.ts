@@ -133,3 +133,16 @@ it("separates built-in commands from skills and refuses a changed executor or ch
   vi.mocked(invoke).mockResolvedValueOnce([{ ...skill, version: "v2" }]);
   await expect(material(ctx, entry)).rejects.toThrow();
 });
+
+it("runs a review and a comparison directly against their snapshots without a pre-send dialog", async () => {
+  const { runCommand } = await import("./ToolsDialog");
+  vi.spyOn(reviewClient, "query").mockResolvedValue(source);
+  const delivery = { current: () => ctx, clear: vi.fn(), send: vi.fn(), retry: { current: null } };
+  await runCommand("review", "check tests", [], delivery);
+  expect(started).toHaveLength(1);
+  expect(started[0].consultation).toMatchObject({ mode: "review", question: "check tests" });
+  await runCommand("compare", "check tests", [], delivery);
+  expect(started.slice(1).map((r) => r.executor)).toEqual(agents);
+  expect(delivery.clear).toHaveBeenCalledTimes(2);
+  expect(delivery.send).not.toHaveBeenCalled();
+});

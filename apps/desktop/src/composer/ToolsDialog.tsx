@@ -1,30 +1,26 @@
 import { lanCall } from "../lanApi";
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { ulid } from "ulid";
 import type { ExecutorRef, ForkEnvironment, ForkRequest } from "@dogcodes/protocol";
 import { AppDialog, DialogButton } from "../AppDialog";
-import { LoadingStatus } from "../LoadingStatus";
-import { AuxiliaryModelPicker } from "../AuxiliaryModelPicker";
+import type { Delivery } from "./sendMentions";
 import { executorKey } from "../agentOptions";
 import { forkOperations } from "../forkOperations";
 import { translate } from "../i18n";
-import { cancel, commands, proceed, phrase, unavailable, type Command } from "../i18n/composer";
-import { clean, fail, identity, material, summary, type Binding, type Env, type Entry } from "./context";
-import { markers } from "./syntax";
+import { cancel, commands, phrase, unavailable, type Command } from "../i18n/composer";
+import { clean, fail, identity, material, peerProject, summary, type Binding, type Env, type Entry } from "./context";
+import { markerPattern, markers, splitContext, withContext } from "./syntax";
 import { LibraryDialog } from "./LibraryDialog";
 import { Verification } from "./Verification";
-import { destination, dispatch, freeze, peers, ready, type Mode, type Destination } from "./consult";
-import type { ReviewSnapshot } from "../reviewClient";
+import { destination, dispatch, freeze, peers, ready, type Mode } from "./consult";
 
 export type ActionProps = {
   ctx: Env;
   name: Command;
   args: string;
-  selected: Binding[];
   close: () => void;
   edit: (text: string) => void;
   insert: (row: Entry) => void;
-  send: (text: string, executor?: ExecutorRef) => void;
 };
 export function ToolsDialog(props: ActionProps) {
   switch (props.name) {
@@ -36,7 +32,7 @@ export function ToolsDialog(props: ActionProps) {
     case "fork":
       return <Fork {...props} />;
     default:
-      return <Action {...props} />;
+      return null;
   }
 }
 function Fork({ ctx, close, edit }: ActionProps) {
@@ -95,23 +91,35 @@ function Fork({ ctx, close, edit }: ActionProps) {
     </AppDialog>
   );
 }
-type Plan = {
-  target: Destination;
-  agents: ExecutorRef[];
-  choices: ExecutorRef[];
-  body: string;
-  snap?: ReviewSnapshot;
-  proof: string;
-};
-async function prepare({ ctx, args, selected, name }: ActionProps): Promise<Plan> {
+export async function runCommand(name: Command, args: string, selected: Binding[], delivery: Delivery) {
+  const ctx = delivery.current();
   if (markers(args).length !== selected.length) return fail();
   const mode = name === "btw" ? "side" : name;
-  const peer = peers(selected);
+  let peer = peers(selected);
   const refs = selected.filter((b) => b.ref.kind !== "agent" && b.ref.kind !== "peer");
   const agents = selected.flatMap((b) => (b.ref.kind === "agent" ? [b.ref.executor] : []));
   if (peer && (!["compare", "review"].includes(mode) || refs.length || agents.length)) throw new Error(phrase.remoteScope());
-  const target = destination(ctx, peer);
+  if (refs.some((b) => b.ref.kind === "bot") || (agents.length && mode === "fix")) throw new Error(phrase.oneTarget());
   const direct = mode === "handoff" || mode === "fix";
+  if (!direct && ctx.hasAttachments) throw new Error(phrase.unsupportedAttachments());
+  if (peer && !peer.task) {
+    peerProject(ctx, peer);
+    const { key, id, version } = peer;
+    const { Project } = await lanCall<{ Project: { agents: string[] } }>({ type: "read", key, project: id });
+    const provider = peer.provider ?? Project.agents[0];
+    if (!provider || !Project.agents.includes(provider)) return fail();
+    peerProject(delivery.current(), peer);
+    const { Composer } = await lanCall<{ Composer: { task: string } }>({
+      type: "consultTask",
+      key,
+      project: id,
+      version,
+      provider,
+    });
+    peer = { ...peer, task: Composer.task };
+    ctx.lan?.refresh();
+  }
+  const target = destination(delivery.current(), peer);
   const available = direct ? ctx.agents.map((e) => e.executor) : await ready(target);
   const named = peer
     ? selected.flatMap((b) =>
@@ -136,11 +144,12 @@ async function prepare({ ctx, args, selected, name }: ActionProps): Promise<Plan
     const other = available.find((e) => e.providerId !== choices[0].providerId);
     if (other) choices.push(other);
   }
-  const text = args.replace(/@【[^【】\r\n]+】/gu, "").trim();
+  const text = args.replace(markerPattern, "").trim();
   if (mode === "side" && !text) throw new Error(phrase.askQuestion());
-  const body = [text];
+  const body: string[] = [];
   const evidence = await Promise.all(refs.map((b) => material(ctx, b)));
-  for (const d of evidence) body.push(d.title + "\n" + d.text + (d.preview ? "\n" + d.preview : ""));
+  for (const [i, d] of evidence.entries())
+    body.push(["file", "project"].includes(refs[i].ref.kind) ? d.text : d.title + "\n" + d.text);
   if (mode === "handoff" || mode === "side" || mode === "compact") {
     const chat = ctx.timeline.filter((i) => i.kind === "user_message" || i.kind === "assistant_message");
     const history =
@@ -149,7 +158,7 @@ async function prepare({ ctx, args, selected, name }: ActionProps): Promise<Plan
         : clean(
             chat
               .slice(-32)
-              .map((i) => i.kind + ": " + clean(i.text, 620))
+              .map((i) => i.kind + ": " + clean(splitContext(i.text).message, 620))
               .join("\n"),
             7000
           );
@@ -172,186 +181,19 @@ async function prepare({ ctx, args, selected, name }: ActionProps): Promise<Plan
       }
     }
     if (mode === "fix" && !count) throw new Error(phrase.noFixEvidence());
-    body.unshift(mode === "fix" ? phrase.fixPrompt() : phrase.handoffPrompt());
   }
-  const snap = direct ? undefined : await freeze(target, mode as Mode);
-  return { target, agents: available, choices, body: body.filter(Boolean).join("\n\n"), snap, proof: JSON.stringify(evidence) };
-}
-function Action(props: ActionProps) {
-  const { name, ctx, close, send, edit } = props;
-  const [bindings, bind] = useState(props.selected);
-  const empty = bindings.find((b) => b.ref.kind === "peer" && !b.ref.task);
-  const [plan, set] = useState<Plan>();
-  const [choices, choose] = useState<ExecutorRef[]>([]);
-  const [menu, open] = useState(-1);
-  const [text, change] = useState("");
-  const [error, warn] = useState("");
-  const [busy, lock] = useState(false);
-  const live = useRef(false);
-  useEffect(() => {
-    live.current = true;
-    let ok = true;
-    if (empty)
-      return () => {
-        live.current = false;
-      };
-    void prepare({ ...props, selected: bindings })
-      .then((p) => {
-        if (ok) {
-          set(p);
-          choose(p.choices);
-          change(p.body);
-        }
-      })
-      .catch((e) => {
-        if (ok) warn(String(e));
-      });
-    return () => {
-      ok = false;
-      live.current = false;
-    };
-  }, [bindings]);
-  const mode = name === "btw" ? "side" : name;
-  const invalid = mode === "compare" && (choices.length < 2 || new Set(choices.map(executorKey)).size !== choices.length);
-  async function run() {
-    if (!plan || busy || invalid) return;
-    lock(true);
-    warn("");
-    try {
-      const current = await Promise.all(
-        props.selected.filter((b) => !["peer", "agent"].includes(b.ref.kind)).map((b) => material(ctx, b))
-      );
-      if (!live.current) return;
-      if (JSON.stringify(current) !== plan.proof) return fail();
-      if (mode === "handoff" || mode === "fix") {
-        const again = await prepare(props);
-        if (again.body !== plan.body || !live.current) return fail();
-        send(text, mode === "handoff" ? choices[0] : undefined);
-      } else {
-        await dispatch(ctx, destination(ctx, plan.target.peer), mode as Mode, plan.snap!, text, choices);
-        if (live.current) edit("");
-      }
-    } catch (e) {
-      warn(String(e));
-    } finally {
-      lock(false);
-    }
-  }
-  return (
-    <AppDialog
-      wide
-      title={commands()[name]}
-      onCancel={() => {
-        if (!busy) close();
-      }}
-      actions={
-        <>
-          <DialogButton disabled={busy} onClick={close}>
-            {cancel()}
-          </DialogButton>
-          <DialogButton
-            tone="primary"
-            disabled={
-              !plan ||
-              busy ||
-              invalid ||
-              (!text.trim() && mode !== "review" && mode !== "compare") ||
-              new TextEncoder().encode(text).length > 32768
-            }
-            onClick={() => void run()}
-          >
-            {proceed()}
-          </DialogButton>
-        </>
-      }
-    >
-      <div className="composer-tool">
-        {empty && (
-          <DialogButton
-            disabled={busy}
-            onClick={() =>
-              void (async () => {
-                lock(true);
-                try {
-                  const peer = peers(bindings);
-                  if (!peer || !["review", "compare"].includes(mode) || bindings.some((b) => b.ref.kind !== "peer"))
-                    return fail();
-                  const { key, id, version } = peer;
-                  if (
-                    !ctx.lan?.status?.enabled ||
-                    !ctx.lan.status.links.some((l) => l.key === key && l.revision === peer.revision)
-                  )
-                    return fail();
-                  const { Project } = await lanCall<{ Project: { agents: string[] } }>({ type: "read", key, project: id });
-                  const provider = peer.provider ?? Project.agents[0];
-                  if (!provider) return fail();
-                  const { Composer } = await lanCall<{ Composer: { task: string } }>({
-                    type: "consultTask",
-                    key,
-                    project: id,
-                    version,
-                    provider,
-                  });
-                  warn("");
-                  bind(bindings.map((b) => (b.ref.kind === "peer" ? { ...b, ref: { ...b.ref, task: Composer.task } } : b)));
-                  ctx.lan.refresh();
-                } catch (e) {
-                  warn(String(e));
-                } finally {
-                  lock(false);
-                }
-              })()
-            }
-          >
-            {phrase.createReviewChat() + " · " + empty.label}
-          </DialogButton>
-        )}
-        {!empty && !plan && !error && <LoadingStatus layout="panel">{phrase.loading()}</LoadingStatus>}
-        {plan && (
-          <>
-            <strong>{plan.target.name}</strong>
-            {plan.snap && <small>{phrase.isolatedAnalysis()}</small>}
-            {(mode === "compare" || mode === "review") && (
-              <pre className="composer-review-data">
-                {plan.snap?.roots.flatMap((r, i) => r.files.map((f) => "#" + (i + 1) + "/" + f.path)).join("\n")}
-              </pre>
-            )}
-            {mode !== "fix" &&
-              choices.map((executor, i) => (
-                <div className="composer-agent-choice" key={i}>
-                  <AuxiliaryModelPicker
-                    executors={plan.agents}
-                    choice={{ executor }}
-                    taskId={plan.target.task}
-                    label={commands().agent}
-                    open={menu === i}
-                    onOpenChange={(value) => open(value ? i : -1)}
-                    onChoose={(v) => {
-                      choose(choices.map((e, n) => (n === i ? v.executor : e)));
-                      open(-1);
-                    }}
-                  />
-                  {choices.length > 2 && (
-                    <DialogButton onClick={() => choose(choices.filter((_, n) => n !== i))}>−</DialogButton>
-                  )}
-                </div>
-              ))}
-            {mode === "compare" && choices.length < Math.min(plan.agents.length, 8) && (
-              <DialogButton
-                onClick={() => {
-                  const next = plan.agents.find((e) => !choices.some((c) => executorKey(e) === executorKey(c)));
-                  if (next) choose([...choices, next]);
-                }}
-              >
-                ＋ Agent
-              </DialogButton>
-            )}
-            {invalid && <p>{phrase.compareChoice()}</p>}
-            <textarea rows={6} aria-label={commands()[name]} value={text} onChange={(e) => change(e.target.value)} />
-          </>
-        )}
-        {error && <div role="alert">{error}</div>}
-      </div>
-    </AppDialog>
-  );
+  const prompt = direct
+    ? withContext(
+        [mode === "fix" ? phrase.fixPrompt() : phrase.handoffPrompt(), text].filter(Boolean).join("\n"),
+        body.join("\n\n")
+      )
+    : [text, ...body].filter(Boolean).join("\n\n");
+  if (new TextEncoder().encode(prompt).length > 32768) throw new Error(phrase.approachingLimit());
+  if (direct) return delivery.send(prompt, mode === "handoff" ? choices[0] : undefined);
+  if (mode === "compare" && (choices.length < 2 || new Set(choices.map(executorKey)).size !== choices.length))
+    throw new Error(phrase.compareChoice());
+  const snap = await freeze(target, mode as Mode);
+  const latest = delivery.current();
+  await dispatch(latest, destination(latest, peer), mode as Mode, snap, prompt, choices, delivery.current);
+  delivery.clear();
 }

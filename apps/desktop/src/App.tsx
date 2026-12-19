@@ -53,6 +53,7 @@ import { AgentQuotaContext, AgentQuotaRing } from "./AgentQuotaRing";
 import { AgentIcon, providerLabel } from "./agentPresentation";
 import { SidebarWindowControls } from "./SidebarWindowControls";
 import { isWindowsPlatform, WindowsBrand, WindowsCaptionButtons } from "./WindowsTitleBar";
+import { SentPrompt } from "./composer/SentPrompt";
 import { ComposerForm } from "./composer/ComposerForm";
 import { unavailable as composerUnavailable, type Panel } from "./i18n/composer";
 export { ComposerInput } from "./ComposerInput";
@@ -211,7 +212,7 @@ const TimelineEntry = memo(function TimelineEntry({ item, active = false }: { it
     else if (item.itemId.startsWith("steer-")) feedback = { tone: "delivered", text: item.providerId ? t("composer.steerSuccess", { name }) : t("composer.steerAccepted") };
     return (
       <article className="message user-message" data-tooltip={time ? t("app.userMessageTooltip", { time }) : undefined}>
-        {item.text && <p>{item.text === REVIEW_REPAIR_PROMPT ? t("backendText.reviewRepairPrompt") : item.text === QUOTA_CONTINUE_PROMPT ? t("backendText.quotaContinuePrompt") : item.text}</p>}
+        {item.text && <SentPrompt text={item.text === REVIEW_REPAIR_PROMPT ? t("backendText.reviewRepairPrompt") : item.text === QUOTA_CONTINUE_PROMPT ? t("backendText.quotaContinuePrompt") : item.text} />}
         <SentAttachments items={item.attachments} />
         {feedback && <DeliveryNote tone={feedback.tone}>{feedback.text}</DeliveryNote>}
       </article>
@@ -1738,7 +1739,7 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
             onOpenFolder={() => void openProjectFolder()}
             onChooseHost={isTauri() ? entry => setHostFlow({ entry }) : undefined} onNewHost={isTauri() ? () => setHostFlow({ entry: null }) : undefined} />}>
           <ConversationComposer context={{
-            scope: selectedTaskId ?? newDraftScope.current, project: selectedProject,
+            scope: selectedTaskId ?? newDraftScope.current, project: selectedProject, hasAttachments: attachments.items.length > 0,
             projects: snapshot.projects.filter(p => p.displayName !== SCRATCH_PROJECT_NAME), task: selectedTaskId,
             tasks: snapshot.tasks, timeline: displayedTimeline, client, agents: executorOptions, current: selectedTask.preferredExecutor,
             fresh: text => { if (selectedProject) { createProjectConversation(selectedProject); setDraft(text); } }, start: startConversation, open: openComposerPanel, openTask: selectHistoryTask, onFork: openFork,
@@ -2284,7 +2285,7 @@ function ConnectedConversation({ hub, openPanel, shell, workspaceOpen, onOpenSub
       </div> : null}>
       <ConversationComposer draft={draft} edit={session.edit} disabled={sending}
         context={{
-          scope: session.scope, remote: selected, project: lanSummary(selected), projects,
+          scope: session.scope, remote: selected, project: lanSummary(selected), projects, hasAttachments: session.files.items.length > 0,
           task: history ? task.taskId : null, timeline: messages, client: lan.runtime?.client, hub,
           agents: options, current: task.preferredExecutor, start: () => lan.open({ ...selected, task: undefined }),
           fresh: text => {

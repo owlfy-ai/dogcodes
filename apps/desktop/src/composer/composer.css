@@ -284,3 +284,20 @@
 .composer-comparison section {
   min-width: 0;
 }
+
+.sent-context {
+  margin-top: 4px;
+  max-width: min(72%, 620px);
+  color: var(--muted);
+  font-size: calc(12px * var(--ui-scale));
+}
+.sent-context summary {
+  cursor: pointer;
+}
+.sent-context pre {
+  margin: 6px 0;
+  max-height: 28vh;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

@@ -19,7 +19,7 @@ export const commands = () => ({
   terminal: tr("打开终端", "開啟終端機", "Open terminal"),
   browser: tr("打开浏览器", "開啟瀏覽器", "Open browser"),
   phone: tr("打开手机或模拟器", "開啟手機或模擬器", "Open phone or simulator"),
-  handoff: tr("预览交接材料并切换执行者", "預覽交接資料並切換執行者", "Preview handoff and switch Agent"),
+  handoff: tr("交接当前任务并切换执行者", "交接目前任務並切換執行者", "Hand off this task to another Agent"),
   compare: tr("多个 Agent 独立分析同一版本", "多個 Agent 獨立分析同一版本", "Compare independent analyses"),
   test: tr("选择测试命令", "選擇測試指令", "Choose a test"),
   verify: tr("逐项验收并记录证据", "逐項驗收並記錄證據", "Verify requirements and record evidence"),
@@ -52,11 +52,28 @@ export const changes = () => tr("当前变更", "目前變更", "Current changes
 export const issue = () => tr("最近运行错误", "最近執行錯誤", "Latest run error");
 export const findings = () => tr("审查结果", "審查結果", "Review results");
 export const cancel = () => tr("取消", "取消", "Cancel");
-export const preview = () => tr("发送前预览", "傳送前預覽", "Preview before sending");
-export const proceed = () => tr("确认发送", "確認傳送", "Confirm and send");
-export const keepText = () => tr("按文本发送", "以文字傳送", "Send as text");
 export const choose = () => tr("重新选择", "重新選擇", "Choose again");
 export const phrase = {
+  oneTarget: () =>
+    tr(
+      "一次只能指定一个执行者。多 Agent 分析请使用 /compare。",
+      "一次只能指定一個執行者。多 Agent 分析請使用 /compare。",
+      "Choose one recipient. Use /compare for multiple analysts."
+    ),
+  directQuestion: () => tr("请在引用后输入要发送的内容。", "請在引用後輸入要傳送的內容。", "Add a message after the mention."),
+  remoteChat: () => tr("在对方电脑新建会话", "在對方電腦新增對話", "Start a chat on this computer"),
+  remoteOnly: () =>
+    tr(
+      "跨机提问只发送正文。请移除其他引用和附件，或在目标项目中发起会话。",
+      "跨機提問只傳送正文。請移除其他引用和附件，或在目標專案中發起對話。",
+      "Remote questions send only your message. Remove other references and attachments or open the target project."
+    ),
+  unsupportedAttachments: () =>
+    tr("此操作不支持附件，请先移除附件。", "此操作不支援附件，請先移除附件。", "Remove attachments before using this action."),
+  unsupportedFile: () =>
+    tr("无法引用二进制文件，请改用附件。", "無法引用二進位檔案，請改用附件。", "Use an attachment for binary files."),
+  emptyHistory: () => tr("这段会话暂无可引用的消息。", "這段對話暫無可引用的訊息。", "This chat has no messages to reference."),
+  references: () => tr("引用资料", "引用資料", "Referenced context"),
   selectFromMenu: () =>
     tr(
       "请从 @ 菜单选择目标，避免发错电脑或执行者。",
@@ -131,7 +148,6 @@ export const phrase = {
       "請接手下列工作，先核實進度及待辦。",
       "Continue this task after verifying progress and outstanding work."
     ),
-  createReviewChat: () => tr("在目标项目创建空审查会话", "在目標專案建立空白審查對話", "Create an empty review chat on target"),
   isolatedAnalysis: () =>
     tr(
       "独立只读分析，不改变主会话的执行者。",
@@ -142,9 +158,6 @@ export const phrase = {
   remove: () => tr("移除", "移除", "Remove"),
   openChat: () => tr("打开会话", "開啟對話", "Open chat"),
   openSource: () => tr("查看来源", "檢視來源", "Open source"),
-  unknownCommand: () => tr("未知命令", "未知指令", "Unknown command"),
-  sendAsReferenceOnly: () => tr("仅引用并发送", "僅引用並傳送", "Send as reference only"),
-  sendToBotChat: () => tr("发送到 Bot 对话", "傳送到 Bot 對話", "Send to Bot chat"),
   testsOnly: () => tr("仅显示测试", "只顯示測試", "Tests only"),
   noTestsFoundReanalyzeProjectCommands: () =>
     tr(

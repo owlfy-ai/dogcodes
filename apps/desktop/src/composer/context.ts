@@ -5,11 +5,11 @@ import { executorKey } from "../agentOptions";
 import { providerLabel } from "../agentPresentation";
 import { lanCall } from "../lanApi";
 import type { LanProject, useLan } from "../LanProjects";
-import { projectHost, ProjectRuntime } from "../projectRuntime";
+import { projectHost } from "../projectRuntime";
 import { reviewClient } from "../reviewClient";
 import type { OutputBatch } from "../terminalClient";
 import { changes, findings, group, issue, phrase, unavailable, type Panel } from "../i18n/composer";
-import { rank } from "./syntax";
+import { rank, splitContext } from "./syntax";
 
 export type Context = {
   scope: string;
@@ -22,6 +22,7 @@ export type Context = {
   client?: CoreClient;
   hub?: CoreClient;
   bot?: boolean;
+  hasAttachments?: boolean;
   agents: { executor: ExecutorRef; detail?: string | null }[];
   current?: ExecutorRef | null;
   fresh?: (text: string) => void;
@@ -100,7 +101,7 @@ export function skillEntry(ctx: Context, skill: Skill): Entry {
   };
 }
 function msgLabel(item: TimelineItem) {
-  return item.text.replace(/\s+/g, " ").trim().slice(0, 50);
+  return clean(splitContext(item.text).message.replace(/\s+/g, " ").trim(), 50);
 }
 export function selectable(ctx: Env): Entry[] {
   const entries: Entry[] = [];
@@ -111,7 +112,7 @@ export function selectable(ctx: Env): Entry[] {
       { label: findings(), category: "context", ref: { kind: "findings" } }
     );
   }
-  for (const { executor, detail } of ctx.agents)
+  for (const { executor, detail } of ctx.bot ? [] : ctx.agents)
     entries.push({
       label: providerLabel(executor.providerId),
       hint: detail || ctx.remote?.machine || ctx.project?.displayName,
@@ -119,7 +120,7 @@ export function selectable(ctx: Env): Entry[] {
       ref: { kind: "agent", executor },
     });
   if (!ctx.remote)
-    for (const p of ctx.projects)
+    for (const p of ctx.projects.filter((p) => (p.targetId ?? null) === (ctx.project?.targetId ?? null)))
       entries.push({
         label: p.displayName,
         hint: p.path,
@@ -222,11 +223,21 @@ export async function summary(items: TimelineItem[]) {
     items
       .filter((i) => ["user_message", "assistant_message"].includes(i.kind))
       .slice(-6)
-      .map((i) => (i.kind === "user_message" ? "User: " : "Agent: ") + clean(i.text, 450))
+      .map((i) => (i.kind === "user_message" ? "User: " : "Agent: ") + clean(splitContext(i.text).message, 450))
       .join("\n")
   );
 }
-export async function material(ctx: Env, b: Binding): Promise<Material> {
+function historyText(text: string) {
+  if (!text.trim()) throw new Error(phrase.emptyHistory());
+  return text;
+}
+// Keep references on the execution host. Reading their contents is an
+// explicit action on a chip, never part of sending a normal turn.
+function hostPath(base: string, path: string) {
+  const separator = base.includes("\\") ? "\\" : "/";
+  return base.replace(/[\\/]+$/, "") + separator + path.replaceAll("/", separator);
+}
+export async function material(ctx: Env, b: Binding, detail = false): Promise<Material> {
   if (b.scope !== identity(ctx)) return fail();
   const r = b.ref,
     title = b.label,
@@ -234,20 +245,29 @@ export async function material(ctx: Env, b: Binding): Promise<Material> {
   switch (r.kind) {
     case "file": {
       const { root, path, directory } = r.file;
-      const result = await query<{ text?: string; version?: string; truncated?: boolean }>(ctx, {
+      if (!Number.isInteger(root) || root < 0 || !path || path.startsWith("/") || path.split(/[\\/]/).includes(".."))
+        return fail();
+      const local = ctx.remote ? undefined : ctx.project;
+      const cwd = ctx.tasks?.find((t) => t.taskId === task && t.projectId === local?.projectId)?.workingDirectory;
+      const base = local && [cwd || local.path, ...local.additionalDirectories][root];
+      if (!ctx.remote && !base) return fail();
+      const relative = path + (directory ? "/" : "");
+      const text = base ? hostPath(base, relative) : (root ? "#" + (root + 1) + "/" : "./") + relative;
+      if (!detail) return { title, text };
+      const result = await query<{ text?: string | null; truncated?: boolean; count?: number }>(ctx, {
         kind: "inspect",
         root,
         path,
         directory,
       });
-      const location = "#" + (root + 1) + "/" + path + (directory ? "/" : "");
-      const rootPath = ctx.project && !ctx.remote ? [ctx.project.path, ...ctx.project.additionalDirectories][root] : undefined;
       return {
         title,
-        text: location + (rootPath ? " (" + rootPath + ")" : "") + (ctx.bot ? "\n" + clean(result.text ?? "") : ""),
-        digest: result.version,
-        preview: clean(result.text ?? "", 3000),
+        text,
         panel: "files",
+        preview:
+          result.text == null
+            ? phrase.unsupportedFile()
+            : clean(result.text, 3000) + (result.truncated || (result.count ?? 0) > 32 ? "\n… " + phrase.truncated() : ""),
       };
     }
     case "skill": {
@@ -308,22 +328,8 @@ export async function material(ctx: Env, b: Binding): Promise<Material> {
         (p) => p.projectId === r.id && p.streamVersion === r.version && p.targetId === r.target
       );
       if (!project) return fail();
-      const location = project.displayName + " · " + (project.targetId ?? "local") + " · " + project.path;
-      const contents = await query<{ files: Match[]; partial: boolean }>(
-        { ...ctx, project, task: null },
-        { kind: "files", query: "" }
-      );
-      return {
-        title,
-        text:
-          location +
-          "\n" +
-          contents.files
-            .slice(0, 32)
-            .map((f) => "#" + (f.root + 1) + "/" + f.path + (f.directory ? "/" : ""))
-            .join("\n") +
-          (contents.partial || contents.files.length > 32 ? "\n…" : ""),
-      };
+      if (ctx.remote || (project.targetId ?? null) !== (ctx.project?.targetId ?? null)) return fail();
+      return { title, text: [project.path, ...project.additionalDirectories].join("\n") };
     }
     case "bot": {
       if (!(await bots(ctx)).some((x) => x.ref.kind === "bot" && x.ref.id === r.id && x.label === title)) return fail();
@@ -337,7 +343,7 @@ export async function material(ctx: Env, b: Binding): Promise<Material> {
     case "message": {
       const message = ctx.bot ? ctx.botMessages?.find((i) => i.id === r.id) : ctx.timeline.find((i) => i.itemId === r.id);
       if (!message) return fail();
-      return { title, text: clean(message.text) };
+      return { title, text: clean(splitContext(message.text).message) };
     }
     case "history": {
       if (ctx.remote) {
@@ -348,7 +354,7 @@ export async function material(ctx: Env, b: Binding): Promise<Material> {
           task: r.id,
         });
         if (c.version !== r.version) return fail();
-        return { title, text: await summary(c.messages) };
+        return { title, text: historyText(await summary(c.messages)) };
       }
       const client = ctx.hub ?? ctx.client;
       if (
@@ -358,23 +364,24 @@ export async function material(ctx: Env, b: Binding): Promise<Material> {
         )
       )
         return fail();
-      return { title, text: await summary(await client.timeline(r.id)) };
+      return { title, text: historyText(await summary(await client.timeline(r.id))) };
     }
     case "peer": {
-      const p = ctx.lan?.catalogs.get(r.key)?.projects.find((p) => p.id === r.id && p.version === r.version && p.allowed);
-      if (!p || !ctx.lan?.status?.enabled || !ctx.lan.status.links.some((l) => l.key === r.key && l.revision === r.revision))
-        return fail();
-      await lanCall({
-        type: "composer",
-        key: r.key,
-        query: { project: r.id, version: r.version, task: r.task, action: { kind: "files", query: "" } },
-      });
-      if (r.task) await new ProjectRuntime({ key: r.key, project: r.id, task: r.task }, p.target).call("taskState");
-      if (r.provider) {
-        const { Project } = await lanCall<{ Project: { agents: string[] } }>({ type: "read", key: r.key, project: r.id });
-        if (!Project.agents.includes(r.provider)) return fail();
-      }
-      return { title, text: p.machine + " · " + p.name + " · " + (r.provider ?? "") };
+      const p = peerProject(ctx, r);
+      return { title, text: [phrase.remoteChat(), p.machine, p.name, r.provider].filter(Boolean).join(" · ") };
     }
   }
+}
+
+export function peerProject(ctx: Env, r: Extract<Ref, { kind: "peer" }>) {
+  const catalog = ctx.lan?.catalogs.get(r.key);
+  const p = catalog?.projects.find((p) => p.id === r.id && p.version === r.version && p.allowed);
+  if (
+    !p ||
+    catalog?.error ||
+    !ctx.lan?.status?.enabled ||
+    !ctx.lan.status.links.some((l) => l.key === r.key && l.revision === r.revision)
+  )
+    return fail();
+  return p;
 }

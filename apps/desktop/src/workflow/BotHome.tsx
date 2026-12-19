@@ -5,6 +5,7 @@ import { BotAvatar } from "./BotAvatar";
 import { BotTools, BotIcon } from "./BotNavigation";
 import { enabledAgents, readAgentPreferences } from "../agentPreferences";
 import { ProjectPicker } from "../ProjectPicker";
+import { SentPrompt } from "../composer/SentPrompt";
 import { ComposerForm } from "../composer/ComposerForm";
 import { ComposerVoiceInput } from "../ComposerVoiceInput";
 import { ConfirmDialog } from "../AppDialog";
@@ -575,7 +576,7 @@ export function BotHome({
               : providerLabel(reply.orchestrator))} ·{" "}
             {[...sources].join(" + ") || c.noProject} · {time}
           </small>
-          {data.text && <p>{data.text}</p>}
+          {data.text && (event === "bot.user" ? <SentPrompt text={data.text} /> : <p>{data.text}</p>)}
           {!!toolLabels.length && <small>{toolLabels.join(" · ")}</small>}
           {reply?.error && reply.saved && <small>{c.saved} · {reply.saved.projectId ? a.scoped : a.global}</small>}
           {reply?.decision && (

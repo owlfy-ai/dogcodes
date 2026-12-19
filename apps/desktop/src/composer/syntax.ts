@@ -46,3 +46,14 @@ export function replaceAt(text: string, token: Trigger, inserted: string) {
   const left = text.slice(0, token.start) + inserted;
   return { text: left + text.slice(token.end), caret: left.length };
 }
+
+const contextStart = "\n\n<dogcodes-context>\n";
+const contextEnd = "\n</dogcodes-context>";
+export function withContext(message: string, context: string) {
+  return context ? message + contextStart + context + contextEnd : message;
+}
+export function splitContext(text: string) {
+  const index = text.indexOf(contextStart);
+  if (index <= 0 || !text.endsWith(contextEnd)) return { message: text };
+  return { message: text.slice(0, index), context: text.slice(index + contextStart.length, -contextEnd.length) };
+}
