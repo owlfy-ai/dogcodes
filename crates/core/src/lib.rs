@@ -1239,6 +1239,20 @@ impl Core {
             .await
     }
 
+    /// Identify only the user turn durably admitted for this LAN operation.
+    pub async fn lan_turn_range(
+        &self,
+        operation: &str,
+    ) -> Result<Option<std::ops::RangeInclusive<u64>>, CoreError> {
+        let ack = self
+            .repository
+            .command_ack(&format!("lan:turn:{operation}"))
+            .await?;
+        Ok(ack
+            .filter(|ack| ack.accepted)
+            .and_then(|ack| Some(ack.first_sequence?..=ack.last_sequence?)))
+    }
+
     pub async fn execute_lan_turn(
         self: &Arc<Self>,
         envelope: CommandEnvelope<CoreCommand>,

@@ -13,6 +13,7 @@ import { rank, splitContext } from "./syntax";
 
 export type Context = {
   scope: string;
+  startMentionThread?: (title: string) => Promise<TaskId>;
   project?: ProjectSummary | null;
   projects: ProjectSummary[];
   task?: TaskId | null;
@@ -47,6 +48,7 @@ export type Ref =
   | { kind: "project"; id: string; version?: number; target?: string | null }
   | { kind: "bot"; id: string | null }
   | { kind: "agent"; executor: ExecutorRef }
+  | { kind: "machine"; key: string; revision: string }
   | { kind: "peer"; key: string; id: string; version: number; task?: string; provider?: string; revision?: string };
 export type Entry = { label: string; hint?: string; category: keyof ReturnType<typeof group>; ref: Ref; disabled?: string };
 export type Binding = Entry & { token: string; scope: string };
@@ -366,11 +368,22 @@ export async function material(ctx: Env, b: Binding, detail = false): Promise<Ma
         return fail();
       return { title, text: historyText(await summary(await client.timeline(r.id))) };
     }
+    case "machine": {
+      const host = peerMachine(ctx, r);
+      return { title, text: host.name + " · " + phrase.machineChat() };
+    }
     case "peer": {
       const p = peerProject(ctx, r);
       return { title, text: [phrase.remoteChat(), p.machine, p.name, r.provider].filter(Boolean).join(" · ") };
     }
   }
+}
+
+export function peerMachine(ctx: Env, r: Extract<Ref, { kind: "machine" }>) {
+  const catalog = ctx.lan?.catalogs.get(r.key);
+  if (!catalog?.name || !catalog.assistants || catalog.error || !ctx.lan?.status?.enabled ||
+    !ctx.lan.status.links.some((l) => l.key === r.key && l.revision === r.revision)) return fail();
+  return { name: catalog.name, agents: catalog.assistants };
 }
 
 export function peerProject(ctx: Env, r: Extract<Ref, { kind: "peer" }>) {

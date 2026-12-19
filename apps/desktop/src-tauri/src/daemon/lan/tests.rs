@@ -18,6 +18,7 @@ impl Computer {
         let lan = Lan::new(dir.path().into());
         let core = Arc::new(
             Core::new(Arc::new(SqliteStore::open_in_memory().unwrap()))
+                .with_conversation_drafts(dir.path().join("scratch"))
                 .with_history_query_program(std::env::current_exe().unwrap()),
         );
         let identity = Identity::generate().unwrap();
@@ -1939,4 +1940,148 @@ async fn collaboration_requires_consent_for_direct_and_continued_git_writes() {
         .unwrap()
         .unwrap();
     }
+}
+
+#[tokio::test]
+async fn machine_mention_requires_consent_without_a_project_and_only_returns_its_own_turn() {
+    let a = Computer::boot("Mac").await;
+    let b = Computer::boot("Windows").await;
+    let driver = Arc::new(driver_api::FakeDriver::with_executor(
+        ready(&b.core, "test-agent").await,
+    ));
+    b.core.register_driver(driver.clone()).await;
+    a.connect_with(&b, "perProject").await;
+    let page = a.list(&b).await.unwrap();
+    assert_eq!(page["Catalog"]["projects"], json!([]));
+    assert_eq!(page["Catalog"]["assistants"], json!(["test-agent"]));
+    let revision = a.status().await["links"][0]["revision"].clone();
+    let operation = uuid::Uuid::new_v4().to_string();
+    let mention = |action: Value| {
+        json!({"type":"mention","key":b.key,"revision":revision,
+        "request":{"target":{"kind":"machine"},"operation":operation,"action":action}})
+    };
+    let start = mention(json!({"kind":"start","prompt":"check Docker","provider":"test-agent"}));
+    let result = mention(json!({"kind":"result"}));
+    for allow in [false, true] {
+        let decide = async {
+            let id = timeout(Duration::from_secs(4), async {
+                loop {
+                    let status = b.status().await;
+                    if let Some(id) = status["deviceRequests"][0]["id"].as_str() {
+                        assert_eq!(status["deviceRequests"][0]["device"], "assistant");
+                        assert_eq!(status["deviceRequests"][0]["detail"], "check Docker");
+                        break id.to_owned();
+                    }
+                    tokio::time::sleep(Duration::from_millis(25)).await;
+                }
+            })
+            .await
+            .unwrap();
+            b.call(json!({"type":"deviceDecision","id":id,"allow":allow,"always":false}))
+                .await;
+        };
+        let (reply, _) = tokio::join!(a.lan.call(&a.core, start.clone()), decide);
+        if !allow {
+            assert_eq!(reply.unwrap_err(), "Rejected");
+            assert!(b.core.bootstrap().await.unwrap().tasks.is_empty());
+        } else {
+            assert!(reply.unwrap()["Sent"]["task"].is_string());
+        }
+    }
+    let answer = wait_mention(&a, &result).await;
+    let replay = timeout(Duration::from_secs(3), a.call(start.clone()))
+        .await
+        .unwrap();
+    assert!(replay["Sent"]["task"].is_string());
+    let requests = driver.received_requests().await;
+    assert_eq!(requests.len(), 1);
+    assert!(requests[0].prompt.contains("check Docker"));
+    assert!(requests[0].prompt.contains("this computer over the LAN"));
+    assert_eq!(answer["question"], "check Docker");
+    assert!(!answer["answer"].as_str().unwrap().is_empty());
+    let snapshot = b.core.bootstrap().await.unwrap();
+    let task = &snapshot.tasks[0];
+    assert!(
+        task.working_directory
+            .as_ref()
+            .unwrap()
+            .ends_with(task.task_id.as_str())
+    );
+    assert_eq!(a.list(&b).await.unwrap()["Catalog"]["projects"], json!([]));
+    assert_eq!(
+        a.call(json!({"type":"history","key":b.key,"offset":0}))
+            .await["History"]["tasks"],
+        json!([])
+    );
+    assert_eq!(a.lan.call(&a.core, json!({"type":"conversation","key":b.key,"task":task.task_id,"project":task.project_id})).await.unwrap_err(), "Denied");
+    b.call(json!({"type":"trust","key":a.key,"revision":revision,"trusted":true}))
+        .await;
+    a.call(start.clone()).await;
+    assert_eq!(driver.received_requests().await.len(), 1);
+    let mut next = start.clone();
+    next["request"]["operation"] = json!(uuid::Uuid::new_v4().to_string());
+    a.call(next).await;
+    assert_eq!(b.core.bootstrap().await.unwrap().tasks.len(), 2);
+    b.call(json!({"type":"revoke","key":a.key})).await;
+    assert_eq!(a.lan.call(&a.core, result).await.unwrap_err(), "Denied");
+}
+
+async fn wait_mention(a: &Computer, result: &Value) -> Value {
+    timeout(Duration::from_secs(6), async {
+        loop {
+            let reply = a.call(result.clone()).await;
+            if reply["Mention"]["running"] == false {
+                break reply["Mention"].clone();
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn project_mention_cannot_follow_another_turn_or_outlive_the_grant() {
+    let a = Computer::boot("Mac").await;
+    let b = Computer::boot("Windows").await;
+    let driver = Arc::new(driver_api::FakeDriver::with_executor(
+        ready(&b.core, "test-agent").await,
+    ));
+    b.core.register_driver(driver.clone()).await;
+    let (project, _) = b.project("remote only").await;
+    a.connect_with(&b, "perProject").await;
+    let revision = a.status().await["links"][0]["revision"].clone();
+    let op = uuid::Uuid::new_v4().to_string();
+    let request = |action: Value| json!({"type":"mention","key":b.key,"revision":revision,"request":{"operation":op,"target":{"kind":"project","id":project,"version":1},"action":action}});
+    let start = request(json!({"kind":"start","prompt":"inspect project","provider":"test-agent"}));
+    let result = request(json!({"kind":"result"}));
+    assert_eq!(
+        a.lan.call(&a.core, start.clone()).await.unwrap_err(),
+        "Denied"
+    );
+    a.call(json!({"type":"ask","key":b.key,"project":project,"version":1}))
+        .await;
+    let id = b.status().await["requests"][0]["id"].clone();
+    b.call(json!({"type":"decide","id":id,"allow":true})).await;
+    let sent = a.call(start.clone()).await;
+    assert_eq!(a.call(start).await, sent);
+    let first = wait_mention(&a, &result).await;
+    assert_eq!(first["question"], "inspect project");
+    assert_eq!(first["failed"], false);
+    let task = &sent["Sent"]["task"];
+    let state = a
+        .call(json!({"type":"conversation","key":b.key,"project":project,"task":task}))
+        .await;
+    a.call(json!({"type":"send","key":b.key,"turn":{"operation":uuid::Uuid::new_v4().to_string(),"provider":"test-agent","prompt":"private follow up","project":project,"version":1,"task":task,"expected":state["Conversation"]["version"]}})).await;
+    assert_eq!(a.call(result.clone()).await["Mention"], first);
+    assert_eq!(
+        a.lan
+            .call(&a.core, request(json!({"kind":"cancel"})))
+            .await
+            .unwrap_err(),
+        "Conflict"
+    );
+    b.call(json!({"type":"revokeProject","key":a.key,"revision":revision,"project":project}))
+        .await;
+    assert_eq!(a.lan.call(&a.core, result).await.unwrap_err(), "Denied");
 }

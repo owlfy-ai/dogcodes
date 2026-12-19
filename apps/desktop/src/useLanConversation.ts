@@ -1,3 +1,4 @@
+import { moveJobs } from "./composer/mentionJobs";
 import { attachmentMime, exceedsAttachmentLimit, useAttachments } from "./attachments";
 import { discardSentDraft } from "./composer/draftStorage";
 import { uploadFiles } from "./lanAttachments";
@@ -250,6 +251,7 @@ export function useLanConversation(project: LanProject, copy: LanCopy) {
         discardSentDraft(scope, draft);
         lan.refreshHistory();
         setFailure(""); setRetry(undefined); setDraft(""); files.clear();
+        if (!id) moveJobs(scope, JSON.stringify([project.key, link?.revision, project.id, project.version, receipt.Sent.task]));
         if (!id) lan.open({ ...project, task: { id: receipt.Sent.task, title: turn.prompt.slice(0, 72),
           project: project.id, provider: turn.provider, version: 1, running: true } });
         else { setChoice(old => old?.provider === turn.provider ? old : undefined); refresh(); }
@@ -278,6 +280,7 @@ export function useLanConversation(project: LanProject, copy: LanCopy) {
       lan.refreshHistory();
       lan.drafts.delete(scope);
       discardSentDraft(scope, draft);
+      if (!id) moveJobs(scope, JSON.stringify([project.key, link?.revision, project.id, project.version, Sent.task]));
       if (!id && choice?.provider === turn.provider) {
         const next = JSON.stringify([project.key, link?.revision, project.id, project.version, Sent.task]);
         lan.drafts.set(next, { text: "", choice });

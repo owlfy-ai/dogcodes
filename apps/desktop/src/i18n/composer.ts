@@ -61,7 +61,13 @@ export const phrase = {
       "Choose one recipient. Use /compare for multiple analysts."
     ),
   directQuestion: () => tr("请在引用后输入要发送的内容。", "請在引用後輸入要傳送的內容。", "Add a message after the mention."),
-  remoteChat: () => tr("在对方电脑新建会话", "在對方電腦新增對話", "Start a chat on this computer"),
+  remoteChat: () => tr("在此项目执行，回复到当前会话", "在此專案執行，回覆到目前對話", "Run in this project and reply here"),
+  updatePeer: () => tr("请更新对方电脑上的 DogCodes 并重启，再使用跨机提问。", "請更新對方電腦上的 DogCodes 並重新啟動，再使用跨機提問。", "Update and restart DogCodes on the other computer to ask questions here."),
+  machineChat: () => tr("询问这台电脑，无需项目，回复到当前会话", "詢問這台電腦，無需專案，回覆到目前對話", "Ask this computer without a project and reply here"),
+  contacting: () => tr("正在联系对方电脑，等待接收或授权", "正在聯絡對方電腦，等待接收或授權", "Waiting for the remote computer to accept or approve"),
+  remoteRunning: () => tr("正在对方电脑执行", "正在對方電腦執行", "Running on the remote computer"),
+  remoteStop: () => tr("停止远端任务", "停止遠端任務", "Stop remote task"),
+  machineOnly: () => tr("请直接向电脑提问。使用项目命令时请选择具体项目。", "請直接向電腦提問。使用專案命令時請選擇具體專案。", "Ask the computer directly. Select a project for project commands."),
   remoteOnly: () =>
     tr(
       "跨机提问只发送正文。请移除其他引用和附件，或在目标项目中发起会话。",

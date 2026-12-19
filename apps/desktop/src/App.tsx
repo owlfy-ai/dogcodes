@@ -1,3 +1,5 @@
+import { LanReply } from "./composer/LanReply";
+import { moveJobs, useMentionTimeline, type MentionItem } from "./composer/mentionJobs";
 import { lanAttachmentPath } from "./lanAttachments";
 import { ConfirmDialog } from "./AppDialog";
 import { bindProjectHosts, projectHost } from "./projectRuntime";
@@ -1223,7 +1225,9 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
     }
     return undefined;
   }, [displayedTimeline]);
-  const conversationReady = displayedTimeline.length > 0 && (Boolean(selectedSubmission) || loadedTaskId === selectedTaskId);
+  const withMentions = useMentionTimeline(selectedTaskId ?? newDraftScope.current, selectedTask?.taskId ?? "tsk_draft", visibleTimeline);
+  const conversationReady = (displayedTimeline.length > 0 || withMentions.length > 0)
+    && (!selectedTaskId || Boolean(selectedSubmission) || loadedTaskId === selectedTaskId);
   const conversationLoader = useLoadingVisibility(!conversationReady && !!selectedTaskId && (timelineLoading || loadedTaskId !== selectedTaskId));
   // A loader that has appeared stays briefly, so it never flashes just before the conversation.
   const showConversation = conversationReady && !conversationLoader.lingering;
@@ -1442,6 +1446,7 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
       setPendingSubmission(current => current?.operationId === operationId
         ? result.status === "submitted" ? { ...current, acceptedSequence: result.sequence, taskId: result.taskId } : null : current);
       await refresh();
+      if (!selectedTaskId && result.status === "submitted") moveJobs(scope, result.taskId);
       if (!selectedTaskId && result.status === "submitted" && composerContext.current === originContext && draftRevision.current === clearedRevision) {
         selectTask(result.taskId);
         activeContext = composerContext.current;
@@ -1718,13 +1723,13 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
         {draggingFiles && <div className="attachment-drop-overlay">{t("welcome.dropFiles", undefined, resolvedLang)}</div>}
         <input ref={attachmentInput} type="file" multiple hidden onChange={event => { if (!sending) void attachments.add(Array.from(event.target.files ?? [])); event.target.value = ""; }} />
 
-        <RemoteConversationContext.Provider value={!!selectedProjectTarget}><PendingExecutorContext.Provider value={pendingExecutors}><TranscriptModeContext.Provider value={transcriptMode}><ConversationTranscript transient={!selectedTaskId} taskId={showConversation ? selectedTask.taskId : null} revision={displayedTimeline} status={conversationStatus} latestUserMessageId={latestUserMessageId} onForked={openFork} taskTitle={id => snapshot.tasks.find(task => task.taskId === id)?.title} onOpenTask={id => {
+        <RemoteConversationContext.Provider value={!!selectedProjectTarget}><PendingExecutorContext.Provider value={pendingExecutors}><TranscriptModeContext.Provider value={transcriptMode}><ConversationTranscript transient={!selectedTaskId} taskId={showConversation ? selectedTask.taskId : null} revision={withMentions} status={conversationStatus} latestUserMessageId={latestUserMessageId} onForked={openFork} taskTitle={id => snapshot.tasks.find(task => task.taskId === id)?.title} onOpenTask={id => {
             selectTask(id); setActiveView("conversation"); setSubagentItemId(null);
           }} onReviewFile={path => {
             setReviewFileRequest(previous => ({ taskId: selectedTask.taskId, path, id: (previous?.id ?? 0) + 1 }));
             selectWorkspace("changes"); setSubagentItemId(null); setReviewOpen(true);
             if (!lanTask && reviewWindow.detached) void reviewWindow.dock();
-          }} pendingAgent={pendingAgent} items={visibleTimeline} client={client} activeTurnId={selectedTask.activePrimaryRun?.state === "disconnected" ? undefined : selectedTask.activePrimaryRun?.turnId} onSubagent={openSubagent} /></TranscriptModeContext.Provider></PendingExecutorContext.Provider></RemoteConversationContext.Provider>
+          }} pendingAgent={pendingAgent} items={withMentions} client={client} activeTurnId={selectedTask.activePrimaryRun?.state === "disconnected" ? undefined : selectedTask.activePrimaryRun?.turnId} onSubagent={openSubagent} /></TranscriptModeContext.Provider></PendingExecutorContext.Provider></RemoteConversationContext.Provider>
         {!showConversation && selectedTaskId && conversationLoader.pending ? <ConversationLoading visible={conversationLoader.visible} />
         : !showConversation && timelineError ? <div className="conversation-loading"><InlineError onRetry={() => { setTimelineLoading(true); void loadConversation(selectedTask.taskId); }} retryLabel={t("welcome.retry", undefined, resolvedLang)}>{timelineError}</InlineError></div>
         : <ConversationStage history={showConversation} ready={readyAgentCount > 0} provider={selectedTask.preferredExecutor.providerId}
@@ -1739,6 +1744,11 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
             onOpenFolder={() => void openProjectFolder()}
             onChooseHost={isTauri() ? entry => setHostFlow({ entry }) : undefined} onNewHost={isTauri() ? () => setHostFlow({ entry: null }) : undefined} />}>
           <ConversationComposer context={{
+            startMentionThread: selectedTaskId ? undefined : async title => {
+              const id = await client.createTask(selectedTask.projectId, title, selectedTask.preferredExecutor);
+              await refresh();
+              return id;
+            },
             scope: selectedTaskId ?? newDraftScope.current, project: selectedProject, hasAttachments: attachments.items.length > 0,
             projects: snapshot.projects.filter(p => p.displayName !== SCRATCH_PROJECT_NAME), task: selectedTaskId,
             tasks: snapshot.tasks, timeline: displayedTimeline, client, agents: executorOptions, current: selectedTask.preferredExecutor,
@@ -2067,7 +2077,9 @@ function ConversationTranscript({ taskId, revision, status, latestUserMessageId,
   return <ConversationPages taskId={taskId} revision={revision} status={status} latestUserMessageId={latestUserMessageId} transient={transient}>
     {earlier}
     <ConversationContent {...content} renderAgent={renderResponseAgent}
-      renderEntry={item => <TimelineEntry item={item} active={!!content.activeTurnId && item.turnId === content.activeTurnId} key={item.itemId} />} />
+      renderEntry={item => item.kind === "lan_mention" && "job" in item
+        ? <LanReply key={item.itemId} job={(item as MentionItem).job} origin={(item as MentionItem).origin} />
+        : <TimelineEntry item={item} active={!!content.activeTurnId && item.turnId === content.activeTurnId} key={item.itemId} />} />
   </ConversationPages>;
 }
 
@@ -2231,6 +2243,7 @@ function ConnectedConversation({ hub, openPanel, shell, workspaceOpen, onOpenSub
     .map(item => ({ ...item, taskId: task.taskId, itemId: item.itemId.replace("tool:" + selected.task?.id + ":", "tool:" + task.taskId + ":"),
       attachments: (item.attachments ?? []).map((file, index) => ({ name: file.name, mimeType: file.mimeType, integrity: file.integrity,
         path: lanAttachmentPath(task.taskId, item.itemId, index) })) })), [task.taskId, conversation, selected.task?.id]);
+  const withMentions = useMentionTimeline(session.scope, task.taskId, messages);
   const pendingAgent = active && !conversation?.waiting
     ? { providerId: active.executor.providerId, turnId: active.turnId, connecting: false }
     : sending || session.syncing ? { providerId: provider, connecting: true } : undefined;
@@ -2270,8 +2283,8 @@ function ConnectedConversation({ hub, openPanel, shell, workspaceOpen, onOpenSub
       <ConversationTranscript client={lan.runtime?.client} onReviewFile={onReviewFile}
         earlier={conversation?.before && <button type="button" className="page-button lan-older" disabled={session.paging} onClick={session.loadOlder}>{copy.older}</button>}
         onForked={openFork}
-        taskId={history ? task.taskId : null} revision={messages} status={String(active?.turnId ?? (pendingAgent ? "connecting" : "")) + ":" + session.paging}
-        items={messages} activeTurnId={active?.turnId} pendingAgent={pendingAgent}
+        taskId={history ? task.taskId : null} revision={withMentions} status={String(active?.turnId ?? (pendingAgent ? "connecting" : "")) + ":" + session.paging}
+        items={withMentions} activeTurnId={active?.turnId} pendingAgent={pendingAgent}
         latestUserMessageId={[...messages].reverse().find(item => item.kind === "user_message")?.itemId} onSubagent={id => { onOpenSubagent?.(); setSubagent(id); }} />
     </TranscriptModeContext.Provider></RemoteConversationContext.Provider>
     {child && lan.runtime && shell?.current && !workspaceOpen && createPortal(<SubagentPanel client={lan.runtime.client} key={child.itemId} item={child} items={messages}

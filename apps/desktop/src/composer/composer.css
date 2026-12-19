@@ -301,3 +301,27 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+.lan-reply { padding-block: 8px; }
+.lan-reply .user-message { margin-bottom: 18px; }
+.lan-reply-heading {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 8px;
+  font-size: calc(13px * var(--ui-scale));
+  color: var(--muted);
+}
+.lan-reply-heading bdi { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.lan-reply button {
+  margin-left: auto;
+  padding: 3px 6px;
+  flex-shrink: 0;
+  background: transparent;
+  border: 0;
+  color: inherit;
+  font-size: inherit;
+  cursor: pointer;
+}
+.lan-reply button:hover { text-decoration: underline; }
+.lan-draft-replies { max-height: 32vh; overflow: auto; text-align: left; }

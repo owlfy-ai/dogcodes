@@ -7,6 +7,13 @@ export type LanTurn = {
   attachments?: AttachmentUploadRequest[];
   model?: string; thinking?: string; operation: string; project: string; version: number; task?: string; expected?: number; provider: string; prompt: string;
 };
+export type MentionAddress = {
+  key: string;
+  revision: string;
+  operation: string;
+  target: { kind: "machine" } | { kind: "project"; id: string; version: number };
+};
+export type MentionAction = { kind: "start"; provider: string; prompt: string } | { kind: "result" | "cancel" };
 export type Mode = "all" | "perProject";
 export type TerminalPolicy = "ask" | "allow" | "deny";
 export type Action =
@@ -24,7 +31,10 @@ export type Action =
   | { type: "setMode"; key: string; revision: string; mode: Mode }
   | { type: "revokeProject"; key: string; revision: string; project: string };
 
-export function lanCall<T>(call: Action | {type:"consultTask";key:string;project:string;version:number;provider:string} | { type: "composer"; key:string; query: Record<string,unknown> } | { type: "startup" | "status" } | { type: "catalog"; key: string; offset: number }
+export function lanCall<T>(call: Action | {
+  type: "mention"; key: string; revision: string;
+  request: Pick<MentionAddress, "target" | "operation"> & { action: MentionAction }
+} | {type:"consultTask";key:string;project:string;version:number;provider:string} | { type: "composer"; key:string; query: Record<string,unknown> } | { type: "startup" | "status" } | { type: "catalog"; key: string; offset: number }
   | { type: "provide"; key: string; project: string; task: string; session: string; device: "browser" | "phone"; action: unknown }
   | { type: "runtime"; key: string; project: string; task: string; operation: { kind: string; args?: unknown } }
   | { type: "transfer"; key: string; project: string; version: number; transfer: { file: AttachmentUploadRequest; step: UploadStep } }

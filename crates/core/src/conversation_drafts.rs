@@ -17,6 +17,11 @@ impl Core {
         self
     }
 
+    /// Host-configured root, never inferred from a user-controlled project name.
+    pub fn conversation_draft_root(&self) -> Option<&Path> {
+        self.draft_root.as_deref()
+    }
+
     /// The folder a new conversation in `project` gets for itself, created
     /// here, or `None` when it works in the project's folder.
     pub(crate) async fn new_draft_directory(

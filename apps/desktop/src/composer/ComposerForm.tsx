@@ -1,3 +1,5 @@
+import { DraftReplies } from "./LanReply";
+import { LoadingStatus } from "../LoadingStatus";
 import { BotResult } from "./BotCall";
 import { Consultations } from "./Consultations";
 import { filterTests } from "./runFilter";
@@ -207,6 +209,14 @@ export function ComposerForm({
     edit(text);
     pendingCaret.current = caret;
   }
+  useEffect(() => {
+    function receive(event: Event) {
+      const { origin, text } = (event as CustomEvent).detail;
+      if (origin === ctx.scope) put([draft, text].filter(Boolean).join("\n"));
+    }
+    window.addEventListener("dogcodes:insert-lan-answer", receive);
+    return () => window.removeEventListener("dogcodes:insert-lan-answer", receive);
+  }, [ctx.scope, draft]);
   function insert(row: Entry, at: Trigger | null = token) {
     const key = JSON.stringify(row.ref);
     const label =
@@ -258,6 +268,10 @@ export function ComposerForm({
     }
     if (["review", "compare", "handoff", "side", "btw"].includes(name) && /(?:^|\s)@(?!【)/.test(args)) {
       setError(phrase.selectFromMenu());
+      return;
+    }
+    if (selected.some((b) => b.ref.kind === "machine")) {
+      setError(phrase.machineOnly());
       return;
     }
     if (!available(ctx).includes(name)) {
@@ -468,6 +482,9 @@ export function ComposerForm({
     <>
       <form className={ctx.bot ? "bot-composer composer" : "composer"} ref={form} onSubmit={onSubmit}>
         {before}
+        {(ctx.bot || (ctx.remote && !ctx.task)) && <DraftReplies scope={ctx.scope} />}
+        {busy && selected.some((b) => b.ref.kind === "machine" || b.ref.kind === "peer") &&
+          <LoadingStatus>{phrase.contacting()}</LoadingStatus>}
         <BotResult key={"bot" + scope} ctx={ctx} insert={(answer) => put([draft, answer].filter(Boolean).join("\n"))} />
         {ctx.task && <Consultations key={scope} ctx={ctx} draft={draft} edit={edit} />}
         {selected.length ? (

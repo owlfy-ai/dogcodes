@@ -67,7 +67,17 @@ pub(super) async fn list(core: &Core, grant: &Grant, name: &str, offset: usize) 
             }
         }
     }
+    let assistants = if offset == 0 {
+        Some(
+            chat::local_agents(core, &snapshot)
+                .await
+                .unwrap_or_default(),
+        )
+    } else {
+        None
+    };
     Ok(Reply::Catalog {
+        assistants,
         targets,
         approved,
         chat: grant.all_projects,

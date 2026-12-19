@@ -14,7 +14,7 @@ type Status = { enabled: false; name: string; startupError?: string } | {
   pending: Pending[]; pairError?: string;
   links: (Computer & { nearby: boolean; revision: string })[];
   requests: (Computer & { id: string; project: Project })[];
-  deviceRequests?: { id: string; name: string; device: "terminal" | "preview" | "run" | "browser" | "phone" | "git"; project: Project; detail: string }[];
+  deviceRequests?: { id: string; name: string; device: "assistant" | "terminal" | "preview" | "run" | "browser" | "phone" | "git"; project: Project; detail: string }[];
   grants: (Computer & { trusted?: boolean; delegate?: boolean; sharing?: boolean; terminal: TerminalPolicy; mode: Mode; approved: Project[]; revision: string })[];
 };
 type Project = { target?: string; id: string; name: string; version: number };
@@ -23,8 +23,8 @@ export type LanTask = {
   updated?: string; running: boolean; forkedFrom?: string;
 };
 export type LanProject = Project & { key: string; machine: string; allowed?: boolean; task?: LanTask };
-type Page = { targets?: Record<string, string>; approved: string[]; name: string; chat: boolean; projects: Project[]; next: number | null };
-type Catalog = { projects: LanProject[]; error?: string; name?: string };
+type Page = { assistants?: string[]; targets?: Record<string, string>; approved: string[]; name: string; chat: boolean; projects: Project[]; next: number | null };
+type Catalog = { assistants?: string[]; projects: LanProject[]; error?: string; name?: string };
 
 type Draft = { files?: import("./attachments").Attachment[]; text: string; retry?: LanTurn; choice?: { provider: string; model?: string; thinking?: string } };
 type Connection = {
@@ -52,12 +52,14 @@ function HostCatalog({ peer, update }: { peer: string; update: (key: string, dat
       try {
         let offset = 0;
         const projects: LanProject[] = [];
+        let assistants: string[] | undefined;
         for (;;) {
           const { Catalog: page }: { Catalog: Page } = await lanCall({ type: "catalog", key: peer, offset });
           if (stopped) return;
+          if (!offset) assistants = page.assistants;
           projects.push(...page.projects.map(p => ({ ...p, key: peer, machine: p.target ? page.name + " → " + (page.targets?.[p.target] || "SSH") : page.name, allowed: (!p.target && page.chat) || page.approved.includes(p.id) })));
           if (page.next == null) {
-            update(peer, { projects, name: page.name });
+            update(peer, { projects, name: page.name, assistants });
             break;
           }
           if (page.next !== offset + 64 || projects.length >= 10000) throw "Invalid";

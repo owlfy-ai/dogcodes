@@ -69,7 +69,7 @@ function button(text: string) {
 const click = async (selector: string) => act(async () => node.querySelector<HTMLButtonElement>(selector)!.click());
 
 describe("LAN computers", () => {
-  it.each(["terminal", "preview", "browser", "phone", "run", "git"])("prompts for %s without opening LAN settings", async device => {
+  it.each(["terminal", "preview", "browser", "phone", "run", "git", "assistant"])("prompts for %s without opening LAN settings", async device => {
     const pending = { id: "ticket", name: "Windows", project, device, detail: "127.0.0.1:8765" };
     let decision: unknown;
     invoke.mockImplementation(async (_, { call }) => {
@@ -522,6 +522,51 @@ describe("LAN remote chats", () => {
     await act(async () => vi.advanceTimersByTimeAsync(15100));
     expect(node.querySelector("textarea")).toBeNull();
     expect(button("申请项目授权").disabled).toBe(false);
+  });
+
+  it("asks a second computer without a project and returns its reply to the original transcript", async () => {
+    vi.useFakeTimers();
+    localStorage.clear();
+    let done = false, linkedHost = true;
+    const status = { ...base, links: [{ key: "pin", revision: "source" }, { key: "linux", revision: "target" }] };
+    invoke.mockImplementation(async (_, { call }) => {
+      if (call.type === "startup" || call.type === "status") return linkedHost ? status : { ...status, links: status.links.slice(0, 1) };
+      if (call.type === "catalog") return call.key === "pin" ? catalog :
+        { Catalog: { name: "Linux", projects: [], assistants: ["codex"], chat: false, approved: [], next: null } };
+      if (call.type === "history") return { History: { tasks: call.key === "pin" ? [firstRow] : [], next: null } };
+      if (call.type === "read") return { Project: { chat: true, agents: ["codex"] } };
+      if (call.type === "models") return { Models: { models: [], defaultModel: null } };
+      if (call.type === "quota") return { Quota: null };
+      if (call.type === "conversation") return { Conversation: { task: "one", version: 7, provider: "codex", running: false, messages } };
+      if (call.type === "runtime") return { Runtime: { data: false } };
+      if (call.type === "mention") {
+        if (call.request.action.kind === "start") return { Sent: { task: "machine-only" } };
+        return { Mention: { question: "Docker?", answer: done ? "**Docker is running**" : "", running: !done, waiting: false, failed: false } };
+      }
+      throw Error(call.type);
+    });
+    await mount(<LanHistory />);
+    await act(async () => button("Windows chat").click());
+    await typeMessage("Docker? @Linux");
+    await act(async () => document.querySelector<HTMLButtonElement>('.composer-suggestions [role=option]')!.click());
+    await act(async () => button("发送").click());
+    expect(document.querySelector("dialog[open]")).toBeNull();
+    expect(node.querySelector(".lan-reply")?.textContent).toContain("Docker?");
+    const sent = invoke.mock.calls.map(([,args]) => args.call).find(c => c.type === "mention");
+    expect(sent).toMatchObject({ key: "linux", revision: "target", request: { target: { kind: "machine" }, action: { kind: "start", prompt: "Docker?" } } });
+    expect(node.querySelector("textarea")?.value).toBe("");
+    done = true;
+    await act(async () => vi.advanceTimersByTimeAsync(1600));
+    expect(node.querySelector(".lan-reply strong")?.textContent).toBe("Docker is running");
+    expect(node.textContent).toContain("reply from Windows");
+    expect(node.querySelector(".history-row.active .task-title")?.textContent).toBe("Windows chat");
+    await act(async () => button("插入草稿").click());
+    expect(node.querySelector("textarea")?.value).toBe("**Docker is running**");
+    expect(invoke.mock.calls.some(([,args]) => args.call.type === "send")).toBe(false);
+    linkedHost = false;
+    await act(async () => vi.advanceTimersByTimeAsync(2200));
+    expect(node.querySelector(".lan-reply strong")).toBeNull();
+    localStorage.clear();
   });
 
   it("sends an @Agent mention directly on the remote host and uses the same agent for the follow-up", async () => {

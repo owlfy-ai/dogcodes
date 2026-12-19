@@ -7,6 +7,7 @@ mod catalog;
 mod chat;
 mod discovery;
 mod identity;
+mod mention;
 mod preview;
 mod runtime;
 mod wire;
@@ -803,6 +804,11 @@ enum Call {
         version: u64,
         transfer: attachments::Transfer,
     },
+    Mention {
+        key: String,
+        revision: String,
+        request: mention::Request,
+    },
     ConsultTask {
         key: String,
         project: String,
@@ -1027,6 +1033,7 @@ impl Lan {
                     Call::Read { ref key, .. }
                     | Call::Catalog { ref key, .. }
                     | Call::Transfer { ref key, .. }
+                    | Call::Mention { ref key, .. }
                     | Call::ConsultTask { ref key, .. }
                     | Call::Composer { ref key, .. }
                     | Call::Quota { ref key, .. }
@@ -1088,6 +1095,17 @@ impl Lan {
                                 version,
                                 transfer,
                             },
+                            Call::Mention {
+                                revision, request, ..
+                            } => {
+                                if revision != link.id {
+                                    return Err(Error::Denied);
+                                }
+                                Request::Mention {
+                                    link: revision,
+                                    request,
+                                }
+                            }
                             Call::ConsultTask {
                                 project,
                                 version,
@@ -1175,6 +1193,14 @@ impl Lan {
                         let mutating = matches!(
                             request,
                             Request::Send { .. }
+                                | Request::Mention {
+                                    request: mention::Request {
+                                        action: mention::Action::Start { .. }
+                                            | mention::Action::Cancel,
+                                        ..
+                                    },
+                                    ..
+                                }
                                 | Request::ConsultTask { .. }
                                 | Request::Transfer { .. }
                                 | Request::Cancel { .. }
@@ -1204,6 +1230,7 @@ impl Lan {
                                     | Reply::Renamed
                                     | Reply::Cancelled
                                     | Reply::Unconfirmed
+                                    | Reply::Mention { .. }
                                     | Reply::Sent { .. }
                                     | Reply::Catalog { .. }
                                     | Reply::Project { .. }),
@@ -1225,6 +1252,7 @@ impl Lan {
                                     current.address = address;
                                     return Ok(json!(reply));
                                 }
+                                Ok(Reply::Rejected) => return Err(Error::Rejected),
                                 Ok(Reply::Conflict) => return Err(Error::Conflict),
                                 Ok(Reply::AgentUnavailable) => {
                                     return Err(Error::AgentUnavailable);

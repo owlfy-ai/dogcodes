@@ -77,7 +77,7 @@ export function LanRequests({ lang }: { lang: string }) {
       </>}>
       <p><bdi>{next.project.name}</bdi></p>
       {next.detail && <pre style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}><bdi>{next.detail}</bdi></pre>}
-      <p className="lan-dialog-note">{next.device === "git" ? copy.gitRisk : next.device === "terminal" || next.device === "run" ? copy.terminalRisk : next.device === "preview" ? copy.previewRisk : copy.deviceRisk}</p>
+      <p className="lan-dialog-note">{next.device === "assistant" ? copy.assistantRisk : next.device === "git" ? copy.gitRisk : next.device === "terminal" || next.device === "run" ? copy.terminalRisk : next.device === "preview" ? copy.previewRisk : copy.deviceRisk}</p>
       {lan.error && <p className="lan-dialog-error" role="alert">{lanError(copy, lan.error)}</p>}
     </AppDialog>;
   }

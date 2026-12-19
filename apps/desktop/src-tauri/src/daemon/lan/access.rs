@@ -29,6 +29,7 @@ pub(super) enum Device {
     Phone,
     Preview,
     Git,
+    Assistant,
 }
 #[derive(Serialize, Deserialize)]
 #[serde(
@@ -208,9 +209,9 @@ impl Access {
     pub(super) fn pending(&mut self, grants: &BTreeMap<String, Grant>) -> Vec<Value> {
         self.pending.retain(|_, r| {
             !r.result.is_closed()
-                && grants
-                    .get(&r.peer)
-                    .is_some_and(|g| g.id == r.link && g.can_operate(&r.project))
+                && grants.get(&r.peer).is_some_and(|g| {
+                    g.id == r.link && (r.device == Device::Assistant || g.can_operate(&r.project))
+                })
         });
         self.pending.iter().map(|(id,r)|json!({"id":id,"name":grants[&r.peer].name,"device":r.device,"detail":r.detail,"project":r.project})).collect()
     }

@@ -39,6 +39,10 @@ pub(super) enum Request {
         version: u64,
         transfer: super::attachments::Transfer,
     },
+    Mention {
+        link: String,
+        request: super::mention::Request,
+    },
     ConsultTask {
         link: String,
         project: String,
@@ -118,6 +122,14 @@ pub(super) enum Reply {
         tasks: Vec<HistoryTask>,
         next: Option<usize>,
     },
+    Rejected,
+    Mention {
+        question: String,
+        answer: String,
+        running: bool,
+        waiting: bool,
+        failed: bool,
+    },
     Unconfirmed,
     Sent {
         task: String,
@@ -141,6 +153,8 @@ pub(super) enum Reply {
     Waiting,
     Accepted,
     Catalog {
+        #[serde(default)]
+        assistants: Option<Vec<String>>,
         #[serde(default)]
         targets: BTreeMap<String, String>,
         chat: bool,
@@ -318,8 +332,15 @@ async fn handle(
                 Err(_) => Reply::Denied,
             }
         }
+        Request::Mention { link, request } => match shared.mention(&peer, &link, request).await {
+            Ok(reply) => reply,
+            Err(Error::Rejected) => Reply::Rejected,
+            Err(Error::AgentUnavailable) => Reply::AgentUnavailable,
+            Err(Error::Conflict) => Reply::Conflict,
+            Err(_) => Reply::Denied,
+        },
         Request::Send { link, turn, check } => {
-            match shared.send_turn(&peer, &link, turn, check).await {
+            match shared.send_turn(&peer, &link, turn, check, None).await {
                 Ok(reply) => reply,
                 Err(Error::AgentUnavailable) => Reply::AgentUnavailable,
                 Err(Error::Conflict) => Reply::Conflict,

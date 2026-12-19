@@ -5,6 +5,7 @@ import { lanCall } from "../lanApi";
 import { reviewClient } from "../reviewClient";
 import { projectHost } from "../projectRuntime";
 import { identity, material, type Ref, type Binding, type Env } from "./context";
+import { jobs } from "./mentionJobs";
 import { sendMentions, type Delivery } from "./sendMentions";
 
 vi.mock("../lanApi", async (original) => ({ ...(await original<typeof import("../lanApi")>()), lanCall: vi.fn() }));
@@ -27,7 +28,14 @@ const project = {
   taskCount: 0,
 } as const;
 const peer = { kind: "peer", key: "peer1", id: "prj_remote", task: "tsk_other", revision: "r1", version: 3 } as const;
-const projectOnPeer = { key: peer.key, id: peer.id, version: peer.version, machine: "Win", name: "remote", allowed: true };
+const projectOnPeer = {
+  key: peer.key,
+  id: peer.id,
+  version: peer.version,
+  machine: "Win",
+  name: "remote",
+  allowed: true,
+};
 const open = vi.fn(),
   refreshHistory = vi.fn(),
   send = vi.fn(),
@@ -52,7 +60,7 @@ beforeEach(() => {
     current: codex,
     lan: {
       status: { enabled: true, links: [{ key: peer.key, revision: "r1" }] },
-      catalogs: new Map([[peer.key, { projects: [projectOnPeer] }]]),
+      catalogs: new Map([[peer.key, { projects: [projectOnPeer], assistants: ["codex"] }]]),
       open,
       refreshHistory,
     } as unknown as Env["lan"],
@@ -85,21 +93,27 @@ it("keeps directories relative to the active LAN workspace, and preserves Window
   expect(send.mock.calls[1][0]).toBe("./app/src/ inspect this");
   expect(lanCall).not.toHaveBeenCalled();
 });
-it("creates one remote turn, opens the returned chat and never writes to the previous remote or local chat", async () => {
+it("runs a named project agent, keeps the result in the origin and never switches to the remote task", async () => {
   vi.mocked(lanCall)
     .mockResolvedValueOnce({ Project: { chat: true, agents: ["codex", "claude-code"] } })
     .mockResolvedValueOnce({ Sent: { task: "tsk_new" } });
   await deliver(bind({ ...peer, provider: "claude-code" }));
   const call = vi.mocked(lanCall).mock.calls[1][0] as any;
   expect(call).toMatchObject({
-    type: "send",
+    type: "mention",
     key: peer.key,
-    turn: { project: peer.id, version: 3, provider: "claude-code", prompt: "inspect this" },
+    revision: "r1",
+    request: {
+      target: { kind: "project", id: peer.id, version: 3 },
+      action: { kind: "start", provider: "claude-code", prompt: "inspect this" },
+    },
   });
-  expect(call.turn.task).toBeUndefined();
-  expect(open).toHaveBeenCalledWith(
-    expect.objectContaining({ task: expect.objectContaining({ id: "tsk_new", provider: "claude-code" }) })
-  );
+  expect(call.request.task).toBeUndefined();
+  expect(open).not.toHaveBeenCalled();
+  expect(jobs(ctx.scope)).toMatchObject([
+    { operation: call.request.operation, label: "Win · remote", provider: "claude-code" },
+  ]);
+  expect(JSON.stringify(jobs(ctx.scope))).not.toContain("inspect this");
   expect(refreshHistory).toHaveBeenCalledOnce();
   expect(clear).toHaveBeenCalledOnce();
   expect(send).not.toHaveBeenCalled();
@@ -163,4 +177,43 @@ it("delivers evidence from messages, notes, previous conversations, changes, lat
     expect(text).toContain(expected);
   expect(text).not.toContain("@【");
   await expect(material(ctx, bind({ kind: "memory", id: "n", version: 2 }))).rejects.toThrow();
+});
+
+it("can ask a host with no shared projects, binding the receipt to a new origin without sending local history", async () => {
+  ctx.lan!.catalogs.set(peer.key, { projects: [], name: "Win", assistants: ["claude-code"] });
+  ctx.task = null;
+  ctx.startMentionThread = vi.fn(async () => "tsk_origin" as const);
+  ctx.openTask = vi.fn();
+  ctx.timeline = [{ text: "secret" }] as any;
+  vi.mocked(lanCall).mockResolvedValueOnce({ Sent: { task: "tsk_scratch" } });
+  const host = bind({ kind: "machine", key: peer.key, revision: "r1" });
+  await deliver(host);
+  expect(lanCall).toHaveBeenCalledOnce();
+  expect(lanCall).toHaveBeenCalledWith({
+    type: "mention",
+    key: peer.key,
+    revision: "r1",
+    request: {
+      operation: expect.any(String),
+      target: { kind: "machine" },
+      action: { kind: "start", provider: "claude-code", prompt: "inspect this" },
+    },
+  });
+  expect(send).not.toHaveBeenCalled();
+  expect(open).not.toHaveBeenCalled();
+  expect(ctx.openTask).toHaveBeenCalledWith("tsk_origin");
+  expect(jobs("tsk_origin")).toMatchObject([{ label: "Win" }]);
+  expect(jobs(ctx.scope)).toEqual([]);
+  await expect(deliver(host, bind(peer))).rejects.toThrow();
+  await expect(deliver(host, bind({ kind: "changes" }))).rejects.toThrow();
+  await expect(deliver(bind({ kind: "machine", key: peer.key, revision: "old" }))).rejects.toThrow();
+  expect(lanCall).toHaveBeenCalledOnce();
+});
+
+it("requests a peer update before dispatching to a host without mention support", async () => {
+  ctx.lan!.catalogs.set(peer.key, { projects: [projectOnPeer] });
+  await expect(deliver(bind(peer))).rejects.toThrow(/DogCodes/);
+  expect(lanCall).not.toHaveBeenCalled();
+  expect(clear).not.toHaveBeenCalled();
+  expect(send).not.toHaveBeenCalled();
 });

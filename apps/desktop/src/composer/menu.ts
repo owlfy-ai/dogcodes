@@ -1,3 +1,5 @@
+import { lanCopy } from "../i18n/lan";
+import { getGlobalResolvedLanguage } from "../i18n";
 import { lanCall } from "../lanApi";
 import { enabledAgents, readAgentPreferences } from "../agentPreferences";
 import { providerLabel } from "../agentPresentation";
@@ -69,20 +71,31 @@ export function suggestions(
     if (ctx.project && !ctx.bot) tasks.push(async () => (await notes(ctx)).map(noteEntry));
     const peers = ctx.lan?.catalogs;
     if (peers)
-      for (const [key, catalog] of peers)
+      for (const [key, catalog] of peers) {
+        const revision = ctx.lan?.status?.enabled ? ctx.lan.status.links.find((l) => l.key === key)?.revision : undefined;
+        if (!revision || catalog.error) continue;
+        if (catalog.name && catalog.assistants) {
+          const ready = enabledAgents(catalog.assistants, (id) => id, readAgentPreferences());
+          const disabled = ready.length ? undefined : lanCopy(getGlobalResolvedLanguage()).noAgents;
+          entries.push({
+            label: catalog.name,
+            category: "machine",
+            hint: disabled ?? phrase.machineChat(),
+            disabled,
+            ref: { kind: "machine", key, revision },
+          });
+        }
         for (const p of catalog.projects) {
           if (!p.allowed) continue;
           const task = ctx.lan?.histories.get(key)?.find((t) => t.project === p.id);
-          const revision = ctx.lan?.status?.enabled ? ctx.lan.status.links.find((l) => l.key === key)?.revision : undefined;
           const ref = { kind: "peer" as const, key, id: p.id, version: p.version, task: task?.id, revision };
           entries.push({
             label: p.machine + " · " + p.name,
             category: "machine",
             hint: phrase.remoteChat(),
-            disabled: catalog.error,
             ref,
           });
-          if (!catalog.error && term && [p.machine, p.name].some((label) => Number.isFinite(rank(label, term.split("·")[0]))))
+          if (term && [p.machine, p.name].some((label) => Number.isFinite(rank(label, term.split("·")[0]))))
             tasks.push(async () => {
               const { Project } = await lanCall<{ Project: { agents: string[] } }>({ type: "read", key, project: p.id });
               return enabledAgents(Project.agents, (v) => v, readAgentPreferences()).map((provider) => ({
@@ -93,6 +106,7 @@ export function suggestions(
               }));
             });
         }
+      }
   } else if ((ctx.project || ctx.remote) && (trigger.kind === "$" || term.length > 0)) {
     tasks.push(async () => {
       const disabled = preferences(disabledKey(ctx));

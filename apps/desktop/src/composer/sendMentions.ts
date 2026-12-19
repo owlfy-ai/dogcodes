@@ -1,16 +1,17 @@
 import type { ExecutorRef } from "@dogcodes/protocol";
 import { executorKey } from "../agentOptions";
 import { enabledAgents, readAgentPreferences } from "../agentPreferences";
-import { lanCall, lanError, type LanTurn } from "../lanApi";
+import { addJob, lanMention, moveJobs } from "./mentionJobs";
+import { lanCall, lanError, type MentionAddress } from "../lanApi";
 import { getGlobalResolvedLanguage } from "../i18n";
 import { lanCopy } from "../i18n/lan";
 import { phrase } from "../i18n/composer";
-import { fail, identity, material, peerProject, type Env, type Binding, type Ref } from "./context";
+import { fail, identity, material, peerMachine, peerProject, type Env, type Binding, type Ref } from "./context";
 import { askBot } from "./BotCall";
 import { markerPattern, markers, withContext } from "./syntax";
 
-type Peer = Extract<Ref, { kind: "peer" }>;
-type Retry = { key: string; revision?: string; turn: LanTurn };
+type Peer = Extract<Ref, { kind: "peer" | "machine" }>;
+type Retry = { fingerprint: string; operation: string };
 export type Delivery = {
   current: () => Env;
   send: (text: string, agent?: ExecutorRef) => void;
@@ -20,50 +21,75 @@ export type Delivery = {
 
 async function sendPeer(delivery: Delivery, peer: Peer, prompt: string) {
   const { current, retry } = delivery;
-  peerProject(current(), peer);
   if (new TextEncoder().encode(prompt).length > 12000) throw new Error(phrase.approachingLimit());
-  const { Project } = await lanCall<{ Project: { chat: boolean; agents: string[] } }>({
-    type: "read",
-    key: peer.key,
-    project: peer.id,
-  });
+  const copy = lanCopy(getGlobalResolvedLanguage());
+  const { key, revision } = peer;
+  if (!revision) return fail();
+  let label: string, preferred: string | undefined, candidates: string[], target: MentionAddress["target"];
+  if (peer.kind === "machine") {
+    const host = peerMachine(current(), peer);
+    label = host.name;
+    candidates = host.agents;
+    target = { kind: "machine" };
+  } else {
+    const selected = current();
+    peerProject(selected, peer);
+    if (!selected.lan?.catalogs.get(key)?.assistants) throw new Error(phrase.updatePeer());
+    const { Project } = await lanCall<{ Project: { chat: boolean; agents: string[] } }>({
+      type: "read",
+      key,
+      project: peer.id,
+    }).catch((e) => {
+      throw new Error(lanError(copy, String(e)));
+    });
+    const project = peerProject(current(), peer);
+    if (!Project.chat) return fail();
+    label = project.machine + " · " + project.name;
+    candidates = Project.agents;
+    preferred = peer.provider;
+    target = { kind: "project", id: peer.id, version: peer.version };
+  }
   const ctx = current();
-  const project = peerProject(ctx, peer);
-  if (!Project.chat || ctx.hasAttachments) return fail();
-  const agents = enabledAgents(Project.agents, (id) => id, readAgentPreferences());
-  const provider = peer.provider ?? agents.find((a) => a === ctx.current?.providerId) ?? agents[0];
-  if (!provider || !agents.includes(provider)) return fail();
-  // Always start a new chat. A history row used to locate a review snapshot
-  // must never become the recipient of an unrelated user message.
-  const prior = retry.current;
-  const turn: LanTurn =
-    prior &&
-    prior.key === peer.key &&
-    prior.revision === peer.revision &&
-    prior.turn.project === peer.id &&
-    prior.turn.version === peer.version &&
-    prior.turn.provider === provider &&
-    prior.turn.prompt === prompt
-      ? prior.turn
-      : { operation: crypto.randomUUID(), project: peer.id, version: peer.version, provider, prompt };
-  retry.current = { key: peer.key, revision: peer.revision, turn };
-  let task: string;
+  if (ctx.hasAttachments) return fail();
+  const agents = enabledAgents(candidates, (id) => id, readAgentPreferences());
+  const provider = preferred ?? agents.find((a) => a === ctx.current?.providerId) ?? agents[0];
+  if (!provider || !agents.includes(provider)) throw new Error(copy.noAgents);
+  const fingerprint = JSON.stringify([key, revision, target, prompt, provider]);
+  const operation = retry.current?.fingerprint === fingerprint ? retry.current.operation : crypto.randomUUID();
+  retry.current = { fingerprint, operation };
+  const address = { key, revision, target, operation };
+  const job = {
+    ...address,
+    label,
+    provider,
+    after: ctx.timeline.at(-1)?.sequence ?? 0,
+    sent: new Date().toISOString(),
+  };
   try {
-    const receipt = await lanCall<{ Sent: { task: string } }>({ type: "send", key: peer.key, turn });
-    task = receipt.Sent.task;
+    const receipt = await lanMention<{ Sent: { task: string } }>(address, { kind: "start", prompt, provider });
+    if (!receipt?.Sent?.task) throw "Network";
   } catch (e) {
     if (String(e) !== "Network") retry.current = null;
-    throw new Error(lanError(lanCopy(getGlobalResolvedLanguage()), String(e)));
+    throw new Error(lanError(copy, String(e)));
   }
   retry.current = null;
-  ctx.lan!.refreshHistory();
-  const latest = current();
-  peerProject(latest, peer);
+  if (target.kind === "project") ctx.lan?.refreshHistory();
+  // Record the original destination even if the user navigated away while
+  // the owner was deciding. Never redirect the newly active conversation.
+  let thread;
+  if (!ctx.task && ctx.startMentionThread) {
+    thread = await ctx.startMentionThread("@" + label + " " + prompt.slice(0, 72)).catch(() => undefined);
+  }
+  if (thread) moveJobs(ctx.scope, thread);
+  addJob(thread ?? ctx.scope, job);
+  if (thread) {
+    try {
+      current().openTask?.(thread);
+    } catch {
+      /* another draft is active */
+    }
+  }
   delivery.clear();
-  latest.lan!.open({
-    ...project,
-    task: { id: task, project: project.id, title: prompt.slice(0, 72), provider, version: 1, running: true },
-  });
 }
 
 export async function sendMentions(draft: string, selected: Binding[], delivery: Delivery) {
@@ -76,19 +102,20 @@ export async function sendMentions(draft: string, selected: Binding[], delivery:
     selected.some((b) => b.scope !== identity(ctx))
   )
     return fail();
-  const targets = selected.filter((b) => ["agent", "peer", "bot"].includes(b.ref.kind));
+  const targets = selected.filter((b) => ["agent", "peer", "machine", "bot"].includes(b.ref.kind));
   if (targets.length > 1) throw new Error(phrase.oneTarget());
   const target = targets[0];
   const refs = selected.filter((b) => b !== target);
   const question = draft.replace(markerPattern, (t) => (t === target?.token ? "" : t)).trim();
   if (target && !question && !ctx.hasAttachments) throw new Error(phrase.directQuestion());
-  if (target?.ref.kind === "peer") {
+  if (target?.ref.kind === "peer" || target?.ref.kind === "machine") {
     if (refs.length || ctx.hasAttachments) throw new Error(phrase.remoteOnly());
     return sendPeer(delivery, target.ref, question);
   }
   const agent = target?.ref.kind === "agent" ? target.ref.executor : undefined;
   if (agent && (ctx.bot || !ctx.agents.some((a) => executorKey(a.executor) === executorKey(agent)))) return fail();
-  if (target?.ref.kind === "bot" && (ctx.remote || ctx.hasAttachments)) throw new Error(phrase.unsupportedAttachments());
+  if (target?.ref.kind === "bot" && (ctx.remote || ctx.hasAttachments))
+    throw new Error(phrase.unsupportedAttachments());
   const data = await Promise.all(refs.map((b) => material(agent ? { ...ctx, current: agent } : ctx, b)));
   const inline = new Map<string, string>();
   const evidence: string[] = [];
