@@ -707,7 +707,7 @@ impl Lan {
             .await
             .map_err(|_| Error::Identity)??;
         let shared = Arc::new(Shared {
-            internet: Default::default(),
+            internet: wan::Internet::default(),
             pool: wire::Pool::default(),
             control: self.control.get().cloned().unwrap_or_default(),
             project_gate: self.project_gate.clone(),

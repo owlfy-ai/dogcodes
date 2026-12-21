@@ -90,7 +90,7 @@ impl Directory for Shared {
             .buffer_unordered(4);
         let mut all = Vec::new();
         while let Some(mut result) = groups.next().await {
-            all.append(&mut result)
+            all.append(&mut result);
         }
         all.sort_by(|a, b| (&a.computer, &a.peer, &a.name).cmp(&(&b.computer, &b.peer, &b.name)));
         all
@@ -115,7 +115,7 @@ impl Directory for Shared {
         let result=stream::iter(agents.into_iter().take(32)).map(|provider|async move{
             let quota=timeout(Duration::from_secs(4),self.computer_call(Call::Quota{key:d.peer.clone(),project:d.project.clone(),task:None,provider:provider.clone()})).await.ok().flatten().unwrap_or_default();
             let q=&quota["Quota"];
-            let now=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64;
+            let now=u64::try_from(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis()).unwrap_or(u64::MAX);
             let usage=if q["staleAfterUnixMs"].as_u64().is_some_and(|expiry|expiry>now){
                 json!(q["windows"].as_array().into_iter().flatten().take(8).map(|w|json!({"minutes":w["windowMinutes"].as_u64(),"usedPercent":w["usedPercent"].as_f64(),"model":w["scope"].as_str()})).collect::<Vec<_>>())
             }else{Value::Null};

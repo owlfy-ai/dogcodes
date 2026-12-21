@@ -1,5 +1,6 @@
 //! Opt-in two-device acceptance. Only open a new client connection. Never
 //! start discovery, pair, change grants, submit a turn or output user data.
+use super::super::{Config, Reply, Request, system_vault};
 use super::*;
 use serde_json::json;
 use std::path::PathBuf;

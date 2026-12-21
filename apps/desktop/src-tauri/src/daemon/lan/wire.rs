@@ -715,7 +715,7 @@ impl Pool {
                     path: "lan",
                     pipe,
                     last_probe: std::time::Instant::now(),
-                    verified: Default::default(),
+                    verified: Arc::default(),
                 };
                 self.connections.lock().await.insert(key.into(), c.clone());
                 self.attempts.lock().await.remove(key);
@@ -764,7 +764,7 @@ impl Pool {
             path,
             pipe: make_pipe(io, cipher),
             last_probe: std::time::Instant::now(),
-            verified: Default::default(),
+            verified: Arc::default(),
         };
         self.connections.lock().await.insert(key.into(), c.clone());
         Ok(c)
@@ -815,7 +815,7 @@ impl Pool {
                             )
                             .await
                             {
-                                c.verified.store(true, std::sync::atomic::Ordering::Release)
+                                c.verified.store(true, std::sync::atomic::Ordering::Release);
                             }
                         }
                     }

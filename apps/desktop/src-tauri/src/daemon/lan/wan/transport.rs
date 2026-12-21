@@ -1,7 +1,10 @@
 //! Reuse the phone relay and reliable WebRTC channel as byte streams. The
 //! encrypted relay stays available until both sides confirm the new channel.
 use super::super::{Identity, Link};
-use super::*;
+use super::{
+    Arc, Duration, Error, Message, Method, Mutex, Result, Route, Serialize, Shared, decode_key,
+    field, load, remote, service, sleep, timeout, wire,
+};
 use dogcodes_remote_transport as rtc;
 use remote::Socket;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -48,7 +51,7 @@ fn stream(socket: Socket) -> wire::Stream {
                 }
             }
         };
-        tokio::select! {_=send=>{},_=receive=>{}}
+        tokio::select! {()=send=>{},()=receive=>{}}
         let _ = tx.send(Message::Close(None)).await;
     });
     Box::new(app)
@@ -96,7 +99,7 @@ async fn upgrade(
             timeout(NEGOTIATE, async { rtc::offer(ice(route).await).await })
                 .await
                 .ok()
-                .and_then(|r| r.ok())
+                .and_then(std::result::Result::ok)
         } else {
             None
         };
@@ -115,7 +118,7 @@ async fn upgrade(
         })
         .await
         .ok()
-        .and_then(|r| r.ok());
+        .and_then(std::result::Result::ok);
         send(relay, &answer.as_ref().map(|a| &a.description)).await?;
         let Some(answer) = answer else {
             return Ok(None);

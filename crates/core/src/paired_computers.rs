@@ -2,7 +2,7 @@
 //! peer key, pairing revision, local path, credential or connection address.
 use crate::Core;
 use serde_json::{Value, json};
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError};
 
 #[derive(Clone)]
 pub struct Destination {
@@ -21,7 +21,10 @@ pub trait Directory: Send + Sync {
 }
 impl Core {
     pub fn attach_computers(&self, directory: Arc<dyn Directory>) {
-        *self.computers.write().unwrap() = Some(Arc::downgrade(&directory));
+        *self
+            .computers
+            .write()
+            .unwrap_or_else(PoisonError::into_inner) = Some(Arc::downgrade(&directory));
     }
     pub(crate) fn computers(&self) -> Option<Arc<dyn Directory>> {
         self.computers.read().ok()?.as_ref()?.upgrade()

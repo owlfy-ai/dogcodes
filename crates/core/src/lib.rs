@@ -1131,7 +1131,7 @@ impl Core {
     ) -> Self {
         let (events, _) = broadcast::channel(1_024);
         Self {
-            computers: Default::default(),
+            computers: std::sync::RwLock::default(),
             turn_timing_sink: None,
             catalogs: Arc::default(),
             active_reviews: tokio::sync::Mutex::default(),

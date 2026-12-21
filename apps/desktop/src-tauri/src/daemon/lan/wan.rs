@@ -71,6 +71,8 @@ impl Internet {
 }
 #[cfg(not(test))]
 use system_vault as vault;
+/// `None` reads the entry, `Some(None)` deletes it.
+#[allow(clippy::option_option)]
 async fn system_vault(id: String, update: Option<Option<Route>>) -> Result<Option<Route>> {
     tokio::task::spawn_blocking(move || {
         let entry =
@@ -228,7 +230,7 @@ impl Shared {
         })();
         if let Err(e) = result {
             if let Some((host, id)) = registration {
-                retire(Some(host), id)
+                retire(Some(host), id);
             }
             return Err(e);
         }
@@ -304,7 +306,7 @@ impl Shared {
             return Err(Error::Disabled);
         }
         if current.internet != advertised {
-            current.internet = advertised.clone();
+            current.internet.clone_from(&advertised);
             identity::save(&self.directory, &next)?;
             self.internet.changed(&state.config, &next);
             state.config = next;
@@ -355,9 +357,9 @@ pub(super) async fn supervise(shared: Arc<Shared>) {
         let _ = listen(&shared, &id, &mut sessions, &mut events).await;
         shared.internet.listening.store(false, Ordering::Release);
         if start.elapsed() > Duration::from_secs(30) {
-            delay = 1
+            delay = 1;
         }
-        tokio::select! {_=events.changed()=>delay=1,_=sleep(Duration::from_secs(delay))=>delay=(delay*2).min(30)}
+        tokio::select! {_=events.changed()=>delay=1,()=sleep(Duration::from_secs(delay))=>delay=(delay*2).min(30)}
     }
 }
 async fn listen(
@@ -430,7 +432,7 @@ async fn listen(
                             if changed.changed().await.is_err(){return}
                         }
                     };
-                    tokio::select!{biased;_=revoked=>{},_=transport::accept(shared.clone(),&peer,&device,&session,&ticket,&route)=>{}}
+                    tokio::select!{biased;()=revoked=>{},_=transport::accept(shared.clone(),&peer,&device,&session,&ticket,&route)=>{}}
                 });
             }
             _ => {}
