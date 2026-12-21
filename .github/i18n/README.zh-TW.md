@@ -6,29 +6,28 @@
 
 用一句話說明目標。dog.codes 讓不同電腦上的程式開發 Agent 自動分工，寫程式、跑測試、互相審查。
 
-[官網](https://dog.codes) · [下載](https://github.com/owlfy-ai/dogcodes/releases/latest) · [觀看示範](https://dog.codes/#workflow) · [功能](#features) · [手機遙控](#phone) · [開始使用](#getting-started)
+[官網](https://dog.codes) · [下載](https://github.com/owlfy-ai/dogcodes/releases/latest) · [觀看示範](https://dog.codes/#workflow) · [功能](#features) · [開始使用](#getting-started)
 
 <a href="../../README.md">English</a> · <a href="../../.github/i18n/README.zh-CN.md">简体中文</a> · <strong>繁體中文</strong> · <a href="../../.github/i18n/README.ja.md">日本語</a> · <a href="../../.github/i18n/README.ko.md">한국어</a> · <a href="../../.github/i18n/README.es.md">Español</a> · <a href="../../.github/i18n/README.fr.md">Français</a> · <a href="../../.github/i18n/README.de.md">Deutsch</a> · <a href="../../.github/i18n/README.pt-BR.md">Português (Brasil)</a>
 
 </div>
 
-## 從一句需求到驗證通過
+## 說出需求，Agent 團隊自動協作
 
-用文字或語音告訴 Bot 你的需求。它會辨識專案，讓能同時做的任務平行執行，再把結果交給下一位 Agent。
+Agent 自動分工、寫程式和測試。發現問題後，負責的 Agent 會修正，團隊再確認結果。
 
-> 為訂單列表加上 CSV 匯出功能，只匯出篩選後的訂單。實際下載驗證，再審查程式碼。
+> 幫我的網店加個購物車，可以調整數量、刪除商品。關掉網頁再打開，選好的商品也要留著。
 
-[![實作匯出 → 下載驗證 + 審查變更 → 修正篩選邏輯 → 重新測試](../../.github/images/readme/workflow.png)](https://dog.codes/#workflow)
+[![Codex → Claude Code + Antigravity → OpenCode + Grok Build → Claude Code → Codex](../../.github/images/readme/workflow.png)](https://dog.codes/#workflow)
 
-Claude Code 實作匯出後，Kimi 審查程式碼，Codex 同時下載驗證。發現 CSV 多了幾筆訂單，Bot 就把失敗案例交回 Claude Code 修正，再由 Codex 對照篩選結果複測。
+Claude Code 負責儲存商品，Antigravity 同時開發購物車頁面。OpenCode 在瀏覽器裡試用，Grok Build 發現刪掉的最後一件商品重新整理後又出現了。Claude Code 修正後，Codex 再次測試，確認購物車能記住每次變更。
 
-**[main 分支預覽 · 從原始碼執行](#getting-started)**
-
-| 任務編排 | dog.codes |
+| 讓不同的 Agent 接力開發 | dog.codes |
 | --- | --- |
-| **跨電腦協作** | 配對區域網路內的可信電腦，用 @ 指定電腦、專案或 Agent，結果回到目前對話。SSH 專案可逐一分享。 |
-| **開啟應用程式驗收** | 在瀏覽器檢查網頁，在桌面操作軟體，或在模擬器驗證手機應用程式。支援工具的 Agent 可以根據結果修正並重測。 |
-| **隨時掌握進度** | 在任務中心查看平行進度、暫停或恢復任務，了解重做原因。額度用完時，可由已授權的 Agent 接手。 |
+| **額度用完，換個 Agent 接手** | 查看剩餘額度和重設時間，連同對話記錄一起交接，省去重述需求的時間。 |
+| **同一需求，同時試兩種實作** | 從同一輪對話分支，在獨立 Git 工作區開發。比較變更，再選擇方案。 |
+| **開啟應用程式驗收** | 讓支援的 Agent 操作瀏覽器、桌面程式或手機模擬器。驗收失敗後修正並重測。 |
+| **跨電腦及伺服器分工** | 用 @ 指定已配對的電腦，或透過 SSH 開啟遠端專案。在遠端建置，在目前對話查看結果。 |
 
 ## 支援的 Agent
 
@@ -57,8 +56,6 @@ Claude Code 實作匯出後，Kimi 審查程式碼，Codex 同時下載驗證。
 <a id="features"></a>
 
 ## 功能
-
-![把開發流程放在一起](../images/readme/en/overview.png)
 
 <details>
 <summary><strong>多 Agent 無縫接續任務</strong></summary>
@@ -185,56 +182,6 @@ Claude Code 實作匯出後，Kimi 審查程式碼，Codex 同時下載驗證。
 
 </details>
 
-<a id="phone"></a>
-
-## 用手機指揮你的 Agent
-
-**出門不必帶電腦。Agent 在電腦上照常幹活，手機始終掌握指揮權。**
-
-手機只需配對一次，下面的一切都能在任何地方完成。你的程式碼和 Agent 始終留在自己的電腦上。
-
-![用手機指揮你的 Agent](../images/readme/en/phone-remote.png)
-
-<details>
-<summary><strong>手機遙控</strong></summary>
-
-- **接續對話或發起新對話。** 接著電腦上的任一對話繼續，也可以新增工作階段：選擇 Agent、模型和思考強度，即時查看串流輸出，還能搜尋、置頂、封存或分岔工作階段。
-
-  ![接續對話或發起新對話](../images/readme/en/switch-agent-phone.png)
-
-- **批准權限，回答提問。** 權限請求和 Agent 的提問會連同推播通知送到手機，點一下 Agent 就繼續工作。每次批准都會與電腦上原本的執行核對。
-
-  ![批准權限，回答提問](../images/readme/en/permissions.png)
-
-- **審查並提交。** 查看每個專案目錄的變更，暫存檔案，讓 Agent 寫好提交說明，再提交、推送、拉取或同步。還能唯讀瀏覽提交歷史、比較分支。
-
-  ![審查並提交](../images/readme/en/git-changes-phone.png)
-
-- **從電腦目錄建立專案。** 瀏覽電腦上的資料夾，選一個加入為專案，不必坐回桌前。
-
-  ![從電腦目錄建立專案](../images/readme/en/add-project.png)
-
-- **在電腦終端機裡執行指令。** 在任一專案目錄開啟終端機，使用你電腦上真實的 Shell。
-
-  ![在電腦終端機裡執行指令](../images/readme/en/terminal.png)
-
-- **執行專案，在手機上看效果。** 在電腦上啟動執行項，手機裡直接開啟正在執行的網頁應用程式。
-
-  ![執行專案，在手機上看效果](../images/readme/en/run-project-phone.png)
-
-- **需要時開啟遠端桌面。** 查看電腦螢幕，點按、拖曳、捲動、捏合縮放、輸入，或貼上文字和圖片，畫質會隨網路狀況自動調整。
-
-![需要時開啟遠端桌面](../images/readme/en/remote-desktop.png)
-
-### 連線方式
-
-- 只需掃一次 QR code，無須帳號。連線全程端對端加密。可配對多台電腦、查看上線狀態，並隨時在桌面端撤銷某支手機。
-- 手機能直連時直連，否則回退到 dog.codes 中繼服務，中繼只轉送加密資料。
-- 電腦需保持開機，dog.codes 保持開啟或最小化。有任務或遠端工作階段進行時，dog.codes 可以防止電腦自動睡眠，也可以關閉此選項。
-- 遠端桌面支援 macOS 和 Windows 電腦（Linux X11 與 Wayland 待實機測試）；系統會要求所需的螢幕與輸入權限。
-
-</details>
-
 <a id="getting-started"></a>
 
 ## 開始使用
@@ -250,7 +197,6 @@ pnpm desktop:dev
 2. 開啟 dog.codes，連接可用 Agent，加入專案目錄。
 3. 建立對話，選擇 Agent 和模型，描述要完成的工作。
 4. 開啟執行面板分析專案指令，或檢視變更並發起審查。
-5. 若要用手機指揮 Agent，請在桌面端開啟「連接手機」，並用手機端掃描配對碼。
 
 Agent 對話、專案分析、審查與提交訊息產生會使用所選 Agent 的帳號，可能消耗其額度。
 

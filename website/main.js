@@ -1,6 +1,6 @@
 // dog.codes website — interactive demos and multilingual copy. No build step, no dependencies.
-// English lives in index.html (data-i18n) and below (dyn, ph); every other language is a pack in
-// ./i18n/<code>.js, loaded on demand: { name, short, htmlLang, ui, dyn, when, runs, os, ph }.
+// English lives in index.html (data-i18n) and below (dyn); every other language is a pack in
+// ./i18n/<code>.js, loaded on demand: { name, short, htmlLang, ui, dyn, when, runs, os }.
 
 import { AGENTS } from './agents.mjs';
 import { chooseDownload, signedClientDownloads } from './downloads.mjs';
@@ -46,7 +46,7 @@ const DYN = {
         ['Open a folder on the host as a project', 'Browse the server’s directories in a visual picker and open one as a project. Nothing is copied to your computer.'],
         ['Assign tasks to agents on the host', 'Choose an agent running on that server and give it work. Replies, permission requests and questions arrive in the conversation you know.'],
       ],
-      // The task and its tool lines reuse u1, c1t and x1t above, and the folder tag reuses the phone's.
+      // The task and its tool lines reuse u1, c1t and x1t above.
       connected: 'connected', agents: 'Agents on gpu-box', install: 'Install', installing: 'Installing…', notInstalled: 'not installed', ready: 'ready',
       browse: 'Choose a folder on gpu-box', open: 'Open as project', opened: '✓ checkout-api is a project on gpu-box',
       reply: 'Done on gpu-box: a token bucket in Redis, keyed per client. The middleware is wired in and the tests pass.',
@@ -71,7 +71,7 @@ async function loadPack(code) {
   if (!packs.has(code)) {
     const m = (await import(`./i18n/${code}.js`)).default;
     // Anything a pack leaves out falls back to English.
-    packs.set(code, { ...m, dyn: { ...DYN.en, ...m.dyn }, ph: { ...PH.en, ...m.ph }, when: m.when || WHEN_EN, runs: m.runs || RUNS_EN, os: { ...OS_EN, ...m.os } });
+    packs.set(code, { ...m, dyn: { ...DYN.en, ...m.dyn }, when: m.when || WHEN_EN, runs: m.runs || RUNS_EN, os: { ...OS_EN, ...m.os } });
   }
   return packs.get(code);
 }
@@ -96,7 +96,6 @@ async function applyLanguage(next) {
   if (!loaded) { if (next !== 'en') return applyLanguage('en'); return; }
   pack = loaded; lang = next;
   if (!DYN[next]) DYN[next] = loaded.dyn;
-  if (!PH[next]) PH[next] = loaded.ph;
   const entry = LANGS.find(x => x[0] === next);
   document.documentElement.lang = entry[3];
   const t = key => (next !== 'en' && pack.ui[key]) || EN.get(key);
@@ -125,7 +124,7 @@ async function applyLanguage(next) {
   $('#lang-cur').textContent = entry[2];
   document.querySelectorAll('#lang-list button').forEach(b => b.setAttribute('aria-checked', String(b.dataset.lang === next)));
   try { localStorage.setItem('dogcodes.site.lang', next); } catch { /* storage is optional */ }
-  await wireLinks(); await osButton(); resetHandoff(); renderRemote(); renderHosts(); renderQuota(); renderRuns(); countFindings();
+  await wireLinks(); await osButton(); resetHandoff(); renderHosts(); renderQuota(); renderRuns(); countFindings();
   setCommitLanguage(COMMIT_LANG[next] || 'en');
 }
 
@@ -257,80 +256,7 @@ async function autoHandoff() {
   }
 }
 
-/* ---------------- Phone remote chapter ---------------- */
-const PH = {
-  en: {
-    pc: 'MacBook · online',
-    rail: [
-      ['Pick up a PC conversation, or start a new one', 'Open any conversation from your computer and carry on — or start a fresh session: choose the agent, model and thinking effort.'],
-      ['Approve actions, answer questions', 'Permission requests and agent questions arrive on your phone with a push notification. One tap and the agent keeps going.'],
-      ['Review and commit from anywhere', 'See what changed across every project folder, stage files, let AI write the commit message, then commit and push.'],
-      ['Create a project from your PC’s folders', 'Browse the directories on your computer and add one as a project — no need to sit back down at your desk.'],
-      ['Run commands in your PC’s terminal', 'Open a terminal on your computer from the phone and run any command. It is the real shell on your machine.'],
-      ['Run the project, see the web app on your phone', 'Start the dev server on your computer and open the running web app right on the phone — the real page, not a screenshot.'],
-      ['Need the whole screen? Start remote desktop', 'Take control of your computer from the phone: tap, drag, scroll, type, and paste text or images.'],
-    ],
-    s1: { head: 'Sessions', rows: [['Claude Code', 'Add rate limiting', 'running'], ['Codex', 'Fix flaky payment test', '2 min ago'], ['Grok Build', 'Migrate to Postgres 17', '1 h ago']], agent: 'Agent', model: 'Model', effort: 'Effort', modelV: 'Opus', effortV: 'High', input: 'Describe the task…', go: 'Start session' },
-    s2: { head: 'Add rate limiting', q: 'Which store should the rate limiter use?', opts: ['Redis', 'In-memory'], ap: 'Claude Code wants to run', deny: 'Deny', ok: 'Approve', done: '✓ Approved from your phone', reply: '42 tests passed. Ready for review.' },
-    s3: { head: 'Changes', chip: '3 folders', msg: 'feat: split payment into billing, refunds, ledger', push: 'Commit & push', done: '✓ Pushed to origin/main' },
-    s4: { head: 'Add project', path: 'MacBook › Workspace', repo: 'git repo', btn: 'Create project', ok: '✓ Project created' },
-    s5: { head: 'Terminal', in: 'Type a command' },
-    s6: { head: 'Run', running: 'running', h: 'Checkout', field: 'Card number', pay: 'Pay $49', paid: '✓ Payment received' },
-    s7: { head: 'Remote desktop', tools: ['Keyboard', 'Right-click', '⌘ Cmd', 'Paste'] },
-  },
-};
 const FOLDER = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>';
-const head = (title, p) => `<div class="sc-head"><b>${title}</b><span class="sc-chip">${p.pc}</span></div>`;
-function remScenes(p) {
-  const a = p.s1, b = p.s2, g = p.s3, d = p.s4, t = p.s5, r = p.s6, k = p.s7;
-  const files = [['M', 'src/payment/billing.ts', '+64', '−3'], ['A', 'src/payment/refunds.ts', '+88', '−0'], ['M', 'docs/payment.md', '+12', '−2']];
-  return [
-    `<div class="sc-body">${a.rows.map((x, i) => `<div class="s1-row${i === 0 ? ' hl' : ''}">${mini(x[0])}<div><b>${x[1]}</b><small>${x[0]}</small></div><em>${x[2]}</em></div>`).join('')}
-      <div class="s1-sheet"><div class="s1-fields"><div><small>${a.agent}</small><b>Claude Code</b></div><div><small>${a.model}</small><b>${a.modelV}</b></div><div><small>${a.effort}</small><b>${a.effortV}</b></div></div><div class="s1-input">${a.input}</div><div class="btn-lime-s s1-go">${a.go}</div></div></div>`,
-    `<div class="sc-body"><div class="sc-card s2-q"><p>${b.q}</p><div class="s2-opts"><span class="pick">${b.opts[0]}</span><span>${b.opts[1]}</span></div></div>
-      <div class="sc-card s2-ap"><div>${b.ap}</div><code>pnpm test</code><div class="s2-btns"><span class="btn-ghost-s">${b.deny}</span><span class="btn-lime-s">${b.ok}</span></div></div>
-      <div class="tool s2-done">${b.done}</div><div class="s2-reply">${message('Claude Code', b.reply)}</div></div>`,
-    `<div class="sc-body">${files.map(f => `<div class="s3-file"><i></i><span>${f[1]}</span><u>${f[2]}</u><s>${f[3]}</s></div>`).join('')}
-      <div class="sc-lbl">AI</div><div class="s3-msg"><span class="s3-type">${g.msg}</span></div><div style="flex:1"></div>
-      <div class="s3-done">${g.done}</div><div class="btn-lime-s s3-push">${g.push}</div></div>`,
-    `<div class="sc-body"><div class="s4-path">${d.path}</div>${['checkout-service', 'api-gateway', 'docs-site'].map((n, i) => `<div class="s4-dir${i === 0 ? ' sel' : ''}">${FOLDER}<b>${n}</b>${i < 2 ? `<small>${d.repo}</small>` : ''}</div>`).join('')}
-      <div style="flex:1"></div><div class="s4-ok">${d.ok}</div><div class="btn-lime-s s4-create">${d.btn}</div></div>`,
-    `<div class="sc-body"><div class="s5-term"><div><span class="p">$</span> git pull --rebase</div><div class="dim">Already up to date.</div><div><span class="p">$</span> pnpm test</div><div class="ok">✓ 42 tests passed</div><div><span class="p">$</span> pnpm build</div><div class="ok">✓ built in 1.8s</div></div><div class="s5-in">${t.in}<i>↑</i></div></div>`,
-    `<div class="sc-body"><div class="s6-run"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M7 4.5v15l12-7.5z"/></svg><b>dev server · :5173</b><em>${r.running}</em></div>
-      <div class="s6-browser"><div class="s6-url">localhost:5173</div><div class="s6-page"><h4>${r.h}</h4><div class="s6-field">${r.field}</div><div class="s6-pay">${r.pay}</div><div class="s6-paid">${r.paid}</div></div></div></div>`,
-    `<div class="sc-body"><div class="s7-screen"><div class="s7-menu"><i></i><span>Code</span><span>File</span><span>Edit</span></div>
-      <div class="s7-win"><div class="bar"><i></i><i></i><i></i></div><div class="code"><span class="b" style="width:46%"></span><span style="width:78%"></span><span class="l" style="width:62%"></span><span style="width:54%"></span><span class="o" style="width:70%"></span><span style="width:38%"></span><span class="l" style="width:58%"></span></div></div>
-      <div class="s7-dock"><i></i><i></i><i></i><i></i></div><div class="s7-ripple"></div>
-      <svg class="s7-cursor" viewBox="0 0 18 18"><path d="M2 1.5v13l3.5-3.2 2.4 5.2 2.2-1-2.4-5.1H13z" fill="#fff" stroke="#000" stroke-width="1.2" stroke-linejoin="round"/></svg></div>
-      <div class="s7-tools">${k.tools.map(x => `<span>${x}</span>`).join('')}</div></div>`,
-  ].map((body, i) => `<div class="sc" data-i="${i}">${head(p['s' + (i + 1)].head, p)}${body}</div>`);
-}
-let remIdx = 0, remTimer = 0, remHoldUntil = 0, remVisible = false;
-new IntersectionObserver(([e]) => { remVisible = e.isIntersecting; }, { threshold: 0.25 }).observe($('.phone-stage'));
-function showScene(i) {
-  remIdx = i;
-  document.querySelectorAll('.sc').forEach(el => el.classList.toggle('on', Number(el.dataset.i) === i));
-  document.querySelectorAll('.rem-item').forEach(el => el.classList.toggle('on', Number(el.dataset.i) === i));
-  clearTimeout(remTimer);
-  if (reduced) return;
-  const next = () => {
-    if (!remVisible || Date.now() < remHoldUntil) { remTimer = setTimeout(next, 1000); return; }
-    showScene((remIdx + 1) % PH[lang].rail.length);
-  };
-  remTimer = setTimeout(next, 7500);
-}
-function renderRemote() {
-  const p = PH[lang];
-  $('#rem-rail').innerHTML = p.rail.map(([t, d], i) => `<button type="button" class="rem-item" data-i="${i}" data-n="${i + 1}"><h3>${t}</h3><p>${d}</p><i></i></button>`).join('');
-  $('#rem-screens').innerHTML = remScenes(p).join('');
-  $('#rem-rail').classList.remove('hold');
-  showScene(Math.min(remIdx, p.rail.length - 1));
-}
-$('#rem-rail').addEventListener('click', e => {
-  const b = e.target.closest('.rem-item'); if (!b) return;
-  remHoldUntil = Date.now() + 25000; $('#rem-rail').classList.add('hold');
-  showScene(Number(b.dataset.i));
-});
 
 /* ---------------- Remote hosts ---------------- */
 // Grok Build starts uninstalled so the first scene can install it; Codex has an update waiting.
@@ -356,7 +282,7 @@ function hostScenes(d) {
   return [
     `<div class="hx-title">${x.agents}</div><div class="hx-agents">${HOST_AGENTS.map((h, i) => hostAgentRow(h, i, d)).join('')}</div>`,
     `<div class="hx-title">${x.browse}</div><div class="hx-path"><span>gpu-box</span>›<span>/home/dev</span></div>
-      <div class="hx-dirs">${HOST_DIRS.map(([n, git], i) => `<div class="hx-dir${i === 0 ? ' sel' : ''}">${FOLDER}<b>${n}</b>${git ? `<small>${PH[lang].s4.repo}</small>` : ''}</div>`).join('')}</div>
+      <div class="hx-dirs">${HOST_DIRS.map(([n, git], i) => `<div class="hx-dir${i === 0 ? ' sel' : ''}">${FOLDER}<b>${n}</b>${git ? `<small>Git</small>` : ''}</div>`).join('')}</div>
       <div class="hx-foot"><span class="hx-done">${x.opened}</span><button type="button" class="hx-btn go" data-open>${x.open}</button></div>`,
     `<div class="hx-chat-head"><span class="chip">${FOLDER}checkout-api · gpu-box</span><span class="chip">${mini('Grok Build')}Grok Build</span></div>
       <div class="hx-feed" id="hx-feed"></div>`,
@@ -640,7 +566,7 @@ function setupWorkflow() {
 
 // Keep section URLs shareable, including links from previous versions of the site.
 function setupExplorer() {
-  const root = $('#features');
+  const root = $('#explore');
   const links = root.querySelectorAll('.explorer a');
   function select(hash) {
     links.forEach(link => {
@@ -659,7 +585,8 @@ function setupExplorer() {
   select(links[0].hash);
   restore();
   addEventListener('hashchange', restore);
-  links.forEach(link => link.addEventListener('click', event => {
+  const shortcuts = document.querySelectorAll('.capability');
+  [...links, ...shortcuts].forEach(link => link.addEventListener('click', event => {
     if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
     event.preventDefault();
     if (location.hash !== link.hash) history.pushState(null, '', link.hash);

@@ -6,29 +6,28 @@
 
 Beschreibe dein Vorhaben. dog.codes verteilt Planung, Umsetzung, Tests und Code-Reviews auf die Coding-Agents deiner Rechner.
 
-[Website](https://dog.codes) · [Download](https://github.com/owlfy-ai/dogcodes/releases/latest) · [Demo ansehen](https://dog.codes/#workflow) · [Funktionen](#features) · [Smartphone-Fernsteuerung](#phone) · [Erste Schritte](#getting-started)
+[Website](https://dog.codes) · [Download](https://github.com/owlfy-ai/dogcodes/releases/latest) · [Demo ansehen](https://dog.codes/#workflow) · [Funktionen](#features) · [Erste Schritte](#getting-started)
 
 <a href="../../README.md">English</a> · <a href="../../.github/i18n/README.zh-CN.md">简体中文</a> · <a href="../../.github/i18n/README.zh-TW.md">繁體中文</a> · <a href="../../.github/i18n/README.ja.md">日本語</a> · <a href="../../.github/i18n/README.ko.md">한국어</a> · <a href="../../.github/i18n/README.es.md">Español</a> · <a href="../../.github/i18n/README.fr.md">Français</a> · <strong>Deutsch</strong> · <a href="../../.github/i18n/README.pt-BR.md">Português (Brasil)</a>
 
 </div>
 
-## Vom Auftrag zum bestandenen Test
+## Sag, was du brauchst. Deine Agents arbeiten zusammen.
 
-Teile dem Bot deinen Wunsch per Sprache oder Text mit. Er findet das Projekt, startet unabhängige Aufgaben parallel und übergibt die Ergebnisse an den nächsten Agent.
+Die Agents teilen die Aufgaben auf, schreiben den Code und testen ihn. Finden sie einen Fehler, beheben sie ihn und testen erneut.
 
-> Exportiere nur gefilterte Bestellungen als CSV. Teste den Download und prüfe den Code.
+> Ergänze meinen Shop um einen Warenkorb. Kunden sollen Mengen ändern und Artikel entfernen können. Beim nächsten Besuch soll der Inhalt noch da sein.
 
-[![Export umsetzen → Download testen + Code prüfen → Filter korrigieren → Erneut testen](../../.github/images/readme/workflow.png)](https://dog.codes/#workflow)
+[![Codex → Claude Code + Antigravity → OpenCode + Grok Build → Claude Code → Codex](../../.github/images/readme/workflow.png)](https://dog.codes/#workflow)
 
-Claude Code erstellt den Export. Während Kimi den Code prüft, entdeckt Codex zusätzliche Zeilen. Der Bot gibt den Fall an Claude Code zurück. Codex gleicht die korrigierte Datei mit der gefilterten Liste ab.
+Claude Code speichert die Artikel, während Antigravity die Seite erstellt. OpenCode testet den Einkauf im Browser. Grok Build entdeckt, dass der letzte gelöschte Artikel nach dem Neuladen wieder erscheint. Claude Code behebt den Fehler und Codex prüft, ob der Warenkorb leer bleibt.
 
-**[Vorschau auf main · Selbst bauen](#getting-started)**
-
-| Ablauf | dog.codes |
+| Mit mehreren Agents entwickeln | dog.codes |
 | --- | --- |
-| **Rechner verbinden** | Kopple vertraute Rechner im LAN und wähle mit @ einen Rechner, ein Projekt oder einen Agent aus. Antworten landen im selben Chat. SSH-Projekte werden einzeln geteilt. |
-| **Direkt in der App testen** | Teste im Browser, auf dem Desktop oder im mobilen Simulator. Unterstützte Agents können Fehler korrigieren und Tests wiederholen. |
-| **Fortschritt steuern** | Verfolge parallele Aufgaben, pausiere sie und sieh, warum ein Schritt wiederholt wird. Bei erschöpftem Kontingent kann ein autorisierter Agent übernehmen. |
+| **Nahtlos weiterarbeiten** | Prüfe Kontingente und Reset-Zeiten. Übergib den Verlauf direkt an den nächsten Agent. |
+| **Zwei Varianten ausprobieren** | Verzweige den Chat, entwickle in getrennten Git-Worktrees und vergleiche die Änderungen. |
+| **In der App testen** | Unterstützte Agents testen im Browser, auf dem Desktop oder im mobilen Simulator und prüfen Korrekturen erneut. |
+| **Rechner kombinieren** | Wähle gekoppelte Rechner mit @ oder öffne Projekte per SSH. Verfolge den Build im Chat. |
 
 ## Unterstützte Agenten
 
@@ -57,8 +56,6 @@ Verbinde die Agenten, die du bereits nutzt. Die folgenden 15 Integrationen sind 
 <a id="features"></a>
 
 ## Funktionen
-
-![Alles an einem Ort](../images/readme/en/overview.png)
 
 <details>
 <summary><strong>Arbeit nahtlos zwischen Agenten übergeben</strong></summary>
@@ -185,56 +182,6 @@ Kompatible CLI und Systemrechte erforderlich. Computer Use benötigt auf dem Mac
 
 </details>
 
-<a id="phone"></a>
-
-## Steuere deine Agents vom Smartphone aus
-
-**Lass den Laptop zu Hause. Deine Agents arbeiten auf deinem Computer weiter, während dein Smartphone das Kommando behält.**
-
-Koppel ein Smartphone einmal und erledige alles Folgende von überall. Dein Code und deine Agents bleiben auf deinem Computer.
-
-![Steuere deine Agents vom Smartphone aus](../images/readme/en/phone-remote.png)
-
-<details>
-<summary><strong>Mobil</strong></summary>
-
-- **Gespräche fortsetzen oder neu starten.** Nimm jedes Gespräch von deinem Computer wieder auf oder starte ein neues: Agent, Modell und Denkaufwand wählen, die Ausgabe live mitverfolgen und Sitzungen suchen, anheften, archivieren oder verzweigen.
-
-  ![Gespräche fortsetzen oder neu starten](../images/readme/en/switch-agent-phone.png)
-
-- **Freigeben und antworten.** Berechtigungsanfragen und Rückfragen der Agents erreichen dein Smartphone mit Push-Benachrichtigungen; ein Tipp, und der Agent macht weiter. Jede Freigabe wird mit dem ursprünglichen Lauf auf deinem Computer abgeglichen.
-
-  ![Freigeben und antworten](../images/readme/en/permissions.png)
-
-- **Prüfen und committen.** Sieh die Änderungen in jedem Projektordner, stage Dateien, lass einen Agent die Commit-Nachricht schreiben und committe, pushe, pulle oder synchronisiere dann. Durchsuche den Commit-Verlauf und vergleiche Branches schreibgeschützt.
-
-  ![Prüfen und committen](../images/readme/en/git-changes-phone.png)
-
-- **Projekte aus den Ordnern deines PCs hinzufügen.** Durchsuche die Ordner deines Computers und füge einen als Projekt hinzu, ohne dich wieder an den Schreibtisch zu setzen.
-
-  ![Projekte aus den Ordnern deines PCs hinzufügen](../images/readme/en/add-project.png)
-
-- **Befehle im Terminal deines PCs ausführen.** Öffne Terminals in jedem Projektordner und arbeite in der echten Shell deines Computers.
-
-  ![Befehle im Terminal deines PCs ausführen](../images/readme/en/terminal.png)
-
-- **Projekt starten, auf dem Smartphone ansehen.** Starte die Startpunkte auf deinem Computer und öffne die laufende Web-App direkt auf dem Smartphone.
-
-  ![Projekt starten, auf dem Smartphone ansehen](../images/readme/en/run-project-phone.png)
-
-- **Remote-Desktop bei Bedarf.** Sieh dir den Bildschirm deines Computers an und tippe, ziehe, scrolle, zoome per Pinch, gib Text ein oder füge Text und Bilder ein – mit einer Qualität, die sich dem Netzwerk anpasst.
-
-![Remote-Desktop bei Bedarf](../images/readme/en/remote-desktop.png)
-
-### So verbindet es sich
-
-- Einmal einen QR-Code scannen, ein Konto ist nicht nötig. Die Verbindung ist Ende-zu-Ende-verschlüsselt. Koppel mehrere Computer, sieh, welche online sind, und widerrufe ein Smartphone jederzeit in der Desktop-App.
-- Das Smartphone verbindet sich direkt, wenn es kann, und weicht sonst auf den dog.codes-Relay-Dienst aus, der nur verschlüsselten Datenverkehr weiterleitet.
-- Dein Computer bleibt eingeschaltet, mit dog.codes geöffnet oder minimiert. Solange Arbeit oder eine Remote-Sitzung aktiv ist, kann dog.codes den automatischen Ruhezustand des Computers verhindern; das lässt sich abschalten.
-- Remote-Desktop funktioniert mit macOS- und Windows-Computern (Linux mit X11 und Wayland wartet noch auf Tests auf echter Hardware); dein Betriebssystem fragt die benötigten Bildschirm- und Eingabeberechtigungen ab.
-
-</details>
-
 <a id="getting-started"></a>
 
 ## Erste Schritte
@@ -250,7 +197,6 @@ pnpm desktop:dev
 2. Öffne dog.codes, verbinde einen verfügbaren Agenten und füge Projektordner hinzu.
 3. Starte ein Gespräch, wähle Agent und Modell und beschreibe die Aufgabe.
 4. Öffne den Ausführungsbereich, um Projektbefehle zu finden, oder prüfe Änderungen und starte ein Review.
-5. Um deine Agents vom Smartphone aus zu steuern, öffne in der Desktop-App **Smartphone verbinden** und scanne den Kopplungscode mit der Smartphone-App.
 
 Gespräche, Projektanalysen, Reviews und die Erstellung von Commit-Nachrichten verwenden das Konto des gewählten Agenten und können dessen Kontingent verbrauchen.
 

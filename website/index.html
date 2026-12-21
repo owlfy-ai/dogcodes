@@ -14,8 +14,8 @@
 <meta property="og:title" content="dog.codes — One goal. Many agents." />
 <meta property="og:description" content="Describe what you want to build. dog.codes brings your coding agents together to plan, write, test and review code across your computers." />
 <meta property="og:image" content="https://dog.codes/assets/banner.png" />
-<meta property="og:image:width" content="1440" />
-<meta property="og:image:height" content="504" />
+<meta property="og:image:width" content="2172" />
+<meta property="og:image:height" content="724" />
 <meta property="og:image:alt" content="dog.codes" />
 <meta name="twitter:card" content="summary_large_image" />
 <meta name="twitter:title" content="dog.codes — One goal. Many agents." />
@@ -49,11 +49,11 @@
 
 <header class="nav light" id="nav">
   <div class="wrap">
-    <a class="brand" href="#top"><img src="assets/logo-transparent.png" alt="" /><span>dog<i class="dot">.</i>codes</span></a>
+    <a class="brand" href="#top"><img src="assets/app-icon.png" alt="" /><span>dog<i class="dot">.</i>codes</span></a>
     <nav class="nav-links">
       <a href="#workflow"><span data-i18n="home.flow">Workflow</span></a>
       <a href="#features" data-i18n="nav.features">Features</a>
-      <a href="#remote"><span data-i18n="home.remote">Phone remote</span></a>
+      <a href="#agents">Agents</a>
     </nav>
     <div class="nav-actions">
       <div class="langmenu">
@@ -73,7 +73,6 @@
 <main id="top">
 
 <section class="summit light">
-  <img class="alpine" fetchpriority="high" src="assets/alpine.webp" width="2056" height="765" alt="" />
   <div class="wrap">
     <div class="lead">
       <a class="license" href="https://github.com/owlfy-ai/dogcodes/blob/main/LICENSE"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6l6 6-6 6m9 0h7"/></svg> OPEN SOURCE · MIT</a>
@@ -85,6 +84,10 @@
       </div>
     </div>
   </div>
+  <picture>
+    <source srcset="assets/flock.webp" type="image/webp" />
+    <img class="flock" fetchpriority="high" src="assets/banner.png" width="2172" height="724" alt="" />
+  </picture>
 </section>
 
 <section class="partners light" id="agents">
@@ -96,51 +99,79 @@
 
 <section class="workflow light" id="workflow">
   <div class="wrap">
-    <a class="preview" href="https://github.com/owlfy-ai/dogcodes#getting-started"><span data-i18n="home.preview">Preview on main · Build from source</span> ↗</a>
-    <h2><span data-i18n="home.heading">From a prompt to a tested change</span></h2>
-    <p class="workflow-intro" data-i18n="home.bot">Tell the Bot what you need by voice or text. It finds the project, assigns independent tasks in parallel and passes each result to the next agent.</p>
+    <h2><span data-i18n="home.heading">Describe what you need. Your agents team up.</span></h2>
+    <p class="workflow-intro" data-i18n="home.bot">The agents divide the work, write the code and test it together. If a test fails, they fix the problem and try again.</p>
     <div class="example">
-      <div class="request"><img src="assets/logo-transparent.png" alt="dog.codes" /><p><span data-i18n="home.prompt">Add CSV export to Orders. Include only filtered rows, then test the download and review the code.</span></p></div>
+      <div class="request"><img src="assets/app-icon.png" alt="dog.codes" /><p><span data-i18n="home.prompt">Add a cart to my store. Let shoppers change quantities and remove items. Keep their picks when they close the page and come back.</span></p></div>
       <div class="graph">
-        <button type="button" data-phase="0"><strong><img src="assets/agents/claude-code.svg" alt="" />Claude Code</strong><span data-i18n="home.build">Implement export</span><i aria-hidden="true"></i></button>
+        <button type="button" data-phase="0"><strong><img src="assets/agents/chatgpt.svg" alt="" />Codex</strong><span data-i18n="home.plan">Divide the work</span><i aria-hidden="true"></i></button>
         <svg class="pipe" viewBox="0 0 60 200" preserveAspectRatio="none" aria-hidden="true"><path d="M0 100C40 100 20 48 60 48M0 100C40 100 20 152 60 152"/><path d="M30 0C30 110 0 90 0 200M30 0C30 110 60 90 60 200"/></svg>
         <div class="parallel">
-          <button type="button" data-phase="1" data-failure><strong><img src="assets/agents/chatgpt.svg" alt="" />Codex</strong><span data-i18n="home.test">Test the download</span><i aria-hidden="true"></i></button>
-          <button type="button" data-phase="1"><strong><img src="assets/agents/kimi.svg" alt="" />Kimi Code</strong><span data-i18n="home.review">Review the diff</span><i aria-hidden="true"></i></button>
+          <button type="button" data-phase="1"><strong><img src="assets/agents/claude-code.svg" alt="" />Claude Code</strong><span data-i18n="home.api">Save cart contents</span><i aria-hidden="true"></i></button>
+          <button type="button" data-phase="1"><strong><img src="assets/agents/antigravity.svg" alt="" />Antigravity</strong><span data-i18n="home.ui">Build the cart page</span><i aria-hidden="true"></i></button>
+        </div>
+        <svg class="pipe" viewBox="0 0 60 200" preserveAspectRatio="none" aria-hidden="true"><path d="M0 48C22 48 10 100 30 100S38 48 60 48M0 152C22 152 10 100 30 100S38 152 60 152"/><path d="M0 0C0 75 30 30 30 100S0 125 0 200M60 0C60 75 30 30 30 100S60 125 60 200"/></svg>
+        <div class="parallel">
+          <button type="button" data-phase="2"><strong><img src="assets/agents/opencode.png" alt="" />OpenCode</strong><span data-i18n="home.test">Try the cart</span><i aria-hidden="true"></i></button>
+          <button type="button" data-phase="2" data-failure><strong><img src="assets/agents/grok.svg" alt="" />Grok Build</strong><span data-i18n="home.review">Check an empty cart</span><i aria-hidden="true"></i></button>
         </div>
         <svg class="pipe" viewBox="0 0 60 200" preserveAspectRatio="none" aria-hidden="true"><path d="M0 48C40 48 20 100 60 100M0 152C40 152 20 100 60 100"/><path d="M0 0C0 110 30 90 30 200M60 0C60 110 30 90 30 200"/></svg>
-        <button type="button" data-phase="2"><strong><img src="assets/agents/claude-code.svg" alt="" />Claude Code</strong><span data-i18n="home.fix">Apply filters</span><i aria-hidden="true"></i></button>
+        <button type="button" data-phase="3"><strong><img src="assets/agents/claude-code.svg" alt="" />Claude Code</strong><span data-i18n="home.fix">Fix item removal</span><i aria-hidden="true"></i></button>
         <svg class="pipe" viewBox="0 0 60 200" preserveAspectRatio="none" aria-hidden="true"><path d="M0 100H60"/><path d="M30 0V200"/></svg>
-        <button type="button" data-phase="3"><strong><img src="assets/agents/chatgpt.svg" alt="" />Codex</strong><span data-i18n="home.verify">Retest export</span><i aria-hidden="true"></i></button>
+        <button type="button" data-phase="4"><strong><img src="assets/agents/chatgpt.svg" alt="" />Codex</strong><span data-i18n="home.verify">Test again</span><i aria-hidden="true"></i></button>
       </div>
       <div class="playback">
         <button type="button" id="toggle-demo"><span class="play"><span data-i18n="home.play">Play demo</span></span><span class="pause"><span data-i18n="home.pause">Pause</span></span></button>
         <div role="status">
-          <p hidden><b>01 / 04</b> <span data-i18n="home.result1">The Bot splits the request. Claude Code builds the export in an isolated workspace.</span></p>
-          <p hidden><b>02 / 04</b> <span data-i18n="home.result2">Codex downloads the CSV while Kimi reviews the change. The file includes orders outside the filter.</span></p>
-          <p hidden><b>03 / 04</b> <span data-i18n="home.result3">Claude Code receives the failing case and reuses the list’s filter in the export query.</span></p>
-          <p><b>04 / 04</b> <span data-i18n="home.result4">Codex confirms the CSV matches the filtered list. Inspect the diff before approving a push or draft PR.</span></p>
+          <p hidden><b>01 / 05</b> <span data-i18n="home.result1">Codex splits the work into building the cart page and remembering what shoppers picked.</span></p>
+          <p hidden><b>02 / 05</b> <span data-i18n="home.result2">Claude Code saves items and quantities while Antigravity adds controls to change quantities and remove items.</span></p>
+          <p hidden><b>03 / 05</b> <span data-i18n="home.result3">OpenCode tries adding items and changing quantities in a browser. Grok Build finds that the last item comes back after removal when the page reloads.</span></p>
+          <p hidden><b>04 / 05</b> <span data-i18n="home.result4">Claude Code finds that the store only saves carts with items in them. It updates the store to save empty carts too.</span></p>
+          <p><b>05 / 05</b> <span data-i18n="home.result5">Codex reopens the store and finds the right items and quantities. After removing the last item and reloading, the cart stays empty.</span></p>
         </div>
       </div>
-    </div>
-    <div class="benefits">
-      <article><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4h13v10H3zM8 14v4m-4 0h8m7-9h3v11h-7v-3"/></svg><h3><span data-i18n="home.multi">Work across machines</span></h3><p><span data-i18n="home.multiBody">Pair trusted computers on your network. Mention a machine, project or agent with @ and get the answer in this chat. Share SSH projects individually.</span></p></article>
-      <article><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h16v16H4zM8 12l3 3 5-6"/></svg><h3><span data-i18n="home.checks">Test the running app</span></h3><p><span data-i18n="home.checksBody">Check a website in a browser, a desktop app on screen or a mobile app in a simulator. Supported agents can use the results to fix failures and try again.</span></p></article>
-      <article><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18M7 4v4m9 2v4m-6 2v4"/></svg><h3><span data-i18n="home.control">Stay in control</span></h3><p><span data-i18n="home.controlBody">Follow parallel tasks in Task Center. Pause or resume a run, see why a step repeated and let an authorized agent take over when quota runs out.</span></p></article>
     </div>
   </div>
 </section>
 
-<div id="features" class="light">
+<section id="features" class="light">
+  <div class="wrap highlights">
+    <h2><span data-i18n="home.tools">Keep work moving across agents</span></h2>
+    <div class="capabilities">
+      <a class="capability" href="#handoff">
+        <div aria-hidden="true" class="sample swap"><span><img src="assets/agents/claude-code.svg" alt="" />Claude Code<b>0%</b></span><em>→</em><span><img src="assets/agents/chatgpt.svg" alt="" />Codex<b>76%</b></span></div>
+        <h3><span data-i18n="home.swap">Pick up where another agent stopped</span> <i aria-hidden="true">↗</i></h3>
+        <p><span data-i18n="home.swapBody">See quota and reset times before you switch. Hand the conversation and its history to the next agent without repeating the brief.</span></p>
+      </a>
+      <a class="capability" href="#fork">
+        <div aria-hidden="true" class="sample branches"><span><img src="assets/agents/antigravity.svg" alt="" />feature/a<b>+84</b></span><em>↔</em><span><img src="assets/agents/grok.svg" alt="" />feature/b<b>+51</b></span></div>
+        <h3><span data-i18n="home.split">Try two implementations side by side</span> <i aria-hidden="true">↗</i></h3>
+        <p><span data-i18n="home.splitBody">Fork a conversation into separate Git worktrees. Compare the changes and keep the approach you prefer.</span></p>
+      </a>
+      <a class="capability" href="#computer-use">
+        <div aria-hidden="true" class="sample checks"><span><svg viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4h18v16H3zM3 9h18M6 6.5h1M9 6.5h1"/></svg>Browser Use</span><em>+</em><span><svg viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 4h20v13H2zM12 17v4M8 21h8"/></svg>Computer Use</span></div>
+        <h3><span data-i18n="home.checks">See the change in a running app</span> <i aria-hidden="true">↗</i></h3>
+        <p><span data-i18n="home.checksBody">Have a supported agent open the browser, operate the desktop app or check a mobile simulator. Send failures back for a fix and a retest.</span></p>
+      </a>
+      <a class="capability" href="#hosts">
+        <div aria-hidden="true" class="sample multi"><span><svg viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16v12H4zM2 20h20"/></svg>MacBook</span><em>→</em><span><svg viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3h18v7H3zM3 14h18v7H3zM6 6.5h1m-1 11h1"/></svg>@gpu-box<b>SSH</b></span></div>
+        <h3><span data-i18n="home.multi">Use the right machine for the job</span> <i aria-hidden="true">↗</i></h3>
+        <p><span data-i18n="home.multiBody">Mention a paired computer with @ or open a project over SSH. Run the build there and follow the output here.</span></p>
+      </a>
+    </div>
+  </div>
+</section>
+
+<div id="explore" class="light">
   <nav class="explorer">
       <a href="#handoff"><span data-i18n="home.handoff">Handoff</span></a>
       <a href="#quota"><span data-i18n="home.quota">Quotas</span></a>
-      <a href="#review"><span data-i18n="home.review">Review the diff</span></a>
+      <a href="#review">Code Review</a>
       <a href="#computer-use">Computer Use</a>
       <a href="#fork"><span data-i18n="home.fork">Fork</span></a>
       <a href="#loop">Git &amp; Run</a>
       <a href="#hosts">SSH</a>
-      <a href="#more"><span data-i18n="home.more">More</span></a>
+      <a href="#more"><span data-i18n="home.more">Changes & usage</span></a>
   </nav>
   <section class="sec light" id="handoff">
   <div class="wrap split">
@@ -187,7 +218,7 @@
       <div class="card spot reveal d2">
         <div class="glyph"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 4 6v6c0 4.5 3.4 8.2 8 9 4.6-.8 8-4.5 8-9V6l-8-3Z"/><path d="m9 12 2 2 4-4"/></svg></div>
         <h3 data-i18n="acc.t3">Local-first by design</h3>
-        <p data-i18n="acc.p3">Your code and data stay on machines you control. The optional phone link is end-to-end encrypted. Agents start with only the environment they need, so your other secrets stay yours.</p>
+        <p data-i18n="acc.p3">Use your own machines and agent accounts. Each agent gets only the environment variables it needs.</p>
       </div>
     </div>
   </div>
@@ -358,8 +389,8 @@
 <section class="sec dark" id="more">
   <div class="wrap">
     <div class="sec-head center reveal">
-      <span class="kicker">built for real projects</span>
-      <h2 data-i18n="more.title">The details that make it a daily driver.</h2>
+      <span class="kicker">workspace</span>
+      <h2><span data-i18n="home.more">Changes & usage</span></h2>
     </div>
     <div class="bento">
       <div class="card tile w3 spot reveal">
@@ -373,32 +404,12 @@
           <div class="in2">↳ <span data-i18n="more.tree">all three folders, one conversation</span></div>
         </div>
       </div>
-      <div class="card tile w3 spot reveal d1">
-        <h3 data-i18n="more.t2">Minimize it. The work keeps going.</h3>
-        <p data-i18n="more.p2">Agents, terminals, project commands and phone connections keep running while dog.codes is open or minimized. Come back and you're right where you left off, with nothing lost and nothing run twice.</p>
-        <div class="viz bg-viz">
-          <div class="bg-win"><div class="bar2"><i></i><i></i><i></i></div><pre><b>▶ pnpm dev</b>
-  ✓ ready in 412 ms
-  ➜ Local: http://localhost:5173/
-  <b>● agent:</b> applying patch 3/5…</pre></div>
-          <div class="bg-daemon"><i></i><span data-i18n="more.daemon">still running while minimized</span></div>
-        </div>
-      </div>
-      <div class="card tile w4 spot reveal">
+      <div class="card tile w3 spot reveal">
         <h3 data-i18n="more.t3">Per-turn usage, crystal clear</h3>
         <p data-i18n="more.p3">Token usage, context occupancy, cache hits and cache usage for every single turn — know exactly where your tokens went.</p>
         <div class="viz">
           <div class="turns" id="turns"></div>
           <div class="legend"><span><i style="background:#f4f4f2"></i><span data-i18n="more.lin">input</span></span><span><i style="background:#b7f34c"></i><span data-i18n="more.lcache">cache hit</span></span><span><i style="background:#5f5f5a"></i><span data-i18n="more.lout">output</span></span></div>
-        </div>
-      </div>
-      <div class="card tile w2 spot reveal d1">
-        <h3 data-i18n="more.t4">Yours, not ours</h3>
-        <p data-i18n="more.p4">Open source under MIT. No dog.codes account, no telemetry wall.</p>
-        <div class="viz priv">
-          <div><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg><span data-i18n="more.k1">Data stays on your machines</span></div>
-          <div><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg><span data-i18n="more.k2">Your existing logins</span></div>
-          <div><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m8 9-4 3 4 3m8-6 4 3-4 3M13 6l-2 12"/></svg><span data-i18n="more.k3">Read every line of source</span></div>
         </div>
       </div>
       <div class="card tile w6 undo-tile spot reveal">
@@ -421,89 +432,10 @@
 </section>
 </div>
 
-<section class="sec dark rem-sec" id="remote">
-  <div class="wrap">
-    <div class="split rem-intro">
-      <div class="sec-head reveal">
-        <span class="kicker">phone remote</span>
-        <h2 data-i18n="remote.title">Leave the laptop at home. Your agents keep working.</h2>
-        <p class="sub" data-i18n="remote.sub">Your computer stays on and your agents keep running. From your phone you can pick up conversations, approve actions, ship code — and take over the whole screen when you must.</p>
-        <p class="rem-note" data-i18n="remote.note">The phone app is coming soon. Keep dog.codes open on your computer; minimizing is fine.</p>
-      </div>
-      <div class="rem-art reveal d1" aria-hidden="true">
-        <svg viewBox="0 0 560 330" fill="none">
-          <defs><linearGradient id="rem-fade" x1="0" x2="1"><stop offset="0" stop-color="#b7f34c" stop-opacity="0"/><stop offset=".5" stop-color="#b7f34c"/><stop offset="1" stop-color="#b7f34c" stop-opacity="0"/></linearGradient></defs>
-          <g class="rem-laptop">
-            <rect x="14" y="52" width="318" height="204" rx="16" fill="#0b0b0b" stroke="#2a2a2a"/>
-            <rect x="26" y="64" width="294" height="180" rx="8" fill="#050505" stroke="#1c1c1c"/>
-            <path d="M0 262h346l-14 16a10 10 0 0 1-8 4H22a10 10 0 0 1-8-4z" fill="#161616" stroke="#2a2a2a"/>
-            <g font-family="Inter, sans-serif" font-size="13" fill="#e8e8e3">
-              <rect x="42" y="84" width="262" height="44" rx="10" fill="#101010" stroke="#202020"/><rect x="52" y="94" width="24" height="24" rx="7" fill="#fff"/><image href="assets/agents/claude-code.svg" x="55" y="97" width="18" height="18"/>
-              <text x="88" y="111" font-weight="600">Claude Code</text><circle class="rem-dot" cx="284" cy="106" r="5" fill="#b7f34c"/>
-              <rect x="42" y="136" width="262" height="44" rx="10" fill="#101010" stroke="#202020"/><rect x="52" y="146" width="24" height="24" rx="7" fill="#fff"/><image href="assets/agents/chatgpt.svg" x="55" y="149" width="18" height="18"/>
-              <text x="88" y="163" font-weight="600">Codex</text><circle class="rem-dot d2" cx="284" cy="158" r="5" fill="#b7f34c"/>
-              <rect x="42" y="188" width="262" height="44" rx="10" fill="#101010" stroke="#202020"/><rect x="52" y="198" width="24" height="24" rx="7" fill="#fff"/><image href="assets/agents/grok.svg" x="55" y="201" width="18" height="18"/>
-              <text x="88" y="215" font-weight="600">Grok Build</text><circle class="rem-dot d3" cx="284" cy="210" r="5" fill="#b7f34c"/>
-            </g>
-            <text x="173" y="312" text-anchor="middle" font-family="Inter, sans-serif" font-size="13" fill="#8b8b86" data-i18n="remote.lab1">At home, working</text>
-          </g>
-          <path id="rem-line" d="M338 160C372 160 372 160 404 160" stroke="url(#rem-fade)" stroke-width="2" stroke-dasharray="3 6"/>
-          <circle r="4" fill="#b7f34c"><animateMotion dur="2.2s" repeatCount="indefinite" path="M338 160C372 160 372 160 404 160"/></circle>
-          <g class="rem-phone">
-            <rect x="404" y="46" width="132" height="236" rx="26" fill="#0b0b0b" stroke="#2a2a2a" stroke-width="1.5"/>
-            <rect x="452" y="56" width="36" height="9" rx="4.5" fill="#000" stroke="#1c1c1c"/>
-            <rect x="416" y="84" width="108" height="46" rx="12" fill="#111" stroke="#2a2a2a"/><circle cx="432" cy="107" r="7" fill="#b7f34c"/>
-            <rect x="446" y="98" width="62" height="6" rx="3" fill="#3a3a3a"/><rect x="446" y="110" width="40" height="6" rx="3" fill="#262626"/>
-            <rect x="416" y="140" width="50" height="26" rx="13" fill="none" stroke="#333"/><rect x="472" y="140" width="52" height="26" rx="13" fill="#b7f34c"/>
-            <rect x="416" y="180" width="108" height="8" rx="4" fill="#1d1d1d"/><rect x="416" y="196" width="84" height="8" rx="4" fill="#1d1d1d"/>
-            <rect x="416" y="238" width="108" height="30" rx="15" fill="#141414" stroke="#232323"/>
-            <text x="470" y="312" text-anchor="middle" font-family="Inter, sans-serif" font-size="13" fill="#8b8b86" data-i18n="remote.lab2">In your hand</text>
-          </g>
-        </svg>
-      </div>
-    </div>
-
-    <ol class="rem-steps reveal">
-      <li><b>1</b><span data-i18n="remote.st1">Scan a QR code once</span></li>
-      <li><b>2</b><span data-i18n="remote.st2">Walk away from your desk</span></li>
-      <li><b>3</b><span data-i18n="remote.st3">Command your agents from anywhere</span></li>
-    </ol>
-
-    <div class="rem-show">
-      <div class="rem-rail reveal" id="rem-rail"></div>
-      <div class="phone-stage reveal d1">
-        <div class="phone" aria-hidden="true">
-          <div class="phone-notch"></div>
-          <div class="phone-screens" id="rem-screens"></div>
-        </div>
-      </div>
-    </div>
-
-    <div class="rem-grid">
-      <div class="card rem-card spot reveal">
-        <span class="rem-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><path d="M14 14h3v3m4 0v4h-4m-3-1v1"/></svg></span>
-        <h3 data-i18n="remote.c1t">Scan once. Stay private.</h3>
-        <p data-i18n="remote.c1p">Pairing is a one-time QR scan, then the link is end-to-end encrypted. Pair several computers, see which are online, and revoke a phone any time.</p>
-      </div>
-      <div class="card rem-card spot reveal d1">
-        <span class="rem-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v3M12 18v3M3 12h3M18 12h3"/><circle cx="12" cy="12" r="4"/></svg></span>
-        <h3 data-i18n="remote.c2t">Same sessions, same agents.</h3>
-        <p data-i18n="remote.c2p">The phone is a window onto the sessions already running on your computer — history, forks and quotas included. Your code and your agents stay on your computer.</p>
-      </div>
-      <div class="card rem-card spot reveal d2">
-        <span class="rem-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 4 6v6c0 4.5 3.4 8 8 9 4.6-1 8-4.5 8-9V6z"/><path d="m9 12 2 2 4-4"/></svg></span>
-        <h3 data-i18n="remote.c4t">Approvals stay yours.</h3>
-        <p data-i18n="remote.c4p">Agents still ask before they act. Every request is checked against the original run on your computer before your approval is applied.</p>
-      </div>
-    </div>
-  </div>
-</section>
-
-
 <!-- ================= CTA ================= -->
 <section class="cta dark" id="download">
   <div class="wrap">
-    <img class="logo-big reveal" src="assets/logo-transparent.png" alt="dog.codes" />
+    <img class="logo-big reveal" src="assets/app-icon.png" alt="dog.codes" />
     <h2 class="reveal d1" data-i18n="cta.title">Round up your agents.</h2>
     <p class="reveal d2" data-i18n="cta.sub">Free, open source and local-first. Bring the agents and subscriptions you already have, on your computer and on your own servers.</p>
     <div class="dl reveal d3">
@@ -512,8 +444,9 @@
       <div class="soon" data-os="linux"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2c-2.2 0-3.6 1.9-3.6 4.6 0 1.5.4 2.6.2 3.6-.3 1.4-2.3 3.1-3 5-.6 1.5-.3 2.9.8 3.6-.3.6-.4 1.3.2 1.8.9.8 2.6.2 4 .5 1 .2 1.6.9 2.6.9h.6c1 0 1.6-.7 2.6-.9 1.4-.3 3.1.3 4-.5.6-.5.5-1.2.2-1.8 1.1-.7 1.4-2.1.8-3.6-.7-1.9-2.7-3.6-3-5-.2-1 .2-2.1.2-3.6C15.6 3.9 14.2 2 12 2Zm-1.6 4.3c.5 0 .8.6.8 1.2s-.3 1.1-.8 1.1-.8-.5-.8-1.1.3-1.2.8-1.2Zm3.2 0c.5 0 .8.6.8 1.2s-.3 1.1-.8 1.1-.8-.5-.8-1.1.3-1.2.8-1.2ZM12 9.6c.9 0 2 .6 2 1.1 0 .5-1.1 1.2-2 1.2s-2-.7-2-1.2c0-.5 1.1-1.1 2-1.1Z"/></svg><b>Linux</b><small data-i18n="cta.soon">Coming soon</small></div>
     </div>
     <p class="small reveal" data-i18n="cta.small">Requires macOS 12.3 or later, or 64-bit Windows. Agent conversations use your chosen agent's account and quota.</p>
-    <details class="src reveal"><summary data-i18n-html="cta.src">Build from source, see the <a data-link="github" href="https://github.com/owlfy-ai/dogcodes">README</a></summary>
+    <details class="src reveal"><summary data-i18n="cta.src">Developer options</summary>
       <div class="cmd"><span>pnpm install &amp;&amp; pnpm desktop:dev</span><button type="button" id="copy-cmd" data-i18n="cta.copy">Copy</button></div>
+      <a href="https://github.com/owlfy-ai/dogcodes#getting-started">GitHub README ↗</a>
     </details>
   </div>
 </section>
@@ -521,7 +454,7 @@
 
 <footer>
   <div class="wrap">
-    <a class="brand" href="#top"><img src="assets/logo-transparent.png" alt="" /><span>dog<i class="dot">.</i>codes</span></a>
+    <a class="brand" href="#top"><img src="assets/app-icon.png" alt="" /><span>dog<i class="dot">.</i>codes</span></a>
     <nav><a href="#features" data-i18n="nav.features">Features</a><a href="#download" data-i18n="nav.download">Download</a><a data-link="github" href="https://github.com/owlfy-ai/dogcodes">GitHub</a></nav>
     <p class="fine" data-i18n="foot.fine">© dog.codes contributors · MIT. Product names, logos and marks belong to their respective owners; their use here identifies compatible tools and implies no endorsement.</p>
   </div>

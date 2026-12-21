@@ -4,31 +4,30 @@
 
 # 一个需求，多个 Agent 协作
 
-用一句话说清目标。dog.codes 让不同电脑上的编程 Agent 自动分工，写代码、跑测试、互相审查。
+告诉 dog.codes 你想做什么。它会协调不同电脑上的 Agent，分工写代码、跑测试、审查改动。
 
-[官网](https://dog.codes) · [下载](https://github.com/owlfy-ai/dogcodes/releases/latest) · [观看演示](https://dog.codes/#workflow) · [功能](#features) · [手机遥控](#phone) · [开始使用](#getting-started)
+[官网](https://dog.codes) · [下载](https://github.com/owlfy-ai/dogcodes/releases/latest) · [观看演示](https://dog.codes/#workflow) · [功能](#features) · [开始使用](#getting-started)
 
 <a href="../../README.md">English</a> · <strong>简体中文</strong> · <a href="../../.github/i18n/README.zh-TW.md">繁體中文</a> · <a href="../../.github/i18n/README.ja.md">日本語</a> · <a href="../../.github/i18n/README.ko.md">한국어</a> · <a href="../../.github/i18n/README.es.md">Español</a> · <a href="../../.github/i18n/README.fr.md">Français</a> · <a href="../../.github/i18n/README.de.md">Deutsch</a> · <a href="../../.github/i18n/README.pt-BR.md">Português (Brasil)</a>
 
 </div>
 
-## 从一句需求到验证通过
+## 说出需求，Agent 团队自动协作
 
-用文字或语音告诉 Bot 你的需求。它会识别项目，让能同时做的任务并行执行，再把结果交给下一位 Agent。
+有的 Agent 写代码，有的负责测试。发现问题后，团队会自动修复，再验证一次。
 
-> 给订单列表加一个 CSV 导出功能，只导出筛选后的订单。实际下载验证，再审查代码。
+> 给我的网店加个购物车，能改数量、删商品。关掉网页再打开，选好的商品也要留着。
 
-[![实现导出 → 下载验证 + 审查改动 → 修复筛选逻辑 → 复测导出](../../.github/images/readme/workflow-zh.png)](https://dog.codes/#workflow)
+[![Codex → Claude Code + Antigravity → OpenCode + Grok Build → Claude Code → Codex](../../.github/images/readme/workflow-zh.png)](https://dog.codes/#workflow)
 
-Claude Code 实现导出后，Kimi 审查代码，Codex 同时下载验证。发现 CSV 多了几笔订单，Bot 就把失败用例交回 Claude Code 修复，再由 Codex 对照筛选结果复测。
+Claude Code 负责保存商品，Antigravity 同时开发购物车页面。OpenCode 在浏览器里试用，Grok Build 发现了一个问题。删掉最后一件商品后，刷新页面，它又回来了。Claude Code 修好后，Codex 再试一次，确认购物车保持为空。
 
-**[main 分支预览 · 从源码运行](#getting-started)**
-
-| 任务编排 | dog.codes |
+| 让不同的 Agent 接力开发 | dog.codes |
 | --- | --- |
-| **跨电脑协作** | 配对局域网内的可信电脑，用 @ 指定电脑、项目或 Agent，结果回到当前对话。SSH 项目可以逐个共享。 |
-| **打开应用，实际验收** | 在浏览器中检查网页，在桌面操作客户端，或在模拟器中验证手机应用。支持这些工具的 Agent 可以根据失败结果返工并复测。 |
-| **随时掌握进度** | 在任务中心查看并行进度、暂停或恢复任务，了解返工原因。额度耗尽时，可由已获授权的 Agent 接手。 |
+| **额度用完，换个 Agent 接着做** | 切换前看清剩余额度和重置时间。把当前对话和历史记录一起交给下一位 Agent，省去重复交代需求。 |
+| **同一需求，并行试两种实现** | 从同一轮对话分叉，让两个 Agent 在独立的 Git 工作区写代码。对比改动，再选用更好的方案。 |
+| **让 Agent 打开应用验收** | 让支持设备操作的 Agent 在浏览器、桌面应用或手机模拟器里走一遍真实流程。验收失败，带着问题返工再测。 |
+| **在自己的电脑和服务器上分工** | 用 @ 指定已配对的电脑，或通过 SSH 打开远程项目。在那台机器上构建，在当前对话里看结果。 |
 
 ## 支持的 Agent
 
@@ -57,8 +56,6 @@ Claude Code 实现导出后，Kimi 审查代码，Codex 同时下载验证。发
 <a id="features"></a>
 
 ## 功能
-
-![把开发流程放在一起](../images/readme/en/overview.png)
 
 <details>
 <summary><strong>多 Agent 无缝接续任务</strong></summary>
@@ -185,56 +182,6 @@ Claude Code 实现导出后，Kimi 审查代码，Codex 同时下载验证。发
 
 </details>
 
-<a id="phone"></a>
-
-## 用手机指挥你的 Agent
-
-**出门不必带电脑。Agent 在电脑上照常干活，手机始终掌握指挥权。**
-
-手机只需配对一次，下面的一切都能在任何地方完成。你的代码和 Agent 始终留在自己的电脑上。
-
-![用手机指挥你的 Agent](../images/readme/en/phone-remote.png)
-
-<details>
-<summary><strong>手机遥控</strong></summary>
-
-- **接续对话或发起新对话。** 接着电脑上的任意对话继续，也可以新建会话：选择 Agent、模型和思考强度，实时查看流式输出，还能搜索、置顶、归档或分叉会话。
-
-  ![接续对话或发起新对话](../images/readme/en/switch-agent-phone.png)
-
-- **批准权限，回答提问。** 权限请求和 Agent 的提问会连同推送通知送到手机，点一下 Agent 就继续工作。每次批准都会与电脑上原本的运行核对。
-
-  ![批准权限，回答提问](../images/readme/en/permissions.png)
-
-- **审查并提交。** 查看每个项目目录的变更，暂存文件，让 Agent 写好提交说明，再提交、推送、拉取或同步。还能只读浏览提交历史、比较分支。
-
-  ![审查并提交](../images/readme/en/git-changes-phone.png)
-
-- **从电脑目录创建项目。** 浏览电脑上的文件夹，选一个添加为项目，不必坐回桌前。
-
-  ![从电脑目录创建项目](../images/readme/en/add-project.png)
-
-- **在电脑终端里执行命令。** 在任意项目目录打开终端，使用你电脑上真实的 Shell。
-
-  ![在电脑终端里执行命令](../images/readme/en/terminal.png)
-
-- **运行项目，在手机上看效果。** 在电脑上启动运行项，手机里直接打开正在运行的网页应用。
-
-  ![运行项目，在手机上看效果](../images/readme/en/run-project-phone.png)
-
-- **需要时开启远程桌面。** 查看电脑屏幕，点按、拖动、滚动、捏合缩放、输入，或粘贴文字和图片，画质会随网络状况自适应。
-
-![需要时开启远程桌面](../images/readme/en/remote-desktop.png)
-
-### 连接方式
-
-- 只需扫一次二维码，无需账号。连接全程端到端加密。可配对多台电脑、查看在线状态，并随时在桌面端撤销某部手机。
-- 手机能直连时直连，否则回退到 dog.codes 中继服务，中继只转发加密数据。
-- 电脑需保持开机，dog.codes 保持打开或最小化。有任务或远程会话进行时，dog.codes 可以阻止电脑自动睡眠，也可以关闭该选项。
-- 远程桌面支持 macOS 和 Windows 电脑（Linux X11 与 Wayland 待实机测试）；系统会请求所需的屏幕与输入权限。
-
-</details>
-
 <a id="getting-started"></a>
 
 ## 开始使用
@@ -250,7 +197,6 @@ pnpm desktop:dev
 2. 打开 dog.codes，连接可用 Agent，添加项目目录。
 3. 新建对话，选择 Agent 和模型，描述要完成的工作。
 4. 打开「运行」面板分析项目命令，或查看变更并发起审查。
-5. 若要用手机指挥 Agent，请在桌面端打开「连接手机」，并用手机端扫描配对码。
 
 Agent 对话、项目分析、审查和提交说明生成会使用所选 Agent 的账号，可能消耗对应额度。
 

@@ -6,29 +6,28 @@
 
 만들고 싶은 것을 말하세요. dog.codes가 여러 컴퓨터의 코딩 에이전트에게 계획, 구현, 테스트, 리뷰를 나눠 맡깁니다.
 
-[공식 사이트](https://dog.codes) · [다운로드](https://github.com/owlfy-ai/dogcodes/releases/latest) · [데모 보기](https://dog.codes/#workflow) · [기능](#features) · [휴대폰 원격 제어](#phone) · [시작하기](#getting-started)
+[공식 사이트](https://dog.codes) · [다운로드](https://github.com/owlfy-ai/dogcodes/releases/latest) · [데모 보기](https://dog.codes/#workflow) · [기능](#features) · [시작하기](#getting-started)
 
 <a href="../../README.md">English</a> · <a href="../../.github/i18n/README.zh-CN.md">简体中文</a> · <a href="../../.github/i18n/README.zh-TW.md">繁體中文</a> · <a href="../../.github/i18n/README.ja.md">日本語</a> · <strong>한국어</strong> · <a href="../../.github/i18n/README.es.md">Español</a> · <a href="../../.github/i18n/README.fr.md">Français</a> · <a href="../../.github/i18n/README.de.md">Deutsch</a> · <a href="../../.github/i18n/README.pt-BR.md">Português (Brasil)</a>
 
 </div>
 
-## 한 줄 요청부터 검증까지
+## 원하는 일을 말하면 에이전트들이 알아서 협업합니다
 
-음성이나 텍스트로 Bot에 요청하세요. 프로젝트를 찾고 독립된 작업을 동시에 진행한 뒤 다음 에이전트에게 결과를 전달합니다.
+에이전트들이 일을 나눠 코드를 작성하고 테스트합니다. 문제가 발견되면 담당 에이전트가 고치고 다시 확인합니다.
 
-> 주문 목록에 CSV 내보내기를 추가해 줘. 필터 결과만 내보내고 다운로드와 코드를 확인해 줘.
+> 쇼핑몰에 장바구니를 추가해 줘. 수량을 바꾸거나 상품을 삭제할 수 있고, 창을 닫았다 다시 열어도 담은 상품이 남아 있게 해 줘.
 
-[![내보내기 구현 → 다운로드 검사 + 변경 검토 → 필터 수정 → 다시 검증](../../.github/images/readme/workflow.png)](https://dog.codes/#workflow)
+[![Codex → Claude Code + Antigravity → OpenCode + Grok Build → Claude Code → Codex](../../.github/images/readme/workflow.png)](https://dog.codes/#workflow)
 
-Claude Code가 구현하고 Kimi가 코드를 리뷰하는 동안 Codex가 CSV에서 불필요한 주문을 발견합니다. Bot은 실패 사례를 Claude Code에 전달하고 Codex가 수정된 파일을 다시 확인합니다.
+Claude Code는 상품을 저장하는 기능을, Antigravity는 화면을 만듭니다. OpenCode가 브라우저에서 테스트하고 Grok Build가 마지막 상품을 지워도 새로고침하면 다시 나타나는 오류를 발견합니다. Claude Code가 수정하고 Codex가 다시 확인합니다.
 
-**[main 미리 보기 · 소스에서 실행](#getting-started)**
-
-| 작업 흐름 | dog.codes |
+| 에이전트 간 협업 | dog.codes |
 | --- | --- |
-| **컴퓨터 간 협업** | 로컬 네트워크에서 신뢰할 컴퓨터를 연결하고 @로 컴퓨터, 프로젝트 또는 에이전트를 지정하세요. 답변은 같은 대화에 표시됩니다. SSH 프로젝트는 개별 공유합니다. |
-| **앱에서 직접 확인** | 브라우저와 데스크톱, 모바일 시뮬레이터에서 확인합니다. 지원 에이전트는 오류를 고치고 다시 테스트할 수 있습니다. |
-| **진행 상황 관리** | 작업 센터에서 병렬 작업과 재실행 이유를 확인하고 일시 정지하거나 재개하세요. 한도를 소진하면 승인된 에이전트가 이어받을 수 있습니다. |
+| **한도를 소진해도 이어서 작업** | 남은 한도와 초기화 시간을 보고 대화 기록을 다음 에이전트에 넘기세요. |
+| **두 가지 구현을 동시에 비교** | 대화를 분기하고 별도 Git 작업 트리에서 구현한 뒤 변경 사항을 비교하세요. |
+| **실행 중인 앱에서 확인** | 지원 에이전트가 브라우저, 데스크톱, 모바일 시뮬레이터에서 확인하고 오류를 고쳐 다시 테스트합니다. |
+| **컴퓨터와 서버에 작업 분배** | @로 연결된 컴퓨터를 지정하거나 SSH로 접속해 빌드하고 현재 채팅에서 결과를 확인하세요. |
 
 ## 지원 에이전트
 
@@ -57,8 +56,6 @@ Claude Code가 구현하고 Kimi가 코드를 리뷰하는 동안 Codex가 CSV�
 <a id="features"></a>
 
 ## 기능
-
-![개발 흐름을 한곳에서](../images/readme/en/overview.png)
 
 <details>
 <summary><strong>에이전트 간 작업을 끊김 없이 이어받기</strong></summary>
@@ -185,56 +182,6 @@ Claude Code가 구현하고 Kimi가 코드를 리뷰하는 동안 Codex가 CSV�
 
 </details>
 
-<a id="phone"></a>
-
-## 휴대폰으로 에이전트 지휘하기
-
-**노트북은 집에 두고 가세요. 에이전트는 컴퓨터에서 계속 일하고, 지휘권은 휴대폰이 쥡니다.**
-
-휴대폰을 한 번만 페어링하면 아래의 모든 것을 어디서든 할 수 있습니다. 코드와 에이전트는 계속 내 컴퓨터에 남아 있습니다.
-
-![휴대폰으로 에이전트 지휘하기](../images/readme/en/phone-remote.png)
-
-<details>
-<summary><strong>휴대폰 제어</strong></summary>
-
-- **대화를 이어 가거나 새로 시작.** 컴퓨터의 어떤 대화든 열어 이어 가거나 새 세션을 시작하세요. 에이전트, 모델, 사고 강도를 고르고, 출력이 실시간으로 흐르는 모습을 보며, 세션을 검색·고정·보관·분기할 수 있습니다.
-
-  ![대화를 이어 가거나 새로 시작](../images/readme/en/switch-agent-phone.png)
-
-- **승인하고 답하기.** 권한 요청과 에이전트의 질문이 푸시 알림과 함께 휴대폰으로 도착하고, 한 번 탭하면 에이전트가 계속 진행합니다. 모든 승인은 컴퓨터의 원래 실행과 대조해 확인됩니다.
-
-  ![승인하고 답하기](../images/readme/en/permissions.png)
-
-- **검토하고 커밋.** 모든 프로젝트 폴더의 변경 사항을 보고, 파일을 스테이징하고, 에이전트에게 커밋 메시지를 쓰게 한 뒤 커밋·푸시·풀·동기화하세요. 커밋 기록을 열람하고 브랜치를 읽기 전용으로 비교할 수도 있습니다.
-
-  ![검토하고 커밋](../images/readme/en/git-changes-phone.png)
-
-- **PC 폴더로 프로젝트 추가.** 컴퓨터의 폴더를 둘러보고 하나를 프로젝트로 추가하세요. 책상에 다시 앉을 필요가 없습니다.
-
-  ![PC 폴더로 프로젝트 추가](../images/readme/en/add-project.png)
-
-- **PC 터미널에서 명령 실행.** 어떤 프로젝트 폴더에서든 터미널을 열고 컴퓨터의 진짜 셸에서 작업하세요.
-
-  ![PC 터미널에서 명령 실행](../images/readme/en/terminal.png)
-
-- **프로젝트를 실행하고 휴대폰으로 확인.** 컴퓨터에서 실행 항목을 시작하고, 실행 중인 웹 앱을 휴대폰에서 바로 여세요.
-
-  ![프로젝트를 실행하고 휴대폰으로 확인](../images/readme/en/run-project-phone.png)
-
-- **필요할 땐 원격 데스크톱.** 컴퓨터 화면을 보면서 탭, 드래그, 스크롤, 핀치, 입력, 텍스트·이미지 붙여넣기를 할 수 있으며, 화질은 네트워크 상태에 맞춰 조정됩니다.
-
-![필요할 땐 원격 데스크톱](../images/readme/en/remote-desktop.png)
-
-### 연결 방식
-
-- QR 코드를 한 번 스캔하면 되며 계정은 필요 없습니다. 연결은 종단 간 암호화됩니다. 컴퓨터를 여러 대 페어링하고, 접속 상태를 확인하고, 데스크톱 앱에서 언제든 휴대폰 연결을 해제할 수 있습니다.
-- 휴대폰은 가능하면 직접 연결하고, 그렇지 않으면 암호화된 트래픽만 전달하는 dog.codes 중계 서비스를 거칩니다.
-- 컴퓨터는 켜 둔 채 dog.codes를 열어 두거나 최소화해 두세요. 작업이나 원격 세션이 진행 중일 때는 dog.codes가 컴퓨터의 자동 절전을 막을 수 있으며, 이 옵션은 끌 수 있습니다.
-- 원격 데스크톱은 macOS, Windows 컴퓨터를 지원하며(Linux X11 및 Wayland는 실기기 테스트 예정), 필요한 화면·입력 권한은 운영 체제가 요청합니다.
-
-</details>
-
 <a id="getting-started"></a>
 
 ## 시작하기
@@ -250,7 +197,6 @@ pnpm desktop:dev
 2. dog.codes을 열어 사용 가능한 에이전트를 연결하고 프로젝트 폴더를 추가합니다.
 3. 새 대화에서 에이전트와 모델을 고르고 작업을 설명합니다.
 4. 실행 패널에서 프로젝트 명령을 분석하거나 변경 사항을 확인하고 리뷰를 요청합니다.
-5. 휴대폰으로 에이전트를 지휘하려면 데스크톱 앱에서 **휴대폰 연결**을 열고 휴대폰 앱으로 페어링 코드를 스캔하세요.
 
 대화, 프로젝트 분석, 리뷰, 커밋 메시지 생성은 선택한 에이전트의 계정을 사용하며 할당량을 소비할 수 있습니다.
 

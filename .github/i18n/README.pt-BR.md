@@ -6,29 +6,28 @@
 
 Descreva o que quer criar. O dog.codes coordena os agentes nos seus computadores para planejar, programar, testar e revisar o código.
 
-[Site oficial](https://dog.codes) · [Baixar](https://github.com/owlfy-ai/dogcodes/releases/latest) · [Ver demo](https://dog.codes/#workflow) · [Funcionalidades](#features) · [Controle pelo celular](#phone) · [Primeiros passos](#getting-started)
+[Site oficial](https://dog.codes) · [Baixar](https://github.com/owlfy-ai/dogcodes/releases/latest) · [Ver demo](https://dog.codes/#workflow) · [Funcionalidades](#features) · [Primeiros passos](#getting-started)
 
 <a href="../../README.md">English</a> · <a href="../../.github/i18n/README.zh-CN.md">简体中文</a> · <a href="../../.github/i18n/README.zh-TW.md">繁體中文</a> · <a href="../../.github/i18n/README.ja.md">日本語</a> · <a href="../../.github/i18n/README.ko.md">한국어</a> · <a href="../../.github/i18n/README.es.md">Español</a> · <a href="../../.github/i18n/README.fr.md">Français</a> · <a href="../../.github/i18n/README.de.md">Deutsch</a> · <strong>Português (Brasil)</strong>
 
 </div>
 
-## Do pedido ao teste aprovado
+## Diga o que precisa e seus agentes trabalham em equipe
 
-Diga ao Bot o que você precisa por voz ou texto. Ele encontra o projeto, executa tarefas independentes em paralelo e passa os resultados ao próximo agente.
+Os agentes dividem as tarefas, escrevem o código e fazem os testes. Se algo falhar, eles corrigem o problema e testam de novo.
 
-> Adicione a exportação CSV só dos pedidos filtrados. Teste o download e revise o código.
+> Adicione um carrinho à minha loja. Os clientes precisam poder mudar as quantidades, remover produtos e encontrar o carrinho como deixaram quando voltarem.
 
-[![Criar exportação → Testar download + Revisar código → Corrigir filtro → Testar de novo](../../.github/images/readme/workflow.png)](https://dog.codes/#workflow)
+[![Codex → Claude Code + Antigravity → OpenCode + Grok Build → Claude Code → Codex](../../.github/images/readme/workflow.png)](https://dog.codes/#workflow)
 
-Claude Code implementa a exportação. Enquanto Kimi revisa o código, Codex encontra linhas extras. O Bot devolve o caso ao Claude Code e o Codex compara o arquivo corrigido com a lista filtrada.
+O Claude Code salva os produtos enquanto o Antigravity cria a página. O OpenCode testa o carrinho no navegador. O Grok Build descobre que o último item removido reaparece ao recarregar. O Claude Code corrige o problema e o Codex confirma que o carrinho permanece vazio.
 
-**[Prévia na main · Compilar o código](#getting-started)**
-
-| Fluxo de trabalho | dog.codes |
+| Desenvolva com vários agentes | dog.codes |
 | --- | --- |
-| **Conecte computadores** | Pareie computadores confiáveis na rede local. Mencione um computador, projeto ou agente com @ e receba a resposta na conversa. Compartilhe projetos SSH individualmente. |
-| **Teste o aplicativo** | Use o navegador, o desktop ou um simulador móvel. Agentes compatíveis podem corrigir falhas e repetir os testes. |
-| **Controle o andamento** | Acompanhe tarefas em paralelo, pause, retome e veja o motivo de cada repetição. Quando a cota acabar, um agente autorizado pode assumir. |
+| **Troque de agente sem perder o fio** | Confira as cotas e os horários de renovação. Transfira a conversa e o histórico ao próximo agente. |
+| **Experimente duas versões** | Bifurque a conversa e compare as mudanças em worktrees Git isoladas. |
+| **Teste o aplicativo** | Agentes compatíveis testam no navegador, no desktop ou em um simulador móvel, corrigem e repetem os testes. |
+| **Divida o trabalho entre máquinas** | Use @ para escolher um computador pareado ou abra um projeto por SSH. Acompanhe a compilação na conversa. |
 
 ## Agentes compatíveis
 
@@ -57,8 +56,6 @@ Conecte os agentes que você já usa. As 15 integrações abaixo estão implemen
 <a id="features"></a>
 
 ## Recursos
-
-![Todo o seu trabalho em um só lugar](../images/readme/en/overview.png)
 
 <details>
 <summary><strong>Passe o trabalho entre agentes sem interrupções</strong></summary>
@@ -185,56 +182,6 @@ Requer CLI compatível e permissões do sistema. No Mac, Computer Use exige macO
 
 </details>
 
-<a id="phone"></a>
-
-## Comande seus agentes pelo celular
-
-**Deixe o notebook em casa. Seus agentes continuam trabalhando no seu computador enquanto o celular mantém o comando.**
-
-Pareie um celular uma única vez e faça tudo abaixo de qualquer lugar. Seu código e seus agentes ficam no seu computador.
-
-![Comande seus agentes pelo celular](../images/readme/en/phone-remote.png)
-
-<details>
-<summary><strong>Celular</strong></summary>
-
-- **Continue ou inicie conversas.** Retome qualquer conversa do seu computador ou comece uma nova: escolha agente, modelo e nível de raciocínio, acompanhe a saída ao vivo e pesquise, fixe, arquive ou ramifique sessões.
-
-  ![Continue ou inicie conversas](../images/readme/en/switch-agent-phone.png)
-
-- **Aprove e responda.** Pedidos de permissão e perguntas dos agentes chegam ao celular com notificações push; um toque e o agente segue em frente. Cada aprovação é conferida com a execução original no seu computador.
-
-  ![Aprove e responda](../images/readme/en/permissions.png)
-
-- **Revise e faça commit.** Veja as mudanças em cada pasta do projeto, prepare arquivos, peça a um agente que escreva a mensagem do commit e então confirme, envie, baixe ou sincronize. Navegue pelo histórico de commits e compare branches em modo somente leitura.
-
-  ![Revise e faça commit](../images/readme/en/git-changes-phone.png)
-
-- **Adicione projetos a partir do PC.** Navegue pelas pastas do seu computador e adicione uma como projeto sem voltar para a mesa.
-
-  ![Adicione projetos a partir do PC](../images/readme/en/add-project.png)
-
-- **Execute comandos no terminal do PC.** Abra terminais em qualquer pasta do projeto e trabalhe no shell de verdade do seu computador.
-
-  ![Execute comandos no terminal do PC](../images/readme/en/terminal.png)
-
-- **Execute o projeto e veja no celular.** Inicie as entradas de execução no computador e abra o app web em execução direto no celular.
-
-  ![Execute o projeto e veja no celular](../images/readme/en/run-project-phone.png)
-
-- **Área de trabalho remota quando precisar.** Veja a tela do seu computador e toque, arraste, role, faça pinça, digite ou cole texto e imagens, com qualidade que se adapta à rede.
-
-![Área de trabalho remota quando precisar](../images/readme/en/remote-desktop.png)
-
-### Como a conexão funciona
-
-- Escaneie um QR code uma vez, sem precisar de conta. A conexão é criptografada de ponta a ponta. Pareie vários computadores, veja quais estão on-line e revogue um celular quando quiser pelo app de desktop.
-- O celular se conecta diretamente quando pode e, se não der, usa o serviço de retransmissão do dog.codes, que apenas encaminha tráfego criptografado.
-- Seu computador precisa ficar ligado, com o dog.codes aberto ou minimizado. Enquanto houver trabalho ou uma sessão remota ativa, o dog.codes pode impedir que o computador entre em suspensão automática; você pode desativar isso.
-- A área de trabalho remota funciona com computadores macOS e Windows (Linux com X11 e Wayland aguarda testes em máquina real); o sistema operacional pede as permissões de tela e entrada necessárias.
-
-</details>
-
 <a id="getting-started"></a>
 
 ## Primeiros passos
@@ -250,7 +197,6 @@ pnpm desktop:dev
 2. Abra o dog.codes, conecte um agente disponível e adicione as pastas do projeto.
 3. Inicie uma conversa, escolha agente e modelo e descreva o trabalho.
 4. Abra o painel de execução para descobrir comandos ou examine as alterações e peça uma revisão.
-5. Para comandar seus agentes pelo celular, abra **Conectar celular** no app de desktop e escaneie o código de pareamento com o app do celular.
 
 Conversas, análises de projeto, revisões e geração de mensagens de commit usam a conta do agente selecionado e podem consumir sua cota.
 

@@ -6,29 +6,28 @@
 
 Describe what you want to build. dog.codes brings your coding agents together to plan, write, test and review code across your computers.
 
-[Website](https://dog.codes) · [Download](https://github.com/owlfy-ai/dogcodes/releases/latest) · [See it in action](https://dog.codes/#workflow) · [Features](#features) · [Phone remote](#phone) · [Get started](#getting-started)
+[Website](https://dog.codes) · [Download](https://github.com/owlfy-ai/dogcodes/releases/latest) · [See it in action](https://dog.codes/#workflow) · [Features](#features) · [Get started](#getting-started)
 
 <strong>English</strong> · <a href=".github/i18n/README.zh-CN.md">简体中文</a> · <a href=".github/i18n/README.zh-TW.md">繁體中文</a> · <a href=".github/i18n/README.ja.md">日本語</a> · <a href=".github/i18n/README.ko.md">한국어</a> · <a href=".github/i18n/README.es.md">Español</a> · <a href=".github/i18n/README.fr.md">Français</a> · <a href=".github/i18n/README.de.md">Deutsch</a> · <a href=".github/i18n/README.pt-BR.md">Português (Brasil)</a>
 
 </div>
 
-## From a prompt to a tested change
+## Describe what you need. Your agents team up.
 
-Tell the Bot what you need by voice or text. It finds the project, assigns independent tasks in parallel and passes each result to the next agent.
+The agents divide the work, write the code and test it together. If a test fails, they fix the problem and try again.
 
-> Add CSV export to Orders. Include only filtered rows, then test the download and review the code.
+> Add a cart to my store. Let shoppers change quantities and remove items. Keep their picks when they close the page and come back.
 
-[![Implement export → Test the download + Review the diff → Apply filters → Retest export](.github/images/readme/workflow.png)](https://dog.codes/#workflow)
+[![Codex → Claude Code + Antigravity → OpenCode + Grok Build → Claude Code → Codex](.github/images/readme/workflow.png)](https://dog.codes/#workflow)
 
-Claude Code implements the export. While Kimi reviews the diff, Codex finds extra rows in the CSV. The Bot sends that failing case back to Claude Code, then Codex checks the corrected file against the filtered list.
+Claude Code saves cart contents while Antigravity builds the page. OpenCode tries the cart in a browser. Grok Build catches a bug that brings back the last deleted item on reload. Claude Code fixes it, and Codex confirms the cart stays empty.
 
-**[Preview on main · Build from source](#getting-started)**
-
-| Workflow | dog.codes |
+| Keep work moving across agents | dog.codes |
 | --- | --- |
-| **Work across machines** | Pair trusted computers on your network. Mention a machine, project or agent with @ and get the answer in this chat. Share SSH projects individually. |
-| **Test the running app** | Check a website in a browser, a desktop app on screen or a mobile app in a simulator. Supported agents can use the results to fix failures and try again. |
-| **Stay in control** | Follow parallel tasks in Task Center. Pause or resume a run, see why a step repeated and let an authorized agent take over when quota runs out. |
+| **Pick up where another agent stopped** | See quota and reset times before you switch. Hand the conversation and its history to the next agent without repeating the brief. |
+| **Try two implementations side by side** | Fork a conversation into separate Git worktrees. Compare the changes and keep the approach you prefer. |
+| **See the change in a running app** | Have a supported agent open the browser, operate the desktop app or check a mobile simulator. Send failures back for a fix and a retest. |
+| **Use the right machine for the job** | Mention a paired computer with @ or open a project over SSH. Run the build there and follow the output here. |
 
 ## Supported agents
 
@@ -57,8 +56,6 @@ Connect the agents you already use. The 15 integrations below are implemented. A
 <a id="features"></a>
 
 ## Features
-
-![One place to work — desktop first, phone where available](.github/images/readme/en/overview.png)
 
 <details>
 <summary><strong>Hand off work between agents seamlessly</strong></summary>
@@ -185,56 +182,6 @@ Requires a compatible CLI and system permissions. On Mac, Computer Use requires 
 
 </details>
 
-<a id="phone"></a>
-
-## Command your agents from your phone
-
-**Leave the laptop at home. Your agents keep working on your computer while your phone keeps command.**
-
-Pair a phone once and run everything below from anywhere. Your code and your agents stay on your computer.
-
-![Command your agents from your phone — desktop first, phone where available](.github/images/readme/en/phone-remote.png)
-
-<details>
-<summary><strong>Phone remote</strong></summary>
-
-- **Continue or start conversations.** Pick up any conversation from your computer, or start a new one — choose the agent, model and thinking effort, watch the output stream in live, and search, pin, archive or fork sessions.
-
-  ![Hand off work between agents seamlessly — desktop first, phone where available](.github/images/readme/en/switch-agent-phone.png)
-
-- **Approve and answer.** Permission requests and agent questions reach your phone with push notifications; one tap and the agent carries on. Every approval is checked against the original run on your computer.
-
-  ![Approve permissions and answer questions — desktop first, phone where available](.github/images/readme/en/permissions.png)
-
-- **Review and commit.** See the changes in every project folder, stage files, have an agent write the commit message, then commit, push, pull or sync. Browse commit history and compare branches read-only.
-
-  ![Git management that feels familiar — desktop first, phone where available](.github/images/readme/en/git-changes-phone.png)
-
-- **Add projects from your PC.** Browse the folders on your computer and add one as a project without sitting back down at your desk.
-
-  ![Add projects from your computer — desktop first, phone where available](.github/images/readme/en/add-project.png)
-
-- **Run commands in your PC’s terminal.** Open terminals in any project folder and work in the real shell of your computer.
-
-  ![Run commands in your PC terminal — desktop first, phone where available](.github/images/readme/en/terminal.png)
-
-- **Run the project, see it on your phone.** Start the launch entries on your computer and open the running web app right on the phone.
-
-  ![Discover how to run a project — desktop first, phone where available](.github/images/readme/en/run-project-phone.png)
-
-- **Remote desktop when you need it.** View your computer’s screen and tap, drag, scroll, pinch, type, or paste text and images — with quality that adapts to the network.
-
-![Remote desktop when you need it — desktop first, phone where available](.github/images/readme/en/remote-desktop.png)
-
-### How it connects
-
-- Scan a QR code once; no account is needed. The link is end-to-end encrypted. Pair several computers, see which are online, and revoke a phone at any time from the desktop app.
-- The phone connects directly when it can and falls back to the dog.codes relay service, which only forwards encrypted traffic.
-- Your computer stays on with dog.codes open or minimized. While work or a remote session is active, dog.codes can keep the computer from sleeping automatically; you can turn this off.
-- Remote desktop works with macOS and Windows computers (Linux X11 and Wayland support is awaiting real-machine testing); your operating system asks for the screen and input permissions it requires.
-
-</details>
-
 <a id="getting-started"></a>
 
 ## Get started
@@ -252,7 +199,6 @@ pnpm desktop:dev
 2. Open dog.codes, connect an available agent, and add your project folders.
 3. Start a conversation, choose an agent and model, and describe the work.
 4. Open the Run panel to discover project commands, or inspect changes and request a review.
-5. To command your agents from a phone, open **Connect phone** in the desktop app and scan the pairing code with the phone app.
 
 Agent conversations, project analysis, reviews, and commit-message generation use the selected agent’s account and may consume its quota.
 

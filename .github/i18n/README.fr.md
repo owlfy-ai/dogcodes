@@ -6,29 +6,28 @@
 
 Décrivez la fonctionnalité. dog.codes coordonne vos agents sur vos ordinateurs pour planifier, coder, tester et relire les changements.
 
-[Site web](https://dog.codes) · [Télécharger](https://github.com/owlfy-ai/dogcodes/releases/latest) · [Voir la démo](https://dog.codes/#workflow) · [Fonctionnalités](#features) · [Pilotage mobile](#phone) · [Premiers pas](#getting-started)
+[Site web](https://dog.codes) · [Télécharger](https://github.com/owlfy-ai/dogcodes/releases/latest) · [Voir la démo](https://dog.codes/#workflow) · [Fonctionnalités](#features) · [Premiers pas](#getting-started)
 
 <a href="../../README.md">English</a> · <a href="../../.github/i18n/README.zh-CN.md">简体中文</a> · <a href="../../.github/i18n/README.zh-TW.md">繁體中文</a> · <a href="../../.github/i18n/README.ja.md">日本語</a> · <a href="../../.github/i18n/README.ko.md">한국어</a> · <a href="../../.github/i18n/README.es.md">Español</a> · <strong>Français</strong> · <a href="../../.github/i18n/README.de.md">Deutsch</a> · <a href="../../.github/i18n/README.pt-BR.md">Português (Brasil)</a>
 
 </div>
 
-## De la demande au test réussi
+## Décrivez votre besoin, vos agents font équipe
 
-Décrivez votre demande au Bot par écrit ou à voix haute. Il trouve le projet, lance les tâches indépendantes en parallèle et transmet les résultats à l’agent suivant.
+Les agents se répartissent le travail, écrivent le code et le testent. Si un problème survient, ils le corrigent et refont le test.
 
-> Ajoute un export CSV des commandes filtrées. Vérifie le téléchargement et relis le code.
+> Ajoute un panier à ma boutique. Les clients doivent pouvoir modifier les quantités, retirer un article et retrouver leur panier en revenant.
 
-[![Créer l’export → Tester le fichier + Relire le code → Corriger le filtre → Vérifier le CSV](../../.github/images/readme/workflow.png)](https://dog.codes/#workflow)
+[![Codex → Claude Code + Antigravity → OpenCode + Grok Build → Claude Code → Codex](../../.github/images/readme/workflow.png)](https://dog.codes/#workflow)
 
-Claude Code réalise l’export. Pendant la revue de Kimi, Codex repère des lignes en trop. Le Bot renvoie le cas à Claude Code pour correction, puis Codex compare le CSV à la liste filtrée.
+Claude Code enregistre les articles pendant qu’Antigravity crée la page. OpenCode essaie le panier dans le navigateur. Grok Build découvre que le dernier article supprimé revient au rechargement. Claude Code corrige le problème et Codex vérifie que le panier reste vide.
 
-**[Aperçu sur main · Compiler les sources](#getting-started)**
-
-| Orchestration | dog.codes |
+| Développez avec plusieurs agents | dog.codes |
 | --- | --- |
-| **Reliez vos machines** | Associez vos ordinateurs de confiance sur le réseau local. Citez une machine, un projet ou un agent avec @ pour obtenir la réponse ici. Partagez les projets SSH séparément. |
-| **Testez dans l’application** | Utilisez le navigateur, le bureau ou un simulateur mobile. Les agents compatibles peuvent corriger les erreurs et répéter les tests. |
-| **Gardez la main** | Suivez, suspendez et reprenez les tâches en parallèle. Consultez la cause des reprises. Au bout du quota, un agent autorisé peut prendre le relais. |
+| **Passez le relais sans perdre le fil** | Consultez les quotas et leurs échéances. Transférez l’historique à un autre agent. |
+| **Essayez deux versions en parallèle** | Créez deux branches de conversation et comparez les modifications dans des worktrees Git isolés. |
+| **Testez dans l’application** | Les agents compatibles vérifient dans le navigateur, sur le bureau ou dans un simulateur mobile, corrigent et retestent. |
+| **Répartissez le travail** | Choisissez un ordinateur associé avec @ ou ouvrez un projet via SSH. Suivez la compilation dans le chat. |
 
 ## Agents pris en charge
 
@@ -57,8 +56,6 @@ Connectez les agents que vous utilisez déjà. Les 15 intégrations ci-dessous s
 <a id="features"></a>
 
 ## Fonctionnalités
-
-![Tout votre travail au même endroit](../images/readme/en/overview.png)
 
 <details>
 <summary><strong>Passez le relais entre agents sans interruption</strong></summary>
@@ -185,56 +182,6 @@ CLI compatible et autorisations système requises. Sur Mac, Computer Use nécess
 
 </details>
 
-<a id="phone"></a>
-
-## Pilotez vos agents depuis votre téléphone
-
-**Laissez le portable à la maison. Vos agents continuent de travailler sur votre ordinateur pendant que votre téléphone garde la main.**
-
-Appairez un téléphone une seule fois et faites tout ce qui suit de n’importe où. Votre code et vos agents restent sur votre ordinateur.
-
-![Pilotez vos agents depuis votre téléphone](../images/readme/en/phone-remote.png)
-
-<details>
-<summary><strong>Mobile</strong></summary>
-
-- **Reprenez ou démarrez des conversations.** Reprenez n’importe quelle conversation de votre ordinateur ou lancez-en une nouvelle : choisissez l’agent, le modèle et le niveau de raisonnement, suivez la sortie en direct, puis recherchez, épinglez, archivez ou bifurquez des sessions.
-
-  ![Reprenez ou démarrez des conversations](../images/readme/en/switch-agent-phone.png)
-
-- **Approuvez et répondez.** Les demandes d’autorisation et les questions des agents arrivent sur votre téléphone avec des notifications push ; un appui et l’agent continue. Chaque approbation est vérifiée par rapport à l’exécution d’origine sur votre ordinateur.
-
-  ![Approuvez et répondez](../images/readme/en/permissions.png)
-
-- **Relisez et validez.** Consultez les changements de chaque dossier du projet, indexez des fichiers, faites écrire le message de commit par un agent, puis validez, poussez, tirez ou synchronisez. Parcourez l’historique des commits et comparez des branches en lecture seule.
-
-  ![Relisez et validez](../images/readme/en/git-changes-phone.png)
-
-- **Ajoutez des projets depuis votre PC.** Parcourez les dossiers de votre ordinateur et ajoutez-en un comme projet sans retourner à votre bureau.
-
-  ![Ajoutez des projets depuis votre PC](../images/readme/en/add-project.png)
-
-- **Exécutez des commandes dans le terminal de votre PC.** Ouvrez des terminaux dans n’importe quel dossier du projet et travaillez dans le vrai shell de votre ordinateur.
-
-  ![Exécutez des commandes dans le terminal de votre PC](../images/readme/en/terminal.png)
-
-- **Lancez le projet, voyez-le sur votre téléphone.** Démarrez les entrées de lancement sur votre ordinateur et ouvrez l’app web en cours d’exécution directement sur le téléphone.
-
-  ![Lancez le projet, voyez-le sur votre téléphone](../images/readme/en/run-project-phone.png)
-
-- **Bureau à distance au besoin.** Affichez l’écran de votre ordinateur et touchez, glissez, faites défiler, pincez, saisissez ou collez du texte et des images, avec une qualité qui s’adapte au réseau.
-
-![Bureau à distance au besoin](../images/readme/en/remote-desktop.png)
-
-### Comment ça se connecte
-
-- Un seul scan de QR code, sans compte. La liaison est chiffrée de bout en bout. Appairez plusieurs ordinateurs, voyez lesquels sont en ligne et révoquez un téléphone à tout moment depuis l’app de bureau.
-- Le téléphone se connecte directement quand c’est possible, sinon il passe par le service de relais dog.codes, qui ne fait que transmettre du trafic chiffré.
-- Votre ordinateur reste allumé avec dog.codes ouvert ou réduit. Tant qu’un travail ou une session à distance est actif, dog.codes peut empêcher la mise en veille automatique ; vous pouvez le désactiver.
-- Le bureau à distance fonctionne avec les ordinateurs macOS et Windows (Linux avec X11 et Wayland est en attente de tests sur machine réelle) ; votre système d’exploitation demande les autorisations d’écran et de saisie nécessaires.
-
-</details>
-
 <a id="getting-started"></a>
 
 ## Premiers pas
@@ -250,7 +197,6 @@ pnpm desktop:dev
 2. Ouvrez dog.codes, connectez un agent disponible et ajoutez vos dossiers de projet.
 3. Créez une conversation, sélectionnez l’agent et le modèle, puis décrivez le travail.
 4. Ouvrez le panneau d’exécution pour trouver les commandes, ou examinez les changements et lancez une revue.
-5. Pour piloter vos agents depuis un téléphone, ouvrez **Connecter le téléphone** dans l’app de bureau et scannez le code d’appairage avec l’app mobile.
 
 Les conversations, analyses de projet, revues et générations de messages de commit utilisent le compte de l’agent sélectionné et peuvent consommer son quota.
 
