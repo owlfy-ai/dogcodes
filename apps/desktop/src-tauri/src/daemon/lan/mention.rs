@@ -258,7 +258,7 @@ impl Shared {
                 "activity" => {
                     if let Ok(data) = serde_json::from_str::<serde_json::Value>(&m.text)
                         && data["type"] == "message"
-                        && data.get("parentId").is_none_or(|p| p.is_null())
+                        && data.get("parentId").is_none_or(serde_json::Value::is_null)
                         && let Some(text) = data["text"].as_str().filter(|s| !s.trim().is_empty())
                     {
                         text.clone_into(&mut answer);

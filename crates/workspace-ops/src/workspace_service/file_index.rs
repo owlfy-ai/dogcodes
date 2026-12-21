@@ -5,7 +5,7 @@ use super::{is_noise_name, list_directory};
 use std::{
     collections::{HashMap, VecDeque},
     path::{Path, PathBuf},
-    sync::{Arc, LazyLock, Mutex},
+    sync::{Arc, LazyLock, Mutex, PoisonError},
     time::{Duration, Instant, SystemTime},
 };
 
@@ -31,7 +31,7 @@ struct Index {
 type Root = Arc<Mutex<Index>>;
 fn index(base: &Path) -> Root {
     static CACHE: LazyLock<Mutex<VecDeque<(PathBuf, Root)>>> = LazyLock::new(Default::default);
-    let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut cache = CACHE.lock().unwrap_or_else(PoisonError::into_inner);
     let item = cache
         .iter()
         .position(|(key, _)| key == base)
@@ -103,7 +103,7 @@ pub(super) fn search(
     while let Some((root, path)) = pending.pop_front() {
         let page = cache[root]
             .lock()
-            .unwrap_or_else(|e| e.into_inner())
+            .unwrap_or_else(PoisonError::into_inner)
             .directory(&roots[root], &path);
         let Some(entries) = page else {
             partial = true;

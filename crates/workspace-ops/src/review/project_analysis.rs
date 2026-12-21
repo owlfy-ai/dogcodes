@@ -79,8 +79,7 @@ fn excerpt(snapshot: &ReviewSnapshot, store: &super::ReviewStore) -> Result<Stri
                 || size > budget
                 || size > 2_000_000
                 || name.starts_with(".env")
-                || name.ends_with(".pem")
-                || name.ends_with(".key")
+                || matches!(name.rsplit_once('.'), Some((_, "pem" | "key")))
                 || name.contains("credentials")
             {
                 text.push_str("[omitted]\n");
@@ -254,8 +253,18 @@ mod tests {
         super::super::prepare_statistics(&mut snap.roots[0], &store);
         let text = excerpt(&snap, &store).unwrap();
         assert!(text.contains("+frozen content"), "{text}");
-        snap.roots[0].files[0].path = ".env.local".into();
-        assert!(!excerpt(&snap, &store).unwrap().contains("frozen content"));
+        for path in [
+            ".env.local",
+            "keys/client.PEM",
+            "server.Key",
+            ".pem",
+            ".key",
+        ] {
+            snap.roots[0].files[0].path = path.into();
+            let text = excerpt(&snap, &store).unwrap();
+            assert!(text.contains("[omitted]"), "{text}");
+            assert!(!text.contains("frozen content"));
+        }
         snap.roots[0].files.clear();
         assert!(metadata(&snap, true).is_ok());
         assert!(assemble(&snap).is_err());

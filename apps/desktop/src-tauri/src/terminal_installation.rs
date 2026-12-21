@@ -55,8 +55,8 @@ fn parse_commands(output: &str, names: &[String]) -> Option<Commands> {
     (commands.len() == names.len()).then_some(commands)
 }
 
-/// Every command the agents run as, each once: agents can share a CLI (WorkBuddy runs
-/// CodeBuddy's), and a repeated name would never match the one answer the shell gives for it.
+/// Return each command once because the shell gives one answer per name.
+/// For example, `WorkBuddy` and `CodeBuddy` share a CLI.
 fn shell_command_names() -> Vec<String> {
     let mut names: Vec<String> = Vec::new();
     for name in super::BUILTIN_AGENT_MANIFESTS

@@ -763,7 +763,7 @@ impl ClaudeDriver {
         let (autonomous_tx, autonomous_rx) = mpsc::unbounded_channel();
         let (commands, command_rx) = mpsc::unbounded_channel();
         let process = Arc::new(SessionProcess {
-            slash_commands: Default::default(),
+            slash_commands: std::sync::Mutex::default(),
             desktop_auth: tokio::sync::Mutex::new(started.desktop_auth),
             auth_failed: AtomicBool::new(false),
             reads_local_files: self.executable.target.is_local(),

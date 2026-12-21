@@ -33,17 +33,18 @@ pub(super) async fn executors(
     snapshot: &BootstrapSnapshot,
     project: &str,
 ) -> Result<Vec<ExecutorRef>> {
-    let target = &snapshot
+    let target = snapshot
         .projects
         .iter()
         .find(|p| p.project_id.as_str() == project)
         .ok_or(Error::Denied)?
-        .target_id;
+        .target_id
+        .as_ref();
     target_executors(core, snapshot, target).await
 }
 
 pub(super) async fn local_agents(core: &Core, snapshot: &BootstrapSnapshot) -> Result<Vec<String>> {
-    Ok(target_executors(core, snapshot, &None)
+    Ok(target_executors(core, snapshot, None)
         .await?
         .into_iter()
         .map(|e| e.provider_id.to_string())
@@ -53,7 +54,7 @@ pub(super) async fn local_agents(core: &Core, snapshot: &BootstrapSnapshot) -> R
 async fn target_executors(
     core: &Core,
     snapshot: &BootstrapSnapshot,
-    target: &Option<agent_domain::TargetId>,
+    target: Option<&agent_domain::TargetId>,
 ) -> Result<Vec<ExecutorRef>> {
     Ok(core
         .available_execution_candidates()
@@ -64,7 +65,7 @@ async fn target_executors(
             e.account_id.is_none()
                 && e.provider_id.as_str() != "fake"
                 && snapshot.installations.iter().any(|i| {
-                    &i.target_id == target
+                    i.target_id.as_ref() == target
                         && Some(i.installation_id.as_str()) == e.installation_id.as_deref()
                 })
         })
@@ -301,7 +302,7 @@ impl Shared {
         };
         let attachments = self.uploaded(turn.attachments, link, &project).await?;
         let candidates = if machine_grant.is_some() {
-            target_executors(&self.core, &snapshot, &None).await?
+            target_executors(&self.core, &snapshot, None).await?
         } else {
             executors(&self.core, &snapshot, &project.id).await?
         };

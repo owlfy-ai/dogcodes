@@ -273,7 +273,6 @@ pub async fn core_review_git_action(
 #[tauri::command]
 pub async fn core_review_commit_summary(
     window: tauri::WebviewWindow,
-    state: tauri::State<'_, DesktopState>,
     task_id: String,
     root_id: String,
     executor: agent_domain::ExecutorRef,
@@ -282,6 +281,9 @@ pub async fn core_review_commit_summary(
     thinking: Option<String>,
 ) -> Result<String, String> {
     require_task_window(window.label(), &task_id)?;
+    let state = window
+        .try_state::<DesktopState>()
+        .ok_or("Desktop state unavailable")?;
     state
         .core
         .review(service::ReviewCall::CommitSummary {
