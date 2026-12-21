@@ -14,13 +14,13 @@ Décrivez la fonctionnalité. dog.codes coordonne vos agents sur vos ordinateurs
 
 ## Décrivez votre besoin, vos agents font équipe
 
-Les agents se répartissent le travail, écrivent le code et le testent. Si un problème survient, ils le corrigent et refont le test.
+Les agents étudient les options en parallèle, développent chaque application et relisent le code des autres. Ils testent ensuite le passage du navigateur à l’ordinateur et au téléphone.
 
-> Ajoute un panier à ma boutique. Les clients doivent pouvoir modifier les quantités, retirer un article et retrouver leur panier en revenant.
+> Permets aux élèves de reprendre un cours sur ordinateur ou mobile là où ils se sont arrêtés sur le site. Une reconnexion ne doit pas effacer les progrès récents. Teste le tout et attends mon accord avant l’envoi du code et la mise en ligne.
 
-[![Codex → Claude Code + Antigravity → OpenCode + Grok Build → Claude Code → Codex](../../.github/images/readme/workflow.png)](https://dog.codes/#workflow)
+[![Étude → Choix technique → Développement → Relecture → Tests croisés → Correction → Publication](../../.github/images/readme/workflow.png)](https://dog.codes/#workflow)
 
-Claude Code enregistre les articles pendant qu’Antigravity crée la page. OpenCode essaie le panier dans le navigateur. Grok Build découvre que le dernier article supprimé revient au rechargement. Claude Code corrige le problème et Codex vérifie que le panier reste vide.
+Antigravity crée les commandes du site, Claude Code adapte le lecteur sur ordinateur et OpenCode gère le mode hors ligne. Après relecture, le test commun révèle un retour de 12:30 à 08:00 à la reconnexion du mobile. OpenCode corrige le problème et les trois tests passent. Vous autorisez l’envoi puis fusionnez le code, ce qui déclenche le déploiement du site.
 
 | Développez avec plusieurs agents | dog.codes |
 | --- | --- |

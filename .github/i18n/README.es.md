@@ -14,13 +14,13 @@ Describe lo que quieres crear. dog.codes coordina a los agentes de tus equipos p
 
 ## Di qué necesitas y tus agentes trabajan en equipo
 
-Los agentes se reparten el trabajo, escriben el código y lo prueban. Si algo falla, lo corrigen y vuelven a probarlo.
+Los agentes investigan y desarrollan en paralelo, revisan el código de sus compañeros y prueban juntos el navegador, el ordenador y el móvil.
 
-> Añade un carrito a mi tienda. Quiero que los clientes puedan cambiar cantidades, quitar productos y encontrar su carrito al volver.
+> Que los alumnos retomen una clase en el ordenador o el móvil justo donde la dejaron en la web. Al recuperar la conexión, el móvil no debe borrar el progreso reciente. Haz las pruebas y espera mi aprobación antes de subir el código y publicar la web.
 
-[![Codex → Claude Code + Antigravity → OpenCode + Grok Build → Claude Code → Codex](../../.github/images/readme/workflow.png)](https://dog.codes/#workflow)
+[![Investigación → Decisión → Desarrollo → Revisión → Pruebas → Corrección → Publicación](../../.github/images/readme/workflow.png)](https://dog.codes/#workflow)
 
-Claude Code guarda los productos y Antigravity crea la página en paralelo. OpenCode prueba el carrito en el navegador. Grok Build detecta que el último producto eliminado reaparece al recargar. Claude Code lo corrige y Codex confirma que el carrito sigue vacío.
+Antigravity crea los controles web, Claude Code adapta el reproductor de escritorio y OpenCode gestiona la sincronización sin conexión. Tras la revisión cruzada, la prueba conjunta detecta que el vídeo retrocede de 12:30 a 08:00 al reconectar el móvil. OpenCode lo corrige y las tres pruebas pasan. Autorizas el envío y fusionas el código para activar el despliegue de la web.
 
 | Programa con varios agentes | dog.codes |
 | --- | --- |

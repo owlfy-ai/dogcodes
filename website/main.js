@@ -523,6 +523,8 @@ function setupWorkflow() {
   const steps = demo.querySelectorAll('[data-phase]');
   const captions = demo.querySelectorAll('[role="status"] p');
   const toggle = $('#toggle-demo');
+  const controls = demo.querySelector('.playback');
+  const pipes = demo.querySelectorAll('.pipe');
   let phase = captions.length - 1;
   let timer;
 
@@ -532,24 +534,37 @@ function setupWorkflow() {
     steps.forEach(step => {
       const n = Number(step.dataset.phase);
       step.setAttribute('aria-pressed', String(phase === n));
-      step.dataset.state = phase < n ? 'pending' : phase === n && n < captions.length - 1 ? 'active'
-        : step.hasAttribute('data-failure') ? 'failed' : 'done';
+      step.dataset.state = phase < n ? 'pending' : phase === n && n < captions.length - 1 ? 'active' : 'done';
     });
-    demo.querySelectorAll('.pipe').forEach((pipe, i) => pipe.classList.toggle('sent', i < phase));
+    pipes.forEach((pipe, i) => pipe.classList.toggle('sent', i < phase));
+  }
+  function revealStep() {
+    const row = steps[phase].getBoundingClientRect();
+    const top = controls.getBoundingClientRect().bottom + 12;
+    const offset = row.top < top ? row.top - top : Math.max(0, row.bottom - innerHeight + 24);
+    if (offset) window.scrollBy({ top: offset, behavior: reduced ? 'instant' : 'smooth' });
   }
   function pause() {
     clearInterval(timer);
     timer = null;
     demo.classList.remove('playing');
   }
-  function play() {
+  function play(fromHero = false) {
     if (timer) pause();
     if (phase === captions.length - 1) show(0);
+    // The hero link is already navigating to the section.
+    if (!fromHero) revealStep();
     demo.classList.add('playing');
     timer = setInterval(() => {
+      const current = steps[phase].getBoundingClientRect();
+      if (document.hidden || current.bottom <= controls.getBoundingClientRect().bottom || current.top >= innerHeight) {
+        pause();
+        return;
+      }
       show(phase + 1);
+      revealStep();
       if (phase === captions.length - 1) pause();
-    }, 4200);
+    }, 6200);
   }
   steps.forEach(step => step.addEventListener('click', () => {
     pause();
@@ -559,7 +574,7 @@ function setupWorkflow() {
   $('#watch').addEventListener('click', () => {
     pause();
     show(0);
-    if (!reduced) play();
+    if (!reduced) play(true);
   });
   show(phase);
 }

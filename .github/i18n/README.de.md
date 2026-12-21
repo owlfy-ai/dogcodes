@@ -14,13 +14,13 @@ Beschreibe dein Vorhaben. dog.codes verteilt Planung, Umsetzung, Tests und Code-
 
 ## Sag, was du brauchst. Deine Agents arbeiten zusammen.
 
-Die Agents teilen die Aufgaben auf, schreiben den Code und testen ihn. Finden sie einen Fehler, beheben sie ihn und testen erneut.
+Die Agents recherchieren und entwickeln parallel, prüfen gegenseitig ihren Code und testen das Zusammenspiel von Browser, Computer und Smartphone.
 
-> Ergänze meinen Shop um einen Warenkorb. Kunden sollen Mengen ändern und Artikel entfernen können. Beim nächsten Besuch soll der Inhalt noch da sein.
+> Meine Schüler sollen am PC oder Handy dort weiterschauen, wo sie auf der Website aufgehört haben. Alte Offline-Daten dürfen den Fortschritt nicht überschreiben. Erst testen, dann mit meiner Freigabe pushen und die Website aktualisieren.
 
-[![Codex → Claude Code + Antigravity → OpenCode + Grok Build → Claude Code → Codex](../../.github/images/readme/workflow.png)](https://dog.codes/#workflow)
+[![Recherche → Konzept → Entwicklung → Gegenprüfung → Gerätetest → Korrektur → Freigabe](../../.github/images/readme/workflow.png)](https://dog.codes/#workflow)
 
-Claude Code speichert die Artikel, während Antigravity die Seite erstellt. OpenCode testet den Einkauf im Browser. Grok Build entdeckt, dass der letzte gelöschte Artikel nach dem Neuladen wieder erscheint. Claude Code behebt den Fehler und Codex prüft, ob der Warenkorb leer bleibt.
+Antigravity entwickelt die Website, Claude Code den Desktop-Player und OpenCode die Offline-Synchronisierung. Nach der gegenseitigen Prüfung zeigt der Gerätetest einen Sprung von 12:30 auf 08:00. OpenCode behebt den Fehler, alle drei Tests bestehen. Du gibst den Push frei und mergst den Code. Der bestehende Prozess aktualisiert die Website.
 
 | Mit mehreren Agents entwickeln | dog.codes |
 | --- | --- |

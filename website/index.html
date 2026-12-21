@@ -100,35 +100,81 @@
 <section class="workflow light" id="workflow">
   <div class="wrap">
     <h2><span data-i18n="home.heading">Describe what you need. Your agents team up.</span></h2>
-    <p class="workflow-intro" data-i18n="home.bot">The agents divide the work, write the code and test it together. If a test fails, they fix the problem and try again.</p>
+    <p class="workflow-intro" data-i18n="home.bot">Agents research in parallel, build each app in their own workspace and review each other’s code. Then they test the whole experience across devices.</p>
     <div class="example">
-      <div class="request"><img src="assets/app-icon.png" alt="dog.codes" /><p><span data-i18n="home.prompt">Add a cart to my store. Let shoppers change quantities and remove items. Keep their picks when they close the page and come back.</span></p></div>
-      <div class="graph">
-        <button type="button" data-phase="0"><strong><img src="assets/agents/chatgpt.svg" alt="" />Codex</strong><span data-i18n="home.plan">Divide the work</span><i aria-hidden="true"></i></button>
-        <svg class="pipe" viewBox="0 0 60 200" preserveAspectRatio="none" aria-hidden="true"><path d="M0 100C40 100 20 48 60 48M0 100C40 100 20 152 60 152"/><path d="M30 0C30 110 0 90 0 200M30 0C30 110 60 90 60 200"/></svg>
-        <div class="parallel">
-          <button type="button" data-phase="1"><strong><img src="assets/agents/claude-code.svg" alt="" />Claude Code</strong><span data-i18n="home.api">Save cart contents</span><i aria-hidden="true"></i></button>
-          <button type="button" data-phase="1"><strong><img src="assets/agents/antigravity.svg" alt="" />Antigravity</strong><span data-i18n="home.ui">Build the cart page</span><i aria-hidden="true"></i></button>
-        </div>
-        <svg class="pipe" viewBox="0 0 60 200" preserveAspectRatio="none" aria-hidden="true"><path d="M0 48C22 48 10 100 30 100S38 48 60 48M0 152C22 152 10 100 30 100S38 152 60 152"/><path d="M0 0C0 75 30 30 30 100S0 125 0 200M60 0C60 75 30 30 30 100S60 125 60 200"/></svg>
-        <div class="parallel">
-          <button type="button" data-phase="2"><strong><img src="assets/agents/opencode.png" alt="" />OpenCode</strong><span data-i18n="home.test">Try the cart</span><i aria-hidden="true"></i></button>
-          <button type="button" data-phase="2" data-failure><strong><img src="assets/agents/grok.svg" alt="" />Grok Build</strong><span data-i18n="home.review">Check an empty cart</span><i aria-hidden="true"></i></button>
-        </div>
-        <svg class="pipe" viewBox="0 0 60 200" preserveAspectRatio="none" aria-hidden="true"><path d="M0 48C40 48 20 100 60 100M0 152C40 152 20 100 60 100"/><path d="M0 0C0 110 30 90 30 200M60 0C60 110 30 90 30 200"/></svg>
-        <button type="button" data-phase="3"><strong><img src="assets/agents/claude-code.svg" alt="" />Claude Code</strong><span data-i18n="home.fix">Fix item removal</span><i aria-hidden="true"></i></button>
-        <svg class="pipe" viewBox="0 0 60 200" preserveAspectRatio="none" aria-hidden="true"><path d="M0 100H60"/><path d="M30 0V200"/></svg>
-        <button type="button" data-phase="4"><strong><img src="assets/agents/chatgpt.svg" alt="" />Codex</strong><span data-i18n="home.verify">Test again</span><i aria-hidden="true"></i></button>
-      </div>
+      <div class="request"><img src="assets/app-icon.png" alt="dog.codes" /><p><span data-i18n="home.prompt">Let students pick up a lesson on desktop or mobile exactly where they left off on our website. An offline phone mustn’t overwrite newer progress. Test it, then get my approval before pushing and publishing the site.</span></p></div>
       <div class="playback">
         <button type="button" id="toggle-demo"><span class="play"><span data-i18n="home.play">Play demo</span></span><span class="pause"><span data-i18n="home.pause">Pause</span></span></button>
         <div role="status">
-          <p hidden><b>01 / 05</b> <span data-i18n="home.result1">Codex splits the work into building the cart page and remembering what shoppers picked.</span></p>
-          <p hidden><b>02 / 05</b> <span data-i18n="home.result2">Claude Code saves items and quantities while Antigravity adds controls to change quantities and remove items.</span></p>
-          <p hidden><b>03 / 05</b> <span data-i18n="home.result3">OpenCode tries adding items and changing quantities in a browser. Grok Build finds that the last item comes back after removal when the page reloads.</span></p>
-          <p hidden><b>04 / 05</b> <span data-i18n="home.result4">Claude Code finds that the store only saves carts with items in them. It updates the store to save empty carts too.</span></p>
-          <p><b>05 / 05</b> <span data-i18n="home.result5">Codex reopens the store and finds the right items and quantities. After removing the last item and reloading, the cart stays empty.</span></p>
+          <p hidden><b>01 / 07</b> <span data-i18n="home.result1">Antigravity maps the switch between players, Claude Code checks the existing account code and Grok Build explores conflicting updates.</span></p>
+          <p hidden><b>02 / 07</b> <span data-i18n="home.result2">Codex compares the findings. Local storage cannot follow a student across devices and clocks can disagree. Keep the existing account service and let the server reject stale updates.</span></p>
+          <p hidden><b>03 / 07</b> <span data-i18n="home.result3">Working from one shared rule in separate workspaces, the teams build the website entry point, desktop playback and offline storage at the same time.</span></p>
+          <p hidden><b>04 / 07</b> <span data-i18n="home.result4">Each app gets a different reviewer. Grok Build checks account isolation, Codex checks progress on close and Claude Code reviews mobile retries.</span></p>
+          <p hidden><b>05 / 07</b> <span data-i18n="home.result5">Codex drives the browser, OpenCode opens the desktop player and Claude Code reconnects the phone. Each player works alone, but together they reveal a rollback to 08:00.</span></p>
+          <p hidden><b>06 / 07</b> <span data-i18n="home.result6">Claude Code shares the steps with OpenCode. The phone now sends the original version on retry so the server can reject stale progress. All three players pass the same test.</span></p>
+          <p><b>07 / 07</b> <span data-i18n="home.result7">With your approval, dog.codes pushes a branch and opens a draft PR. After you merge, the project’s deployment pipeline publishes the site. Codex verifies playback in a browser.</span></p>
         </div>
+      </div>
+      <div class="graph">
+        <button type="button" data-phase="0">
+          <span class="step-label"><b>01</b><span data-i18n="home.research">Research</span></span>
+          <span class="work-items">
+            <span class="work-item"><strong><img src="assets/agents/antigravity.svg" alt="" />Antigravity</strong><span data-i18n="home.experience">Compare player experiences</span></span>
+            <span class="work-item"><strong><img src="assets/agents/claude-code.svg" alt="" />Claude Code</strong><span data-i18n="home.storage">Trace account storage</span></span>
+            <span class="work-item"><strong><img src="assets/agents/grok.svg" alt="" />Grok Build</strong><span data-i18n="home.conflicts">Explore offline conflicts</span></span>
+          </span>
+        </button>
+        <svg class="pipe" viewBox="0 0 100 22" preserveAspectRatio="none" aria-hidden="true"><path d="M16 0 C16 16 50 6 50 22 M50 0 V22 M84 0 C84 16 50 6 50 22"/></svg>
+        <button type="button" data-phase="1">
+          <span class="step-label"><b>02</b><span data-i18n="home.decide">Decide</span></span>
+          <span class="work-items">
+            <span class="work-item"><strong><img src="assets/agents/chatgpt.svg" alt="" />Codex</strong><span data-i18n="home.strategy">Sync by account and check the version on every save</span></span>
+          </span>
+        </button>
+        <svg class="pipe" viewBox="0 0 100 22" preserveAspectRatio="none" aria-hidden="true"><path d="M50 0 C50 16 16 6 16 22 M50 0 V22 M50 0 C50 16 84 6 84 22"/></svg>
+        <button type="button" data-phase="2">
+          <span class="step-label"><b>03</b><span data-i18n="home.develop">Build in parallel</span></span>
+          <span class="work-items">
+            <span class="work-item"><strong><img src="assets/agents/antigravity.svg" alt="" />Antigravity</strong><span data-i18n="home.web">Web · Resume button</span></span>
+            <span class="work-item"><strong><img src="assets/agents/claude-code.svg" alt="" />Claude Code</strong><span data-i18n="home.desktop">Desktop · Player position</span></span>
+            <span class="work-item"><strong><img src="assets/agents/opencode.png" alt="" />OpenCode</strong><span data-i18n="home.app">App · Offline sync</span></span>
+          </span>
+        </button>
+        <svg class="pipe" viewBox="0 0 100 22" preserveAspectRatio="none" aria-hidden="true"><path d="M16 0 V22 M50 0 V22 M84 0 V22"/></svg>
+        <button type="button" data-phase="3">
+          <span class="step-label"><b>04</b><span data-i18n="home.review">Peer review</span></span>
+          <span class="work-items">
+            <span class="work-item"><strong><img src="assets/agents/grok.svg" alt="" />Grok Build</strong><span data-i18n="home.webReview">Web · Switch accounts</span></span>
+            <span class="work-item"><strong><img src="assets/agents/chatgpt.svg" alt="" />Codex</strong><span data-i18n="home.desktopReview">Desktop · Save on exit</span></span>
+            <span class="work-item"><strong><img src="assets/agents/claude-code.svg" alt="" />Claude Code</strong><span data-i18n="home.appReview">App · Retry uploads</span></span>
+          </span>
+        </button>
+        <svg class="pipe" viewBox="0 0 100 22" preserveAspectRatio="none" aria-hidden="true"><path d="M16 0 V22 M50 0 V22 M84 0 V22"/></svg>
+        <button type="button" data-phase="4">
+          <span class="step-label"><b>05</b><span data-i18n="home.devices">Device tests</span></span>
+          <span class="work-items">
+            <span class="work-item"><strong><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 5h18v14H3zM3 9h18M6 7h.5M9 7h.5"/></svg>Browser Use</strong><span data-i18n="home.browser">Pause on the web at 12:30</span></span>
+            <span class="work-item"><strong><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M2 4h20v13H2zM12 17v4M8 21h8"/></svg>Computer Use</strong><span data-i18n="home.computer">Resume on desktop at 12:30</span></span>
+            <span class="work-item" data-issue><strong><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M7 2h10v20H7zM11 19h2"/></svg>Phone Use</strong><span data-i18n="home.phone">Reconnect jumps to 08:00</span></span>
+          </span>
+        </button>
+        <svg class="pipe" viewBox="0 0 100 22" preserveAspectRatio="none" aria-hidden="true"><path d="M16 0 C16 16 50 6 50 22 M50 0 V22 M84 0 C84 16 50 6 50 22"/></svg>
+        <button type="button" data-phase="5">
+          <span class="step-label"><b>06</b><span data-i18n="home.fix">Fix and retest</span></span>
+          <span class="work-items sequence">
+            <span class="work-item"><strong><img src="assets/agents/opencode.png" alt="" />OpenCode</strong><span data-i18n="home.repair">Stop stale updates</span></span>
+            <span class="work-item"><strong><img src="assets/agents/claude-code.svg" alt="" />Claude Code</strong><span data-i18n="home.retest">All three resume at 12:30</span></span>
+          </span>
+        </button>
+        <svg class="pipe" viewBox="0 0 100 22" preserveAspectRatio="none" aria-hidden="true"><path d="M50 0 V22"/></svg>
+        <button type="button" data-phase="6">
+          <span class="step-label"><b>07</b><span data-i18n="home.release">Release</span></span>
+          <span class="work-items sequence">
+            <span class="work-item"><span data-i18n="home.push">Approve Git push</span></span>
+            <span class="work-item"><span data-i18n="home.merge">Checks pass, you merge</span></span>
+            <span class="work-item"><span data-i18n="home.deploy">Site deploys</span></span>
+          </span>
+        </button>
       </div>
     </div>
   </div>

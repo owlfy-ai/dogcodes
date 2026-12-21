@@ -22,6 +22,25 @@ test('the homepage has complete translations and working local anchors', async (
   assert.ok(html.includes(`>${AGENTS.length} coding agents<`));
 });
 
+test('workflow playback matches the three parallel builds, independent reviews and device checks', () => {
+  const workflow = html.split('id="workflow"')[1].split('</section>')[0];
+  const rows = [...workflow.matchAll(/<button type="button" data-phase="(\d+)">([\s\S]*?)<\/button>/g)];
+  const captions = [...workflow.matchAll(/data-i18n="home.result(\d+)"/g)];
+  assert.equal(rows.length, captions.length);
+  rows.forEach((row, i) => {
+    assert.equal(Number(row[1]), i);
+    assert.equal(Number(captions[i][1]), i + 1);
+  });
+  const agents = row => [...row[2].matchAll(/<img [^>]+>([^<]+)<\/strong>/g)].map(m => m[1]);
+  const builders = agents(rows[2]);
+  const reviewers = agents(rows[3]);
+  assert.equal(new Set(builders).size, 3);
+  assert.equal(new Set(reviewers).size, 3);
+  builders.forEach((agent, i) => assert.notEqual(agent, reviewers[i]));
+  for (const tool of ['Browser Use', 'Computer Use', 'Phone Use']) assert.ok(rows[4][2].includes(tool));
+  assert.match(rows.at(-1)[2], /home\.push[\s\S]*home\.merge[\s\S]*home\.deploy/);
+});
+
 test('all README badges, integration tables and local images match the website', () => {
   const providers = new Map(AGENTS.map(([name, icon, url]) => {
     assert.ok(existsSync(new URL('assets/agents/' + icon, site)), icon);

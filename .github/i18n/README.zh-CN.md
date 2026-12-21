@@ -14,13 +14,15 @@
 
 ## 说出需求，Agent 团队自动协作
 
-有的 Agent 写代码，有的负责测试。发现问题后，团队会自动修复，再验证一次。
+Agent 各展所长，并行调研、分头开发、交叉评审，最后一起验证三端能否配合。
 
-> 给我的网店加个购物车，能改数量、删商品。关掉网页再打开，选好的商品也要留着。
+> 让学员能在官网、电脑和手机上接着看课。手机重新联网也别丢进度。测好后等我确认，再推送代码、发布官网。
 
-[![Codex → Claude Code + Antigravity → OpenCode + Grok Build → Claude Code → Codex](../../.github/images/readme/workflow-zh.png)](https://dog.codes/#workflow)
+[![并行调研 → 汇总方案 → 分头开发 → 交叉评审 → 三端验收 → 修复复测 → 确认发布](../../.github/images/readme/workflow-zh.png)](https://dog.codes/#workflow)
 
-Claude Code 负责保存商品，Antigravity 同时开发购物车页面。OpenCode 在浏览器里试用，Grok Build 发现了一个问题。删掉最后一件商品后，刷新页面，它又回来了。Claude Code 修好后，Codex 再试一次，确认购物车保持为空。
+Codex 汇总三份调研，定下统一的进度同步规则。Antigravity 负责官网交互，Claude Code 对接桌面播放器，OpenCode 处理手机离线同步。三端同时开发，再换人评审。
+
+联合验收时，手机一联网，播放进度就从 **12:30 退回了 08:00**。Claude Code 把复现步骤交给 OpenCode 修复。三端复测通过后，由你确认推送代码，审核合并后再由项目的部署流程发布官网。
 
 | 让不同的 Agent 接力开发 | dog.codes |
 | --- | --- |

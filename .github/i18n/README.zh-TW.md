@@ -14,13 +14,13 @@
 
 ## 說出需求，Agent 團隊自動協作
 
-Agent 自動分工、寫程式和測試。發現問題後，負責的 Agent 會修正，團隊再確認結果。
+讓各有所長的 Agent 同時調研、分工開發、互相審查，再用瀏覽器、電腦和手機一起驗收。
 
-> 幫我的網店加個購物車，可以調整數量、刪除商品。關掉網頁再打開，選好的商品也要留著。
+> 幫線上課程加上跨裝置續播。官網看到哪裡，換電腦或手機就從哪裡繼續。手機重新連線時，別讓舊進度蓋掉新進度。測好後由我確認，再推送程式碼、發布官網。
 
-[![Codex → Claude Code + Antigravity → OpenCode + Grok Build → Claude Code → Codex](../../.github/images/readme/workflow.png)](https://dog.codes/#workflow)
+[![平行調研 → 整合方案 → 分工開發 → 交叉審查 → 三端驗收 → 修正重測 → 確認發布](../../.github/images/readme/workflow.png)](https://dog.codes/#workflow)
 
-Claude Code 負責儲存商品，Antigravity 同時開發購物車頁面。OpenCode 在瀏覽器裡試用，Grok Build 發現刪掉的最後一件商品重新整理後又出現了。Claude Code 修正後，Codex 再次測試，確認購物車能記住每次變更。
+Antigravity 負責官網互動，Claude Code 串接桌面播放器，OpenCode 處理手機離線同步。交叉審查後，團隊發現手機一連線，進度就從 12:30 退回 08:00。OpenCode 修正後三端重測通過。你確認後推送 Git，審核合併後由專案的部署流程發布官網。
 
 | 讓不同的 Agent 接力開發 | dog.codes |
 | --- | --- |

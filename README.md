@@ -14,13 +14,15 @@ Describe what you want to build. dog.codes brings your coding agents together to
 
 ## Describe what you need. Your agents team up.
 
-The agents divide the work, write the code and test it together. If a test fails, they fix the problem and try again.
+Agents research in parallel, build each app in their own workspace and review each other’s code. Then they test the whole experience across devices.
 
-> Add a cart to my store. Let shoppers change quantities and remove items. Keep their picks when they close the page and come back.
+> Let students pick up a lesson on desktop or mobile exactly where they left off on our website. An offline phone mustn’t overwrite newer progress. Test it, then get my approval before pushing and publishing the site.
 
-[![Codex → Claude Code + Antigravity → OpenCode + Grok Build → Claude Code → Codex](.github/images/readme/workflow.png)](https://dog.codes/#workflow)
+[![Research → Decide → Build in parallel → Peer review → Device tests → Fix and retest → Release](.github/images/readme/workflow.png)](https://dog.codes/#workflow)
 
-Claude Code saves cart contents while Antigravity builds the page. OpenCode tries the cart in a browser. Grok Build catches a bug that brings back the last deleted item on reload. Claude Code fixes it, and Codex confirms the cart stays empty.
+Codex combines three investigations into one rule for syncing playback. Antigravity builds the web controls, Claude Code integrates the desktop player and OpenCode handles offline sync. They work in parallel, then hand each change to a different reviewer.
+
+Testing the players together catches a jump **from 12:30 back to 08:00** when a phone reconnects. Claude Code sends the steps to OpenCode for a fix. Once all three players pass, you approve the Git push and merge the reviewed changes. The project’s pipeline publishes the site.
 
 | Keep work moving across agents | dog.codes |
 | --- | --- |

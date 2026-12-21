@@ -14,13 +14,13 @@
 
 ## 원하는 일을 말하면 에이전트들이 알아서 협업합니다
 
-에이전트들이 일을 나눠 코드를 작성하고 테스트합니다. 문제가 발견되면 담당 에이전트가 고치고 다시 확인합니다.
+에이전트들이 각자의 강점을 살려 동시에 조사하고 개발합니다. 서로 코드를 검토하고 브라우저와 컴퓨터, 휴대폰에서 함께 테스트합니다.
 
-> 쇼핑몰에 장바구니를 추가해 줘. 수량을 바꾸거나 상품을 삭제할 수 있고, 창을 닫았다 다시 열어도 담은 상품이 남아 있게 해 줘.
+> 강의 사이트에서 보던 부분을 PC나 휴대폰에서 이어 보게 해 줘. 휴대폰이 다시 연결돼도 예전 기록이 새 진도를 덮어쓰면 안 돼. 테스트 후 내가 확인하면 코드를 푸시하고 사이트를 배포해 줘.
 
-[![Codex → Claude Code + Antigravity → OpenCode + Grok Build → Claude Code → Codex](../../.github/images/readme/workflow.png)](https://dog.codes/#workflow)
+[![동시 조사 → 방식 결정 → 동시 개발 → 교차 검토 → 기기 테스트 → 수정과 재검증 → 배포](../../.github/images/readme/workflow.png)](https://dog.codes/#workflow)
 
-Claude Code는 상품을 저장하는 기능을, Antigravity는 화면을 만듭니다. OpenCode가 브라우저에서 테스트하고 Grok Build가 마지막 상품을 지워도 새로고침하면 다시 나타나는 오류를 발견합니다. Claude Code가 수정하고 Codex가 다시 확인합니다.
+Antigravity는 웹, Claude Code는 PC 플레이어, OpenCode는 휴대폰 동기화를 담당합니다. 교차 검토 후 휴대폰 재연결 시 진도가 12:30에서 08:00으로 돌아가는 문제를 발견합니다. OpenCode가 수정하고 세 곳에서 다시 검증합니다. 사용자가 Git 푸시를 승인하고 병합하면 기존 배포 절차로 사이트가 공개됩니다.
 
 | 에이전트 간 협업 | dog.codes |
 | --- | --- |

@@ -14,13 +14,13 @@
 
 ## やりたいことを伝えると、エージェントが連携
 
-エージェントが作業を分担し、コードを書いてテストします。問題が見つかれば担当が修正し、もう一度確認します。
+得意分野の異なるエージェントが並行して調査・開発し、互いにレビュー。ブラウザ、PC、スマホを使って動作を確かめます。
 
-> ネットショップにカートを追加して。数量を変えたり商品を削除したりできて、ページを閉じても次に開いたときに中身が残るようにして。
+> 講座サイトで見た続きを PC やスマホで再生できるようにして。スマホが再接続しても古い進捗で上書きしないで。テスト後に私が確認してからプッシュしてサイトを公開して。
 
-[![Codex → Claude Code + Antigravity → OpenCode + Grok Build → Claude Code → Codex](../../.github/images/readme/workflow.png)](https://dog.codes/#workflow)
+[![並行調査 → 方針決定 → 並行開発 → 相互レビュー → 実機テスト → 修正と再確認 → 公開](../../.github/images/readme/workflow.png)](https://dog.codes/#workflow)
 
-Claude Code が商品を保存する機能を、Antigravity が画面を作ります。OpenCode がブラウザで試し、Grok Build が最後の商品を削除しても再読み込みで復活する不具合を発見。Claude Code が修正し、Codex がカートが空のままになることを確認します。
+Antigravity が Web、Claude Code が PC のプレーヤー、OpenCode がスマホの同期を担当。相互レビュー後、スマホの再接続で 12:30 から 08:00 に戻る問題を検出。OpenCode が修正して全端末で再確認し、あなたの承認とマージを経て既存の仕組みでサイトが公開されます。
 
 | エージェントをまたいで開発 | dog.codes |
 | --- | --- |

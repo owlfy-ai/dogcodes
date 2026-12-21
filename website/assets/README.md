@@ -10,4 +10,4 @@ The application icon remains in `apps/desktop/src-tauri/icons`. Running `pnpm ic
 
 The landscape follows the desktop welcome screen. The panoramic background was generated with imagegen using `welcome-valley.webp` as a reference. The sheep use the four poses from `apps/desktop/src/assets/welcome-sheep.webp` and the actual marks in `agents/`. Keep the artwork free of product wordmarks and text.
 
-The GitHub READMEs and social cards share `banner.png`. The website loads `flock.webp` (cwebp quality 93) with the PNG as its fallback. The workflow illustrations under `.github/images/readme/` show the shopping cart demo with playback controls omitted. This is a simulated example with no customer data.
+The GitHub READMEs and social cards share `banner.png`. The website loads `flock.webp` (cwebp quality 93) with the PNG as its fallback. The workflow illustrations under `.github/images/readme/` show the cross-device lesson playback demo with playback controls omitted. This is a simulated example with no customer data.
