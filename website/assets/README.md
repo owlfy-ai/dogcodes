@@ -1,10 +1,14 @@
 # Website brand assets
 
-`logo-transparent.png` is the website-only mark with a real alpha-transparent background and no app-icon tile. It is black with white facial details for light surfaces; the navbar, download section and footer invert it with CSS for their dark surfaces. Keep its transparent canvas intact.
+`logo-transparent.png` is the website-only mark with a real alpha-transparent background and no app-icon tile. It is black with white facial details for light surfaces; the download section and footer invert it with CSS for their dark surfaces. Keep its transparent canvas intact.
 
 `favicon.svg`, `favicon-32.png` and `apple-touch-icon.png` are the app icon (`apps/desktop/src-tauri/icons/icon-master.png`): the white sheepdog on its black square, so a browser tab shows the same mark as the dock. The SVG and 32px PNG have rounded corners; the touch icon is square because iOS rounds it. They look the same in light and dark browser themes.
 
 The application icon remains in `apps/desktop/src-tauri/icons`. Running `pnpm icons` only regenerates application assets and does not overwrite these website assets.
+
+## Homepage artwork
+
+`alpine.webp` is original imagegen artwork for the landing page, encoded with cwebp at quality 91. The site and all nine GitHub README pages share the same landscape. `banner.png` combines it with the existing mark and wordmark for GitHub and social cards. The workflow illustrations under `.github/images/readme/` show the website demo with playback controls omitted. They illustrate a sample task and contain no customer data.
 
 ## Generation
 

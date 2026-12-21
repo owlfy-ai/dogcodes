@@ -1,7 +1,8 @@
 // dog.codes website — interactive demos and multilingual copy. No build step, no dependencies.
 // English lives in index.html (data-i18n) and below (dyn, ph); every other language is a pack in
 // ./i18n/<code>.js, loaded on demand: { name, short, htmlLang, ui, dyn, when, runs, os, ph }.
-// Set these once the public repository exists.
+
+import { AGENTS } from './agents.mjs';
 import { chooseDownload, signedClientDownloads } from './downloads.mjs';
 
 const SITE = {
@@ -10,13 +11,6 @@ const SITE = {
 };
 let clientDownloads = null;
 
-const AGENTS = [
-  ['Claude Code', 'claude-code.svg'], ['Codex', 'chatgpt.svg'], ['Grok Build', 'grok.svg'],
-  ['Antigravity', 'antigravity.svg'], ['OpenCode', 'opencode.png'], ['Pi', 'pi.svg'], ['Kiro', 'kiro.svg'],
-  ['DeepSeek Harness', 'deepseek-harness.png'], ['ZCode', 'zcode.svg'], ['Kimi Code', 'kimi.svg'], ['CodeBuddy', 'codebuddy.svg'],
-  ['MiniMax Code', 'minimax-code.png'], ['Qoder', 'qoder.png'], ['Muse Code', 'muse.svg'],
-  ['WorkBuddy', 'workbuddy.png'],
-];
 const icon = name => `assets/agents/${AGENTS.find(a => a[0] === name)[1]}`;
 // Logos that are already a filled tile are shown as they are; the rest sit on a white tile.
 const OWN_TILE = new Set(['Kimi Code', 'CodeBuddy', 'WorkBuddy', 'OpenCode', 'Kiro', 'Qoder']);
@@ -212,20 +206,6 @@ async function loadClientDownloads() {
 }
 
 /* ---------------- Shared pieces ---------------- */
-// The hero background: rows of agent logos drifting in alternating directions.
-function buildAgents() {
-  const tile = ([name]) => `<span class="bg-tile ${tone(name)}">${logo(name)}</span>`;
-  $('#hero-bg').innerHTML = [0, 6, 3].map((shift, row) => {
-    const order = [...AGENTS.slice(shift), ...AGENTS.slice(0, shift)].map(tile).join('');
-    return `<div class="bg-row" style="--dur:${90 + row * 20}s;--dir:${row % 2 ? 'reverse' : 'normal'}"><div class="bg-track">${order}${order}</div></div>`;
-  }).join('');
-}
-
-// The supported-agents section: one card per agent.
-function buildAgentGrid() {
-  $('#agent-grid').innerHTML = AGENTS.map(([name], i) => `<div class="agent-card spot reveal ${['', 'd1', 'd2', 'd3'][i % 4]}"><span class="ic ${tone(name)}">${logo(name)}</span><b>${name}</b></div>`).join('');
-}
-
 const message = (agent, text, tool = '') => `<div class="msg"><div class="av ${tone(agent)}">${logo(agent)}</div><div class="body"><div class="who"><b>${agent}</b></div><div class="text">${text}</div>${tool ? `<div class="tool">${tool}</div>` : ''}</div></div>`;
 const userMessage = text => `<div class="msg user"><div class="body"><div class="text">${text}</div></div></div>`;
 const divider = text => `<div class="handoff">${text}</div>`;
@@ -237,40 +217,6 @@ async function typeInto(el, text, speed = 14) {
   el.classList.remove('caret');
 }
 
-/* ---------------- Hero loop ---------------- */
-async function heroLoop() {
-  const box = $('#hero-msgs');
-  const setQuota = (id, pct, state) => {
-    const el = $(id); el.querySelector('.bar i').style.setProperty('--w', `${pct}%`); el.querySelector('.pct').textContent = `${pct}%`;
-    el.classList.toggle('empty', state === 'empty'); el.classList.toggle('active', state === 'active');
-  };
-  const chip = $('#hero-agent');
-  for (;;) {
-    const d = D();
-    box.innerHTML = '';
-    setQuota('#q-claude', 8, 'active'); setQuota('#q-codex', 76, '');
-    chip.innerHTML = `${mini('Claude Code')}Claude Code <i class="ring-sm" style="--v:8"></i>`;
-    await sleep(700);
-    box.insertAdjacentHTML('beforeend', userMessage(d.u1));
-    await sleep(900);
-    box.insertAdjacentHTML('beforeend', message('Claude Code', '', d.c1t));
-    await typeInto(box.lastElementChild.querySelector('.text'), d.c1);
-    await sleep(900);
-    setQuota('#q-claude', 0, 'empty');
-    await sleep(800);
-    box.insertAdjacentHTML('beforeend', divider(d.h1));
-    setQuota('#q-codex', 76, 'active');
-    chip.innerHTML = `${mini('Codex')}Codex <i class="ring-sm" style="--v:76"></i>`;
-    await sleep(900);
-    box.insertAdjacentHTML('beforeend', message('Codex', '', d.x1t));
-    await typeInto(box.lastElementChild.querySelector('.text'), d.x1);
-    await sleep(800);
-    setQuota('#q-codex', 71, 'active');
-    await sleep(4200);
-  }
-}
-
-/* ---------------- Handoff demo ---------------- */
 const HANDOFF = ['Claude Code', 'Codex', 'Grok Build', 'Antigravity'];
 let current = 'Claude Code', step = 0, turns = 2, handing = false, pausedUntil = 0;
 function resetHandoff() {
@@ -510,7 +456,7 @@ function renderQuota() {
   const d = D();
   $('#quota-grid').innerHTML = QUOTA.map((q, i) => `<div class="card qcard spot reveal ${['', 'd1', 'd2'][i % 3]}" data-i="${i}">
     <div class="head"><span class="ic ${tone(q.a)}">${logo(q.a)}</span><b>${q.a}</b><small>v${q.v}</small>${q.nv ? `<button type="button" class="up" data-up="${i}">${d.upgrade} → ${q.nv}</button>` : ''}</div>
-    <div class="ring" style="--c:${q.p < 10 ? '#ff6b5b' : 'var(--lime)'}"><span>0<small>%</small></span></div>
+    <div class="ring" style="--c:${q.p < 10 ? '#ff6b5b' : 'var(--blue)'}"><span>0<small>%</small></span></div>
     <div class="meta"><b>${d[q.w]}</b><span class="rt">${resetText(q, d)}</span></div></div>`).join('');
   observe(document.querySelectorAll('#quota-grid .reveal'));
   document.querySelectorAll('#quota-grid .card').forEach(spotlight);
@@ -639,8 +585,91 @@ function spotlight(el) {
   });
 }
 
+function buildAgentGrid() {
+  $('#agent-grid').innerHTML = AGENTS.map(([name, , url]) =>
+    `<a href="${url}" target="_blank" rel="noopener noreferrer">${logo(name)}<span>${name}</span></a>`
+  ).join('');
+}
+
+// The example is local. Its steps never contact an agent or run a command.
+function setupWorkflow() {
+  const demo = $('.example');
+  const steps = demo.querySelectorAll('[data-phase]');
+  const captions = demo.querySelectorAll('[role="status"] p');
+  const toggle = $('#toggle-demo');
+  let phase = captions.length - 1;
+  let timer;
+
+  function show(index) {
+    phase = index;
+    captions.forEach((item, i) => { item.hidden = i !== phase; });
+    steps.forEach(step => {
+      const n = Number(step.dataset.phase);
+      step.setAttribute('aria-pressed', String(phase === n));
+      step.dataset.state = phase < n ? 'pending' : phase === n && n < captions.length - 1 ? 'active'
+        : step.hasAttribute('data-failure') ? 'failed' : 'done';
+    });
+    demo.querySelectorAll('.pipe').forEach((pipe, i) => pipe.classList.toggle('sent', i < phase));
+  }
+  function pause() {
+    clearInterval(timer);
+    timer = null;
+    demo.classList.remove('playing');
+  }
+  function play() {
+    if (timer) pause();
+    if (phase === captions.length - 1) show(0);
+    demo.classList.add('playing');
+    timer = setInterval(() => {
+      show(phase + 1);
+      if (phase === captions.length - 1) pause();
+    }, 4200);
+  }
+  steps.forEach(step => step.addEventListener('click', () => {
+    pause();
+    show(Number(step.dataset.phase));
+  }));
+  toggle.addEventListener('click', () => timer ? pause() : play());
+  $('#watch').addEventListener('click', () => {
+    pause();
+    show(0);
+    if (!reduced) play();
+  });
+  show(phase);
+}
+
+// Keep section URLs shareable, including links from previous versions of the site.
+function setupExplorer() {
+  const root = $('#features');
+  const links = root.querySelectorAll('.explorer a');
+  function select(hash) {
+    links.forEach(link => {
+      const current = link.hash === hash;
+      link.setAttribute('aria-current', current ? 'location' : 'false');
+      $(link.hash).hidden = !current;
+    });
+  }
+  function restore() {
+    const match = Array.from(links).find(link => link.hash === location.hash);
+    if (match) {
+      select(match.hash);
+      root.scrollIntoView({ behavior: 'instant' });
+    }
+  }
+  select(links[0].hash);
+  restore();
+  addEventListener('hashchange', restore);
+  links.forEach(link => link.addEventListener('click', event => {
+    if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+    event.preventDefault();
+    if (location.hash !== link.hash) history.pushState(null, '', link.hash);
+    restore();
+  }));
+}
+
 /* ---------------- Boot ---------------- */
-buildAgents(); buildAgentGrid(); renderFiles(); renderTurns();
+buildAgentGrid(); renderFiles(); renderTurns();
+setupWorkflow(); setupExplorer();
 document.querySelectorAll('[data-i18n],[data-i18n-html]').forEach(el => EN.set(el.dataset.i18n || el.dataset.i18nHtml, el.innerHTML));
 let saved = null;
 try { saved = localStorage.getItem('dogcodes.site.lang'); } catch { /* optional */ }
@@ -648,7 +677,7 @@ if (saved === 'zh') saved = 'zh-CN';
 await applyLanguage(saved || detectLanguage());
 
 observe(document.querySelectorAll('.reveal'));
-observe([$('#stage'), $('#fork-card'), $('#quota-grid'), $('#turns')]);
+observe([$('#fork-card'), $('#quota-grid'), $('#turns')]);
 document.querySelectorAll('.spot').forEach(spotlight);
 
 const nav = $('#nav');
@@ -685,7 +714,7 @@ $('#copy-cmd').addEventListener('click', async e => {
 });
 
 loadClientDownloads();
-heroLoop();
+
 if (!reduced) autoHandoff();
 // Show the run demo working without a click.
 new IntersectionObserver((es, o) => { if (es[0].isIntersecting) { runEntry(0); o.disconnect(); } }, { threshold: .4 }).observe($('#run-list'));

@@ -1,0 +1,17 @@
+export const AGENTS = [
+  ['Claude Code', 'claude-code.svg', 'https://code.claude.com/docs/en/overview'],
+  ['Codex', 'chatgpt.svg', 'https://developers.openai.com/codex/'],
+  ['Grok Build', 'grok.svg', 'https://grok.com/'],
+  ['Antigravity', 'antigravity.svg', 'https://antigravity.google/'],
+  ['OpenCode', 'opencode.png', 'https://opencode.ai/'],
+  ['Pi', 'pi.svg', 'https://pi.dev/'],
+  ['Kiro', 'kiro.svg', 'https://kiro.dev/'],
+  ['DeepSeek Harness', 'deepseek-harness.png', 'https://github.com/deepseek-ai/deepseek-harness'],
+  ['ZCode', 'zcode.svg', 'https://z.ai/'],
+  ['Kimi Code', 'kimi.svg', 'https://www.kimi.com/'],
+  ['CodeBuddy', 'codebuddy.svg', 'https://www.codebuddy.ai/'],
+  ['MiniMax Code', 'minimax-code.png', 'https://code.minimax.cn/'],
+  ['Qoder', 'qoder.png', 'https://qoder.com/'],
+  ['Muse Code', 'muse.svg', 'https://dev.meta.ai/docs/muse-code'],
+  ['WorkBuddy', 'workbuddy.png', 'https://www.workbuddy.cn/'],
+];

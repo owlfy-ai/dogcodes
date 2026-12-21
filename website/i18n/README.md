@@ -9,7 +9,7 @@ Supported: 简体中文 `zh-CN`, 繁體中文 `zh-TW`, 日本語 `ja`, 한국어
 ```js
 export default {
   name, short, htmlLang,
-  ui:   { 'hero.title1': '…', … },   // every data-i18n key, plus meta.title / meta.desc
+  ui:   { 'home.headline': '…', … },   // every data-i18n key, plus meta.title / meta.desc
   dyn:  { …, reset: c => '…', resetOn: w => '…' },   // copy used by the interactive demos
   when: [4 reset times], runs: [4 run-entry names],
   os:   { mobile, desktop: n => '…' },               // hero download button
@@ -22,5 +22,5 @@ Missing keys fall back to English. Section labels such as `< seamless handoff />
 ## Add a language
 
 1. Copy a pack (for example `es.js`) and translate it.
-2. Add it to `LANGS` in `main.js` (`[code, native name, short label, html lang]`) and, if the script needs it, to the font and headline rules at the end of `styles.css`.
+2. Add it to `LANGS` in `main.js` (`[code, native name, short label, html lang]`) and, if the script needs it, to the font and headline rules in `styles.css` and `home.css`.
 3. Check every key against the Chinese pack: each pack must define the same keys.

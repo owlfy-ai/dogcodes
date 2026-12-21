@@ -1,32 +1,46 @@
-<!-- Keep feature scope aligned across README.md and .github/i18n/. Screenshots are shared PNG files. -->
 <div align="center">
 
-<img src="../../apps/desktop/src-tauri/icons/128x128@2x.png" alt="dog.codes" width="96" height="96" />
+<a href="https://dog.codes/"><img src="../../website/assets/banner.png" alt="dog.codes" width="100%" /></a>
 
-# dog.codes
+# 하나의 목표. 여러 에이전트.
 
-**모든 코딩 에이전트를 하나의 워크스페이스에. 어디서든 지휘하세요.**
+만들고 싶은 것을 말하세요. dog.codes가 여러 컴퓨터의 코딩 에이전트에게 계획, 구현, 테스트, 리뷰를 나눠 맡깁니다.
+
+[공식 사이트](https://dog.codes) · [다운로드](https://github.com/owlfy-ai/dogcodes/releases/latest) · [데모 보기](https://dog.codes/#workflow) · [기능](#features) · [휴대폰 원격 제어](#phone) · [시작하기](#getting-started)
 
 <a href="../../README.md">English</a> · <a href="../../.github/i18n/README.zh-CN.md">简体中文</a> · <a href="../../.github/i18n/README.zh-TW.md">繁體中文</a> · <a href="../../.github/i18n/README.ja.md">日本語</a> · <strong>한국어</strong> · <a href="../../.github/i18n/README.es.md">Español</a> · <a href="../../.github/i18n/README.fr.md">Français</a> · <a href="../../.github/i18n/README.de.md">Deutsch</a> · <a href="../../.github/i18n/README.pt-BR.md">Português (Brasil)</a>
 
 </div>
 
-dog.codes은 코딩 에이전트, 대화, 코드 변경 사항, 프로젝트 실행 명령을 하나의 데스크톱 앱에 모아 줍니다. 한 에이전트로 기능을 구현하고 다른 에이전트로 검토한 뒤, 같은 작업 공간에서 프로젝트를 실행하고 커밋을 준비하세요. 자리를 비울 때는 휴대폰으로 모든 것을 지휘할 수 있습니다.
+## 한 줄 요청부터 검증까지
 
-[공식 사이트](https://dog.codes) · [기능](#features) · [휴대폰 원격 제어](#phone) · [시작하기](#getting-started)
+음성이나 텍스트로 Bot에 요청하세요. 프로젝트를 찾고 독립된 작업을 동시에 진행한 뒤 다음 에이전트에게 결과를 전달합니다.
+
+> 주문 목록에 CSV 내보내기를 추가해 줘. 필터 결과만 내보내고 다운로드와 코드를 확인해 줘.
+
+[![내보내기 구현 → 다운로드 검사 + 변경 검토 → 필터 수정 → 다시 검증](../../.github/images/readme/workflow.png)](https://dog.codes/#workflow)
+
+Claude Code가 구현하고 Kimi가 코드를 리뷰하는 동안 Codex가 CSV에서 불필요한 주문을 발견합니다. Bot은 실패 사례를 Claude Code에 전달하고 Codex가 수정된 파일을 다시 확인합니다.
+
+**[main 미리 보기 · 소스에서 실행](#getting-started)**
+
+| 작업 흐름 | dog.codes |
+| --- | --- |
+| **컴퓨터 간 협업** | 로컬 네트워크에서 신뢰할 컴퓨터를 연결하고 @로 컴퓨터, 프로젝트 또는 에이전트를 지정하세요. 답변은 같은 대화에 표시됩니다. SSH 프로젝트는 개별 공유합니다. |
+| **앱에서 직접 확인** | 브라우저와 데스크톱, 모바일 시뮬레이터에서 확인합니다. 지원 에이전트는 오류를 고치고 다시 테스트할 수 있습니다. |
+| **진행 상황 관리** | 작업 센터에서 병렬 작업과 재실행 이유를 확인하고 일시 정지하거나 재개하세요. 한도를 소진하면 승인된 에이전트가 이어받을 수 있습니다. |
 
 ## 지원 에이전트
 
-이미 사용 중인 에이전트를 연결하세요. 아래 16개 연동이 구현되어 있습니다. 모델, 승인, 사용량 정보, 복구 기능은 에이전트와 설치 버전에 따라 다릅니다. 먼저 각 에이전트의 공식 도구로 설치하고 로그인하세요.
+이미 사용 중인 에이전트를 연결하세요. 아래 15개 연동이 구현되어 있습니다. 모델, 승인, 사용량 정보, 복구 기능은 에이전트와 설치 버전에 따라 다릅니다. 먼저 각 에이전트의 공식 도구로 설치하고 로그인하세요.
 
 <p align="center">
   <a href="https://developers.openai.com/codex/"><img src="../../.github/images/readme/agents/codex.png" alt="Codex" height="36" /></a>
   <a href="https://code.claude.com/docs/en/overview"><img src="../../.github/images/readme/agents/claude-code.png" alt="Claude Code" height="36" /></a>
-  <a href="https://cursor.com/"><img src="../../.github/images/readme/agents/cursor.png" alt="Cursor" height="36" /></a>
   <a href="https://www.kimi.com/"><img src="../../.github/images/readme/agents/kimi.png" alt="Kimi Code" height="36" /></a>
   <a href="https://grok.com/"><img src="../../.github/images/readme/agents/grok.png" alt="Grok Build" height="36" /></a>
-  <br />
   <a href="https://z.ai/"><img src="../../.github/images/readme/agents/zcode.png" alt="ZCode" height="36" /></a>
+  <br />
   <a href="https://antigravity.google/"><img src="../../.github/images/readme/agents/antigravity.png" alt="Antigravity" height="36" /></a>
   <a href="https://www.codebuddy.ai/"><img src="../../.github/images/readme/agents/codebuddy.png" alt="CodeBuddy" height="36" /></a>
   <a href="https://www.workbuddy.cn/"><img src="../../.github/images/readme/agents/workbuddy.png" alt="WorkBuddy" height="36" /></a>
@@ -40,15 +54,14 @@ dog.codes은 코딩 에이전트, 대화, 코드 변경 사항, 프로젝트 실
   <a href="https://qoder.com/"><img src="../../.github/images/readme/agents/qoder.png" alt="Qoder" height="36" /></a>
 </p>
 
-## 개발 흐름을 한곳에서
-
-![개발 흐름을 한곳에서](../images/readme/en/overview.png)
-
 <a id="features"></a>
 
 ## 기능
 
-### 에이전트 간 작업을 끊김 없이 이어받기
+![개발 흐름을 한곳에서](../images/readme/en/overview.png)
+
+<details>
+<summary><strong>에이전트 간 작업을 끊김 없이 이어받기</strong></summary>
 
 **같은 대화에서 실행할 에이전트를 언제든 바꿀 수 있으며, 컨텍스트는 자동으로 넘겨집니다.**
 
@@ -58,9 +71,12 @@ dog.codes은 코딩 에이전트, 대화, 코드 변경 사항, 프로젝트 실
 
 ![에이전트 간 작업을 끊김 없이 이어받기](../images/readme/en/switch-agent.png)
 
-### 할당량과 사용량을 한눈에
+</details>
 
-**지원하는 16가지 코딩 에이전트의 할당량, 사용량, 초기화 시각, 버전을 한곳에서 관리합니다.**
+<details>
+<summary><strong>할당량과 사용량을 한눈에</strong></summary>
+
+**지원하는 15가지 코딩 에이전트의 할당량, 사용량, 초기화 시각, 버전을 한곳에서 관리합니다.**
 
 - 에이전트별 남은 할당량과 초기화 시각을 한눈에 보고 작업을 계획해 토큰을 알뜰하게 쓰세요.
 - 에이전트 버전을 한곳에서 관리하고 클릭 한 번으로 업그레이드합니다.
@@ -69,7 +85,10 @@ dog.codes은 코딩 에이전트, 대화, 코드 변경 사항, 프로젝트 실
 
 ![할당량과 사용량을 한눈에](../images/readme/en/usage.png)
 
-### 에이전트 교차 코드 리뷰와 수정
+</details>
+
+<details>
+<summary><strong>에이전트 교차 코드 리뷰와 수정</strong></summary>
 
 **방금 변경한 코드를 다른 에이전트에게 리뷰받아 잠재적인 버그와 설계 결함을 줄이고, 보안·성능 분석도 할 수 있습니다.**
 
@@ -79,7 +98,10 @@ dog.codes은 코딩 에이전트, 대화, 코드 변경 사항, 프로젝트 실
 
 ![에이전트 교차 코드 리뷰와 수정](../images/readme/en/review-fix.png)
 
-### 에이전트를 넘나드는 분기로 방식 비교
+</details>
+
+<details>
+<summary><strong>에이전트를 넘나드는 분기로 방식 비교</strong></summary>
 
 **원하는 턴에서 새 대화를 분기해 다른 에이전트가 다른 아이디어를 시도하게 할 수 있으며, 원래 대화는 그대로 남습니다.**
 
@@ -88,7 +110,10 @@ dog.codes은 코딩 에이전트, 대화, 코드 변경 사항, 프로젝트 실
 
 ![에이전트를 넘나드는 분기로 방식 비교](../images/readme/en/fork.png)
 
-### 익숙한 방식의 Git 관리
+</details>
+
+<details>
+<summary><strong>익숙한 방식의 Git 관리</strong></summary>
 
 **VS Code와 매우 비슷한 Git 조작 방식으로, 사이드바에서 평소처럼 Diff를 관리합니다.**
 
@@ -97,7 +122,10 @@ dog.codes은 코딩 에이전트, 대화, 코드 변경 사항, 프로젝트 실
 
 ![익숙한 방식의 Git 관리](../images/readme/en/git-changes.png)
 
-### 프로젝트 실행 방법을 분석하고 클릭 한 번으로 실행
+</details>
+
+<details>
+<summary><strong>프로젝트 실행 방법을 분석하고 클릭 한 번으로 실행</strong></summary>
 
 **프로젝트의 실행·디버그 방법을 분석해 명령과 스크립트를 클릭으로 실행할 수 있는 항목으로 바꿔 줍니다.**
 
@@ -106,7 +134,10 @@ dog.codes은 코딩 에이전트, 대화, 코드 변경 사항, 프로젝트 실
 
 ![프로젝트 실행 방법을 분석하고 클릭 한 번으로 실행](../images/readme/en/run-project.png)
 
-### 다중 폴더 프로젝트 지원
+</details>
+
+<details>
+<summary><strong>다중 폴더 프로젝트 지원</strong></summary>
 
 **프런트엔드, 백엔드, 문서가 서로 다른 폴더에 있나요? 하나의 대화에서 모두 에이전트에게 맡기세요.**
 
@@ -114,7 +145,10 @@ dog.codes은 코딩 에이전트, 대화, 코드 변경 사항, 프로젝트 실
 
 ![다중 폴더 프로젝트 지원](../images/readme/en/multi-folder.png)
 
-### 턴별 사용량을 한눈에
+</details>
+
+<details>
+<summary><strong>턴별 사용량을 한눈에</strong></summary>
 
 **턴마다 토큰 사용량, 컨텍스트 점유, 캐시 적중과 캐시 사용량을 확인할 수 있습니다.**
 
@@ -122,7 +156,10 @@ dog.codes은 코딩 에이전트, 대화, 코드 변경 사항, 프로젝트 실
 
 ![턴별 사용량을 한눈에](../images/readme/en/turn-usage.png)
 
-### 원격 호스트에서 에이전트 실행 및 관리
+</details>
+
+<details>
+<summary><strong>원격 호스트에서 에이전트 실행 및 관리</strong></summary>
 
 **코드와 에이전트를 내 서버에 두고 SSH로 연결해, 같은 dog.codes 작업 공간에서 원격 개발을 진행하세요.**
 
@@ -133,21 +170,20 @@ dog.codes은 코딩 에이전트, 대화, 코드 변경 사항, 프로젝트 실
 
 ![원격 호스트에 에이전트를 설치하고 할당량과 버전 관리](../images/readme/en/remote-host-agents.png)
 
-![원격 디렉터리를 선택해 해당 호스트의 Cursor에 개발 작업 지시](../images/readme/en/remote-host-project.png)
+</details>
 
-### 모든 에이전트에 Codex 수준의 Computer Use 제공
+<details>
+<summary><strong>Browser Use · Computer Use · Phone Use</strong></summary>
 
-**컴퓨터를 직접 조작하거나 작업 결과를 스스로 검증하지 못했던 에이전트와 CLI에도 Codex처럼 강력한 컴퓨터 조작 기능을 제공합니다.**
+브라우저와 데스크톱, 모바일 시뮬레이터에서 확인합니다. 지원 에이전트는 오류를 고치고 다시 테스트할 수 있습니다.
 
 - 데스크톱을 살펴보고 앱을 열어 실제 화면에서 클릭, 입력, 스크롤할 수 있습니다.
 - 프로젝트 실행부터 화면에서 문제 재현, 코드 수정 후 앱에서 결과 확인까지 개발과 검증을 이어갑니다.
 - 전역 스위치로 제어하며, 컴퓨터 조작 기록은 대화에 표시됩니다. Esc를 누르면 현재 포그라운드 작업을 중단할 수 있습니다.
 
-호환되는 에이전트/CLI와 시스템 권한이 필요합니다. Pi는 지원하지 않으며, Mac에서는 이 기능에 macOS 13 이상이 필요합니다.
+호환 CLI와 시스템 권한이 필요합니다. Mac은 macOS 13 이상, 로컬 Pi는 0.99.0 이상이어야 합니다.
 
-![Cursor가 컴퓨터를 조작해 청구서 필터와 CSV 내보내기를 검증 — 데스크톱](../images/readme/en/computer-use.png)
-
-**오픈 소스 · 무료 · 크로스 플랫폼**: MIT 라이선스, macOS·Windows 데스크톱 앱이 출시되었으며 Linux 버전은 실기기 테스트를 앞두고 있습니다.
+</details>
 
 <a id="phone"></a>
 
@@ -158,6 +194,9 @@ dog.codes은 코딩 에이전트, 대화, 코드 변경 사항, 프로젝트 실
 휴대폰을 한 번만 페어링하면 아래의 모든 것을 어디서든 할 수 있습니다. 코드와 에이전트는 계속 내 컴퓨터에 남아 있습니다.
 
 ![휴대폰으로 에이전트 지휘하기](../images/readme/en/phone-remote.png)
+
+<details>
+<summary><strong>휴대폰 제어</strong></summary>
 
 - **대화를 이어 가거나 새로 시작.** 컴퓨터의 어떤 대화든 열어 이어 가거나 새 세션을 시작하세요. 에이전트, 모델, 사고 강도를 고르고, 출력이 실시간으로 흐르는 모습을 보며, 세션을 검색·고정·보관·분기할 수 있습니다.
 
@@ -193,6 +232,8 @@ dog.codes은 코딩 에이전트, 대화, 코드 변경 사항, 프로젝트 실
 - 휴대폰은 가능하면 직접 연결하고, 그렇지 않으면 암호화된 트래픽만 전달하는 dog.codes 중계 서비스를 거칩니다.
 - 컴퓨터는 켜 둔 채 dog.codes를 열어 두거나 최소화해 두세요. 작업이나 원격 세션이 진행 중일 때는 dog.codes가 컴퓨터의 자동 절전을 막을 수 있으며, 이 옵션은 끌 수 있습니다.
 - 원격 데스크톱은 macOS, Windows 컴퓨터를 지원하며(Linux X11 및 Wayland는 실기기 테스트 예정), 필요한 화면·입력 권한은 운영 체제가 요청합니다.
+
+</details>
 
 <a id="getting-started"></a>
 
@@ -237,7 +278,6 @@ dog.codes는 각 에이전트의 로컬 프로세스 인터페이스에 연결�
 | --- | --- | --- |
 | Codex | 네이티브 `app-server`(JSON-RPC) | 데스크톱 클라이언트 + CLI |
 | Claude Code | 네이티브 `stream-json` | 데스크톱 클라이언트 + CLI |
-| Cursor | ACP(`cursor-agent acp`) | CLI |
 | Kimi Code | ACP(`kimi acp`) | CLI |
 | Grok Build | ACP(`grok agent stdio`) | CLI |
 | ZCode | 네이티브 `app-server`(내장 `zcode.cjs`) | 데스크톱 클라이언트(내장 CLI) |

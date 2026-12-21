@@ -1,32 +1,46 @@
-<!-- Keep feature scope aligned across README.md and .github/i18n/. Screenshots are shared PNG files. -->
 <div align="center">
 
-<img src="../../apps/desktop/src-tauri/icons/128x128@2x.png" alt="dog.codes" width="96" height="96" />
+<a href="https://dog.codes/"><img src="../../website/assets/banner.png" alt="dog.codes" width="100%" /></a>
 
-# dog.codes
+# 一個需求，多個 Agent 協作
 
-**所有 Coding Agent，一個工作台，隨時隨地指揮。**
+用一句話說明目標。dog.codes 讓不同電腦上的程式開發 Agent 自動分工，寫程式、跑測試、互相審查。
+
+[官網](https://dog.codes) · [下載](https://github.com/owlfy-ai/dogcodes/releases/latest) · [觀看示範](https://dog.codes/#workflow) · [功能](#features) · [手機遙控](#phone) · [開始使用](#getting-started)
 
 <a href="../../README.md">English</a> · <a href="../../.github/i18n/README.zh-CN.md">简体中文</a> · <strong>繁體中文</strong> · <a href="../../.github/i18n/README.ja.md">日本語</a> · <a href="../../.github/i18n/README.ko.md">한국어</a> · <a href="../../.github/i18n/README.es.md">Español</a> · <a href="../../.github/i18n/README.fr.md">Français</a> · <a href="../../.github/i18n/README.de.md">Deutsch</a> · <a href="../../.github/i18n/README.pt-BR.md">Português (Brasil)</a>
 
 </div>
 
-dog.codes 將程式開發 Agent、對話、程式碼變更與專案執行指令整合在同一個桌面應用程式。讓一個 Agent 實作功能，換另一個審查，再執行專案、準備提交，都能在同一個工作空間完成。離開辦公桌後，還能用手機繼續指揮這一切。
+## 從一句需求到驗證通過
 
-[官網](https://dog.codes) · [功能](#features) · [手機遙控](#phone) · [開始使用](#getting-started)
+用文字或語音告訴 Bot 你的需求。它會辨識專案，讓能同時做的任務平行執行，再把結果交給下一位 Agent。
+
+> 為訂單列表加上 CSV 匯出功能，只匯出篩選後的訂單。實際下載驗證，再審查程式碼。
+
+[![實作匯出 → 下載驗證 + 審查變更 → 修正篩選邏輯 → 重新測試](../../.github/images/readme/workflow.png)](https://dog.codes/#workflow)
+
+Claude Code 實作匯出後，Kimi 審查程式碼，Codex 同時下載驗證。發現 CSV 多了幾筆訂單，Bot 就把失敗案例交回 Claude Code 修正，再由 Codex 對照篩選結果複測。
+
+**[main 分支預覽 · 從原始碼執行](#getting-started)**
+
+| 任務編排 | dog.codes |
+| --- | --- |
+| **跨電腦協作** | 配對區域網路內的可信電腦，用 @ 指定電腦、專案或 Agent，結果回到目前對話。SSH 專案可逐一分享。 |
+| **開啟應用程式驗收** | 在瀏覽器檢查網頁，在桌面操作軟體，或在模擬器驗證手機應用程式。支援工具的 Agent 可以根據結果修正並重測。 |
+| **隨時掌握進度** | 在任務中心查看平行進度、暫停或恢復任務，了解重做原因。額度用完時，可由已授權的 Agent 接手。 |
 
 ## 支援的 Agent
 
-連接你已經使用的程式開發助手。以下 16 個 Agent 均已整合；可用模型、核准流程、用量資料與恢復能力會依 Agent 及安裝版本而異。請先透過各 Agent 的官方工具完成安裝與登入。
+連接你已經使用的程式開發助手。以下 15 個 Agent 均已整合；可用模型、核准流程、用量資料與恢復能力會依 Agent 及安裝版本而異。請先透過各 Agent 的官方工具完成安裝與登入。
 
 <p align="center">
   <a href="https://developers.openai.com/codex/"><img src="../../.github/images/readme/agents/codex.png" alt="Codex" height="36" /></a>
   <a href="https://code.claude.com/docs/en/overview"><img src="../../.github/images/readme/agents/claude-code.png" alt="Claude Code" height="36" /></a>
-  <a href="https://cursor.com/"><img src="../../.github/images/readme/agents/cursor.png" alt="Cursor" height="36" /></a>
   <a href="https://www.kimi.com/"><img src="../../.github/images/readme/agents/kimi.png" alt="Kimi Code" height="36" /></a>
   <a href="https://grok.com/"><img src="../../.github/images/readme/agents/grok.png" alt="Grok Build" height="36" /></a>
-  <br />
   <a href="https://z.ai/"><img src="../../.github/images/readme/agents/zcode.png" alt="ZCode" height="36" /></a>
+  <br />
   <a href="https://antigravity.google/"><img src="../../.github/images/readme/agents/antigravity.png" alt="Antigravity" height="36" /></a>
   <a href="https://www.codebuddy.ai/"><img src="../../.github/images/readme/agents/codebuddy.png" alt="CodeBuddy" height="36" /></a>
   <a href="https://www.workbuddy.cn/"><img src="../../.github/images/readme/agents/workbuddy.png" alt="WorkBuddy" height="36" /></a>
@@ -40,15 +54,14 @@ dog.codes 將程式開發 Agent、對話、程式碼變更與專案執行指令�
   <a href="https://qoder.com/"><img src="../../.github/images/readme/agents/qoder.png" alt="Qoder" height="36" /></a>
 </p>
 
-## 把開發流程放在一起
-
-![把開發流程放在一起](../images/readme/en/overview.png)
-
 <a id="features"></a>
 
 ## 功能
 
-### 多 Agent 無縫接續任務
+![把開發流程放在一起](../images/readme/en/overview.png)
+
+<details>
+<summary><strong>多 Agent 無縫接續任務</strong></summary>
 
 **同一個對話中可隨時更換執行的 Agent，自動交接上下文。**
 
@@ -58,9 +71,12 @@ dog.codes 將程式開發 Agent、對話、程式碼變更與專案執行指令�
 
 ![多 Agent 無縫接續任務](../images/readme/en/switch-agent.png)
 
-### 隨時掌握額度與用量
+</details>
 
-**集中管理 16 種 Coding Agent 的額度、用量、重置時間與版本。**
+<details>
+<summary><strong>隨時掌握額度與用量</strong></summary>
+
+**集中管理 15 種 Coding Agent 的額度、用量、重置時間與版本。**
 
 - 每個 Agent 的剩餘額度和重置時間一目了然，方便安排工作，把每一份 token 都用足。
 - 統一管理各 Agent 的版本，一鍵升級。
@@ -69,7 +85,10 @@ dog.codes 將程式開發 Agent、對話、程式碼變更與專案執行指令�
 
 ![隨時掌握額度與用量](../images/readme/en/usage.png)
 
-### 多 Agent 程式碼審查並修復
+</details>
+
+<details>
+<summary><strong>多 Agent 程式碼審查並修復</strong></summary>
 
 **指定另一個 Agent 審查剛修改的程式碼，減少潛在 bug 與設計缺陷，也可進行安全與效能分析。**
 
@@ -79,7 +98,10 @@ dog.codes 將程式開發 Agent、對話、程式碼變更與專案執行指令�
 
 ![多 Agent 程式碼審查並修復](../images/readme/en/review-fix.png)
 
-### 跨 Agent 分叉，平行比較方案
+</details>
+
+<details>
+<summary><strong>跨 Agent 分叉，平行比較方案</strong></summary>
 
 **從任意一輪分叉出新對話，交給另一個 Agent 嘗試不同思路，原對話不受影響。**
 
@@ -88,7 +110,10 @@ dog.codes 將程式開發 Agent、對話、程式碼變更與專案執行指令�
 
 ![跨 Agent 分叉，平行比較方案](../images/readme/en/fork.png)
 
-### 符合使用習慣的 Git 管理
+</details>
+
+<details>
+<summary><strong>符合使用習慣的 Git 管理</strong></summary>
 
 **高度貼近 VS Code 的 Git 操作邏輯，在側邊欄用熟悉的方式管理 Diff。**
 
@@ -97,7 +122,10 @@ dog.codes 將程式開發 Agent、對話、程式碼變更與專案執行指令�
 
 ![符合使用習慣的 Git 管理](../images/readme/en/git-changes.png)
 
-### 自動分析專案運行方式，一鍵執行
+</details>
+
+<details>
+<summary><strong>自動分析專案運行方式，一鍵執行</strong></summary>
 
 **自動分析專案的運行、除錯命令或腳本，轉成可點擊的快速啟動項。**
 
@@ -106,7 +134,10 @@ dog.codes 將程式開發 Agent、對話、程式碼變更與專案執行指令�
 
 ![自動分析專案運行方式，一鍵執行](../images/readme/en/run-project.png)
 
-### 多目錄專案支援
+</details>
+
+<details>
+<summary><strong>多目錄專案支援</strong></summary>
 
 **前端、後端、文件分散在不同目錄？一個會話全部交給 Agent。**
 
@@ -114,7 +145,10 @@ dog.codes 將程式開發 Agent、對話、程式碼變更與專案執行指令�
 
 ![多目錄專案支援](../images/readme/en/multi-folder.png)
 
-### 每一輪的用量明細一目了然
+</details>
+
+<details>
+<summary><strong>每一輪的用量明細一目了然</strong></summary>
 
 **每一輪的 token 消耗、上下文佔用、快取命中與快取用量清清楚楚。**
 
@@ -122,7 +156,10 @@ dog.codes 將程式開發 Agent、對話、程式碼變更與專案執行指令�
 
 ![每一輪的用量明細一目了然](../images/readme/en/turn-usage.png)
 
-### 在遠端主機上執行與管理 Agent
+</details>
+
+<details>
+<summary><strong>在遠端主機上執行與管理 Agent</strong></summary>
 
 **程式碼與 Agent 留在你自己的伺服器上，透過 SSH 連線，在同一個 dog.codes 工作區中完成遠端開發。**
 
@@ -133,21 +170,20 @@ dog.codes 將程式開發 Agent、對話、程式碼變更與專案執行指令�
 
 ![在遠端主機上一鍵安裝 Agent，管理額度與版本](../images/readme/en/remote-host-agents.png)
 
-![選擇遠端目錄建立專案，向主機上的 Cursor 下達開發任務](../images/readme/en/remote-host-project.png)
+</details>
 
-### 為所有 Agent 帶來 Codex 等級的 Computer Use 能力
+<details>
+<summary><strong>Browser Use · Computer Use · Phone Use</strong></summary>
 
-**讓原本無法操作電腦、自主驗證工作成果的 Agent 或 CLI，也具備像 Codex 一樣強大的電腦操作能力。**
+在瀏覽器檢查網頁，在桌面操作軟體，或在模擬器驗證手機應用程式。支援工具的 Agent 可以根據結果修正並重測。
 
 - Agent 能觀察桌面、開啟應用程式，在真實介面中點擊、輸入及捲動。
 - 串起開發與驗證：執行專案，在介面中重現問題，修改程式碼後回到軟體驗證結果。
 - 透過全域開關統一控制；電腦操作紀錄直接顯示在對話中，按 Esc 可中斷目前的前景操作。
 
-需要相容的 Agent/CLI 及系統權限。Pi 暫不支援；Mac 上此功能需要 macOS 13 或更新版本。
+需要相容的 CLI 和系統授權。Mac 上的電腦操作需要 macOS 13 以上，本機 Pi 需要 0.99.0 以上。
 
-![Cursor 操作電腦，驗證發票篩選與 CSV 匯出 — PC 端](../images/readme/en/computer-use.png)
-
-**開源 · 免費 · 跨平台**：MIT 授權，macOS 與 Windows 桌面版已發布，Linux 版待實機測試。
+</details>
 
 <a id="phone"></a>
 
@@ -158,6 +194,9 @@ dog.codes 將程式開發 Agent、對話、程式碼變更與專案執行指令�
 手機只需配對一次，下面的一切都能在任何地方完成。你的程式碼和 Agent 始終留在自己的電腦上。
 
 ![用手機指揮你的 Agent](../images/readme/en/phone-remote.png)
+
+<details>
+<summary><strong>手機遙控</strong></summary>
 
 - **接續對話或發起新對話。** 接著電腦上的任一對話繼續，也可以新增工作階段：選擇 Agent、模型和思考強度，即時查看串流輸出，還能搜尋、置頂、封存或分岔工作階段。
 
@@ -193,6 +232,8 @@ dog.codes 將程式開發 Agent、對話、程式碼變更與專案執行指令�
 - 手機能直連時直連，否則回退到 dog.codes 中繼服務，中繼只轉送加密資料。
 - 電腦需保持開機，dog.codes 保持開啟或最小化。有任務或遠端工作階段進行時，dog.codes 可以防止電腦自動睡眠，也可以關閉此選項。
 - 遠端桌面支援 macOS 和 Windows 電腦（Linux X11 與 Wayland 待實機測試）；系統會要求所需的螢幕與輸入權限。
+
+</details>
 
 <a id="getting-started"></a>
 
@@ -237,7 +278,6 @@ dog.codes 透過本機程序介面連接各個 Agent。ACP 指 Agent Client Prot
 | --- | --- | --- |
 | Codex | 原生 `app-server`（JSON-RPC） | 用戶端 + CLI |
 | Claude Code | 原生 `stream-json` | 用戶端 + CLI |
-| Cursor | ACP（`cursor-agent acp`） | CLI |
 | Kimi Code | ACP（`kimi acp`） | CLI |
 | Grok Build | ACP（`grok agent stdio`） | CLI |
 | ZCode | 原生 `app-server`（內建 `zcode.cjs`） | 用戶端（內建 CLI） |

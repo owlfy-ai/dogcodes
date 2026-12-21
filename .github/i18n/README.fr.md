@@ -1,32 +1,46 @@
-<!-- Keep feature scope aligned across README.md and .github/i18n/. Screenshots are shared PNG files. -->
 <div align="center">
 
-<img src="../../apps/desktop/src-tauri/icons/128x128@2x.png" alt="dog.codes" width="96" height="96" />
+<a href="https://dog.codes/"><img src="../../website/assets/banner.png" alt="dog.codes" width="100%" /></a>
 
-# dog.codes
+# Un objectif. Plusieurs agents.
 
-**Tous les agents de code. Un seul espace. Pilotez-les de partout.**
+Décrivez la fonctionnalité. dog.codes coordonne vos agents sur vos ordinateurs pour planifier, coder, tester et relire les changements.
+
+[Site web](https://dog.codes) · [Télécharger](https://github.com/owlfy-ai/dogcodes/releases/latest) · [Voir la démo](https://dog.codes/#workflow) · [Fonctionnalités](#features) · [Pilotage mobile](#phone) · [Premiers pas](#getting-started)
 
 <a href="../../README.md">English</a> · <a href="../../.github/i18n/README.zh-CN.md">简体中文</a> · <a href="../../.github/i18n/README.zh-TW.md">繁體中文</a> · <a href="../../.github/i18n/README.ja.md">日本語</a> · <a href="../../.github/i18n/README.ko.md">한국어</a> · <a href="../../.github/i18n/README.es.md">Español</a> · <strong>Français</strong> · <a href="../../.github/i18n/README.de.md">Deutsch</a> · <a href="../../.github/i18n/README.pt-BR.md">Português (Brasil)</a>
 
 </div>
 
-dog.codes réunit vos agents de programmation, conversations, modifications de code et commandes de projet dans une application de bureau. Faites implémenter une fonctionnalité par un agent, demandez une revue à un autre, puis lancez le projet et préparez un commit depuis le même espace. Quand vous quittez votre bureau, pilotez tout depuis votre téléphone.
+## De la demande au test réussi
 
-[Site web](https://dog.codes) · [Fonctionnalités](#features) · [Pilotage mobile](#phone) · [Premiers pas](#getting-started)
+Décrivez votre demande au Bot par écrit ou à voix haute. Il trouve le projet, lance les tâches indépendantes en parallèle et transmet les résultats à l’agent suivant.
+
+> Ajoute un export CSV des commandes filtrées. Vérifie le téléchargement et relis le code.
+
+[![Créer l’export → Tester le fichier + Relire le code → Corriger le filtre → Vérifier le CSV](../../.github/images/readme/workflow.png)](https://dog.codes/#workflow)
+
+Claude Code réalise l’export. Pendant la revue de Kimi, Codex repère des lignes en trop. Le Bot renvoie le cas à Claude Code pour correction, puis Codex compare le CSV à la liste filtrée.
+
+**[Aperçu sur main · Compiler les sources](#getting-started)**
+
+| Orchestration | dog.codes |
+| --- | --- |
+| **Reliez vos machines** | Associez vos ordinateurs de confiance sur le réseau local. Citez une machine, un projet ou un agent avec @ pour obtenir la réponse ici. Partagez les projets SSH séparément. |
+| **Testez dans l’application** | Utilisez le navigateur, le bureau ou un simulateur mobile. Les agents compatibles peuvent corriger les erreurs et répéter les tests. |
+| **Gardez la main** | Suivez, suspendez et reprenez les tâches en parallèle. Consultez la cause des reprises. Au bout du quota, un agent autorisé peut prendre le relais. |
 
 ## Agents pris en charge
 
-Connectez les agents que vous utilisez déjà. Les 16 intégrations ci-dessous sont implémentées ; les modèles, autorisations, données de consommation et fonctions de reprise varient selon l’agent et sa version. Installez chaque agent et connectez-vous avec ses outils officiels.
+Connectez les agents que vous utilisez déjà. Les 15 intégrations ci-dessous sont implémentées ; les modèles, autorisations, données de consommation et fonctions de reprise varient selon l’agent et sa version. Installez chaque agent et connectez-vous avec ses outils officiels.
 
 <p align="center">
   <a href="https://developers.openai.com/codex/"><img src="../../.github/images/readme/agents/codex.png" alt="Codex" height="36" /></a>
   <a href="https://code.claude.com/docs/en/overview"><img src="../../.github/images/readme/agents/claude-code.png" alt="Claude Code" height="36" /></a>
-  <a href="https://cursor.com/"><img src="../../.github/images/readme/agents/cursor.png" alt="Cursor" height="36" /></a>
   <a href="https://www.kimi.com/"><img src="../../.github/images/readme/agents/kimi.png" alt="Kimi Code" height="36" /></a>
   <a href="https://grok.com/"><img src="../../.github/images/readme/agents/grok.png" alt="Grok Build" height="36" /></a>
-  <br />
   <a href="https://z.ai/"><img src="../../.github/images/readme/agents/zcode.png" alt="ZCode" height="36" /></a>
+  <br />
   <a href="https://antigravity.google/"><img src="../../.github/images/readme/agents/antigravity.png" alt="Antigravity" height="36" /></a>
   <a href="https://www.codebuddy.ai/"><img src="../../.github/images/readme/agents/codebuddy.png" alt="CodeBuddy" height="36" /></a>
   <a href="https://www.workbuddy.cn/"><img src="../../.github/images/readme/agents/workbuddy.png" alt="WorkBuddy" height="36" /></a>
@@ -40,15 +54,14 @@ Connectez les agents que vous utilisez déjà. Les 16 intégrations ci-dessous s
   <a href="https://qoder.com/"><img src="../../.github/images/readme/agents/qoder.png" alt="Qoder" height="36" /></a>
 </p>
 
-## Tout votre travail au même endroit
-
-![Tout votre travail au même endroit](../images/readme/en/overview.png)
-
 <a id="features"></a>
 
 ## Fonctionnalités
 
-### Passez le relais entre agents sans interruption
+![Tout votre travail au même endroit](../images/readme/en/overview.png)
+
+<details>
+<summary><strong>Passez le relais entre agents sans interruption</strong></summary>
 
 **Changez à tout moment l'agent qui exécute la même conversation ; le contexte est transmis automatiquement.**
 
@@ -58,9 +71,12 @@ Connectez les agents que vous utilisez déjà. Les 16 intégrations ci-dessous s
 
 ![Passez le relais entre agents sans interruption](../images/readme/en/switch-agent.png)
 
-### Quotas et consommation en un coup d'œil
+</details>
 
-**Suivez quotas, consommation, heures de réinitialisation et versions des 16 agents de code pris en charge, au même endroit.**
+<details>
+<summary><strong>Quotas et consommation en un coup d'œil</strong></summary>
+
+**Suivez quotas, consommation, heures de réinitialisation et versions des 15 agents de code pris en charge, au même endroit.**
 
 - Voyez le quota restant et l'heure de réinitialisation de chaque agent, planifiez votre travail et faites compter chaque token.
 - Gérez les versions des agents au même endroit et mettez-les à jour en un clic.
@@ -69,7 +85,10 @@ Connectez les agents que vous utilisez déjà. Les 16 intégrations ci-dessous s
 
 ![Quotas et consommation en un coup d'œil](../images/readme/en/usage.png)
 
-### Revue et correction de code entre agents
+</details>
+
+<details>
+<summary><strong>Revue et correction de code entre agents</strong></summary>
 
 **Demandez à un autre agent de relire le code qui vient d'être modifié pour repérer bugs et défauts de conception, ou de mener une analyse de sécurité ou de performance.**
 
@@ -79,7 +98,10 @@ Connectez les agents que vous utilisez déjà. Les 16 intégrations ci-dessous s
 
 ![Revue et correction de code entre agents](../images/readme/en/review-fix.png)
 
-### Bifurquez d'un agent à l'autre et comparez les approches
+</details>
+
+<details>
+<summary><strong>Bifurquez d'un agent à l'autre et comparez les approches</strong></summary>
 
 **Créez une nouvelle conversation à partir de n'importe quel tour et laissez un autre agent essayer une autre idée, sans toucher à l'originale.**
 
@@ -88,7 +110,10 @@ Connectez les agents que vous utilisez déjà. Les 16 intégrations ci-dessous s
 
 ![Bifurquez d'un agent à l'autre et comparez les approches](../images/readme/en/fork.png)
 
-### Une gestion Git qui vous est familière
+</details>
+
+<details>
+<summary><strong>Une gestion Git qui vous est familière</strong></summary>
 
 **Des opérations Git très proches de VS Code, pour gérer le Diff dans la barre latérale comme d'habitude.**
 
@@ -97,7 +122,10 @@ Connectez les agents que vous utilisez déjà. Les 16 intégrations ci-dessous s
 
 ![Une gestion Git qui vous est familière](../images/readme/en/git-changes.png)
 
-### Découvrez comment lancer un projet, puis lancez-le en un clic
+</details>
+
+<details>
+<summary><strong>Découvrez comment lancer un projet, puis lancez-le en un clic</strong></summary>
 
 **dog.codes analyse la façon dont un projet s'exécute et se débogue, et transforme ces commandes et scripts en entrées de lancement cliquables.**
 
@@ -106,7 +134,10 @@ Connectez les agents que vous utilisez déjà. Les 16 intégrations ci-dessous s
 
 ![Découvrez comment lancer un projet, puis lancez-le en un clic](../images/readme/en/run-project.png)
 
-### Projets multi-dossiers
+</details>
+
+<details>
+<summary><strong>Projets multi-dossiers</strong></summary>
 
 **Frontend, backend et documentation dans des dossiers séparés ? Confiez-les tous à l'agent dans une seule conversation.**
 
@@ -114,7 +145,10 @@ Connectez les agents que vous utilisez déjà. Les 16 intégrations ci-dessous s
 
 ![Projets multi-dossiers](../images/readme/en/multi-folder.png)
 
-### Consommation par tour, en toute clarté
+</details>
+
+<details>
+<summary><strong>Consommation par tour, en toute clarté</strong></summary>
 
 **Consultez la consommation de tokens, l'occupation du contexte, les succès de cache et l'utilisation du cache de chaque tour.**
 
@@ -122,7 +156,10 @@ Connectez les agents que vous utilisez déjà. Les 16 intégrations ci-dessous s
 
 ![Consommation par tour, en toute clarté](../images/readme/en/turn-usage.png)
 
-### Exécutez et gérez vos agents sur des hôtes distants
+</details>
+
+<details>
+<summary><strong>Exécutez et gérez vos agents sur des hôtes distants</strong></summary>
 
 **Gardez votre code et vos agents sur vos propres serveurs. Connectez-vous en SSH et développez à distance depuis le même espace de travail dog.codes.**
 
@@ -133,21 +170,20 @@ Connectez les agents que vous utilisez déjà. Les 16 intégrations ci-dessous s
 
 ![Installez des agents et gérez leurs quotas et versions sur un hôte distant](../images/readme/en/remote-host-agents.png)
 
-![Choisissez un répertoire distant et confiez une tâche de développement à Cursor sur cet hôte](../images/readme/en/remote-host-project.png)
+</details>
 
-### Computer Use au niveau de Codex pour tous les agents
+<details>
+<summary><strong>Browser Use · Computer Use · Phone Use</strong></summary>
 
-**Offrez aux agents et aux CLI qui ne peuvent pas piloter votre ordinateur ni vérifier eux-mêmes leur travail des capacités de contrôle aussi puissantes que celles de Codex.**
+Utilisez le navigateur, le bureau ou un simulateur mobile. Les agents compatibles peuvent corriger les erreurs et répéter les tests.
 
 - L’agent peut observer le bureau, ouvrir des applications, cliquer, saisir du texte et faire défiler de vraies interfaces.
 - Bouclez le cycle de développement : lancez le projet, reproduisez le problème dans l’interface, corrigez le code, puis revenez dans l’application pour vérifier le résultat.
 - Un interrupteur global contrôle la fonction. Les actions apparaissent dans la conversation ; Échap interrompt l’opération en cours au premier plan.
 
-Nécessite un agent/CLI compatible et les autorisations système. Pi n’est pas pris en charge ; sur Mac, cette fonction nécessite macOS 13 ou une version ultérieure.
+CLI compatible et autorisations système requises. Sur Mac, Computer Use nécessite macOS 13 ou ultérieur. Pi en local nécessite la version 0.99.0 ou ultérieure.
 
-![Cursor pilote l’ordinateur pour vérifier les filtres de factures et l’export CSV — bureau](../images/readme/en/computer-use.png)
-
-**Open source · Gratuit · Multiplateforme** : sous licence MIT, applications de bureau publiées pour macOS et Windows ; Linux est en attente de tests sur machine réelle.
+</details>
 
 <a id="phone"></a>
 
@@ -158,6 +194,9 @@ Nécessite un agent/CLI compatible et les autorisations système. Pi n’est pas
 Appairez un téléphone une seule fois et faites tout ce qui suit de n’importe où. Votre code et vos agents restent sur votre ordinateur.
 
 ![Pilotez vos agents depuis votre téléphone](../images/readme/en/phone-remote.png)
+
+<details>
+<summary><strong>Mobile</strong></summary>
 
 - **Reprenez ou démarrez des conversations.** Reprenez n’importe quelle conversation de votre ordinateur ou lancez-en une nouvelle : choisissez l’agent, le modèle et le niveau de raisonnement, suivez la sortie en direct, puis recherchez, épinglez, archivez ou bifurquez des sessions.
 
@@ -193,6 +232,8 @@ Appairez un téléphone une seule fois et faites tout ce qui suit de n’importe
 - Le téléphone se connecte directement quand c’est possible, sinon il passe par le service de relais dog.codes, qui ne fait que transmettre du trafic chiffré.
 - Votre ordinateur reste allumé avec dog.codes ouvert ou réduit. Tant qu’un travail ou une session à distance est actif, dog.codes peut empêcher la mise en veille automatique ; vous pouvez le désactiver.
 - Le bureau à distance fonctionne avec les ordinateurs macOS et Windows (Linux avec X11 et Wayland est en attente de tests sur machine réelle) ; votre système d’exploitation demande les autorisations d’écran et de saisie nécessaires.
+
+</details>
 
 <a id="getting-started"></a>
 
@@ -237,7 +278,6 @@ dog.codes se connecte à chaque agent par son interface de processus local. ACP 
 | --- | --- | --- |
 | Codex | `app-server` natif (JSON-RPC) | Client de bureau + CLI |
 | Claude Code | `stream-json` natif | Client de bureau + CLI |
-| Cursor | ACP (`cursor-agent acp`) | CLI |
 | Kimi Code | ACP (`kimi acp`) | CLI |
 | Grok Build | ACP (`grok agent stdio`) | CLI |
 | ZCode | `app-server` natif (`zcode.cjs` intégré) | Client de bureau (CLI intégrée) |
