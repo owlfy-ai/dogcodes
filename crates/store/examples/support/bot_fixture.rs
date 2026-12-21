@@ -30,6 +30,7 @@ pub async fn propose(
             project_id,
             workflow_id: None,
             text: goal.into(),
+            attachments: vec![],
         },
     )
     .await?;

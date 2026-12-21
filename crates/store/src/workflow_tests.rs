@@ -54,6 +54,7 @@ async fn test_plan(core: &Arc<Core>, path: &str) -> Plan {
         },
     });
     Plan {
+        attachments: vec![],
         schedule: None,
         bot_id: None,
         full_access: false,
@@ -2672,6 +2673,7 @@ async fn bot_runtime_switch_preserves_context_and_rejects_stale_or_unavailable_s
     assert_eq!(wait_bot(&reopened).await["items"], inbox["items"]);
 }
 
+mod attachments;
 mod delivery;
 #[cfg(unix)]
 mod orchestrators;

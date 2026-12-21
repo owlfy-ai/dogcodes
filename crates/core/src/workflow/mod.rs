@@ -1,5 +1,6 @@
 //! Scheduling and replay for project-scoped workflows.
 mod api;
+mod attachments;
 mod bot;
 pub mod coordinator;
 pub use api::WorkflowCall;
@@ -79,7 +80,7 @@ pub enum Change {
         step: delivery::Step,
     },
     Started {
-        plan: Plan,
+        plan: Box<Plan>,
         actor: ActorRef,
     },
     Claimed {
@@ -192,6 +193,7 @@ pub fn apply(
         let Change::Started { plan, actor } = change else {
             return Err(invalid("missing workflow start"));
         };
+        let plan = *plan;
         scheduler::validate(&plan)?;
         if actor == ActorRef::SystemRecovery
             || (plan.requires_devices() && actor != ActorRef::LocalUser)

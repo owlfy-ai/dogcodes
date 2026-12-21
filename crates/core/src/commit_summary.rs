@@ -71,8 +71,11 @@ pub(super) enum TextPurpose {
         server: Option<driver_api::AppMcp>,
         system: String,
         thinking: Option<String>,
+        images: Vec<agent_domain::PromptAttachment>,
     },
 }
+
+const IMAGES_UNSEEN: &str = "\n\nThe attached images could not be shown to you because this model does not accept images. Say so if the answer depends on them. Agents you assign still receive them.";
 
 /// Both uses have the same bounded text collector and native retirement.
 pub(super) async fn run_text_session(
@@ -123,6 +126,10 @@ pub(super) async fn run_text_session_typed(
     purpose: TextPurpose,
 ) -> Result<String, TextError> {
     let requested = model.map(str::to_owned);
+    let images = match &purpose {
+        TextPurpose::Bot { images, .. } => images.clone(),
+        TextPurpose::Commit { .. } => vec![],
+    };
     let driver = if matches!(purpose, TextPurpose::Bot { .. }) {
         driver.orchestrator_driver()
     } else {
@@ -148,6 +155,7 @@ pub(super) async fn run_text_session_typed(
                     system,
                     thinking,
                     server,
+                    ..
                 } => {
                     start.check()?;
                     // The runtime validated the exact installation's model catalog.
@@ -204,19 +212,25 @@ pub(super) async fn run_text_session_typed(
     let handle = session.handle().clone();
     let cwd = session.directory().to_string_lossy().into_owned();
     let result = tokio::time::timeout(std::time::Duration::from_mins(2), async {
-        let mut stream = driver
-            .prompt(
-                &handle,
-                PromptRequest {
-                    attachments: vec![],
-                    permission_mode: None,
-                    additional_directories: vec![],
-                    working_directory: cwd,
-                    context: vec![],
-                    prompt,
-                },
-            )
-            .await?;
+        let mut request = PromptRequest {
+            attachments: images,
+            permission_mode: None,
+            additional_directories: vec![],
+            working_directory: cwd,
+            context: vec![],
+            prompt,
+        };
+        let mut stream = match driver.prompt(&handle, request.clone()).await {
+            // Refused before the turn began, so the same session can still answer.
+            Err(driver_api::DriverError::CapabilityUnavailable(_))
+                if !request.attachments.is_empty() =>
+            {
+                request.attachments.clear();
+                request.prompt.push_str(IMAGES_UNSEEN);
+                driver.prompt(&handle, request).await?
+            }
+            other => other?,
+        };
         let mut text = SummaryText::default();
         while let Some(event) = stream.next().await {
             match event? {

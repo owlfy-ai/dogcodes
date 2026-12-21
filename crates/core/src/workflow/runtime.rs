@@ -79,6 +79,8 @@ pub(super) struct OrchestratorRuntime {
     model: Option<String>,
     thinking: Option<String>,
     pub(super) server: Option<driver_api::AppMcp>,
+    /// Shown to the model with every prompt of this turn.
+    pub(super) images: Vec<agent_domain::PromptAttachment>,
     pub(super) driver: Arc<dyn driver_api::AgentDriver>,
 }
 
@@ -221,6 +223,7 @@ impl OrchestratorRuntime {
             executor,
             driver,
             server: None,
+            images: vec![],
             model: profile.model.clone(),
             thinking: profile.thinking.clone(),
         })
@@ -272,6 +275,7 @@ impl OrchestratorRuntime {
             .await
             {
                 next.remaining = Some(remaining);
+                next.images = std::mem::take(&mut self.images);
                 *self = next;
                 return true;
             }
@@ -297,6 +301,7 @@ impl OrchestratorRuntime {
                 server: self.server.clone(),
                 system,
                 thinking: self.thinking.clone(),
+                images: self.images.clone(),
             },
         )
         .await

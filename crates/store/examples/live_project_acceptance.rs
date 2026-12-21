@@ -153,6 +153,7 @@ async fn main() -> Result<(), Error> {
         ),
     ];
     let plan = Plan {
+        attachments: vec![],
         schedule: None,
         bot_id: None,
         full_access: false,

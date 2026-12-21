@@ -247,6 +247,7 @@ async fn plan(
         ),
     ];
     Ok(Plan {
+        attachments: vec![],
         schedule: None,
         bot_id: None,
         full_access: false,

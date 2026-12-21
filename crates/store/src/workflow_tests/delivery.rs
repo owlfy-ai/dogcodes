@@ -451,8 +451,27 @@ impl AgentDriver for Worker {
     ) -> Result<DriverEventStream, DriverError> {
         let provider = self.0.provider_id.as_str();
         let text = if matches!(provider, "fake" | "fake-alt") {
-            let input: Value = serde_json::from_str(&r.prompt).unwrap();
-            if input["user"] == "trigger quota" || input["user"] == "trigger failure" {
+            let (body, unseen) = match r.prompt.split_once("\n\nThe attached images") {
+                Some((body, _)) => (body, true),
+                None => (r.prompt.as_str(), false),
+            };
+            let input: Value = serde_json::from_str(body).unwrap();
+            if input["user"] == "图片不支持" && !r.attachments.is_empty() {
+                return Err(DriverError::CapabilityUnavailable("no images".into()));
+            }
+            if let Some(files) = input["attachments"].as_array()
+                && input["user"] != "按附件派发"
+            {
+                assert!(!r.prompt.contains("\"path\""), "location leaked");
+                let shown = r.attachments.iter().map(|a| a.name.as_str());
+                format!(
+                    "shown={:?} unseen={unseen} files={}",
+                    shown.collect::<Vec<_>>(),
+                    json!(files)
+                )
+            } else if input["user"] == "按附件派发" {
+                json!({"tool":"dispatch","arguments":{"projectKey":input["projects"][0]["key"],"goal":"按附件检查","nodes":[{"id":"look","agent":input["agents"][0]["key"],"kind":"review","instruction":"查看 shot.png","inputs":[]}]}}).to_string()
+            } else if input["user"] == "trigger quota" || input["user"] == "trigger failure" {
                 if provider == "fake" && self.0.account_id.is_none() {
                     if input["user"] == "trigger failure" {
                         return Err(DriverError::CapabilityUnavailable("session failed".into()));

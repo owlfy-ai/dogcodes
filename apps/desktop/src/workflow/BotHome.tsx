@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { CoreClient, ProjectSummary, TaskSummary } from "@dogcodes/protocol";
+import { isTauri } from "@tauri-apps/api/core";
+import type { CoreClient, ProjectSummary, PromptAttachment, TaskSummary } from "@dogcodes/protocol";
 import { ulid } from "ulid";
 import { RemoteTask, type RemoteProposal } from "./RemoteTask";
 import { BotAvatar } from "./BotAvatar";
@@ -8,7 +9,13 @@ import { enabledAgents, readAgentPreferences } from "../agentPreferences";
 import { ProjectPicker } from "../ProjectPicker";
 import { SentPrompt } from "../composer/SentPrompt";
 import { ComposerForm } from "../composer/ComposerForm";
+import { ComposerControls } from "../composer/ComposerControls";
+import { useFileDrop } from "../composer/useFileDrop";
 import { ComposerVoiceInput } from "../ComposerVoiceInput";
+import { useVoiceDraft } from "../voiceDraft";
+import { AttachmentPreviews, SentAttachments, useAttachments, type Attachment } from "../attachments";
+import { AttachmentUploadRecovery } from "../AttachmentUploadRecovery";
+import { userFacingError } from "../userFacingError";
 import { ConfirmDialog } from "../AppDialog";
 import { LoadingStatus } from "../LoadingStatus";
 import { MarkdownMessage } from "../MarkdownMessage";
@@ -55,6 +62,7 @@ export type Item = {
     requestId?: string;
     nodes?: DraftNode[];
     text?: string;
+    attachments?: PromptAttachment[];
     name?: string;
     node?: string;
     result?: string;
@@ -191,6 +199,9 @@ export function BotHome({
   useEffect(() => {
     setEditing(null);
   }, [page]);
+  const attachments = useAttachments(client);
+  const fileDrop = useFileDrop({ lang: resolvedLanguage, disabled: busy, add: attachments.add, insertText: (more) => setText((value) => value + more) });
+  const dictate = useVoiceDraft(text, setText);
   const [error, setError] = useState("");
   const [profileError, setProfileError] = useState("");
   const [inboxError, setInboxError] = useState("");
@@ -390,7 +401,8 @@ export function BotHome({
   }
   async function send(composed?: string) {
     const message = composed ?? text.trim();
-    if (!message || busy || pending || !settings || runtimes.loading) return;
+    const files = attachments.items.map((item) => item.id);
+    if ((!message && !files.length) || attachments.pending || busy || pending || !settings || runtimes.loading) return;
     const primary = settings.profile.executor ?? runtimes.automatic;
     if (!primary) {
       setError(runtimes.enabled.length ? c.chooseHint : c.noAgent);
@@ -403,12 +415,20 @@ export function BotHome({
     setError("");
     setBusy(true);
     try {
+      let prepared: PromptAttachment[];
+      try {
+        prepared = await attachments.prepare();
+      } catch (e) {
+        setError(userFacingError(e, c.notSent));
+        return;
+      }
       const body = {
         action: "send",
         text: message,
         version: settings.version,
         projectId: projectId || null,
         workflowId: workflow?.id ?? null,
+        ...(prepared.length ? { attachments: prepared } : {}),
       };
       const key = JSON.stringify(body);
       if (sending.current?.key !== key) sending.current = { key, id: commandId() };
@@ -416,6 +436,7 @@ export function BotHome({
       await request({ type: "bot", request: { ...body, requestId: sending.current.id } });
       sending.current = null;
       setText("");
+      attachments.consume(files);
       setPending(true);
       follow.current = true;
       reload((r) => r + 1);
@@ -426,7 +447,7 @@ export function BotHome({
       setBusy(false);
     }
   }
-  const drafts = useRef(new Map<number, {text:string; scope:string; linked:string|null}>());
+  const drafts = useRef(new Map<number, {text:string; files:Attachment[]; scope:string; linked:string|null}>());
   async function startTopic(resume?: number) {
     if (busy || pending) return false;
     setBusy(true);
@@ -434,7 +455,7 @@ export function BotHome({
       await request({ type: "bot", request: resume === undefined
         ? { action: "reset", requestId: commandId() }
         : { action: "resume_chat", requestId: commandId(), thread:resume } });
-      drafts.current.set(thread,{text,scope,linked});
+      drafts.current.set(thread,{text,files:attachments.items,scope,linked});
       const draft = resume === undefined ? undefined : drafts.current.get(resume);
       const previous = resume === undefined ? undefined :
         feed.slice().reverse().find(row=>(row.thread ?? 0)===resume && row.event==="bot.user");
@@ -444,6 +465,7 @@ export function BotHome({
       link(draft ? draft.linked : previous?.data.workflowId ?? null);
       setScope(draft?.scope ?? previous?.data.projectId ?? "");
       setText(draft?.text ?? "");
+      attachments.replace(draft?.files ?? []);
       setError("");
       input.current?.focus();
       follow.current = true;
@@ -676,6 +698,7 @@ export function BotHome({
             {[...sources].join(" + ") || c.noProject} · {time}
           </small>
           {data.text && (event === "bot.user" ? <SentPrompt text={data.text} /> : <p>{data.text}</p>)}
+          {!!data.attachments?.length && <SentAttachments items={data.attachments} />}
           {!!toolLabels.length && <small>{toolLabels.join(" · ")}</small>}
           {reply?.error && reply.saved && <small>{c.saved} · {reply.saved.projectId ? a.scoped : a.global}</small>}
           {reply?.decision && (
@@ -769,9 +792,10 @@ export function BotHome({
       activeRun.state === "running" &&
       activeRun.runId === liveStep.binding?.runId &&
       activeRun.turnId === liveStep.binding?.turnId);
-  const recent = new Map(Array.from(chats, ([id, row]) => [id, row.data.text ?? c.chat]));
+  const recent = new Map(Array.from(chats, ([id, row]) => [id, row.data.text || row.data.attachments?.[0]?.name || c.chat]));
   for (const [id, draft] of drafts.current) {
-    if (!recent.has(id) && id !== thread && draft.text.trim()) recent.set(id, draft.text);
+    const label = draft.text.trim() || draft.files[0]?.name;
+    if (!recent.has(id) && id !== thread && label) recent.set(id, label);
   }
   const title = selected?.action === "instruct" ? c.check : selected ? detail[selected.action] : c.control;
   return (
@@ -782,7 +806,9 @@ export function BotHome({
       recent={Array.from(recent, ([id,label])=>({id,label,current:thread===id && home,
         select:()=>id===thread ? showChat() : void startTopic(id)})).reverse()}
       more={more} older={()=>void older()}/>
-    <section style={home ? undefined : {display:"none"}} className={"bot-home" + (!items.length && !spinner.pending && !pending ? " bot-start" : "")}>
+    <section style={home ? undefined : {display:"none"}} className={"bot-home" + (!items.length && !spinner.pending && !pending ? " bot-start" : "")} {...fileDrop.target}>
+      {fileDrop.elements}
+      <AttachmentUploadRecovery busy={busy} attachedIds={[...drafts.current.values()].flatMap((draft) => draft.files).concat(attachments.items).map((item) => item.id)} />
       {editing && settings && (
         <BotSettings client={client} initial={settings} request={request} section={editing}
           returnFocus={editTrigger}
@@ -829,7 +855,7 @@ export function BotHome({
         {!spinner.pending && !items.length && !pending && (
           <div className="bot-empty welcome-stage">
             <BotAvatar className="welcome-logo" avatar={profile?.avatar} />
-            <h2>{c.welcome}</h2>
+            <h2>{profile?.name ?? "DogCodes"}</h2>
             <p>{c.hint}</p>
           </div>
         )}
@@ -893,15 +919,25 @@ export function BotHome({
             )}
           </div>
           <ComposerForm context={{
-              scope: "bot:" + (botId ?? "default") + ":" + thread + ":" + projectId, bot: true, project: shownProject, projects, tasks, timeline: [], client,
+              scope: "bot:" + (botId ?? "default") + ":" + thread + ":" + projectId, bot: true, hasAttachments: attachments.items.length > 0, project: shownProject, projects, tasks, timeline: [], client,
               botMessages: items.filter(item=>item.event==="bot.user" || item.event==="bot.reply")
                 .map(item=>({id:String(item.sequence),text:item.data.response?.text ?? item.data.text ?? ""})),
               agents: runtimes.options, current: profile?.executor ?? runtimes.automatic, start: () => void startTopic(),
               memory: () => setEditing("memory"),
             }}
             submit={(event, message) => { event.preventDefault(); void send(message); }}
-            inputRef={input} draft={text} edit={setText} label={c.chat} placeholder={c.placeholder} disabled={busy}>
-            <footer className="composer-controls">
+            inputRef={input} draft={text} edit={setText} label={c.chat} placeholder={c.placeholder} disabled={busy}
+            before={<>
+              <AttachmentPreviews items={attachments.items} remove={attachments.remove} disabled={busy} />
+              {attachments.error && <p className="error" role="alert">{attachments.error}</p>}
+            </>}>
+            <ComposerControls
+              lang={resolvedLanguage}
+              onAddAttachment={fileDrop.choose}
+              attachDisabled={busy}
+              voiceInput={isTauri() ? <ComposerVoiceInput key={thread} disabled={busy} lang={resolvedLanguage} onTranscript={dictate} /> : undefined}
+              send={{ waiting: attachments.pending > 0, disabled: busy || pending || !settings || runtimes.loading || attachments.pending > 0 || (!text.trim() && !attachments.items.length) }}
+            >
               {profile && (
                 <BotModelPicker
                   runtimes={runtimes}
@@ -911,24 +947,7 @@ export function BotHome({
                   choose={(next) => void chooseRuntime(next)}
                 />
               )}
-              <span className="spacer" />
-              <ComposerVoiceInput
-                disabled={busy}
-                lang={resolvedLanguage}
-                onTranscript={(s) => setText((t) => (t ? t + " " + s : s))}
-              />
-              <button
-                className="send composer-submit"
-                type="submit"
-                aria-label={c.send}
-                data-tooltip={c.send}
-                disabled={busy || pending || !settings || runtimes.loading || !text.trim()}
-              >
-                <svg viewBox="0 0 20 20" aria-hidden="true">
-                  <path d="M10 16V4m-5 5 5-5 5 5" />
-                </svg>
-              </button>
-            </footer>
+            </ComposerControls>
           </ComposerForm>
         </div>
       </div>

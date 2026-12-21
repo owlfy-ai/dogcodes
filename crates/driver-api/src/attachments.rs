@@ -6,12 +6,13 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 const MAX_BYTES: u64 = 25 * 1024 * 1024;
+const MAX_ITEMS: usize = 16;
 fn invalid(message: &str) -> DriverError {
     DriverError::CapabilityUnavailable(message.into())
 }
 
 pub async fn validate(items: &[PromptAttachment]) -> Result<(), DriverError> {
-    if items.len() > 16 {
+    if items.len() > MAX_ITEMS {
         return Err(invalid("backendText.attachmentsTooMany"));
     }
     let mut total = 0_u64;
@@ -49,6 +50,18 @@ pub async fn validate(items: &[PromptAttachment]) -> Result<(), DriverError> {
         }
     }
     Ok(())
+}
+/// Adds `extra` in order while the message stays within the limits of [`validate`].
+pub fn extend_within_limits(items: &mut Vec<PromptAttachment>, extra: &[PromptAttachment]) {
+    let size = |item: &PromptAttachment| item.integrity.as_ref().map_or(0, |v| v.byte_length);
+    let mut total: u64 = items.iter().map(size).sum();
+    for item in extra {
+        if items.len() >= MAX_ITEMS || total.saturating_add(size(item)) > MAX_BYTES {
+            break;
+        }
+        total += size(item);
+        items.push(item.clone());
+    }
 }
 #[must_use]
 pub fn is_image(item: &PromptAttachment) -> bool {

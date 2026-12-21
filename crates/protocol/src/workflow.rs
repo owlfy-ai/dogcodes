@@ -64,6 +64,9 @@ pub struct Plan {
     pub nodes: Vec<Node>,
     #[serde(default)]
     pub memories: Vec<MemoryRef>,
+    /// Files the user gave the Bot with this request. Every step receives them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<agent_domain::PromptAttachment>,
 }
 
 impl Plan {

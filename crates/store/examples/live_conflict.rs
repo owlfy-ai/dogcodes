@@ -305,6 +305,7 @@ async fn main() -> Result<(), Error> {
         nodes[1].permission_mode = "desktop-approvals".into();
     }
     let plan = Plan {
+        attachments: vec![],
         schedule: None,
         bot_id: None,
         full_access: false,

@@ -161,6 +161,7 @@ pub(super) struct Turn<'a> {
     pub agents: Vec<AgentEntry>,
     pub selected: Option<&'a Workflow>,
     pub user: &'a str,
+    pub attachments: Vec<agent_domain::PromptAttachment>,
     pub prompt: Value,
     pub system: String,
 }
@@ -269,6 +270,12 @@ impl Core {
         else {
             return Ok(json!({"error":"runtime_unavailable"}));
         };
+        runtime.images = turn
+            .attachments
+            .iter()
+            .filter(|item| driver_api::attachments::is_image(item))
+            .cloned()
+            .collect();
         let primary = runtime.executor.clone();
         let mut draft = super::mcp::Draft::resume(self, profile.bot_id.as_deref(), &turn).await;
         let mut corrected = None;
@@ -530,7 +537,7 @@ impl Core {
                             project,
                             &turn.agents,
                             intent,
-                            (delivery, supervision, profile, schedule),
+                            (delivery, supervision, profile, schedule, &turn.attachments),
                             turn.paired
                                 || draft.rejected
                                 || corrected.is_some()

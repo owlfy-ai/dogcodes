@@ -54,7 +54,9 @@ export function useAttachments(client?: CoreClient, initial: Attachment[] = []) 
   const [pending, setPending] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const generation = useRef(0);
-  const clear = useCallback(() => { generation.current++; setItems([]); setError(null); }, []);
+  /** Shows another draft's attachments; files still being read for this one are dropped. */
+  const replace = useCallback((next: Attachment[]) => { generation.current++; setItems(next); setError(null); }, []);
+  const clear = useCallback(() => replace([]), [replace]);
   const consume = useCallback((ids: string[]) => {
     ids.forEach(attachmentUploads.forget);
     const sent = new Set(ids);
@@ -89,7 +91,7 @@ export function useAttachments(client?: CoreClient, initial: Attachment[] = []) 
     }
     return prepared;
   };
-  return { items, pending, error, add, clear, consume, prepare, remove: (id: string) => setItems(previous => previous.filter(item => item.id !== id)) };
+  return { items, pending, error, add, clear, replace, consume, prepare, remove: (id: string) => setItems(previous => previous.filter(item => item.id !== id)) };
 
 }
 async function readAttachment(path: string) {

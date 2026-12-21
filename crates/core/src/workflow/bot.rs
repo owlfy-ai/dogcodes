@@ -113,6 +113,9 @@ pub enum BotCall {
         project_id: Option<ProjectId>,
         workflow_id: Option<WorkflowId>,
         text: String,
+        /// Copies kept by this app. Only the local user can attach files.
+        #[serde(default)]
+        attachments: Vec<agent_domain::PromptAttachment>,
     },
     Instruct {
         id: WorkflowId,
@@ -255,6 +258,7 @@ impl Core {
                 request_id,
                 version,
                 text,
+                attachments: vec![],
                 project_id: None,
                 workflow_id: None,
             },
@@ -795,10 +799,19 @@ impl Core {
                 project_id,
                 workflow_id,
                 text,
+                attachments,
             } => {
                 let text = text.trim().to_owned();
-                self.check_bot_text(&text)?;
+                if attachments.is_empty() || !text.is_empty() {
+                    self.check_bot_text(&text)?;
+                }
+                if !attachments.is_empty() && (actor != &ActorRef::LocalUser || origin.lan) {
+                    return Err(invalid("local attachments required"));
+                }
                 let mut payload = json!({"requestId":request_id,"version":version,"projectId":project_id,"workflowId":workflow_id,"text":text});
+                if !attachments.is_empty() {
+                    payload["attachments"] = json!(attachments);
+                }
                 if origin.lan {
                     payload["lan"] = json!(true);
                 }
@@ -810,6 +823,7 @@ impl Core {
                     command_identity::verify(&ack, &fingerprint(&payload))?;
                     return Ok(json!({"requestId":request_id}));
                 }
+                super::attachments::validate(&attachments).await?;
                 let guard = turn
                     .clone()
                     .try_lock_owned()
@@ -850,7 +864,7 @@ impl Core {
                                 &profile,
                                 project_id.as_ref(),
                                 workflow.as_ref(),
-                                &text,
+                                (&text, attachments),
                                 &request_id,
                                 &origin,
                             )
@@ -936,7 +950,7 @@ impl Core {
         profile: &BotProfile,
         scope: Option<&ProjectId>,
         workflow: Option<&Workflow>,
-        text: &str,
+        (text, mut attachments): (&str, Vec<agent_domain::PromptAttachment>),
         request: &CommandId,
         origin: &BotOrigin,
     ) -> Result<Value, CoreError> {
@@ -971,6 +985,7 @@ impl Core {
         // Explicit note commands stay offline even when learning is disabled.
         if !origin.lan
             && paths.is_empty()
+            && attachments.is_empty()
             && let Some(body) = explicit_note(text.trim())
         {
             let Some((global, fact)) = extract_fact(body, scope.is_some())
@@ -1092,8 +1107,11 @@ impl Core {
                 .and_then(|e| e.payload["text"].as_str())
                 .map(|s| clip(s, 1600))
         };
+        if local && !origin.lan && attachments.is_empty() {
+            attachments = super::attachments::earlier(&events, scope).await;
+        }
         let agents = self.bot_agents(&projects).await?;
-        let prompt = json!({
+        let mut prompt = json!({
             "currentTime": chrono::Local::now().to_rfc3339(),
             "autonomy": profile.autonomy,
             "projects": projects,
@@ -1109,6 +1127,9 @@ impl Core {
             "selectedWorkflow": context,
             "user": text,
         });
+        if !attachments.is_empty() {
+            prompt["attachments"] = json!(self.describe_attachments(&attachments).await);
+        }
         let system = format!(
             "You are {}, DogCodes' coding orchestrator. Reply in the user's language.\n{}\n{}\n{}",
             profile.name,
@@ -1126,6 +1147,7 @@ impl Core {
             agents,
             selected: workflow,
             user: text,
+            attachments,
             prompt,
             system,
         };

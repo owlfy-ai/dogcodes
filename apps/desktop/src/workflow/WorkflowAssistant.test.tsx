@@ -2,7 +2,8 @@
 import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { CoreClient, ProjectSummary } from "@dogcodes/protocol";
+import { webcrypto } from "node:crypto";
+import type { AttachmentUploadRequest, CoreClient, ProjectSummary } from "@dogcodes/protocol";
 import { setAgentEnabled } from "../agentPreferences";
 import { AgentQuotaContext } from "../AgentQuotaRing";
 import { AgentAccountsContext } from "../agentPickerOptions";
@@ -47,6 +48,7 @@ const change = async (el: HTMLSelectElement, value: string) =>
   });
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
   Object.assign(HTMLDialogElement.prototype, { showModal: vi.fn(), close: vi.fn() });
   host = document.createElement("div");
   document.body.append(host);
@@ -1862,4 +1864,81 @@ it("opens the actual child attempt and shows quota retries as waiting until work
   await click(host.querySelector(".bot-center header button")!);
   await click(host.querySelector('[data-node="n1"] .br-workspace')!);
   expect(open).toHaveBeenCalledWith("n1", flow.id);
+});
+
+const footerControls = () =>
+  Array.from(host.querySelector(".bot-composer .composer-controls")!.children, (el) =>
+    el.matches(".composer-icon") ? "attach" : el.matches(".spacer") ? "space" : el.matches(".composer-submit") ? "send"
+      : el.matches(".permission-trigger, .mode-chip") || el.querySelector(".permission-trigger") ? "permission" : "model"
+  );
+
+it("uses the project chat box without permissions, under the Bot's name", async () => {
+  const { client, workflow } = homeClient();
+  const api = workflow.getMockImplementation()!;
+  workflow.mockImplementation(async (call) =>
+    (call.request as { action?: string } | undefined)?.action === "profile"
+      ? { ...mockProfile, profile: { ...mockProfile.profile, name: "Milo" } }
+      : api(call)
+  );
+  await act(async () => root.render(<WorkflowAssistant client={client} projects={projects} onOpenTask={vi.fn()} />));
+  expect(host.querySelector(".bot-empty h2")?.textContent).toBe("Milo");
+  expect(footerControls()).toEqual(["attach", "space", "model", "send"]);
+  expect(host.querySelector<HTMLButtonElement>(".bot-composer .composer-submit")!.disabled).toBe(true);
+});
+
+it("sends files with a message, shows them in the chat, and keeps unsent ones with their chat", async () => {
+  vi.stubGlobal("__TAURI_INTERNALS__", {});
+  vi.stubGlobal("crypto", webcrypto);
+  const { client, workflow } = homeClient();
+  const api = workflow.getMockImplementation()!;
+  let sent: { text: string; attachments?: unknown[] } | undefined;
+  const items: unknown[] = [];
+  workflow.mockImplementation(async (call) => {
+    const req = call.request as { action: string; text: string; thread: number; attachments?: unknown[] } | undefined;
+    if (req?.action === "inbox") return { items, more: false, pending: false, cursor: items.length };
+    if (req?.action === "send") {
+      sent = req;
+      items.push({ sequence: 1, thread: 0, at: 10, event: "bot.user", data: { text: req.text, attachments: req.attachments } });
+      return;
+    }
+    if (req?.action === "reset") items.push({ sequence: 2, thread: 2, at: 11, event: "bot.reset", data: {} });
+    if (req?.action === "resume_chat") items.push({ sequence: 3, thread: 0, at: 12, event: "bot.reset", data: { resume: 0 } });
+    return api(call);
+  });
+  Object.assign(client, {
+    attachmentUploadReceipt: async () => null,
+    uploadAttachment: async (upload: AttachmentUploadRequest) => ({
+      name: upload.name,
+      path: "/kept/" + upload.name,
+      mimeType: upload.mimeType,
+      integrity: { sha256: upload.sha256, byteLength: upload.byteLength },
+    }),
+  });
+  const choose = async (name: string) => {
+    const file = new File([name], name, { type: "text/plain" });
+    Object.defineProperty(file, "arrayBuffer", { value: async () => new TextEncoder().encode(name).buffer });
+    const picker = host.querySelector<HTMLInputElement>(".bot-home input[type=file]")!;
+    await act(async () => {
+      Object.defineProperty(picker, "files", { configurable: true, value: [file] });
+      picker.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+  };
+  const waiting = () => Array.from(host.querySelectorAll(".bot-composer .attachment-card strong"), (el) => el.textContent);
+  await act(async () => root.render(<WorkflowAssistant client={client} projects={projects} onOpenTask={vi.fn()} />));
+  await choose("error.log");
+  expect(waiting()).toEqual(["error.log"]);
+  // The file alone is enough to send.
+  await click(host.querySelector(".bot-composer .composer-submit")!);
+  await vi.waitFor(async () => {
+    await act(async () => {});
+    expect(host.querySelector(".bot-user .sent-attachments")?.textContent).toContain("error.log");
+  });
+  expect(sent).toMatchObject({ text: "", attachments: [{ name: "error.log", path: "/kept/error.log", mimeType: "text/plain" }] });
+  expect(waiting()).toEqual([]);
+  await choose("next.txt");
+  await click(buttonNamed("新对话"));
+  expect(waiting()).toEqual([]);
+  await click(buttonNamed("管理 Bot"));
+  await click(buttonNamed("error.log"));
+  expect(waiting()).toEqual(["next.txt"]);
 });

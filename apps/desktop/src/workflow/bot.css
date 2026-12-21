@@ -102,6 +102,7 @@
   color: inherit;
 }
 .bot-home {
+  position: relative;
   flex: 1;
   min-width: 0;
   min-height: 0;
@@ -192,19 +193,9 @@
 .bot-composer .bot-mode:hover {
   color: var(--approval-fg, inherit);
 }
-.bot-composer.composer {
-  min-height: calc(136px * var(--ui-scale));
-  gap: 9px;
-}
-.bot-composer.composer :is(textarea, .composer-inline) {
-  min-height: calc(72px * var(--ui-scale));
-  max-height: 24vh;
-  field-sizing: content;
-  height: auto;
-  outline: none;
-  font: inherit;
-  border: none;
-  resize: none;
+/* The page outlines focused fields; the chat box shows focus with its caret, as in projects. */
+.bot-composer :is(textarea, .composer-inline):focus-visible {
+  outline: 0;
 }
 .bot-composer .bot-mode {
   background: transparent;

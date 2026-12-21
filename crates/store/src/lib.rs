@@ -480,7 +480,8 @@ fn bot_chat_title(
     thread: u64,
 ) -> rusqlite::Result<Option<String>> {
     let mut first = db.prepare_cached(
-        "SELECT json_extract(payload_json,'$.text') FROM events
+        "SELECT coalesce(nullif(json_extract(payload_json,'$.text'),''),
+            json_extract(payload_json,'$.attachments[0].name')) FROM events
         WHERE stream_type='system' AND stream_id=?1 AND event_type='bot.user'
         AND sequence > ?2 AND sequence < ?3 ORDER BY sequence LIMIT 1",
     )?;

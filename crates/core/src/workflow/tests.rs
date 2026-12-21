@@ -44,6 +44,7 @@ pub(super) fn plan() -> Plan {
         });
     }
     Plan {
+        attachments: vec![],
         schedule: None,
         bot_id: None,
         full_access: false,
@@ -69,7 +70,7 @@ fn start(plan: Plan) -> Workflow {
         None,
         WorkflowId::new(),
         Change::Started {
-            plan,
+            plan: Box::new(plan),
             actor: ActorRef::LocalUser,
         },
         0,

@@ -1,4 +1,4 @@
-import type { ExecutorRef } from "@dogcodes/protocol";
+import type { ExecutorRef, PromptAttachment } from "@dogcodes/protocol";
 
 export type NodeKind = "research" | "propose" | "evaluate" | "plan" | "implement" | "test" | "review";
 export type WorkflowAccess = "read_only" | "supervised" | "write";
@@ -40,6 +40,8 @@ export interface Plan {
   maxAttempts: number;
   nodes: WorkflowNode[];
   memories: { id: string; version: number }[];
+  /** Files the user gave the Bot, passed on to every step. */
+  attachments?: PromptAttachment[];
 }
 export interface Report {
   artifactId: string;

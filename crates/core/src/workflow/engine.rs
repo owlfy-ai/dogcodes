@@ -36,6 +36,7 @@ impl Core {
         if matches!(actor, ActorRef::PairedDevice(_))
             && (plan.delivery.is_some()
                 || plan.supervision.is_some()
+                || !plan.attachments.is_empty()
                 || plan
                     .nodes
                     .iter()
@@ -67,6 +68,7 @@ impl Core {
         if actor == ActorRef::SystemRecovery {
             return Err(invalid("workflow requires confirmation"));
         }
+        super::attachments::check(&plan).await?;
         if plan.requires_devices() && actor != ActorRef::LocalUser {
             return Err(invalid("device access requires desktop confirmation"));
         }
@@ -117,8 +119,16 @@ impl Core {
             self.validate_node_settings(node, None, plan.full_access)
                 .await?;
         }
-        self.record_workflow(id, 0, Change::Started { plan, actor }, None)
-            .await?;
+        self.record_workflow(
+            id,
+            0,
+            Change::Started {
+                plan: Box::new(plan),
+                actor,
+            },
+            None,
+        )
+        .await?;
         self.workflow(id).await
     }
 
@@ -549,10 +559,12 @@ impl Core {
         version: u64,
     ) -> Result<CommandEnvelope<CoreCommand>, CoreError> {
         let prompt = self.workflow_prompt(w, node, a).await?;
+        let mut attachments = super::delivery::evidence::review(w, node.kind).await?;
+        driver_api::attachments::extend_within_limits(&mut attachments, &w.plan.attachments);
         let mut cmd = CommandEnvelope::local(CoreCommand::SubmitTurn(SubmitTurn {
             task_id: a.task_id.clone(),
             review_fix: None,
-            attachments: super::delivery::evidence::review(w, node.kind).await?,
+            attachments,
             permission_mode: Some(node.permission_mode.clone()),
             model: node.model.clone(),
             thinking: None,

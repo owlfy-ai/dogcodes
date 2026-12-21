@@ -68,7 +68,8 @@ import { useConversationNavigation } from "./useConversationNavigation";
 import { useConversationReview } from "./useConversationReview";
 import type { PendingAgent } from "./AgentPending";
 import { useAgentUpdates, type AgentUpdateActions } from "./agentUpdates";
-import { useComposerLabels } from "./useComposerLabels";
+import { ComposerControls } from "./composer/ComposerControls";
+import { useFileDrop } from "./composer/useFileDrop";
 import { traceStartup } from "./startupTiming";
 import { FloatingPopover } from "./FloatingPopover";
 import { ThemeOptionIcon, type UiTheme } from "./ThemeOptionIcon";
@@ -576,9 +577,6 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
   const submissionPending = blockingPending.length > 0 || blockingUnconfirmed.length > 0;
   const attachments = useAttachments(client);
   const clearAttachments = attachments.clear;
-  const [draggingFiles, setDraggingFiles] = useState(false);
-  const dragDepth = useRef(0);
-  const attachmentInput = useRef<HTMLInputElement>(null);
   const [permissionSelection,setPermissionSelection] = useState<{key:string;mode:string|null}|null>(null);
   const [newSessionModel, setNewSessionModel] = useState<{ key: string; model: string | null; thinking: string | null } | null>(null);
   const submittedSelections = useRef(new Map<TaskId, typeof newSessionModel>());
@@ -649,6 +647,7 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
   const [preferencesSection, setPreferencesSection] = useState<PreferencesSection>(null);
   const [uiLanguage, setUiLanguage] = useState<UiLanguage>(() => readPreference("dogcodes.ui.language", "system"));
   const resolvedLang = resolveLanguage(uiLanguage);
+  const fileDrop = useFileDrop({ lang: resolvedLang, disabled: sending, add: attachments.add, insertText: text => setDraft(previous => previous + text) });
   // App renders before its I18nProvider, so switch the shared language here too.
   setGlobalResolvedLanguage(resolvedLang);
   const native = "__TAURI_INTERNALS__" in window;
@@ -1742,15 +1741,9 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
           selectWorkspace("changes"); setReviewOpen(true);
         }} newConversation={lanNewConversation} selected={lanProject} projects={snapshot.projects}
           onSelect={createConversation} onOpenFolder={openProjectFolder} mode={transcriptMode} />
-      ) : activeView === "lan" ? <LanComputers lang={resolvedLang} projects={snapshot.projects} /> : activeView === "remote" ? <RemoteDevices lang={resolvedLang} /> : activeView === "targets" ? null : <section className={`workspace ${showConversation ? "has-history" : "empty-workspace"}`}
-        onDragEnter={event => { if (event.dataTransfer.types.includes("Files")) { event.preventDefault(); dragDepth.current++; setDraggingFiles(true); } }}
-        onDragOver={event => { if (event.dataTransfer.types.includes("Files")) { event.preventDefault(); event.dataTransfer.dropEffect = sending ? "none" : "copy"; } }}
-        onDragLeave={event => { event.preventDefault(); if (--dragDepth.current <= 0) { dragDepth.current = 0; setDraggingFiles(false); } }}
-        onDrop={event => { event.preventDefault(); dragDepth.current = 0; setDraggingFiles(false); if (!sending) void attachments.add(Array.from(event.dataTransfer.files)); }}
-        data-accepts-pasted-files="" onPaste={event => { const files = Array.from(event.clipboardData.files); if (files.length) { event.preventDefault(); if (!sending) { void attachments.add(files); const text = event.clipboardData.getData("text/plain"); if (text) setDraft(previous => previous + text); } } }}>
+      ) : activeView === "lan" ? <LanComputers lang={resolvedLang} projects={snapshot.projects} /> : activeView === "remote" ? <RemoteDevices lang={resolvedLang} /> : activeView === "targets" ? null : <section className={`workspace ${showConversation ? "has-history" : "empty-workspace"}`} {...fileDrop.target}>
         {showConversation && <ComputerUsePreviewOverlay taskId={selectedTask.taskId} turnId={selectedTask.activePrimaryRun?.state === "disconnected" ? undefined : selectedTask.activePrimaryRun?.turnId} />}
-        {draggingFiles && <div className="attachment-drop-overlay">{t("welcome.dropFiles", undefined, resolvedLang)}</div>}
-        <input ref={attachmentInput} type="file" multiple hidden onChange={event => { if (!sending) void attachments.add(Array.from(event.target.files ?? [])); event.target.value = ""; }} />
+        {fileDrop.elements}
 
         <RemoteConversationContext.Provider value={!!selectedProjectTarget}><PendingExecutorContext.Provider value={pendingExecutors}><TranscriptModeContext.Provider value={transcriptMode}><ConversationTranscript transient={!selectedTaskId} taskId={showConversation ? selectedTask.taskId : null} revision={withMentions} status={conversationStatus} latestUserMessageId={latestUserMessageId} onForked={openFork} taskTitle={id => snapshot.tasks.find(task => task.taskId === id)?.title} onOpenTask={id => {
             selectTask(id); setActiveView("conversation"); setSubagentItemId(null);
@@ -1793,7 +1786,7 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
             selectedInstallationStatus: selectedInstallation?.status, sending: sending || attachments.pending > 0,
             cancelling, runningSendEnabled, steerHasAttachments: attachments.items.length > 0,
             draft: draft || (attachments.items.length ? t("app.attachment") : ""),
-            onAddAttachment: () => attachmentInput.current?.click(),
+            onAddAttachment: fileDrop.choose,
             onSelect: executor => void switchAgent(executor), onCancel: () => void cancelActiveTurn(),
           }}>
             <QuotaSwitchNotice current={selectedTask.preferredExecutor} quota={selectedQuota} turnExhausted={selectedTurnQuotaExhausted} options={executorOptions} running={Boolean(selectedTask.activePrimaryRun)} lang={resolvedLang} onSwitch={continueAfterQuota} />
@@ -2416,12 +2409,17 @@ export function ComposerFooter({
   const agentDisabled = preferences.disabled.includes(selectedTask.preferredExecutor.providerId) || (preferences.disabled.length > 0 && !executorOptions.length);
   const showRunningSend = runningSendEnabled && !!draft.trim() && !steerHasAttachments && !sending && !cancelling;
   const runningSendLabel = t(selectedTask.activePrimaryRun?.supportsSteering ? "composer.steer" : "composer.send", undefined, lang);
-  const footerRef = useComposerLabels();
+  const run = !showRunningSend && selectedTask.activePrimaryRun;
   return (
-    <footer ref={footerRef} className="composer-controls">
-      <button className="composer-icon" type="button" aria-label={t("composer.addAttachment", undefined, lang)} disabled={sending || !onAddAttachment} onClick={onAddAttachment}><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4v12M4 10h12" /></svg></button>
-      <Fragment key="permission-control">{permissionPicker ?? <span className="mode-chip">{t("composer.localExecution", undefined, lang)}</span>}</Fragment>
-      <div className="spacer" />
+    <ComposerControls lang={lang} onAddAttachment={onAddAttachment} attachDisabled={sending} voiceInput={voiceInput}
+      permission={<Fragment key="permission-control">{permissionPicker ?? <span className="mode-chip">{t("composer.localExecution", undefined, lang)}</span>}</Fragment>}
+      stop={run ? { disabled: cancelling || ["interrupting", "disconnected"].includes(run.state), waiting: cancelling || run.state === "interrupting", onStop: onCancel } : null}
+      send={{
+        waiting: sending,
+        disabled: !showRunningSend && (!draft.trim() || sending || submissionPending || modelSelectionPending || agentDisabled),
+        label: showRunningSend ? runningSendLabel : undefined,
+        tooltip: showRunningSend ? runningSendLabel : agentDisabled ? t("composer.enableInManagement", undefined, lang) : undefined,
+      }}>
       <ContextUsageRing quota={selectedQuota} providerId={selectedTask.preferredExecutor.providerId} />
       {modelPicker ? <Fragment key="model-control">{modelPicker}</Fragment> : <AgentPicker
         current={selectedTask.preferredExecutor}
@@ -2437,29 +2435,7 @@ export function ComposerFooter({
           turnQuotaExhausted={turnQuotaExhausted}
         />}
       />}
-      {voiceInput}
-      {selectedTask.activePrimaryRun && !showRunningSend ? (
-        <button
-          className="stop composer-submit"
-          type="button"
-          disabled={cancelling || ["interrupting", "disconnected"].includes(selectedTask.activePrimaryRun.state)}
-          onClick={onCancel}
-          aria-label={t("composer.stop", undefined, lang)}
-        >
-          {cancelling || selectedTask.activePrimaryRun.state === "interrupting" ? "…" : <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="5" y="5" width="10" height="10" rx="1" fill="currentColor" stroke="none" /></svg>}
-        </button>
-      ) : (
-        <button
-          className="send composer-submit"
-          type="submit"
-          aria-label={showRunningSend ? runningSendLabel : t("composer.send", undefined, lang)}
-          data-tooltip={showRunningSend ? runningSendLabel : agentDisabled ? t("composer.enableInManagement", undefined, lang) : t("composer.tooltipShortcuts", undefined, lang)}
-          disabled={!showRunningSend && (!draft.trim() || sending || submissionPending || modelSelectionPending || agentDisabled)}
-        >
-          {sending ? "…" : <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 16V4m-5 5 5-5 5 5" /></svg>}
-        </button>
-      )}
-    </footer>
+    </ComposerControls>
   );
 }
 

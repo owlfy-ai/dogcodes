@@ -80,6 +80,7 @@ async fn run() -> Result<(), Error> {
                 .ok_or("no safe mode for verification")?;
             let id = WorkflowId::new();
             let plan = Plan {
+                attachments: vec![],
                 schedule: None,
                 bot_id: None,
                 full_access: false,

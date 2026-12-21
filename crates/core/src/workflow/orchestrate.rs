@@ -72,13 +72,14 @@ impl Core {
             Option<agent_protocol::workflow::Supervision>,
             &super::BotProfile,
             Option<agent_protocol::workflow::Schedule>,
+            &[agent_domain::PromptAttachment],
         ),
         read_private_context: bool,
     ) -> Value {
         let Ok(intent) = planner::validate(intent, text, true) else {
             return json!({"error":"invalid_dispatch"});
         };
-        let (delivery, supervision, profile, schedule) = delivery;
+        let (delivery, supervision, profile, schedule, attachments) = delivery;
         let mut plan = match self
             .bind_dispatch(
                 &intent,
@@ -95,9 +96,11 @@ impl Core {
         };
         plan.schedule = schedule;
         plan.supervision = supervision.map(Box::new);
+        plan.attachments = attachments.to_vec();
         let id = WorkflowId::new();
         if let Some(s) = &mut plan.supervision {
             for partner in &mut s.companions {
+                partner.plan.attachments = attachments.to_vec();
                 if let Some(child) = &mut partner.plan.supervision {
                     child.parent = Some(id.clone());
                 }
@@ -336,6 +339,7 @@ impl Core {
             max_attempts: 5,
             nodes,
             memories: vec![],
+            attachments: vec![],
         };
         scheduler::validate(&plan).map_err(|_| json!({"error":"invalid_dispatch"}))?;
         Ok(plan)
