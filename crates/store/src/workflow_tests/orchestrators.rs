@@ -67,12 +67,28 @@ def answer(text):
  elif agent=='kimi':
   assert 'SECRET_PERSONA' in Path('.kimi-code/agents/agent.md').read_text()
  elif agent=='antigravity':
-  assert '--sandbox' in args and 'SECRET_PERSONA' in Path('.agents/agents/'+name+'.md').read_text()
+  profile=Path('.agents/agents/'+name+'.md').read_text()
+  assert '--sandbox' in args and 'SECRET_PERSONA' in profile
+  assert 'tools: []\nexcludeDefaultComponents: true' in profile and 'call_mcp_tool' in profile
+  assert '--dangerously-skip-permissions' not in args
  else:
   if agent=='minimax-code':assert permission=='default' and '--no-ptc' in args
   if agent=='codebuddy':assert '--no-session-persistence' in args and arg('--tools')==''
   assert 'SECRET_PERSONA' in Path(arg('--system-prompt-file')).read_text()
  data=json.loads(text)
+ if agent=='antigravity' and data['user']=='startup':
+  return '⚠ failed to construct executor: failed to resolve components: unknown component'
+ if agent=='antigravity' and data['user'] in ['catalog','foreign','persistent']:
+  raw=dict(ServerName='other' if data['user']=='foreign' else 'dogcodes_orchestrator', ToolName='list_agents', Arguments={})
+  call=dict(toolCallId='planner',title='MCP Tool list_agents',kind='execute',rawInput=raw)
+  update(dict(**call,sessionUpdate='tool_call',status='in_progress'))
+  update(dict(**call,sessionUpdate='tool_call_update',status='pending'))
+  options=[dict(optionId='always',name='Always',kind='allow_always')]
+  if data['user']!='persistent':options.append(dict(optionId='once',name='Allow once',kind='allow_once'))
+  out(dict(jsonrpc='2.0',id=998,method='session/request_permission',params=dict(sessionId='isolated',toolCall=call,options=options)))
+  if data['user']!='catalog':return 'ignored'
+  assert json.loads(sys.stdin.readline())['result']['outcome']==dict(outcome='selected',optionId='once')
+  update(dict(**call,sessionUpdate='tool_call_update',status='completed'))
  if data['user']=='checkpoint':
   marker=Path(__file__).with_suffix('.checkpoint')
   if not marker.exists():
@@ -186,7 +202,11 @@ async fn bot_drivers_use_private_sessions_and_complete_the_core_tool_loop() {
                 .unwrap_or_else(|_| panic!("leaked {provider}"))
                 .with_history_query_program(std::env::current_exe().unwrap()),
         );
-        for text in ["catalog", "block", "ask"] {
+        let mut cases = vec!["catalog", "block", "ask"];
+        if provider == "antigravity" {
+            cases.extend(["startup", "foreign", "persistent"]);
+        }
+        for text in cases {
             if text != "catalog" && provider == "grok" {
                 continue;
             }
@@ -202,6 +222,9 @@ async fn bot_drivers_use_private_sessions_and_complete_the_core_tool_loop() {
                     json!(["list_agents", "list_models", "list_agents"]),
                     "{provider}"
                 );
+            } else if text == "startup" {
+                assert_eq!(response["error"], "mcp_unavailable", "{response}");
+                assert!(response.get("text").is_none());
             } else {
                 assert_eq!(
                     response["error"], "unavailable",

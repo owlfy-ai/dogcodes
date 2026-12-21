@@ -794,7 +794,9 @@ export interface PermissionMode { id: string; label: string; description: string
 export interface PermissionCatalog { modes: PermissionMode[]; defaultModeId: string | null; }
 
 export interface HistoryQuery { taskId: TaskId; afterSequence: number; throughSequence?: number | null; limit: number; kind: "turns" | "search" | "decisions" | "changes"; text: string }
-export interface ConversationMatch { taskId: TaskId; itemId: string; turnId: string | null; fromUser: boolean; snippet: string }
+export interface ConversationMatch { taskId: TaskId; itemId: string; turnId: string | null; fromUser: boolean; snippet: string; occurredAt: number }
+/** The latest matching message in one of a bot's chats; answers `workflow({ type: "search_bots" })`. */
+export interface BotChatMatch { botId: string | null; thread: number; sequence: number; fromUser: boolean; title: string; snippet: string; occurredAt: number }
 export interface HistoryPage { items: {sequence: number; turnId: string | null; kind: string; text: string; occurredAt: string; attachments?: PromptAttachment[]}[]; nextCursor: number | null; throughSequence: number; coverage: string }
 
 export type ReviewKind = "code" | "security" | "performance";

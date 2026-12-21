@@ -22,9 +22,10 @@ const PAGE: usize = 48;
 pub enum Autonomy {
     Suggest,
     Collaborate,
+    /// `deliver` only revealed the publish button, which always asks first.
     #[default]
+    #[serde(alias = "deliver")]
     Develop,
-    Deliver,
 }
 impl Autonomy {
     #[allow(clippy::trivially_copy_pass_by_ref)]

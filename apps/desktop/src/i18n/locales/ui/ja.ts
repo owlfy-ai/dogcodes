@@ -560,6 +560,7 @@ export const uiJa: UiMessages = {
     toBottom: "最下部へ戻る",
   },
   conversationSearch: {
+    botsFailed: "Bot のチャットを検索できませんでした。",
     clear: "検索をクリア",
     failed: "メッセージ内容を検索できませんでした。タイトルの一致のみ表示しています。",
     noResults: "一致する会話はありません",

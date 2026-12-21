@@ -15,6 +15,7 @@ type Status = { enabled: false; name: string; startupError?: string } | {
   links: (Computer & { internet?: boolean; path?: "lan" | "direct" | "relay" | "turn" | "webrtc"; nearby: boolean; revision: string })[];
   grants: (Computer & { internet?: boolean; listening?: boolean; synced?: boolean; sharing?: boolean; approved: Project[]; revision: string })[];
 };
+export type LanOnlineStatus = Extract<Status, { enabled: true }>;
 type Project = { target?: string; id: string; name: string; version: number };
 export type LanTask = {
   id: string; project: string; title: string; provider: string; version: number;

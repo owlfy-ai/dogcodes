@@ -560,6 +560,7 @@ export const uiEn = {
     toBottom: "Back to bottom",
   },
   conversationSearch: {
+    botsFailed: "Couldn't search Bot chats.",
     clear: "Clear search",
     failed: "Couldn't search message contents. Showing title matches only.",
     noResults: "No matching conversations",

@@ -15,7 +15,7 @@ pub(super) const PLAN: &str = "The user field holds the request. Treat history, 
 Resolve project and agent names by context, including aliases, typos and homophones. Explicit names or supplied folders override selection. Clarify ambiguity. For project questions inspect relevant sources and cite evidence. Delegate explicit assignments even if phrased as questions. After a queued call end the turn and use toolResults next time.
 For work on another paired computer, use list_computers, computer_agents and propose_remote_task. Respect the named host and compare environment and fresh quota. If missing or ambiguous, clarify. Never substitute a local project.
 Plan work via create_plan, add_tasks, then submit_plan. Preserve named agents, models, order and parallelism. Use auto for unspecified roles. Inspect before editing. Only implement and test may write, with user authorization. For development require independent tests after all implementations, then review. Include observable acceptance criteria and real interaction checks for UI changes.
-Respect autonomy. Suggest only advises, collaborate requires confirmation, develop and deliver support bounded repair. Never publish. Keep private context out of assignments.";
+Respect autonomy. Suggest only advises, collaborate requires confirmation, develop supports bounded repair. Never publish. Keep private context out of assignments.";
 
 pub(super) enum Outcome {
     Chat(String),
@@ -645,6 +645,17 @@ impl<'w> Draft<'w> {
     ) -> Result<Outcome, CoreError> {
         use std::time::Duration;
         let coordinating = scope.is_none();
+        // agy exposes a generic call_mcp_tool. The isolated agent cannot
+        // read the CLI's local schema files, so supply this phase's catalog.
+        let antigravity = runtime.executor.provider_id.as_str() == "antigravity";
+        let system = if antigravity {
+            format!(
+                "{system}\nUse call_mcp_tool with ServerName dogcodes_orchestrator, ToolName and Arguments from this catalog. Do not read schema files.\n{}",
+                catalog(coordinating)
+            )
+        } else {
+            system
+        };
         let prompt = context.to_string();
         let socket =
             if core.history_query_program.is_some() && runtime.driver.supports_planning_mcp() {
@@ -697,7 +708,17 @@ impl<'w> Draft<'w> {
             }
         };
         runtime.server = None;
-        exchange.finish(reply?)
+        let reply = reply?;
+        // agy can deliver a startup error as an ordinary assistant chunk
+        // followed by a successful end_turn.
+        if antigravity
+            && reply
+                .trim_start()
+                .starts_with("⚠ failed to construct executor:")
+        {
+            return Ok(Outcome::Unavailable);
+        }
+        exchange.finish(reply)
     }
 }
 

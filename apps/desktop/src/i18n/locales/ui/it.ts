@@ -560,6 +560,7 @@ export const uiIt: UiMessages = {
     toBottom: "Torna in fondo",
   },
   conversationSearch: {
+    botsFailed: "Impossibile cercare nelle chat dei Bot.",
     clear: "Cancella ricerca",
     failed: "Impossibile cercare nei messaggi. Vengono mostrate solo le corrispondenze nel titolo.",
     noResults: "Nessuna conversazione corrispondente",

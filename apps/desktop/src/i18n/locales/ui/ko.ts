@@ -560,6 +560,7 @@ export const uiKo: UiMessages = {
     toBottom: "맨 아래로",
   },
   conversationSearch: {
+    botsFailed: "Bot 채팅을 검색하지 못했습니다.",
     clear: "검색 지우기",
     failed: "메시지 내용을 검색하지 못했습니다. 제목이 일치하는 대화만 표시합니다.",
     noResults: "일치하는 대화가 없습니다",

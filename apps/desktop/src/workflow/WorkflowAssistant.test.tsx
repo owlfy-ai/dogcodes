@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act } from "react";
+import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { CoreClient, ProjectSummary } from "@dogcodes/protocol";
@@ -344,7 +344,7 @@ it("shows tool activity and refuses a stale or replayed control proposal", async
   expect(workflow.mock.calls.some(([c]) => c.type === "control")).toBe(false);
 });
 
-it("saves Bot identity, system prompt and automatic recall preference", async () => {
+it("saves Bot identity, instructions and a single memory preference", async () => {
   const onName = vi.fn();
   const { client, workflow } = homeClient();
   await act(async () =>
@@ -352,14 +352,9 @@ it("saves Bot identity, system prompt and automatic recall preference", async ()
   );
   await click(buttonNamed("管理 Bot"));
   await click(buttonNamed("Bot 设置"));
-  expect(document.querySelectorAll(".be-detail")).toHaveLength(0);
   await enterText("Milo", "[name=bot-name]");
   await enterText("Use Chinese", "[name=bot-instructions]");
-  await click(buttonNamed("执行权限"));
-  await click(document.querySelector('input[name="bot-publish"]')!);
-  await click(buttonNamed("风格与记忆"));
-  await enterText("concise", "[name=bot-persona]");
-  await click(document.querySelector("input[name=bot-recall]")!);
+  await click(document.querySelector("input[name=bot-memory]")!);
   await click(document.querySelector("dialog button[type=submit]")!);
   expect(workflow).toHaveBeenCalledWith({
     type: "bot",
@@ -368,9 +363,8 @@ it("saves Bot identity, system prompt and automatic recall preference", async ()
       version: 0,
       profile: expect.objectContaining({
         name: "Milo",
-        autonomy: "deliver",
-        persona: "concise",
         systemPrompt: "Use Chinese",
+        learn: false,
         recall: false,
       }),
     },
@@ -378,18 +372,17 @@ it("saves Bot identity, system prompt and automatic recall preference", async ()
   expect(onName).toHaveBeenLastCalledWith("Milo");
 });
 
-it("keeps sharing project memory opt-in and dependent on recall", async () => {
+it("keeps sharing project memory opt-in and dependent on memory", async () => {
   const { client, workflow } = homeClient();
   await act(async () => root.render(<WorkflowAssistant client={client} projects={projects} onOpenTask={vi.fn()} />));
   await click(buttonNamed("管理 Bot"));
   await click(buttonNamed("Bot 设置"));
-  await click(buttonNamed("风格与记忆"));
-  const share = document.querySelector<HTMLInputElement>("[name=bot-share-memory]")!;
-  expect(share.checked).toBe(false);
-  await click(document.querySelector("[name=bot-recall]")!);
-  expect(share.disabled).toBe(true);
-  await click(document.querySelector("[name=bot-recall]")!);
-  await click(share);
+  const share = () => document.querySelector<HTMLInputElement>("[name=bot-share-memory]");
+  expect(share()!.checked).toBe(false);
+  await click(document.querySelector("[name=bot-memory]")!);
+  expect(share()).toBeNull();
+  await click(document.querySelector("[name=bot-memory]")!);
+  await click(share()!);
   await click(document.querySelector("dialog button[type=submit]")!);
   expect(workflow).toHaveBeenCalledWith({
     type: "bot",
@@ -493,6 +486,10 @@ it("creates a named bot with defaults and a persisted portrait in one dialog", a
   const submit = document.querySelector<HTMLButtonElement>("dialog button[type=submit]")!;
   expect(submit.disabled).toBe(true);
   expect(document.activeElement).toBe(document.querySelector("[name=bot-name]"));
+  // Permissions, takeover and memory keep their defaults until the bot's settings are opened.
+  expect(document.querySelectorAll(".bot-settings :is(select, [role=switch])")).toHaveLength(0);
+  expect(document.querySelectorAll(".bot-settings .composer-model-trigger")).toHaveLength(1);
+  expect(document.querySelector(".bot-settings")?.textContent).toContain("默认自主执行并开启记忆");
   await enterText("   ", "[name=bot-name]");
   expect(submit.disabled).toBe(true);
   await enterText("  Atlas  ", "[name=bot-name]");
@@ -561,14 +558,14 @@ it("asks for a primary account if automatic routing is ambiguous", async () => {
   await enterText("Atlas", "[name=bot-name]");
   const submit = document.querySelector<HTMLButtonElement>("dialog button[type=submit]")!;
   expect(submit.disabled).toBe(true);
-  expect(buttonNamed("编排助手").textContent).toContain("请选择主助手");
-  await click(buttonNamed("编排助手"));
-  await click(document.querySelector(".bot-settings .composer-model-trigger")!);
+  const trigger = document.querySelector<HTMLButtonElement>(".bot-settings .composer-model-trigger")!;
+  expect(trigger.closest(".be-field")?.querySelector(".be-warn")).toBeTruthy();
+  await click(trigger);
   expect(buttonNamed("Antigravity · 默认账号")).toBeTruthy();
   await click(buttonNamed("Antigravity · 工作账号"));
   expect(submit.disabled).toBe(true);
   await click(document.querySelector(".composer-model-list .composer-model-option")!);
-  expect(buttonNamed("编排助手").textContent).toContain("工作账号");
+  expect(trigger.closest(".be-field")?.querySelector(".be-warn")).toBeNull();
   expect(document.querySelector(".bot-settings")?.innerHTML).not.toContain("acc_123");
   expect(submit.disabled).toBe(false);
   await click(submit);
@@ -585,7 +582,7 @@ it("keeps one primary model picker and does not submit a picker search", async (
     planType: null, source: "native", confidence: "provider_reported", parserVersion: "test",
   } }] satisfies import("@dogcodes/protocol").QuotaSnapshotView[];
   await act(async () => root.render(<AgentQuotaContext.Provider value={views}>
-    <BotSettings client={client} request={client.workflow!} onClose={vi.fn()} section="agent" />
+    <BotSettings initial={mockProfile} client={client} request={client.workflow!} onClose={vi.fn()} />
   </AgentQuotaContext.Provider>));
   await enterText("Atlas", "[name=bot-name]");
   await click(document.querySelector(".bot-settings .composer-model-trigger")!);
@@ -599,11 +596,12 @@ it("keeps one primary model picker and does not submit a picker search", async (
   expect(document.querySelector("dialog .composer-model-menu")).toBeNull();
   expect(document.querySelectorAll(".bot-settings .composer-model-trigger")).toHaveLength(1);
   expect(document.querySelector("dialog")?.textContent).not.toContain("备用助手");
-  const takeover = document.querySelector<HTMLInputElement>("[name=bot-takeover]")!;
-  const cross = document.querySelector<HTMLInputElement>("[name=bot-cross-provider]")!;
-  expect(takeover.checked).toBe(true);
-  expect(cross.checked).toBe(false);
-  await click(cross);
+  const takeover = document.querySelector<HTMLSelectElement>("[name=bot-takeover]")!;
+  expect(takeover.value).toBe("same_provider");
+  expect(document.querySelector(".bot-settings")?.textContent).not.toContain("会交给接手的助手");
+  await change(takeover, "enabled");
+  // Sharing with another provider is spelled out before it is saved.
+  expect(document.querySelector(".bot-settings")?.textContent).toContain("会交给接手的助手");
   expect(workflow).toHaveBeenCalledTimes(1);
   await click(document.querySelector("dialog button[type=submit]")!);
   expect(workflow).toHaveBeenLastCalledWith({type: "bot", request: {
@@ -611,28 +609,25 @@ it("keeps one primary model picker and does not submit a picker search", async (
   }});
 });
 
-it("clears cross-provider consent when automatic takeover is disabled", async () => {
+it("withdraws cross-provider consent when switching agents is turned off", async () => {
   const { client, workflow } = homeClient();
   const initial = { ...mockProfile, profile: { ...mockProfile.profile, takeover: "enabled" as const } };
   await act(async () => root.render(
-    <BotSettings initial={initial} client={client} request={client.workflow!} onClose={vi.fn()} section="agent" />
+    <BotSettings initial={initial} client={client} request={client.workflow!} onClose={vi.fn()} />
   ));
-  const toggle = document.querySelector<HTMLInputElement>("[name=bot-takeover]")!;
-  await click(toggle);
-  expect(document.querySelector("[name=bot-cross-provider]")).toBeNull();
-  await click(toggle);
-  expect(document.querySelector<HTMLInputElement>("[name=bot-cross-provider]")?.checked).toBe(false);
-  await click(toggle);
+  const takeover = document.querySelector<HTMLSelectElement>("[name=bot-takeover]")!;
+  expect(takeover.value).toBe("enabled");
+  await change(takeover, "off");
   await click(document.querySelector("dialog button[type=submit]")!);
   expect(workflow).toHaveBeenLastCalledWith({ type: "bot", request: {
     action: "save", version: 0, profile: expect.objectContaining({ takeover: "off" }),
   }});
 });
 
-it("keeps a failed edit open for retry and preserves collapsed settings", async () => {
+it("keeps a failed edit open for retry and preserves untouched settings", async () => {
   const { client, workflow } = homeClient();
   const onClose = vi.fn();
-  const profile = { ...mockProfile.profile, fullAccess: true, avatar: 5, persona: "简洁", recall: false };
+  const profile = { ...mockProfile.profile, fullAccess: true, avatar: 5, takeover: "off" as const, recall: false };
   await act(async () => root.render(<BotSettings client={client} request={client.workflow!}
     initial={{ version: 7, profile }} onClose={onClose} />));
   await enterText("Leo", "[name=bot-name]");
@@ -647,6 +642,34 @@ it("keeps a failed edit open for retry and preserves collapsed settings", async 
     action: "save", version: 7, profile: { ...profile, name: "Leo" },
   }});
   expect(onClose).toHaveBeenCalledOnce();
+});
+
+it("folds a stored tone into the instructions without marking the bot as edited", async () => {
+  const { client, workflow } = homeClient();
+  const onClose = vi.fn();
+  const profile = { ...mockProfile.profile, persona: "简洁", systemPrompt: "审查代码" };
+  await act(async () => root.render(<BotSettings client={client} request={client.workflow!}
+    initial={{ version: 7, profile }} onClose={onClose} />));
+  expect(document.querySelector<HTMLTextAreaElement>("[name=bot-instructions]")?.value).toBe("简洁\n审查代码");
+  await click(document.querySelector("dialog footer button")!);
+  expect(onClose).toHaveBeenCalledOnce();
+  await click(document.querySelector("dialog button[type=submit]")!);
+  expect(workflow).toHaveBeenLastCalledWith({ type: "bot", request: {
+    action: "save", version: 7, profile: { ...profile, persona: "", systemPrompt: "简洁\n审查代码" },
+  }});
+});
+
+it("keeps an older restriction until a permission is chosen", async () => {
+  const { client, workflow } = homeClient();
+  const profile = { ...mockProfile.profile, autonomy: "collaborate" as const };
+  await act(async () => root.render(<BotSettings client={client} request={client.workflow!}
+    initial={{ version: 7, profile }} onClose={vi.fn()} />));
+  const permission = document.querySelector<HTMLSelectElement>("[name=bot-execution-permission]")!;
+  expect(permission.selectedOptions[0].textContent).toBe("保留原有限制");
+  await click(document.querySelector("dialog button[type=submit]")!);
+  expect(workflow).toHaveBeenLastCalledWith({ type: "bot", request: { action: "save", version: 7, profile } });
+  await change(permission, "auto");
+  expect(permission.closest("label")?.textContent).not.toContain("保留原有限制");
 });
 
 it("keeps chat and unsaved changes intact until discard is confirmed", async () => {
@@ -679,7 +702,6 @@ it("resets the model and effort together when restoring automatic orchestration"
   await act(async () => root.render(<WorkflowAssistant client={client} projects={projects} onOpenTask={vi.fn()} />));
   await click(buttonNamed("管理 Bot"));
   await click(buttonNamed("Bot 设置"));
-  await click(buttonNamed("编排助手"));
   const trigger = document.querySelector<HTMLButtonElement>(".bot-settings .composer-model-trigger")!;
   await click(trigger);
   await click(document.querySelector('.bot-settings .composer-model-rail [aria-label="Codex"]')!);
@@ -689,7 +711,6 @@ it("resets the model and effort together when restoring automatic orchestration"
   expect(trigger.textContent).toContain("低");
   await click(trigger);
   await click(buttonNamed("自动选择"));
-  expect(document.querySelectorAll(".bot-settings select")).toHaveLength(0);
   await click(document.querySelector("dialog button[type=submit]")!);
   expect(workflow).toHaveBeenCalledWith({
     type: "bot",
@@ -1458,14 +1479,14 @@ it("discloses local drafts before launch and restricts snapshot results to local
   const head = "1".repeat(40);
   flow.plan.delivery = { base:"0".repeat(40), sourceHead:"2".repeat(40), maxReworks:1, candidates:false, checks:["acceptance"] };
   const request = vi.fn();
-  await act(async () => root.render(<DeliveryPanel allowPublish plan={flow.plan} request={request}/>));
+  await act(async () => root.render(<DeliveryPanel plan={flow.plan} request={request}/>));
   expect(host.textContent).toContain("工作区快照");
   expect(host.textContent).toContain("包括未忽略的新文件");
   flow.status = "completed";
   flow.delivery = { head, directory:"/tmp/isolated", round:1, pending:[], checking:false, ready:true,
     issue:null, revisions:[], feedback:[], checks:[] };
   flow.desk = {deadline:100, startAt:1, pending:null, attention:null, turns:1, imports:[], approved:head, history:[]};
-  await act(async () => root.render(<DeliveryPanel allowPublish plan={flow.plan} flow={flow} request={request}/>));
+  await act(async () => root.render(<DeliveryPanel plan={flow.plan} flow={flow} request={request}/>));
   expect(host.textContent).not.toContain("推送已验收版本");
   await click(host.querySelector<HTMLButtonElement>(".br-adopt button")!);
   expect(document.querySelector("dialog")?.textContent).toContain("只应用 Agent 相对快照的改动");
@@ -1482,7 +1503,12 @@ it("binds publication to the displayed remote and accepted revision, with draft 
   flow.desk = {deadline:100, startAt:1, pending:null, attention:null, turns:1, imports:[], approved:head, history:[]};
   const origin = "https://github.com/example/sample.git";
   const request = vi.fn().mockResolvedValueOnce(origin).mockResolvedValueOnce("codex/dogcodes-example");
-  await act(async () => root.render(<DeliveryPanel allowPublish plan={flow.plan} flow={flow} request={request}/>));
+  // Core refuses to publish work that had no acceptance criteria.
+  await act(async () => root.render(<DeliveryPanel plan={flow.plan} flow={flow} request={request}/>));
+  expect(host.textContent).not.toContain("推送已验收版本");
+  flow.plan.supervision = { executor:flow.plan.nodes[0].executor, model:null, criteria:[{ kind:"contract", label:"积分余额" }],
+    maxTurns:24, maxStarts:32, maxMinutes:240, stallMinutes:10, delayMinutes:0, companions:[] };
+  await act(async () => root.render(<DeliveryPanel plan={{ ...flow.plan }} flow={flow} request={request}/>));
   await click(buttonNamed("推送已验收版本"));
   expect(request).toHaveBeenCalledTimes(1);
   expect(request).toHaveBeenCalledWith({ type:"publication_target", id:flow.id, version:flow.version, head });
@@ -1500,11 +1526,11 @@ it("offers only autonomous or full execution permissions and persists explicit c
   await act(async () => root.render(<WorkflowAssistant client={client} projects={projects} onOpenTask={vi.fn()} />));
   await click(buttonNamed("管理 Bot"));
   await click(buttonNamed("Bot 设置"));
-  await click(buttonNamed("执行权限"));
-  const choices = document.querySelectorAll<HTMLInputElement>('input[name="bot-execution-permission"]');
-  expect(choices).toHaveLength(2);
-  expect(choices[0].checked).toBe(true);
-  await click(choices[1]);
+  const permission = document.querySelector<HTMLSelectElement>("[name=bot-execution-permission]")!;
+  expect(Array.from(permission.options, option => option.textContent)).toEqual(["自主执行", "完全访问"]);
+  expect(permission.value).toBe("auto");
+  await change(permission, "full");
+  expect(permission.closest("label")?.textContent).toContain("仅用于可信项目");
   await click(document.querySelector("dialog button[type=submit]")!);
   expect(workflow).toHaveBeenCalledWith({ type: "bot", request: { action:"save",version:0,
     profile:expect.objectContaining({fullAccess:true}) } });
@@ -1691,6 +1717,59 @@ it("isolates chats from background workflow events and restores the previous dra
   await click(buttonNamed("需求一"));
   expect(host.querySelector(".bot-log")?.textContent).toContain("需求一");
   expect(host.querySelector<HTMLTextAreaElement>(".bot-composer textarea")?.value).toBe("草稿一");
+});
+
+it("opens a found message from an older chat that is not loaded yet, and marks it", async () => {
+  const { client, workflow } = homeClient();
+  const api = workflow.getMockImplementation()!;
+  const said = (sequence: number, thread: number, text: string) => ({ event: "bot.user", thread, sequence, at: 1, data: { text } });
+  const recent: unknown[] = [said(90, 80, "当前需求")];
+  const calls: unknown[] = [];
+  workflow.mockImplementation(async (call) => {
+    const req = call.request as { action: string; thread: number; before?: number } | undefined;
+    if (req && !["profile", "runtimes"].includes(req.action)) calls.push(req.before ?? req.action);
+    if (req?.action === "inbox") {
+      if (req.before === 90) return { items: [said(60, 50, "中间的聊天")], more: true, pending: false, cursor: 60 };
+      if (req.before === 60) return { items: [said(20, 0, "要找的消息"), said(10, 0, "最早的需求")], more: true, pending: false, cursor: 20 };
+      return { items: recent, more: true, pending: false, cursor: 90 };
+    }
+    if (req?.action === "resume_chat")
+      recent.push({ event: "bot.reset", thread: req.thread, sequence: 91, at: 4, data: { resume: req.thread } });
+    return api(call);
+  });
+  const onRevealed = vi.fn();
+  function Page() {
+    const [reveal, setReveal] = useState<{ thread: number; sequence: number } | undefined>({ thread: 0, sequence: 20 });
+    return <WorkflowAssistant client={client} projects={projects} onOpenTask={vi.fn()} reveal={reveal}
+      onRevealed={() => { onRevealed(); setReveal(undefined); }} />;
+  }
+  await act(async () => root.render(<Page />));
+  await act(async () => {});
+  expect(calls.filter(call => call !== "inbox")).toEqual([90, 60, "resume_chat"]);
+  expect(host.querySelector(".timeline-item-revealed")?.textContent).toContain("要找的消息");
+  expect(host.querySelector(".bot-log")?.textContent).not.toContain("当前需求");
+  expect(onRevealed).toHaveBeenCalledTimes(1);
+});
+
+it("does not leave a chat the Bot is still replying in for a found message", async () => {
+  const { client, workflow } = homeClient();
+  const api = workflow.getMockImplementation()!;
+  workflow.mockImplementation(async (call) => {
+    const req = call.request as { action: string } | undefined;
+    if (req?.action === "inbox") return { items: [
+      { event: "bot.user", thread: 5, sequence: 6, at: 2, data: { text: "进行中" } },
+      { event: "bot.user", thread: 0, sequence: 1, at: 1, data: { text: "旧消息" } },
+    ], more: false, pending: true, cursor: 6 };
+    return api(call);
+  });
+  const onRevealed = vi.fn();
+  await act(async () => root.render(<WorkflowAssistant client={client} projects={projects} onOpenTask={vi.fn()}
+    reveal={{ thread: 0, sequence: 1 }} onRevealed={onRevealed} />));
+  await act(async () => {});
+  expect(workflow.mock.calls.some(([call]) => (call.request as { action?: string } | undefined)?.action === "resume_chat")).toBe(false);
+  expect(host.querySelector("[role=alert]")?.textContent).toContain("正在回复");
+  expect(host.querySelector(".bot-log")?.textContent).toContain("进行中");
+  expect(onRevealed).toHaveBeenCalledTimes(1);
 });
 
 it("batches code and screenshot notes into one version-bound review", async () => {

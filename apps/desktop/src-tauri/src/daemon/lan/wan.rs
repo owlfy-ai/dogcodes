@@ -70,7 +70,8 @@ impl Internet {
     }
 }
 #[cfg(not(test))]
-async fn vault(id: String, update: Option<Option<Route>>) -> Result<Option<Route>> {
+use system_vault as vault;
+async fn system_vault(id: String, update: Option<Option<Route>>) -> Result<Option<Route>> {
     tokio::task::spawn_blocking(move || {
         let entry =
             keyring::Entry::new("ai.owlfy.dogcodes.wan", &id).map_err(|_| Error::Identity)?;

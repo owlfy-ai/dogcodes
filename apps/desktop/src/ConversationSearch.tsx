@@ -1,8 +1,9 @@
 import { useLanHistory } from "./LanProjects";
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
-import type { ConversationMatch, CoreClient, ProjectSummary, TaskId, TaskSummary } from "@dogcodes/protocol";
+import type { BotChatMatch, ConversationMatch, CoreClient, ProjectSummary, TaskId, TaskSummary } from "@dogcodes/protocol";
 import { AgentIcon } from "./agentPresentation";
 import { InlineError } from "./InlineError";
+import { BotAvatar } from "./workflow/BotAvatar";
 import { LoadingStatus } from "./LoadingStatus";
 import { projectDisplayName, taskDisplayTitle } from "./displayNames";
 import { translate as t } from "./i18n";
@@ -14,9 +15,12 @@ const REVEAL_STEP_MS = 50;
 const HIGHLIGHT_MS = 2200;
 
 export interface ConversationSearchResult { task: TaskSummary; message?: ConversationMatch }
+/** A chat with a bot. Bots belong to no project, so their name takes that place. */
+export interface BotSearchResult { chat: BotChatMatch & { name: string; avatar?: number } }
+type SearchResult = ConversationSearchResult | BotSearchResult;
 
-/** Titles answer at once and matter most, so they come first; the rest by the core's order. */
-export function mergeSearchResults(tasks: TaskSummary[], query: string, messages: ConversationMatch[]): ConversationSearchResult[] {
+/** Titles answer at once and matter most, so they come first; then every other message, newest first. */
+export function mergeSearchResults(tasks: TaskSummary[], query: string, messages: ConversationMatch[], chats: BotSearchResult["chat"][] = []): SearchResult[] {
   const needle = query.trim().toLowerCase();
   if (!needle) return [];
   const byTask = new Map(messages.map(message => [message.taskId as string, message]));
@@ -24,13 +28,27 @@ export function mergeSearchResults(tasks: TaskSummary[], query: string, messages
     .sort((a, b) => (b.updatedAt ?? "").localeCompare(a.updatedAt ?? ""));
   const seen = new Set<string>(titled.map(task => task.taskId));
   const known = new Map(tasks.map(task => [task.taskId as string, task]));
-  return [
-    ...titled.map(task => ({ task, message: byTask.get(task.taskId) })),
+  const written: { at: number; result: SearchResult }[] = [
     ...messages.flatMap(message => {
       const task = known.get(message.taskId);
-      return task && !seen.has(message.taskId) ? [{ task, message }] : [];
+      return task && !seen.has(message.taskId) ? [{ at: message.occurredAt, result: { task, message } }] : [];
     }),
+    ...chats.map(chat => ({ at: chat.occurredAt, result: { chat } })),
   ];
+  return [
+    ...titled.map(task => ({ task, message: byTask.get(task.taskId) })),
+    ...written.sort((a, b) => b.at - a.at).map(row => row.result),
+  ];
+}
+
+async function searchBots(client: CoreClient, text: string): Promise<BotSearchResult["chat"][]> {
+  const matches = await client.workflow!<BotChatMatch[]>({ type: "search_bots", text });
+  if (!matches.length) return [];
+  const bots = await client.workflow!<{ id: string | null; name: string; avatar?: number | null }[]>({ type: "bots" });
+  return matches.flatMap(match => {
+    const bot = bots.find(item => item.id === match.botId);
+    return bot ? [{ ...match, name: bot.name, avatar: bot.avatar ?? undefined }] : [];
+  });
 }
 
 function Highlighted({ text, query }: { text: string; query: string }) {
@@ -66,19 +84,18 @@ export function revealTimelineItem(itemId: string, turnId: string | null, done: 
   return () => clearTimeout(timer);
 }
 
-export function ConversationSearch({ includeLan = true, client, tasks, projects, shortcutKey, onOpen, onReveal, action, children }: {
+export function ConversationSearch({ includeLan = true, client, tasks, projects, shortcutKey, onOpen, onOpenBot, onReveal, children }: {
   includeLan?: boolean;
   client: CoreClient; tasks: TaskSummary[]; projects: ProjectSummary[]; shortcutKey: string;
   onOpen: (taskId: TaskId, message?: { itemId: string; turnId: string | null }) => void;
+  onOpenBot: (chat: BotSearchResult["chat"]) => void;
   /** The field is about to be needed, so a collapsed sidebar has to open. */
   onReveal: () => void;
-  /** Sits to the right of the field, such as a new-conversation button. */
-  action?: ReactNode;
   children: ReactNode;
 }) {
   const [query, setQuery] = useState("");
-  const [found, setFound] = useState<{ query: string; messages: ConversationMatch[] } | null>(null);
-  const [failed, setFailed] = useState(false);
+  const [found, setFound] = useState<{ query: string; messages: ConversationMatch[]; chats: BotSearchResult["chat"][] } | null>(null);
+  const [failed, setFailed] = useState({ messages: false, chats: false });
   const [active, setActive] = useState(0);
   const input = useRef<HTMLInputElement>(null);
   const reveal = useRef(onReveal);
@@ -86,19 +103,28 @@ export function ConversationSearch({ includeLan = true, client, tasks, projects,
   const listId = useId();
   const trimmed = query.trim();
   const searching = Boolean(trimmed);
+  const searchable = Boolean(client.searchConversations || client.workflow);
 
   useEffect(() => {
-    if (!trimmed || !client.searchConversations) { setFound(null); setFailed(false); return; }
+    if (!trimmed || !searchable) { setFound(null); setFailed({ messages: false, chats: false }); return; }
     let current = true;
     const timer = setTimeout(() => {
-      client.searchConversations!(trimmed).then(messages => {
-        if (current) { setFound({ query: trimmed, messages }); setFailed(false); }
-      }).catch(() => {
-        if (current) { setFound({ query: trimmed, messages: [] }); setFailed(true); }
+      // Either can fail without hiding what the other found.
+      void Promise.allSettled([
+        client.searchConversations?.(trimmed) ?? [],
+        client.workflow ? searchBots(client, trimmed) : [],
+      ]).then(([messages, chats]) => {
+        if (!current) return;
+        setFound({
+          query: trimmed,
+          messages: messages.status === "fulfilled" ? messages.value : [],
+          chats: chats.status === "fulfilled" ? chats.value : [],
+        });
+        setFailed({ messages: messages.status === "rejected", chats: chats.status === "rejected" });
       });
     }, DEBOUNCE_MS);
     return () => { current = false; clearTimeout(timer); };
-  }, [client, trimmed]);
+  }, [client, trimmed, searchable]);
 
   useEffect(() => {
     const focus = (event: KeyboardEvent) => {
@@ -115,9 +141,9 @@ export function ConversationSearch({ includeLan = true, client, tasks, projects,
   }, []);
 
   const lan = useLanHistory();
-  const messages = found?.query === trimmed ? found.messages : [];
-  const results = useMemo(() => mergeSearchResults(includeLan && searching ? [...tasks, ...lan.tasks] : tasks, trimmed, messages), [tasks, trimmed, messages, includeLan, searching, lan.tasks]);
-  const loading = searching && Boolean(client.searchConversations) && found?.query !== trimmed;
+  const current = found?.query === trimmed ? found : null;
+  const results = useMemo(() => mergeSearchResults(includeLan && searching ? [...tasks, ...lan.tasks] : tasks, trimmed, current?.messages ?? [], current?.chats), [tasks, trimmed, current, includeLan, searching, lan.tasks]);
+  const loading = searching && searchable && !current;
   useEffect(() => { setActive(0); }, [trimmed]);
   const highlighted = Math.min(active, Math.max(0, results.length - 1));
   const optionId = (index: number) => `${listId}-${index}`;
@@ -127,7 +153,8 @@ export function ConversationSearch({ includeLan = true, client, tasks, projects,
     const project = projects.find(item => item.projectId === task.projectId);
     return project ? projectDisplayName(project.displayName) : "";
   };
-  const open = (result: ConversationSearchResult) => {
+  const open = (result: SearchResult) => {
+    if ("chat" in result) { onOpenBot(result.chat); return; }
     const remote = lan.chats.get(result.task.taskId);
     if (remote) { lan.open?.(remote); setQuery(""); return; }
     onOpen(result.task.taskId, result.message && { itemId: result.message.itemId, turnId: result.message.turnId });
@@ -157,24 +184,31 @@ export function ConversationSearch({ includeLan = true, client, tasks, projects,
     </div>;
 
   return <>
-    {action ? <div className="conversation-search-row">{field}{action}</div> : field}
+    {field}
     {/* Kept mounted, so what's expanded in the list survives a search. */}
     <div style={{ display: searching ? "none" : "contents" }}>{children}</div>
     {searching && <div className="conversation-list conversation-search-results">
-      {failed && <InlineError>{t("conversationSearch.failed")}</InlineError>}
+      {failed.messages && <InlineError>{t("conversationSearch.failed")}</InlineError>}
+      {failed.chats && <InlineError>{t("conversationSearch.botsFailed")}</InlineError>}
       <div id={listId} role="listbox" aria-label={t("conversationSearch.results")}>
-        {results.map((result, index) => <button key={result.task.taskId} id={optionId(index)} type="button" role="option" tabIndex={-1}
-          aria-selected={index === highlighted} className="conversation-search-result" onMouseEnter={() => setActive(index)} onClick={() => open(result)}>
-          <AgentIcon providerId={(result.task.lastTurnExecutor ?? result.task.preferredExecutor).providerId} size="small" />
-          <span className="conversation-search-text">
-            <span className="conversation-search-title"><Highlighted text={taskDisplayTitle(result.task.title)} query={trimmed} /></span>
-            {result.message && <span className="conversation-search-snippet">{result.message.fromUser && `${t("activity.you")}: `}<Highlighted text={result.message.snippet} query={trimmed} /></span>}
-            <small>{projectName(result.task)}</small>
-          </span>
-        </button>)}
+        {results.map((result, index) => {
+          const bot = "chat" in result ? result.chat : null;
+          const task = "chat" in result ? null : result.task;
+          const message = "chat" in result ? result.chat : result.message;
+          const title = task ? taskDisplayTitle(task.title) : bot!.title || bot!.name;
+          return <button key={task?.taskId ?? `bot:${bot!.botId ?? ""}:${bot!.thread}`} id={optionId(index)} type="button" role="option" tabIndex={-1}
+            aria-selected={index === highlighted} className="conversation-search-result" onMouseEnter={() => setActive(index)} onClick={() => open(result)}>
+            {task ? <AgentIcon providerId={(task.lastTurnExecutor ?? task.preferredExecutor).providerId} size="small" /> : <BotAvatar avatar={bot!.avatar} />}
+            <span className="conversation-search-text">
+              <span className="conversation-search-title"><Highlighted text={title} query={trimmed} /></span>
+              {message && <span className="conversation-search-snippet">{message.fromUser && `${t("activity.you")}: `}<Highlighted text={message.snippet} query={trimmed} /></span>}
+              <small>{task ? projectName(task) : bot!.name}</small>
+            </span>
+          </button>;
+        })}
       </div>
       {loading && <LoadingStatus>{t("conversationSearch.searching")}</LoadingStatus>}
-      {!loading && !results.length && !failed && <p className="history-empty" role="status">{t("conversationSearch.noResults")}</p>}
+      {!loading && !results.length && !failed.messages && !failed.chats && <p className="history-empty" role="status">{t("conversationSearch.noResults")}</p>}
     </div>}
   </>;
 }

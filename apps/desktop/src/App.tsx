@@ -530,6 +530,8 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
   const [botTools,setBotTools] = useState<HTMLDivElement | null>(null);
   const [botPage, setBotPage] = useState(0);
   const [deliveryFocus, setDeliveryFocus] = useState<{id:string}>();
+  /** A message found by search, for its own bot only. */
+  const [botReveal, setBotReveal] = useState<{ botId: string | null; thread: number; sequence: number }>();
   const [activeView, setActiveView] = useState<"conversation" | "quota" | "remote" | "lan" | "lanProject" | "targets" | "workflow">("conversation");
   const shellElement = useRef<HTMLElement>(null);
   const lanNewConversation = useRef<(() => void) | null>(null);
@@ -1317,6 +1319,12 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
     setSubagentItemId(null);
     setSearchReveal(message ? { taskId, ...message } : null);
   }, [selectHistoryTask]);
+  const openBotSearchResult = useCallback((chat: { botId: string | null; name: string; thread: number; sequence: number }) => {
+    setCreatingBot(null); setDeliveryFocus(undefined); setBotId(chat.botId); setBotName(chat.name);
+    setBotReveal({ botId: chat.botId, thread: chat.thread, sequence: chat.sequence });
+    setActiveView("workflow");
+  }, []);
+  const finishBotReveal = useCallback(() => setBotReveal(undefined), []);
   useEffect(() => {
     if (!searchReveal || searchReveal.taskId !== selectedTaskId || loadedTaskId !== selectedTaskId) return;
     return revealTimelineItem(searchReveal.itemId, searchReveal.turnId, () => setSearchReveal(null));
@@ -1650,20 +1658,21 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
           </div>
         </nav>
         <div className="sidebar-panel">
-        {/* The one global "create" stands alone and says what it does; adding a project
-            or a bot belongs to its own list below. */}
-        <button ref={newConversationButton} aria-keyshortcuts={`${shortcutKey}+N`} className="sidebar-new-conversation" type="button" aria-label={t("nav.newConversation", undefined, resolvedLang)}
-          disabled={sending || creatingTask || (activeView !== "lanProject" && snapshot.projects.length === 0)} onClick={startConversation}>
-          <SidebarNavIcon kind="compose" />
-          <span>{t("nav.newConversation", undefined, resolvedLang)}</span>
-          <kbd aria-hidden="true">{shortcutLabel("N")}</kbd>
-        </button>
-        <ConversationSearch includeLan={!filteredProject} client={client} tasks={listedTasks} projects={snapshot.projects} shortcutKey={shortcutKey} onOpen={openSearchResult} onReveal={() => { if (sidebarCollapsed) toggleSidebar(); }}
-          action={<SidebarProjectMenu projects={snapshot.projects} filter={filteredProject?.projectId ?? null} onFilter={setProjectFilter} onOpenFolder={openProjectFolder}
-            onChooseHost={isTauri() ? entry => setHostFlow({ entry }) : undefined} onNewHost={isTauri() ? () => setHostFlow({ entry: null }) : undefined} />}>
+        <ConversationSearch includeLan={!filteredProject} client={client} tasks={listedTasks} projects={snapshot.projects} shortcutKey={shortcutKey} onOpen={openSearchResult} onOpenBot={openBotSearchResult} onReveal={() => { if (sidebarCollapsed) toggleSidebar(); }}>
         {client.workflow && <BotEntry client={client} createRef={createBotTrigger} active={activeView === "workflow"} name={botName} selected={botId} onName={setBotName}
           create={() => setCreatingBot(crypto.randomUUID())}
-          open={bot => { setCreatingBot(null); setBotId(bot.id); setBotName(bot.name); setBotPage(page => page + 1); setActiveView("workflow"); }} />}
+          open={bot => { setBotReveal(undefined); setCreatingBot(null); setBotId(bot.id); setBotName(bot.name); setBotPage(page => page + 1); setActiveView("workflow"); }} />}
+        {/* Both act on the projects below, so they sit with that list and not with the search or the bots. */}
+        <div className="sidebar-project-actions">
+          <button ref={newConversationButton} aria-keyshortcuts={`${shortcutKey}+N`} className="sidebar-new-conversation" type="button" aria-label={t("nav.newConversation", undefined, resolvedLang)}
+            disabled={sending || creatingTask || (activeView !== "lanProject" && snapshot.projects.length === 0)} onClick={startConversation}>
+            <SidebarNavIcon kind="compose" />
+            <span>{t("nav.newConversation", undefined, resolvedLang)}</span>
+            <kbd aria-hidden="true">{shortcutLabel("N")}</kbd>
+          </button>
+          <SidebarProjectMenu projects={snapshot.projects} filter={filteredProject?.projectId ?? null} onFilter={setProjectFilter} onOpenFolder={openProjectFolder}
+            onChooseHost={isTauri() ? entry => setHostFlow({ entry }) : undefined} onNewHost={isTauri() ? () => setHostFlow({ entry: null }) : undefined} />
+        </div>
         <MemoConversationHistory onRevealProject={revealLocalProject} onCreateProjectConversation={createProjectConversation} createConversationDisabled={sending || creatingTask}
           onEditProject={client.updateProject ? setEditingProject : undefined} projects={snapshot.projects} tasks={snapshot.tasks} projectFilter={filteredProject?.projectId ?? null} selectedTaskId={selectedTaskId}
           activeReviewTasks={activeReviewTasks} selectionVisible={activeView === "conversation"} onDelete={client.deleteTask ? deleteHistoryTask : undefined}
@@ -1718,7 +1727,7 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
       {selectedTaskId && <GitCredentialPrompt taskId={selectedTaskId} />}
       {isTauri() && <AppUpdateNotice running={Boolean(snapshot?.tasks.some(task => task.activePrimaryRun))} />}
       {activeView === "workflow" && client.workflow ? (
-        <WorkflowAssistant key={botId ?? "default"} botId={botId} client={client} focus={deliveryFocus} onFocused={() => setDeliveryFocus(undefined)} page={botPage} tools={botTools} heading={botHeading} onName={setBotName} onOpenFolder={openProjectFolder} projects={snapshot.projects.filter(p=>p.displayName!==SCRATCH_PROJECT_NAME)}
+        <WorkflowAssistant key={botId ?? "default"} botId={botId} client={client} focus={deliveryFocus} onFocused={() => setDeliveryFocus(undefined)} reveal={botReveal?.botId === botId ? botReveal : undefined} onRevealed={finishBotReveal} page={botPage} tools={botTools} heading={botHeading} onName={setBotName} onOpenFolder={openProjectFolder} projects={snapshot.projects.filter(p=>p.displayName!==SCRATCH_PROJECT_NAME)}
           tasks={snapshot.tasks}
           onOpenTask={(taskId,flow) => { void refresh().then(() => {
             setWorker({task:taskId,flow,bot:botId,open:true});

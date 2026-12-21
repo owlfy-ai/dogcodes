@@ -69,12 +69,14 @@ pub(super) fn prepare_scoped(
             return Ok(request);
         }
         "qoder" | "qoder-cn" | "muse" => return Ok(request),
+        // agy resolves tools as literal built-in components. ACP session/new
+        // supplies the planner separately via mcpServers, even with tools: [].
         "antigravity" => (
             ".agents/agents/dogcodes-orchestrator.md",
             format!(
-                "---\nname: {NAME}\ndescription: Private text only\ntools: {tools}\n\
+                "---\nname: {NAME}\ndescription: Private text only\ntools: []\n\
                  excludeDefaultComponents: true\nmainAgent: true\nsubagent: false\n\
-                 commandExecutionPolicy: off\n---\n{system}", tools=if scoped {"[\"mcp__dogcodes_orchestrator__*\"]"}else{"[]"}
+                 commandExecutionPolicy: off\n---\n{system}"
             ),
         ),
         // An empty allow list means all tools in Kimi. Name a nonexistent
@@ -158,9 +160,30 @@ fn deepseek_overlay(system: &str) -> String {
 pub(super) struct Launch {
     pub args: Vec<String>,
     pub preamble: Option<String>,
+    antigravity_planner: bool,
 }
 
 impl Launch {
+    // agy reports MCP calls as native execute events and asks permission
+    // separately. Require the full server-qualified input on both paths.
+    pub(super) fn accepts_planner_call(&self, call: &serde_json::Value) -> bool {
+        if !self.antigravity_planner || call["kind"] != "execute" {
+            return false;
+        }
+        let input = &call["rawInput"];
+        let Some(name) = call["title"]
+            .as_str()
+            .and_then(|s| s.strip_prefix("MCP Tool "))
+        else {
+            return false;
+        };
+        !name.is_empty()
+            && input.as_object().is_some_and(|v| v.len() == 3)
+            && input["ServerName"] == "dogcodes_orchestrator"
+            && input["ToolName"] == name
+            && input["Arguments"].is_object()
+    }
+
     pub(super) fn enable_planner(
         &mut self,
         provider: &str,
@@ -168,6 +191,7 @@ impl Launch {
         directory: &str,
     ) -> Result<(), DriverError> {
         match provider {
+            "antigravity" => self.antigravity_planner = mcp.is_planner(),
             // This directory belongs to the auxiliary session, never the user's project.
             "muse" => self.args.push("--trust-workspace".into()),
             "codebuddy" | "workbuddy" | "qoder" | "qoder-cn" => {
@@ -280,7 +304,11 @@ impl Launch {
                 ));
             }
         }
-        Ok(Self { args, preamble })
+        Ok(Self {
+            args,
+            preamble,
+            antigravity_planner: false,
+        })
     }
 }
 

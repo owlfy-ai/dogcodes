@@ -212,7 +212,7 @@ function Publish({flow,head,request}:{flow:Workflow;head:string;request:Workflow
   return <div className="br-adopt">
     {branch ? <strong>{c.sent} · {branch}</strong> :
       <button ref={trigger} disabled={busy} onClick={()=>void send(false)}>{busy ? <LoadingStatus>{c.sending}</LoadingStatus> : c.publish}</button>}
-    {failed && !origin && <p role="alert">{c.sendFailed}</p>}
+    {failed && !origin && <p role="alert">{c.noTarget}</p>}
     {origin && <ConfirmDialog title={c.publish} confirmLabel={c.publish} busy={busy} returnFocus={trigger}
       onConfirm={()=>void send(true)} onCancel={()=>{setOrigin("");setFailed(false)}}>
       <p>{c.sendWarning}</p>
@@ -229,7 +229,6 @@ export function DeliveryPanel(props:DeliveryProps) {
   return <VersionPanel key={[props.flow?.id,props.flow?.status==="completed" ? props.flow.version : ""].join("/")} {...props}/>;
 }
 type DeliveryProps = {
-  allowPublish?: boolean;
   plan: Plan;
   projects?:ProjectSummary[];
   workflows?:Workflow[];
@@ -238,7 +237,6 @@ type DeliveryProps = {
   request?: WorkflowRequest;
 };
 function VersionPanel({
-  allowPublish,
   projects, workflows, onOpen,
   plan,
   flow,
@@ -411,11 +409,11 @@ function VersionPanel({
       )}
       {footer}
       {flow?.desk?.publication && request && <Published flow={flow} request={request} />}
-      {allowPublish && flow?.actor.kind !== "paired_device" && !policy.sourceHead && !policy.shadow && flow && !flow.desk?.publication && request && d?.ready && !d.adopted && !candidates && flow.desk?.approved===d.head && (
-        <Publish key={"publish-" + flow.version} flow={flow} head={d.head} request={request} />
-      )}
       {flow && request && d && !candidates && (
         <Adopt projects={projects} key={flow.version} flow={flow} head={d.head} request={request} />
+      )}
+      {criteria.length > 0 && flow?.actor.kind !== "paired_device" && !policy.sourceHead && !policy.shadow && flow && !flow.desk?.publication && request && d?.ready && !d.adopted && !candidates && flow.desk?.approved===d.head && (
+        <Publish key={"publish-" + flow.version} flow={flow} head={d.head} request={request} />
       )}
     </section>
   );

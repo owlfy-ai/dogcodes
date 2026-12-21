@@ -2,16 +2,17 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { ConversationMatch, CoreClient, ProjectSummary, TaskId, TaskSummary } from "@dogcodes/protocol";
+import type { BotChatMatch, ConversationMatch, CoreClient, ProjectSummary, TaskId, TaskSummary } from "@dogcodes/protocol";
 import { ConversationSearch, mergeSearchResults, revealTimelineItem } from "./ConversationSearch";
 
 let root: Root, host: HTMLDivElement;
 const task = (id: string, title: string, updatedAt = "2026-01-01") => ({ taskId: id as TaskId, projectId: "p", title, updatedAt, preferredExecutor: { providerId: "codex" } }) as unknown as TaskSummary;
-const match = (id: string, snippet = "the login form", fromUser = false): ConversationMatch => ({ taskId: id as TaskId, itemId: `item-${id}`, turnId: `turn-${id}`, fromUser, snippet });
+const match = (id: string, snippet = "the login form", fromUser = false): ConversationMatch => ({ taskId: id as TaskId, itemId: `item-${id}`, turnId: `turn-${id}`, fromUser, snippet, occurredAt: 1 });
+const chat = (thread: number, occurredAt: number, botId: string | null = null): BotChatMatch => ({ botId, thread, sequence: thread + 1, fromUser: false, title: `Question ${thread}`, snippet: "the login flow", occurredAt });
 const projects = [{ projectId: "p", displayName: "Repo" }] as unknown as ProjectSummary[];
 const tasks = [task("a", "Login page"), task("b", "Payment"), task("c", "Docs")];
 const search = vi.fn(async (_text: string): Promise<ConversationMatch[]> => []);
-const onOpen = vi.fn(), onReveal = vi.fn();
+const onOpen = vi.fn(), onOpenBot = vi.fn(), onReveal = vi.fn();
 const options = () => [...host.querySelectorAll<HTMLElement>('[role="option"]')];
 const field = () => host.querySelector<HTMLInputElement>("input")!;
 const type = async (value: string) => {
@@ -23,21 +24,50 @@ const type = async (value: string) => {
 };
 const press = (key: string, target: EventTarget = field(), init: KeyboardEventInit = {}) => act(async () => { target.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...init })); });
 const render = (client: Partial<CoreClient> = { searchConversations: search }) => act(async () => root.render(
-  <ConversationSearch client={client as CoreClient} tasks={tasks} projects={projects} shortcutKey="Meta" onOpen={onOpen} onReveal={onReveal}><p id="list">list</p></ConversationSearch>));
+  <ConversationSearch client={client as CoreClient} tasks={tasks} projects={projects} shortcutKey="Meta" onOpen={onOpen} onOpenBot={onOpenBot} onReveal={onReveal}><p id="list">list</p></ConversationSearch>));
 
 beforeEach(() => {
   vi.useFakeTimers();
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  search.mockReset().mockResolvedValue([]); onOpen.mockClear(); onReveal.mockClear();
+  search.mockReset().mockResolvedValue([]); onOpen.mockClear(); onOpenBot.mockClear(); onReveal.mockClear();
   host = document.createElement("div"); document.body.append(host); root = createRoot(host);
 });
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 it("lists title matches first, then message matches, each conversation once", () => {
   const results = mergeSearchResults(tasks, " LOGIN ", [match("b"), match("a"), match("gone")]);
-  expect(results.map(result => result.task.taskId)).toEqual(["a", "b"]);
-  expect(results[0].message?.itemId).toBe("item-a");
+  expect(results).toMatchObject([{ task: { taskId: "a" }, message: { itemId: "item-a" } }, { task: { taskId: "b" } }]);
+  expect(results).toHaveLength(2);
   expect(mergeSearchResults(tasks, "  ", [match("a")])).toEqual([]);
+});
+
+it("mixes chats with bots into the messages, newest first, below the titles", () => {
+  const bot = (thread: number, at: number) => ({ ...chat(thread, at), name: "Milo" });
+  const results = mergeSearchResults(tasks, "login", [{ ...match("b"), occurredAt: 20 }, { ...match("c"), occurredAt: 10 }], [bot(3, 30), bot(0, 15)]);
+  expect(results.map(result => "chat" in result ? result.chat.thread : result.task.taskId)).toEqual(["a", 3, "b", 0, "c"]);
+});
+
+it("finds what was said to a bot and opens that chat at the message", async () => {
+  const workflow = vi.fn(async (call: { type: string }) => call.type === "bots"
+    ? [{ id: null, name: "牧羊犬" }, { id: "other", name: "Planner", avatar: 3 }]
+    : [chat(7, 9, "other"), chat(0, 8), chat(1, 7, "gone")]);
+  await render({ workflow } as unknown as Partial<CoreClient>);
+  await type("flow");
+  expect(workflow).toHaveBeenCalledWith({ type: "search_bots", text: "flow" });
+  expect(options().map(option => option.textContent)).toEqual(["Question 7the login flowPlanner", "Question 0the login flow牧羊犬"]);
+  expect(options()[0].querySelector("mark")?.textContent).toBe("flow");
+  await press("Enter");
+  expect(onOpenBot).toHaveBeenCalledWith(expect.objectContaining({ botId: "other", thread: 7, sequence: 8, name: "Planner" }));
+  expect(onOpen).not.toHaveBeenCalled();
+});
+
+it("keeps what one search found when the other fails", async () => {
+  search.mockResolvedValue([match("b")]);
+  await render({ searchConversations: search, workflow: vi.fn().mockRejectedValue(new Error("busy")) });
+  await type("form");
+  expect(options()).toHaveLength(1);
+  expect(host.textContent).toContain("无法搜索 Bot 聊天内容");
+  expect(host.textContent).not.toContain("无法搜索消息内容");
 });
 
 it("waits for typing to pause and ignores an answer to an older search", async () => {

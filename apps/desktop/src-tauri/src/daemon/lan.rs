@@ -491,7 +491,7 @@ impl Runtime {
     }
 
     async fn status(&self) -> Result<Value> {
-        let nearby = self
+        let mut nearby = self
             .discovery
             .as_ref()
             .map(discovery::Discovery::nearby)
@@ -519,7 +519,13 @@ impl Runtime {
             .links
             .iter()
             .map(|(key, link)| {
-                let visible = decode_key(key).is_ok_and(|k| nearby.iter().any(|n| n.matches(&k)));
+                // A linked host already has a project row. Keep the discovery
+                // cache intact for routing and only trim the pairing candidates.
+                let before = nearby.len();
+                if let Ok(k) = decode_key(key) {
+                    nearby.retain(|n| !n.matches(&k));
+                }
+                let visible = nearby.len() != before;
                 json!({"key": key, "name": link.name, "nearby": visible, "internet":link.internet.is_some(),"path":paths.get(key), "revision":link.id})
             })
             .collect::<Vec<_>>();

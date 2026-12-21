@@ -560,6 +560,7 @@ export const uiPtBR: UiMessages = {
     toBottom: "Voltar ao final",
   },
   conversationSearch: {
+    botsFailed: "Não foi possível buscar nas conversas dos Bots.",
     clear: "Limpar busca",
     failed: "Não foi possível buscar nas mensagens. Mostrando apenas títulos correspondentes.",
     noResults: "Nenhuma conversa correspondente",

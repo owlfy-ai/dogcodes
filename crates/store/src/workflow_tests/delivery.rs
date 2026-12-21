@@ -1348,11 +1348,7 @@ async fn points(group: bool, dirty: bool, folder: bool, review: bool) {
             origin: dest.into(),
             open_pr: false,
         };
-        assert!(
-            core.workflow_call(ActorRef::LocalUser, publish(origin))
-                .await
-                .is_err()
-        );
+        // Profiles saved while publishing had its own switch still load.
         let mut settings = bot(&core, json!({"action":"profile"})).await.unwrap();
         settings["profile"]["autonomy"] = json!("deliver");
         bot(

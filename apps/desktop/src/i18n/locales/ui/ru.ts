@@ -560,6 +560,7 @@ export const uiRu: UiMessages = {
     toBottom: "Вернуться вниз",
   },
   conversationSearch: {
+    botsFailed: "Не удалось выполнить поиск в чатах с Bot.",
     clear: "Очистить поиск",
     failed: "Не удалось найти в сообщениях. Показаны только совпадения в названиях.",
     noResults: "Подходящих бесед нет",

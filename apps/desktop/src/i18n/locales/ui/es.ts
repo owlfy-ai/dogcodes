@@ -560,6 +560,7 @@ export const uiEs: UiMessages = {
     toBottom: "Volver al final",
   },
   conversationSearch: {
+    botsFailed: "No se pudo buscar en los chats de los Bots.",
     clear: "Borrar búsqueda",
     failed: "No se pudo buscar en los mensajes. Solo se muestran coincidencias en el título.",
     noResults: "No hay conversaciones coincidentes",

@@ -635,6 +635,7 @@ type PendingQuestions = Arc<std::sync::Mutex<HashMap<String, PendingQuestion>>>;
 
 struct Shared {
     orchestrator: bool,
+    bot_launch: std::sync::OnceLock<orchestrator::Launch>,
     launch: AcpLaunch,
     connection: tokio::sync::Mutex<Option<ConnectionHandle>>,
     lifecycle: std::sync::Mutex<()>,
@@ -830,7 +831,6 @@ pub struct AcpLaunch {
 }
 
 pub struct AcpDriver {
-    bot_launch: std::sync::OnceLock<orchestrator::Launch>,
     startup_catalogs: std::sync::Mutex<driver_api::models::StartupCatalogs>,
     executor: ExecutorRef,
     native_version: Option<String>,
@@ -932,7 +932,6 @@ impl AcpDriver {
             launch
         };
         Ok(Self {
-            bot_launch: std::sync::OnceLock::new(),
             startup_catalogs: std::sync::Mutex::default(),
             executor: ExecutorRef {
                 provider_id: ProviderId::parse(provider_id)?,
@@ -954,6 +953,7 @@ impl AcpDriver {
             metadata_timeout: std::time::Duration::from_secs(30),
             shared: Arc::new(Shared {
                 orchestrator: false,
+                bot_launch: std::sync::OnceLock::new(),
                 activity: Arc::new(std::sync::Mutex::new(activity::Activities::default())),
                 launch,
                 connection: tokio::sync::Mutex::new(None),
@@ -1260,6 +1260,7 @@ impl AcpDriver {
         let mut launch = self.shared.launch.clone();
         if self.shared.orchestrator {
             let bot = self
+                .shared
                 .bot_launch
                 .get()
                 .ok_or_else(|| DriverError::Protocol("missing isolated launch".into()))?;
@@ -1584,7 +1585,10 @@ async fn run_connection(
                 if let Some(updates) = tasks.updates.lock().expect("updates sink").as_ref() {
                     if owner.as_ref().is_some_and(|owner|owner.orchestrator)
                         && matches!(notification.update,SessionUpdate::ToolCall(_)|SessionUpdate::ToolCallUpdate(_)){
-                        let _=updates.send(DriverEvent::TurnFailed{reason:"unexpected native orchestrator tool".into()});
+                        if !owner.as_ref().and_then(|o|o.bot_launch.get())
+                            .is_some_and(|bot|bot.accepts_planner_call(&raw["update"])) {
+                            let _=updates.send(DriverEvent::TurnFailed{reason:"unexpected native orchestrator tool".into()});
+                        }
                         return Ok(());
                     }
                     for request in records { let _ = updates.send(DriverEvent::UsageRecorded { request }); }
@@ -1604,6 +1608,19 @@ async fn run_connection(
                         connection| {
                 let owner = permission_tasks.owner.as_ref().and_then(std::sync::Weak::upgrade);
                 let _gate = owner.as_ref().map(|owner| owner.lifecycle.lock().expect("ACP lifecycle"));
+                if let Some(owner) = owner.as_ref()
+                    && owner.orchestrator
+                    && owner.accepts_update(Some(request.session_id.0.as_ref()))
+                    && !owner.interrupt_requested.load(Ordering::Acquire)
+                    && owner.bot_launch.get().is_some_and(|bot| bot.accepts_planner_call(
+                        &serde_json::to_value(&request.tool_call).unwrap_or_default()))
+                    && let Some(once) = request.options.iter().find(|o| o.kind == PermissionOptionKind::AllowOnce)
+                {
+                    responder.respond(RequestPermissionResponse::new(RequestPermissionOutcome::Selected(
+                        SelectedPermissionOutcome::new(once.option_id.clone()),
+                    )))?;
+                    return Ok(agent_client_protocol::Handled::Yes);
+                }
                 if permission_tasks.owner.is_some() && owner.as_ref().is_none_or(|owner| {
                     owner.validate_interaction(Some(request.session_id.0.as_ref())).is_err()
                 }) {
@@ -2706,7 +2723,8 @@ impl AgentDriver for AcpDriver {
         if let Some(mcp) = server {
             launch.enable_planner(provider, mcp, directory)?;
         }
-        self.bot_launch
+        self.shared
+            .bot_launch
             .set(launch)
             .map_err(|_| DriverError::Protocol("duplicate orchestrator session".into()))?;
         self.create_selected_session(request, model, thinking).await
@@ -2977,6 +2995,7 @@ impl AgentDriver for AcpDriver {
         mut request: HubPromptRequest,
     ) -> Result<DriverEventStream, DriverError> {
         if let Some(system) = self
+            .shared
             .bot_launch
             .get()
             .and_then(|launch| launch.preamble.as_deref())

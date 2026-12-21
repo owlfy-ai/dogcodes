@@ -560,6 +560,7 @@ export const uiDe: UiMessages = {
     toBottom: "Zurück nach unten",
   },
   conversationSearch: {
+    botsFailed: "Bot-Chats konnten nicht durchsucht werden.",
     clear: "Suche löschen",
     failed: "Nachrichteninhalte konnten nicht durchsucht werden. Es werden nur Treffer im Titel angezeigt.",
     noResults: "Keine passenden Unterhaltungen",

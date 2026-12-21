@@ -357,6 +357,9 @@ async fn mdns_same_alias_and_changed_route() {
         .unwrap()
         .address = a.address;
     assert_eq!(a.status().await["links"][0]["nearby"], true);
+    assert_eq!(a.status().await["nearby"], json!([]));
+    // An inbound grant does not imply a connection in the reverse direction.
+    assert_eq!(b.status().await["nearby"].as_array().unwrap().len(), 1);
     assert_eq!(
         a.list(&b).await.unwrap()["Catalog"]["projects"][0]["name"],
         "local"

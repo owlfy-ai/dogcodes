@@ -2,7 +2,7 @@
 
 use std::{path::Path, sync::Mutex};
 
-use agent_core::history::{ConversationMatch, search_snippet};
+use agent_core::history::{BotChatMatch, ConversationMatch, search_snippet};
 
 use agent_core::{
     AppendOutcome, AppendRequest, CoreRepository, PendingContextTransfer,
@@ -454,6 +454,56 @@ impl SqliteStore {
     }
 }
 
+/// (first sequence, chat id) of each stretch of a bot's stream, newest first.
+fn bot_segments(db: &Connection, stream: &str) -> rusqlite::Result<Vec<(u64, u64)>> {
+    db.prepare_cached(
+        "SELECT sequence,COALESCE(json_extract(payload_json,'$.resume'),sequence)
+        FROM events WHERE stream_type='system' AND stream_id=?1 AND event_type='bot.reset'
+        ORDER BY sequence DESC",
+    )?
+    .query_map([stream], |row| Ok((row.get(0)?, row.get(1)?)))?
+    .collect()
+}
+
+/// The chat an event belongs to; 0 is the one before any reset.
+fn bot_thread(segments: &[(u64, u64)], sequence: u64) -> u64 {
+    let index = segments.partition_point(|(start, _)| *start > sequence);
+    segments.get(index).map_or(0, |segment| segment.1)
+}
+
+/// A chat's first question. A chat can be left before it has one and resumed later,
+/// so its stretches are read oldest first.
+fn bot_chat_title(
+    db: &Connection,
+    stream: &str,
+    segments: &[(u64, u64)],
+    thread: u64,
+) -> rusqlite::Result<Option<String>> {
+    let mut first = db.prepare_cached(
+        "SELECT json_extract(payload_json,'$.text') FROM events
+        WHERE stream_type='system' AND stream_id=?1 AND event_type='bot.user'
+        AND sequence > ?2 AND sequence < ?3 ORDER BY sequence LIMIT 1",
+    )?;
+    let starts = std::iter::once((0, 0)).chain(segments.iter().rev().copied());
+    let ends = segments
+        .iter()
+        .rev()
+        .map(|segment| segment.0)
+        .chain([i64::MAX as u64]);
+    for ((start, chat), end) in starts.zip(ends) {
+        if chat != thread {
+            continue;
+        }
+        let title = first
+            .query_row(params![stream, start, end], |row| row.get(0))
+            .optional()?;
+        if title.is_some() {
+            return Ok(title);
+        }
+    }
+    Ok(None)
+}
+
 #[async_trait]
 impl CoreRepository for SqliteStore {
     async fn bot_names(&self) -> Result<Vec<(String, String, Option<u8>)>, RepositoryError> {
@@ -473,17 +523,59 @@ impl CoreRepository for SqliteStore {
             || "global-bot-chat".to_owned(),
             |id| format!("global-bot-chat:{id}"),
         );
-        let mut q = db
+        bot_segments(&db, &stream).map_err(storage_error)
+    }
+    async fn search_bot_chats(
+        &self,
+        text: &str,
+        limit: usize,
+    ) -> Result<Vec<BotChatMatch>, RepositoryError> {
+        let db = self.connection.lock().map_err(poison_error)?;
+        // Only what the person and the bot wrote, not the plans and errors stored beside it.
+        let mut statement = db
             .prepare(
-                "SELECT sequence,COALESCE(json_extract(payload_json,'$.resume'),sequence)
-            FROM events WHERE stream_type='system' AND stream_id=?1 AND event_type='bot.reset'
-            ORDER BY sequence DESC",
+                "WITH messages AS (
+                   SELECT stream_id, sequence, occurred_at, event_type,
+                     CASE event_type WHEN 'bot.user' THEN json_extract(payload_json, '$.text')
+                       ELSE json_extract(payload_json, '$.response.text') END AS body
+                   FROM events WHERE stream_type = 'system' AND event_type IN ('bot.user', 'bot.reply')
+                 )
+                 SELECT stream_id, sequence, occurred_at, event_type, body
+                 FROM messages WHERE instr(lower(body), lower(?1)) > 0 ORDER BY sequence DESC",
             )
             .map_err(storage_error)?;
-        q.query_map([stream], |row| Ok((row.get(0)?, row.get(1)?)))
-            .map_err(storage_error)?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(storage_error)
+        let mut rows = statement.query([text]).map_err(storage_error)?;
+        let mut segments = std::collections::HashMap::<String, Vec<(u64, u64)>>::new();
+        let mut seen = std::collections::HashSet::new();
+        let mut found = Vec::new();
+        while found.len() < limit
+            && let Some(row) = rows.next().map_err(storage_error)?
+        {
+            let stream: String = row.get(0).map_err(storage_error)?;
+            let sequence: u64 = row.get(1).map_err(storage_error)?;
+            if !segments.contains_key(&stream) {
+                let read = bot_segments(&db, &stream).map_err(storage_error)?;
+                segments.insert(stream.clone(), read);
+            }
+            let chats = &segments[&stream];
+            let thread = bot_thread(chats, sequence);
+            if !seen.insert((stream.clone(), thread)) {
+                continue;
+            }
+            let title = bot_chat_title(&db, &stream, chats, thread).map_err(storage_error)?;
+            found.push(BotChatMatch {
+                bot_id: stream
+                    .strip_prefix("global-bot-chat:")
+                    .map(ToOwned::to_owned),
+                thread,
+                sequence,
+                from_user: row.get::<_, String>(3).map_err(storage_error)? == "bot.user",
+                title: search_snippet(&title.unwrap_or_default(), ""),
+                snippet: search_snippet(&row.get::<_, String>(4).map_err(storage_error)?, text),
+                occurred_at: row.get(2).map_err(storage_error)?,
+            });
+        }
+        Ok(found)
     }
     async fn bot_events(
         &self,
@@ -1000,6 +1092,7 @@ impl CoreRepository for SqliteStore {
                     turn_id: row.get(2)?,
                     from_user: row.get::<_, String>(3)? == "user_message",
                     snippet: search_snippet(&row.get::<_, String>(4)?, text),
+                    occurred_at: row.get(5)?,
                 })
             })
             .map_err(storage_error)?

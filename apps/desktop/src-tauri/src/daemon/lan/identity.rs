@@ -18,24 +18,26 @@ impl Identity {
         })
     }
 
-    pub fn load(directory: &Path) -> Result<(Self, Config)> {
-        let entry = |id: &str| {
-            keyring::Entry::new("ai.owlfy.dogcodes.lan", id).map_err(|_| Error::Identity)
+    fn entry(id: &str) -> Result<keyring::Entry> {
+        keyring::Entry::new("ai.owlfy.dogcodes.lan", id).map_err(|_| Error::Identity)
+    }
+    pub(super) fn existing(config: &Config) -> Result<Self> {
+        let secret = Zeroizing::new(
+            Self::entry(&config.identity)?
+                .get_secret()
+                .map_err(|_| Error::Identity)?,
+        );
+        let key = Self {
+            public: super::decode_key(&config.identity)?,
+            private: Zeroizing::new(secret.as_slice().try_into().map_err(|_| Error::Identity)?),
         };
+        Ok(key)
+    }
+    pub fn load(directory: &Path) -> Result<(Self, Config)> {
         match std::fs::read(directory.join("peers.json")) {
             Ok(bytes) => {
                 let config: Config = serde_json::from_slice(&bytes).map_err(|_| Error::Storage)?;
-                let secret = Zeroizing::new(
-                    entry(&config.identity)?
-                        .get_secret()
-                        .map_err(|_| Error::Identity)?,
-                );
-                let key = Self {
-                    public: super::decode_key(&config.identity)?,
-                    private: Zeroizing::new(
-                        secret.as_slice().try_into().map_err(|_| Error::Identity)?,
-                    ),
-                };
+                let key = Self::existing(&config)?;
                 Ok((key, config))
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
@@ -44,7 +46,7 @@ impl Identity {
                     identity: hex::encode(key.public),
                     ..Config::default()
                 };
-                let credential = entry(&config.identity)?;
+                let credential = Self::entry(&config.identity)?;
                 credential
                     .set_secret(key.private.as_slice())
                     .map_err(|_| Error::Identity)?;

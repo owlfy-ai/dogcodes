@@ -34,6 +34,23 @@ pub struct ConversationMatch {
     /// Whether the person wrote it, rather than an agent.
     pub from_user: bool,
     pub snippet: String,
+    /// When the message was written, in milliseconds.
+    pub occurred_at: i64,
+}
+/// The most recent message containing the searched text in one of a bot's chats.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BotChatMatch {
+    /// None is the default bot.
+    pub bot_id: Option<String>,
+    /// The chat within the bot, as its inbox numbers them.
+    pub thread: u64,
+    pub sequence: u64,
+    pub from_user: bool,
+    /// The chat's first question, which is how the chat menu names it.
+    pub title: String,
+    pub snippet: String,
+    pub occurred_at: i64,
 }
 
 const MAX_SEARCH_LENGTH: usize = 1024;
@@ -57,6 +74,15 @@ pub fn search_snippet(body: &str, text: &str) -> String {
         if start > 0 { "…" } else { "" },
         if more { "…" } else { "" }
     )
+}
+
+/// None when there is nothing to search for.
+fn search_text(text: &str) -> Result<Option<&str>, CoreError> {
+    let text = text.trim();
+    if text.len() > MAX_SEARCH_LENGTH {
+        return Err(CoreError::InvalidArgument("invalid search".into()));
+    }
+    Ok((!text.is_empty()).then_some(text))
 }
 
 pub(crate) fn matches_event(event: &EventEnvelope, kind: &str) -> bool {
@@ -87,16 +113,26 @@ impl Core {
         &self,
         text: &str,
     ) -> Result<Vec<ConversationMatch>, CoreError> {
-        let text = text.trim();
-        if text.is_empty() {
+        let Some(text) = search_text(text)? else {
             return Ok(Vec::new());
-        }
-        if text.len() > MAX_SEARCH_LENGTH {
-            return Err(CoreError::InvalidArgument("invalid search".into()));
-        }
+        };
         Ok(self
             .repository
             .search_conversations(text, MAX_SEARCH_RESULTS)
+            .await?)
+    }
+
+    /// Literal text across every bot's chats, one result per chat.
+    pub(crate) async fn search_bot_chats(
+        &self,
+        text: &str,
+    ) -> Result<Vec<BotChatMatch>, CoreError> {
+        let Some(text) = search_text(text)? else {
+            return Ok(Vec::new());
+        };
+        Ok(self
+            .repository
+            .search_bot_chats(text, MAX_SEARCH_RESULTS)
             .await?)
     }
 

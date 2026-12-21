@@ -15,7 +15,7 @@ import { BotHome } from "./BotHome";
 import { botCopy } from "../i18n/bot";
 
 export function WorkflowAssistant({
-  focus, onFocused, botId,
+  focus, onFocused, reveal, onRevealed, botId,
   client,
   projects,
   tasks,
@@ -29,6 +29,9 @@ export function WorkflowAssistant({
   focus?: {id:string};
   botId?: string | null;
   onFocused?: () => void;
+  /** A chat message to open and mark. */
+  reveal?: { thread: number; sequence: number };
+  onRevealed?: () => void;
   heading?: HTMLElement | null;
   tools?: HTMLElement | null;
   onName?: (name: string) => void;
@@ -155,6 +158,9 @@ export function WorkflowAssistant({
     onFocused?.();
   }, [focus, onFocused]);
   useEffect(() => {
+    if (reveal) chat();
+  }, [reveal]);
+  useEffect(() => {
     if (page !== previousPage.current) {
       previousPage.current = page;
       chat();
@@ -185,6 +191,8 @@ export function WorkflowAssistant({
           onName={onName}
           onOpenFolder={onOpenFolder}
           page={page}
+          reveal={reveal}
+          onRevealed={onRevealed}
           text={chatDraft}
           setText={setChatDraft}
           client={client}

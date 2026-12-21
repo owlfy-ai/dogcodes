@@ -560,6 +560,7 @@ export const uiFr: UiMessages = {
     toBottom: "Retour en bas",
   },
   conversationSearch: {
+    botsFailed: "Impossible de rechercher dans les discussions des Bots.",
     clear: "Effacer la recherche",
     failed: "Impossible de rechercher dans les messages. Seuls les titres correspondants sont affichés.",
     noResults: "Aucune conversation correspondante",

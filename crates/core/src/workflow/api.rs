@@ -24,6 +24,9 @@ use std::sync::Arc;
 )]
 pub enum WorkflowCall {
     Bots {},
+    SearchBots {
+        text: String,
+    },
     PhoneAsk {
         request_id: agent_domain::CommandId,
         text: String,
@@ -291,6 +294,12 @@ impl Core {
                 json!({"cursor":cursor,"more":more,"rows":cards})
             }
             WorkflowCall::Bots {} => json!(self.bot_directory().await?),
+            WorkflowCall::SearchBots { text } => {
+                if actor != ActorRef::LocalUser {
+                    return Err(invalid("local action required"));
+                }
+                json!(self.search_bot_chats(&text).await?)
+            }
             WorkflowCall::Metrics { id } => {
                 if actor != ActorRef::LocalUser {
                     return Err(invalid("local metrics required"));
@@ -399,9 +408,7 @@ impl Core {
                 json!(status)
             }
             WorkflowCall::PublicationTarget { id, version, head } => {
-                if actor != ActorRef::LocalUser
-                    || self.bot_profile(owner).await?.1.autonomy != super::Autonomy::Deliver
-                {
+                if actor != ActorRef::LocalUser {
                     return Err(invalid("local action required"));
                 }
                 json!(self.publication_target(&id, version, &head).await?.1)
@@ -413,9 +420,7 @@ impl Core {
                 origin,
                 open_pr,
             } => {
-                if actor != ActorRef::LocalUser
-                    || self.bot_profile(owner).await?.1.autonomy != super::Autonomy::Deliver
-                {
+                if actor != ActorRef::LocalUser {
                     return Err(invalid("local action required"));
                 }
                 let receipt = self

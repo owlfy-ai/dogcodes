@@ -298,6 +298,14 @@ pub trait CoreRepository: Send + Sync {
     ) -> Result<Vec<(u64, u64)>, RepositoryError> {
         Ok(Vec::new())
     }
+    /// The latest message containing `text` in each bot chat, newest first.
+    async fn search_bot_chats(
+        &self,
+        _text: &str,
+        _limit: usize,
+    ) -> Result<Vec<history::BotChatMatch>, RepositoryError> {
+        Ok(Vec::new())
+    }
     async fn bot_events(
         &self,
         _owner: Option<&str>,

@@ -1,10 +1,9 @@
 .conversation-search { flex: none; display: flex; align-items: center; gap: 7px; height: calc(30px * var(--ui-scale, 1)); margin: 0 0 10px; padding: 0 8px; border: 1px solid #8883; border-radius: 8px; color: var(--muted); }
-.conversation-search-row { flex: none; display: flex; align-items: center; gap: 6px; margin: 0 0 10px; }
-.conversation-search-row > .conversation-search { flex: 1; min-width: 0; margin: 0; }
-.sidebar-project-trigger { flex: none; display: grid; place-items: center; box-sizing: border-box; width: calc(30px * var(--ui-scale, 1)); height: calc(30px * var(--ui-scale, 1)); padding: 0; border: 1px solid #8883; border-radius: 8px; color: inherit; background: transparent; cursor: pointer; }
+/* Starting a conversation and choosing a project, directly above the projects they act on. */
+.sidebar-project-actions { flex: none; display: flex; align-items: center; gap: 6px; margin: 0 0 8px; }
+.sidebar-project-trigger { flex: none; display: grid; place-items: center; box-sizing: border-box; width: calc(30px * var(--ui-scale, 1)); height: calc(30px * var(--ui-scale, 1)); padding: 0; border: 1px solid transparent; border-radius: 8px; color: inherit; background: #8881; cursor: pointer; }
 .sidebar-project-trigger:hover { background: #8882; }
-/* The sidebar's one global "create": a labelled row above the search, filled where the search is outlined. */
-.sidebar-new-conversation { flex: none; display: flex; align-items: center; gap: 8px; box-sizing: border-box; width: 100%; height: calc(32px * var(--ui-scale, 1)); margin: 0 0 8px; padding: 0 9px; border: 0; border-radius: 8px; color: var(--text, inherit); background: #8881; font: inherit; font-size: calc(13px * var(--ui-scale, 1)); font-weight: 500; text-align: start; cursor: pointer; }
+.sidebar-new-conversation { display: flex; align-items: center; gap: 8px; box-sizing: border-box; flex: 1; min-width: 0; height: calc(30px * var(--ui-scale, 1)); margin: 0; padding: 0 9px; border: 0; border-radius: 8px; color: var(--text, inherit); background: #8881; font: inherit; font-size: calc(13px * var(--ui-scale, 1)); font-weight: 500; text-align: start; cursor: pointer; }
 .sidebar-new-conversation:hover:not(:disabled) { background: #8882; }
 .sidebar-new-conversation:disabled { cursor: default; opacity: .5; }
 .sidebar-new-conversation > .sidebar-nav-icon { flex: none; width: calc(16px * var(--ui-scale, 1)); height: calc(16px * var(--ui-scale, 1)); }
@@ -20,17 +19,18 @@
 .conversation-search button svg { width: 100%; height: 100%; }
 .conversation-search-result { width: 100%; display: flex; align-items: flex-start; gap: 9px; padding: 7px 9px; border: 0; border-radius: 8px; color: inherit; background: transparent; text-align: left; cursor: pointer; }
 .conversation-search-result[aria-selected="true"] { background: #8881; }
+.conversation-search-result > .bot-avatar { flex: none; width: calc(20px * var(--ui-scale, 1)); height: calc(20px * var(--ui-scale, 1)); border-radius: 6px; }
 .conversation-search-text { min-width: 0; flex: 1; display: grid; gap: 2px; }
 .conversation-search-title { overflow: hidden; font-size: calc(13px * var(--ui-scale, 1)); line-height: 18px; text-overflow: ellipsis; white-space: nowrap; }
 .conversation-search-snippet { display: -webkit-box; overflow: hidden; color: var(--muted); font-size: calc(12px * var(--ui-scale, 1)); line-height: 17px; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .conversation-search-text small { overflow: hidden; color: var(--muted); font-size: calc(11px * var(--ui-scale, 1)); opacity: .8; text-overflow: ellipsis; white-space: nowrap; }
 .conversation-search-result mark { border-radius: 2px; color: inherit; background: #e0a82e55; }
 /* A user's bubble is narrower than its full-width message. */
-.timeline-item-revealed .assistant-message, .timeline-item-revealed .user-message p { border-radius: 10px; animation: timeline-item-reveal 2.2s ease-out; }
+.timeline-item-revealed .assistant-message, .timeline-item-revealed .user-message p, .bot-reply.timeline-item-revealed, .bot-user.timeline-item-revealed { border-radius: 10px; animation: timeline-item-reveal 2.2s ease-out; }
 /* No end state: each message returns to its own background, which a user's bubble has. */
 @keyframes timeline-item-reveal { 0%, 40% { background-color: #e0a82e44; } }
 
-/* Projects menu beside the search: highlighted while the list shows one project. */
+/* Projects menu beside the new-conversation button: highlighted while the list shows one project. */
 .sidebar-project-menu { flex: none; display: flex; }
 .sidebar-project-trigger .workspace-folder { width: calc(16px * var(--ui-scale, 1)); height: calc(16px * var(--ui-scale, 1)); stroke: currentColor; stroke-width: 1.5; stroke-linejoin: round; }
 .sidebar-project-trigger[data-active] { border-color: color-mix(in srgb, var(--accent, #2f6fed) 45%, transparent); color: var(--accent, #2f6fed); background: color-mix(in srgb, var(--accent, #2f6fed) 12%, transparent); }

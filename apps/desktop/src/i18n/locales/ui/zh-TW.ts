@@ -560,6 +560,7 @@ export const uiZhTW: UiMessages = {
     toBottom: "回到底部",
   },
   conversationSearch: {
+    botsFailed: "無法搜尋 Bot 聊天內容。",
     clear: "清除搜尋",
     failed: "無法搜尋訊息內容，這裡只顯示標題相符的對話。",
     noResults: "找不到相關對話",

@@ -206,7 +206,6 @@ export function RunControls({
 
 type ApprovalNote = {node:string;attempt:number;at:number;state:"pending"|"resolved"|"expired"};
 interface RunProps {
-  allowPublish?: boolean;
   projects?:ProjectSummary[];
   workflows?:Workflow[];
   openProjectRun?:(id:string)=>void;
@@ -230,7 +229,6 @@ interface RunProps {
   onRetry: (id: string) => void;
 }
 export function BotRun({
-  allowPublish,
   projects,workflows,openProjectRun,
   id,
   plan,
@@ -657,7 +655,7 @@ export function BotRun({
           </span>
         </div>
       </div>
-      {plan.delivery && <DeliveryPanel allowPublish={allowPublish} projects={projects} workflows={workflows} onOpen={openProjectRun} plan={plan} flow={flow} request={request} />}
+      {plan.delivery && <DeliveryPanel projects={projects} workflows={workflows} onOpen={openProjectRun} plan={plan} flow={flow} request={request} />}
       {!!deliveries.length && (
         <div className="br-reports">{deliveries.map(({ info, excerpt }) => report(info, excerpt))}</div>
       )}

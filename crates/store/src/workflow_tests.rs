@@ -1118,6 +1118,172 @@ async fn bot_chat_boundaries_survive_resume_and_reject_invalid_threads() {
 }
 
 #[tokio::test]
+async fn bot_chat_search_finds_messages_in_every_bot_and_chat() {
+    use serde_json::json;
+    let store = Arc::new(SqliteStore::open_in_memory().unwrap());
+    let (core, _, _) = setup(&store).await;
+    let id = "bb42a522-c37f-46ec-a061-d4ad4352cd23";
+    let as_other = |request: serde_json::Value| {
+        serde_json::from_value::<WorkflowCall>(
+            json!({"type":"as_bot","botId":id,"call":{"type":"bot","request":request}}),
+        )
+        .unwrap()
+    };
+    let local = ActorRef::LocalUser;
+    let search = async |text: &str| {
+        core.workflow_call(
+            local.clone(),
+            WorkflowCall::SearchBots { text: text.into() },
+        )
+        .await
+        .unwrap()
+    };
+    let send = |version: u64, text: &str| json!({"action":"send","version":version,"requestId":agent_domain::CommandId::new(),"text":text});
+    let reset = || json!({"action":"reset","requestId":agent_domain::CommandId::new()});
+
+    // The first chat, then one left empty and resumed after a third.
+    bot(&core, send(0, "记住：全局：Deploy 用蓝绿发布"))
+        .await
+        .unwrap();
+    wait_bot(&core).await;
+    bot(&core, reset()).await.unwrap();
+    let empty = wait_bot(&core).await["cursor"].as_u64().unwrap();
+    bot(&core, reset()).await.unwrap();
+    let third = wait_bot(&core).await["cursor"].as_u64().unwrap();
+    bot(&core, send(0, "记住：全局：喜欢简要回复"))
+        .await
+        .unwrap();
+    wait_bot(&core).await;
+    bot(&core, send(0, "记住：全局：先 deploy 到测试环境"))
+        .await
+        .unwrap();
+    wait_bot(&core).await;
+    bot(
+        &core,
+        json!({"action":"resume_chat","requestId":agent_domain::CommandId::new(),"thread":empty}),
+    )
+    .await
+    .unwrap();
+    bot(&core, send(0, "记住：全局：周五不 deploy"))
+        .await
+        .unwrap();
+    wait_bot(&core).await;
+
+    let mut profile = bot(&core, json!({"action":"profile"})).await.unwrap()["profile"].clone();
+    profile["name"] = json!("Planner");
+    core.workflow_call(
+        local.clone(),
+        as_other(json!({"action":"save","version":0,"profile":profile})),
+    )
+    .await
+    .unwrap();
+    core.workflow_call(
+        local.clone(),
+        as_other(send(1, "记住：全局：DEPLOY 前先备份")),
+    )
+    .await
+    .unwrap();
+
+    let found = search(" deploy ").await;
+    let chats = found
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|row| row["fromUser"] == true)
+        .map(|row| {
+            (
+                row["botId"].clone(),
+                row["thread"].as_u64().unwrap(),
+                row["title"].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        chats,
+        [
+            (json!(id), 0, "记住：全局：DEPLOY 前先备份".to_owned()),
+            (json!(null), empty, "记住：全局：周五不 deploy".to_owned()),
+            (json!(null), third, "记住：全局：喜欢简要回复".to_owned()),
+            (json!(null), 0, "记住：全局：Deploy 用蓝绿发布".to_owned()),
+        ],
+        "one row per chat, newest first, named by its first question"
+    );
+    let row = &found[2];
+    assert_eq!(row["snippet"], "记住：全局：先 deploy 到测试环境");
+    // The sequence is the one the inbox shows the message under.
+    let page = bot(&core, json!({"action":"inbox"})).await.unwrap();
+    let message = page["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["sequence"] == row["sequence"])
+        .unwrap();
+    assert_eq!(message["data"]["text"], "记住：全局：先 deploy 到测试环境");
+    assert_eq!(message["thread"], third);
+
+    // Stored keys and identifiers are not something anyone reads.
+    assert_eq!(search("requestId").await, json!([]));
+    assert_eq!(search("  ").await, json!([]));
+    let phone = ActorRef::PairedDevice(agent_domain::DeviceId::new());
+    assert!(
+        core.workflow_call(
+            phone,
+            WorkflowCall::SearchBots {
+                text: "deploy".into()
+            }
+        )
+        .await
+        .is_err()
+    );
+}
+
+#[tokio::test]
+async fn bot_chat_search_matches_what_the_bot_answered() {
+    use agent_core::CoreRepository;
+    use serde_json::json;
+    let store = SqliteStore::open_in_memory().unwrap();
+    let stream = agent_protocol::StreamRef {
+        stream_type: agent_protocol::StreamType::System,
+        stream_id: "global-bot-chat".into(),
+    };
+    for (event, payload) in [
+        ("bot.user", json!({"text":"怎么处理超时？"})),
+        (
+            "bot.reply",
+            json!({"name":"Milo","response":{"text":"把重试改成指数退避","agent":"backoff"}}),
+        ),
+    ] {
+        store
+            .append(agent_core::AppendRequest {
+                request_fingerprint: None,
+                command_id: agent_domain::CommandId::new(),
+                idempotency_key: event.into(),
+                expected_stream_version: None,
+                artifacts: vec![],
+                events: vec![agent_protocol::NewEvent::hub(
+                    stream.clone(),
+                    event,
+                    payload,
+                )],
+            })
+            .await
+            .unwrap();
+    }
+    let found = store.search_bot_chats("指数退避", 10).await.unwrap();
+    assert_eq!(found.len(), 1);
+    assert!(!found[0].from_user);
+    assert_eq!(found[0].title, "怎么处理超时？");
+    assert!(
+        store
+            .search_bot_chats("backoff", 10)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert!(store.search_bot_chats("Milo", 10).await.unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn bot_inbox_drains_bursts_in_order_and_supports_scrollback() {
     use serde_json::json;
     let store = Arc::new(SqliteStore::open_in_memory().unwrap());
@@ -2353,6 +2519,31 @@ async fn bot_live_selected_runtime() {
             .await
             .unwrap();
         isolated.shutdown(handle).await.unwrap();
+        return;
+    }
+    if std::env::var_os("DOGCODES_BOT_TEST_CHAT").is_some() {
+        for text in ["你好", "调用 list_agents 查询可用的 Agent，告诉我结果。"] {
+            bot(&core, json!({"action":"send","version":1,"requestId":agent_domain::CommandId::new(),"text":text})).await.unwrap();
+            let inbox = wait_bot(&core).await;
+            let reply = &inbox["items"][0]["data"]["response"];
+            assert_eq!(reply["orchestrator"], provider, "{reply}");
+            assert!(
+                reply["text"].as_str().is_some_and(
+                    |t| !t.trim().is_empty() && !t.contains("failed to construct executor")
+                ),
+                "{reply}"
+            );
+            if text != "你好" {
+                assert!(
+                    reply["planningTools"]
+                        .as_array()
+                        .is_some_and(|calls| calls.contains(&json!("list_agents"))),
+                    "{reply}"
+                );
+            }
+            eprintln!("{text} => {}", reply["text"]);
+        }
+        assert!(core.bootstrap().await.unwrap().tasks.is_empty());
         return;
     }
     if std::env::var_os("DOGCODES_BOT_TEST_DISPATCH").is_some() {

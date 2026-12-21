@@ -90,6 +90,46 @@ describe("LAN computers", () => {
     expect(invoke).toHaveBeenCalledTimes(1);
   });
 
+  it("guides a first connection from discovery through approval to a project", async () => {
+    vi.useFakeTimers();
+    const address = "192.168.1.102:45454";
+    let requested = false, accepted = false;
+    invoke.mockImplementation(async (_, { call }) => {
+      if (call.type === "catalog") return catalog;
+      if (call.type === "history") return { History: { tasks: [], next: null } };
+      if (call.type === "pair") requested = true;
+      return accepted ? linked : { ...base, nearby: [{ instance: "other", name: "B", addresses: [address] }],
+        pending: requested ? [{ ...request, inbound: false, address }] : [] };
+    });
+    await mount();
+    expect(node.querySelectorAll(".lan-steps li")).toHaveLength(3);
+    expect(node.querySelector(".lan-address-input")).toBeNull();
+    await act(async () => button("请求连接").click());
+    expect(invoke).toHaveBeenCalledWith("core_lan_control", { call: { type: "pair", address } });
+    expect(node.textContent).toContain("请在「B」上核对号码");
+    expect(node.textContent).toContain("AABB CCDD EEFF");
+    expect(node.querySelector(".lan-steps")).toBeNull();
+    accepted = true;
+    await act(async () => vi.advanceTimersByTimeAsync(2100));
+    expect(button("打开 DogCodes")).toBeTruthy();
+    expect(node.querySelector(".lan-pairing")).toBeNull();
+    await act(async () => button("连接另一台电脑").click());
+    expect(node.querySelector(".lan-pairing")).not.toBeNull();
+  });
+
+  it("shows address entry automatically without discovery and confirms stopping separately", async () => {
+    invoke.mockResolvedValue({ ...base, discovery: false });
+    await mount();
+    expect(node.querySelector(".lan-address-input")).not.toBeNull();
+    await act(async () => button("本机地址与设置").click());
+    expect(button("复制地址 192.168.1.101:45454")).toBeTruthy();
+    await act(async () => button("停止电脑互联").click());
+    expect(document.querySelector("dialog[open]")?.textContent).toContain("原配对和授权会恢复");
+    expect(invoke.mock.calls.some(([, { call }]) => call.type === "disable")).toBe(false);
+    await act(async () => button("取消").click());
+    expect(document.querySelector("dialog")).toBeNull();
+  });
+
   it("pairs from a single global dialog with a personal access warning", async () => {
     let approved = false;
     invoke.mockImplementation(async (_, { call }) => {
@@ -117,7 +157,7 @@ describe("LAN computers", () => {
       return connected ? linked : { ...base, pending: [{ ...request, inbound: false }] };
     });
     await mount(<><LanComputers lang="zh-CN" /><LanHistory /></>);
-    expect(node.textContent).not.toContain("同意连接");
+    expect([...document.querySelectorAll("button")].some(b => b.textContent === "同意连接")).toBe(false);
     expect(node.textContent).toContain("等待对方同意");
     connected = true;
     await act(async () => vi.advanceTimersByTimeAsync(2100));
@@ -162,7 +202,7 @@ describe("LAN computers", () => {
       if (call.type === "conversation") return { Conversation: { task: call.task, version: 7, provider: "codex", running: false, messages } };
       if (call.type === "models") return { Models: { models: [], defaultModel: null } };
     });
-    await mount(<ConversationSearch tasks={[]} projects={[]} client={{} as CoreClient} shortcutKey="Meta" onOpen={local} onReveal={local}>
+    await mount(<ConversationSearch tasks={[]} projects={[]} client={{} as CoreClient} shortcutKey="Meta" onOpen={local} onOpenBot={vi.fn()} onReveal={local}>
       <LanHistory />
     </ConversationSearch>);
     const input = node.querySelector("input[role=combobox]")!;
@@ -293,12 +333,32 @@ describe("LAN computers", () => {
   it("requires opt-in and binds remote access to the current pairing revision", async () => {
     invoke.mockResolvedValue({ ...base, grants: [{ name: "Office", key: "pin", revision: "rev1", approved: [] }] });
     await mount();
+    expect(node.querySelector(".lan-pairing")).toBeNull();
+    expect(button("连接另一台电脑")).toBeTruthy();
     await act(async () => button("开启远程访问").click());
     expect(invoke.mock.calls.some(([, { call }]) => call.type === "setInternet")).toBe(false);
     const dialog = document.querySelector("dialog[open]")!;
     expect(dialog.textContent).toContain("Office");
     await act(async () => [...dialog.querySelectorAll("button")].find(b => b.textContent?.includes("开启远程访问"))!.click());
     expect(invoke).toHaveBeenCalledWith("core_lan_control", { call: { type: "setInternet", key: "pin", revision: "rev1", enabled: true } });
+  });
+
+  it("distinguishes internet sync on the host from opening a remote project", async () => {
+    invoke.mockImplementation(async (_, { call }) => {
+      if (call.type === "catalog") return catalog;
+      if (call.type === "history") return { History: { tasks: [], next: null } };
+      return {
+        ...base,
+        links: [{ name: "Windows", key: "win", revision: "1", internet: true, path: "direct" }],
+        grants: [{ name: "Laptop", key: "mac", revision: "2", approved: [], internet: true, listening: true, synced: false }],
+      };
+    });
+    await mount();
+    expect(node.querySelector(".lan-link")?.textContent).toContain("互联网直连");
+    expect(node.querySelector(".lan-grant")?.textContent).toContain("等待局域网同步");
+    expect(node.querySelector(".lan-grant")?.textContent).toContain("直到同步完成");
+    expect(node.querySelector(".lan-project-open")?.getAttribute("aria-label")).toBe("打开 DogCodes");
+    expect(node.querySelector(".lan-link")?.textContent).not.toContain("移除连接");
   });
 
   it("allows stopping devices without any access policy selectors", async () => {
@@ -318,6 +378,7 @@ describe("LAN computers", () => {
     expect(dialog.textContent).toContain("Mac");
     await act(async () => [...dialog.querySelectorAll("button")].find(b => b.textContent?.includes("撤销授权"))!.click());
     expect(invoke).toHaveBeenCalledWith("core_lan_control", { call: { type: "revoke", key: "mac" } });
+    await act(async () => button("管理连接").click());
     await act(async () => button("移除连接").click());
     await act(async () => [...document.querySelectorAll("dialog[open] button")].find(b => b.textContent?.includes("取消"))!.dispatchEvent(new MouseEvent("click", { bubbles: true })));
     expect(invoke.mock.calls.some(([, { call }]) => call.type === "forget")).toBe(false);
@@ -326,6 +387,7 @@ describe("LAN computers", () => {
   it("checks a typed address before connecting to it", async () => {
     invoke.mockResolvedValue(base);
     await mount();
+    await act(async () => button("输入地址连接").click());
     const input = node.querySelector<HTMLInputElement>(".lan-address-input")!;
     const type = (value: string) => act(async () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
@@ -334,6 +396,10 @@ describe("LAN computers", () => {
     await type("192.168.1");
     expect(input.getAttribute("aria-invalid")).toBe("true");
     expect(input.form!.querySelector("button")!.disabled).toBe(true);
+    await type("192.168.1.999:45454");
+    expect(input.getAttribute("aria-invalid")).toBe("true");
+    await type("192.168.1.20:65536");
+    expect(input.getAttribute("aria-invalid")).toBe("true");
     await type(" 192.168.1.20:45454 ");
     expect(input.getAttribute("aria-invalid")).toBe("false");
     await act(async () => { input.form!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); });

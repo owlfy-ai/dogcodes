@@ -13,6 +13,7 @@ import { ConfirmDialog } from "../AppDialog";
 import { LoadingStatus } from "../LoadingStatus";
 import { MarkdownMessage } from "../MarkdownMessage";
 import { useLoadingVisibility } from "../useLoadingVisibility";
+import { revealTimelineItem } from "../ConversationSearch";
 import { useI18n } from "../i18n";
 import { runCopy } from "../i18n/botRun";
 import { botCopy, dispatchIssue } from "../i18n/bot";
@@ -91,6 +92,7 @@ type Decision = {
   control: WorkflowControl | { action: "instruct"; nodeId: string; text: string; requestId: string };
 };
 const commandId = () => "cmd_" + ulid();
+const botItemId = (sequence: number) => "bot:" + sequence;
 
 export function BotHome({
   botId,
@@ -113,6 +115,8 @@ export function BotHome({
   onName,
   onOpenFolder,
   page,
+  reveal,
+  onRevealed,
   text,
   setText,
 }: {
@@ -122,6 +126,9 @@ export function BotHome({
   onName?: (name: string) => void;
   onOpenFolder?: () => void;
   page?: number;
+  /** A message found by search, possibly in an older chat or not loaded yet. */
+  reveal?: { thread: number; sequence: number };
+  onRevealed?: () => void;
   text: string;
   setText: React.Dispatch<React.SetStateAction<string>>;
   historyError: string;
@@ -146,7 +153,7 @@ export function BotHome({
     a = assistantCopy(resolvedLanguage),
     detail = pickCopy(resolvedLanguage);
   const [settings, setSettings] = useState<Settings | null>(null);
-  const [editing, setEditing] = useState<"main" | "memory" | "agent" | null>(null);
+  const [editing, setEditing] = useState<"main" | "memory" | null>(null);
   const editTrigger = useRef<HTMLButtonElement>(null);
   const memoryTrigger = useRef<HTMLButtonElement>(null);
   const [feed, setItems] = useState<Item[]>([]);
@@ -311,19 +318,23 @@ export function BotHome({
   useEffect(() => {
     if (follow.current && list.current) list.current.scrollTop = list.current.scrollHeight;
   }, [items, pending, editing, workflows]);
-  async function older() {
+  async function older(until?: number) {
     const panel = list.current;
     const height = panel?.scrollHeight ?? 0;
     setError("");
     setBusy(true);
+    const rows: Item[] = [];
     try {
-      const page = await request<Page>({
-        type: "bot",
-        request: { action: "inbox", before: oldest.current },
-      });
+      let page: Page;
+      do {
+        page = await request<Page>({
+          type: "bot",
+          request: { action: "inbox", before: oldest.current },
+        });
+        oldest.current = page.items.at(-1)?.sequence;
+        rows.push(...page.items);
+      } while (until !== undefined && page.more && oldest.current !== undefined && oldest.current > until);
       follow.current = false;
-      oldest.current = page.items.at(-1)?.sequence;
-      add(page.items);
       setMore(page.more);
       requestAnimationFrame(() => {
         if (panel) panel.scrollTop += panel.scrollHeight - height;
@@ -331,6 +342,7 @@ export function BotHome({
     } catch (e) {
       setError(String(e));
     } finally {
+      add(rows);
       setBusy(false);
     }
   }
@@ -416,7 +428,7 @@ export function BotHome({
   }
   const drafts = useRef(new Map<number, {text:string; scope:string; linked:string|null}>());
   async function startTopic(resume?: number) {
-    if (busy || pending) return;
+    if (busy || pending) return false;
     setBusy(true);
     try {
       await request({ type: "bot", request: resume === undefined
@@ -436,12 +448,42 @@ export function BotHome({
       input.current?.focus();
       follow.current = true;
       reload((r) => r + 1);
+      return true;
     } catch (e) {
       setError(String(e));
+      return false;
     } finally {
       setBusy(false);
     }
   }
+  // One step per render: load back to the message, return to its chat, then mark it.
+  const loadedFor = useRef<typeof reveal>(undefined);
+  const resumedFor = useRef<typeof reveal>(undefined);
+  useEffect(() => {
+    if (!reveal || !home || loading || inboxError || busy) return;
+    const finish = () => onRevealed?.();
+    if (!feed.some((row) => row.sequence === reveal.sequence)) {
+      if (!more || loadedFor.current === reveal) return finish();
+      loadedFor.current = reveal;
+      void older(reveal.sequence);
+      return;
+    }
+    if (thread !== reveal.thread) {
+      // The next inbox read brings the chat that was asked for.
+      if (resumedFor.current === reveal) return;
+      if (pending) {
+        setError(c.replying);
+        return finish();
+      }
+      resumedFor.current = reveal;
+      void startTopic(reveal.thread).then((resumed) => {
+        if (!resumed) finish();
+      });
+      return;
+    }
+    follow.current = false;
+    return revealTimelineItem(botItemId(reveal.sequence), null, finish);
+  }, [reveal, home, loading, inboxError, busy, feed, more, thread, pending]);
   function memoryTitle(change: MemoryChange) {
     return change.action === "forget" ? c.forgetMemory : change.action === "alias" ? c.aliasMemory : c.changeMemory;
   }
@@ -567,7 +609,6 @@ export function BotHome({
         flow={flow}
         project={target}
         registerDirectory={!!dispatch?.directory}
-        allowPublish={profile?.autonomy === "deliver"}
         planner={reply?.orchestrator}
         events={timeline}
         tasks={tasks}
@@ -626,7 +667,7 @@ export function BotHome({
     const toolLabels = [...new Set(reply?.tools?.map((t) => toolNames[t]).filter(Boolean))];
     if (event === "bot.user" || event === "bot.reply")
       return (
-        <article key={sequence} className={event === "bot.user" ? "bot-user" : "bot-reply"}>
+        <article key={sequence} data-timeline-item={botItemId(sequence)} className={event === "bot.user" ? "bot-user" : "bot-reply"}>
           <small>
             {event === "bot.user" ? c.you : data.name}
             {reply?.orchestrator && " · " + (reply.takenOverFrom
@@ -866,7 +907,7 @@ export function BotHome({
                   runtimes={runtimes}
                   profile={profile}
                   disabled={busy || pending}
-                  edit={() => { editTrigger.current = null; setEditing("agent"); }}
+                  edit={() => { editTrigger.current = null; setEditing("main"); }}
                   choose={(next) => void chooseRuntime(next)}
                 />
               )}

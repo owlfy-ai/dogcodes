@@ -187,6 +187,25 @@ pub(in crate::daemon::lan) async fn dial(
 ) -> Result<Channel> {
     let device = link.internet.as_ref().ok_or(Error::Network)?;
     let route = load(format!("out-{}-{device}", link.id)).await?;
+    let channel = connect_route(&shared.identity, key, &route, direct).await?;
+    let state = shared.state.lock().await;
+    if state.config.disabled
+        || !state
+            .config
+            .links
+            .get(key)
+            .is_some_and(|l| l.id == link.id && l.internet == link.internet)
+    {
+        return Err(Error::Denied);
+    }
+    Ok(channel)
+}
+async fn connect_route(
+    identity: &Identity,
+    key: &str,
+    route: &Route,
+    direct: bool,
+) -> Result<Channel> {
     let mut upgrade = direct;
     let mut retry_presence = true;
     let channel = loop {
@@ -203,11 +222,11 @@ pub(in crate::daemon::lan) async fn dial(
         let opened = timeout(
             Duration::from_secs(35),
             establish(
-                &shared.identity,
+                identity,
                 key,
                 &field(&v, "sessionId")?,
                 &field(&v, "phoneTicket")?,
-                &route,
+                route,
                 true,
                 upgrade,
             ),
@@ -222,18 +241,13 @@ pub(in crate::daemon::lan) async fn dial(
             Err(e) => return Err(e),
         }
     };
-    let state = shared.state.lock().await;
-    if state.config.disabled
-        || !state
-            .config
-            .links
-            .get(key)
-            .is_some_and(|l| l.id == link.id && l.internet == link.internet)
-    {
-        return Err(Error::Denied);
-    }
     Ok(channel)
 }
+
+#[cfg(test)]
+#[path = "paired_test.rs"]
+mod paired_test;
+
 pub(super) async fn accept(
     shared: Arc<Shared>,
     peer: &str,

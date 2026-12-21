@@ -217,7 +217,7 @@ export class DemoCoreClient implements CoreClient {
     const results = await Promise.all(this.tasks.map(async task => {
       const items = await this.timeline(task.taskId);
       const item = items.filter(entry => ["user_message", "assistant_message"].includes(entry.kind) && entry.text.toLowerCase().includes(needle)).at(-1);
-      return item ? [{ taskId: task.taskId, itemId: item.itemId, turnId: item.turnId, fromUser: item.kind === "user_message", snippet: item.text }] : [];
+      return item ? [{ taskId: task.taskId, itemId: item.itemId, turnId: item.turnId, fromUser: item.kind === "user_message", snippet: item.text, occurredAt: Date.parse(item.occurredAt) }] : [];
     }));
     return results.flat();
   }
