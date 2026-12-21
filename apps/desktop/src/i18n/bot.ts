@@ -1,4 +1,5 @@
 const zh = {
+  remoteStart: "确认并在远端执行", remoteStop: "停止任务", remoteUnavailable: "目标电脑或执行者不可用，请检查连接和配对。",
   scheduled: "定时巡检", interval: " 分钟一次", nextRun: "下次 ",
   shareProjectMemory: "让执行 Agent 使用项目记忆",
   shareHint: "只提供当前项目的笔记和验收经验。默认 Bot 的设置也适用于独立对话。",
@@ -37,7 +38,6 @@ const zh = {
   invalidDelivery: "助手生成的验收配置有误，未派发任务。请重试。",
   invalidGraph: "助手生成的任务分工或依赖关系有误，未派发任务。请重试。",
   sensitiveReply: "助手回复中检测到敏感信息，已拦截，未派发任务。",
-  help: "上下文与记忆",
   chat: "主聊天",
   addBot: "新建 Bot",
   editBot: "编辑 Bot", createBot: "创建 Bot", portrait: "更换头像",
@@ -156,6 +156,7 @@ const zh = {
   limit: "仅显示报告节选，完整内容见任务详情。",
 };
 const en: typeof zh = {
+  remoteStart: "Confirm and run remotely", remoteStop: "Stop task", remoteUnavailable: "The computer or agent is unavailable. Check the connection and pairing.",
   scheduled: "Scheduled inspection", interval: " min interval", nextRun: "Next ",
   shareProjectMemory: "Share project notes with executing agents",
   shareHint: "Only this project's notes and verified checks are shared. The default bot also covers standalone chats.",
@@ -194,7 +195,6 @@ const en: typeof zh = {
   invalidDelivery: "The assistant returned invalid acceptance settings. No tasks started. Please try again.",
   invalidGraph: "The assistant returned invalid assignments or dependencies. No tasks started. Please try again.",
   sensitiveReply: "Sensitive information was detected in the assistant's response. No tasks started.",
-  help: "Context and memory",
   chat: "Main chat",
   addBot: "New bot",
   editBot: "Edit bot", createBot: "Create bot", portrait: "Change portrait",

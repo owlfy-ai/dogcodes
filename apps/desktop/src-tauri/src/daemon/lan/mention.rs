@@ -10,7 +10,7 @@ use std::path::Path;
 
 // Keep the user's question unchanged in the UI. Tell a generic coding agent
 // what "your configuration" refers to in a projectless computer mention.
-pub(super) const HOST_CONTEXT: &str = "\n\n<dogcodes-context>\nThe user addressed this computer over the LAN. There is no selected project. For questions about this computer, check its actual configuration or service status with permitted tools. Report what you verified, omit secrets and reply in the user's language.\n</dogcodes-context>";
+pub(super) const HOST_CONTEXT: &str = "\n\n<dogcodes-context>\nThe user addressed this paired computer. There is no selected project. For questions about this computer, check its actual configuration or service status with permitted tools. Report what you verified, omit secrets and reply in the user's language.\n</dogcodes-context>";
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

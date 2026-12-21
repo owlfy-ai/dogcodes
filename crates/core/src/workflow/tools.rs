@@ -21,6 +21,15 @@ use serde_json::{Value, json};
     deny_unknown_fields
 )]
 pub(super) enum Tool {
+    ListComputers {},
+    ComputerAgents {
+        destination: String,
+    },
+    ProposeRemoteTask {
+        destination: String,
+        agent: String,
+        prompt: String,
+    },
     MemorySearch {
         query: String,
         project_key: Option<String>,
@@ -247,6 +256,7 @@ impl Core {
         } else {
             6
         };
+        let mut computers = crate::paired_computers::Choices::default();
         let mut recent: Vec<Workflow> = vec![];
         let mut results = vec![];
         let mut trace = vec![];
@@ -324,6 +334,38 @@ impl Core {
                 break json!({"text":"当前仅提供建议，未派发任务。 / Suggestions only. No tasks started."});
             }
             let result = match tool {
+                Tool::ListComputers {}
+                | Tool::ComputerAgents { .. }
+                | Tool::ProposeRemoteTask { .. } => {
+                    if turn.paired || turn.scope.is_some() || turn.selected.is_some() {
+                        break json!({"error":"project_required"});
+                    }
+                    let Some(directory) = self.computers() else {
+                        break json!({"error":"computer_unavailable"});
+                    };
+                    match tool {
+                        Tool::ListComputers {} => computers.list(directory.as_ref()).await,
+                        Tool::ComputerAgents { destination } => {
+                            computers.agents(directory.as_ref(), destination).await
+                        }
+                        Tool::ProposeRemoteTask {
+                            destination,
+                            agent,
+                            prompt,
+                        } => {
+                            if profile.autonomy == super::Autonomy::Suggest
+                                || self.redactor.redact(&prompt).finding_count() > 0
+                            {
+                                break json!({"error":"invalid_dispatch"});
+                            }
+                            break computers
+                                .proposal(destination, agent, prompt)
+                                .unwrap_or_else(|| json!({"error":"computer_unavailable"}));
+                        }
+                        _ => unreachable!(),
+                    }
+                }
+
                 Tool::Dispatch {
                     project_key,
                     goal,

@@ -86,7 +86,7 @@ impl Shared {
         peer: &str,
         scope: &Scope,
         port: u16,
-        mut stream: TcpStream,
+        mut stream: wire::Stream,
         cipher: wire::Cipher,
     ) -> Result<()> {
         let (grant, mut stop, active, approved) = {
@@ -147,11 +147,11 @@ impl Shared {
 
 async fn pump(
     socket: impl tokio::io::AsyncRead + tokio::io::AsyncWrite,
-    mut stream: TcpStream,
+    stream: wire::Stream,
     cipher: wire::Cipher,
 ) -> Result<()> {
     let (mut local_in, mut local_out) = tokio::io::split(socket);
-    let (mut remote_in, mut remote_out) = stream.split();
+    let (mut remote_in, mut remote_out) = tokio::io::split(stream);
     let send = async {
         let mut buf = vec![0u8; 32 * 1024];
         loop {

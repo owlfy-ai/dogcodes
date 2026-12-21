@@ -205,6 +205,7 @@ it("starts globally, asks about a linked workflow, and renders a report without 
   const project = host.querySelector(".bot-selects .project-picker-trigger")!;
   const topic = host.querySelector<HTMLSelectElement>(".bot-selects select");
   expect(project.textContent).toContain("由助手识别项目");
+  expect(host.querySelector('.bot-composer [aria-label="上下文与记忆"]')).toBeNull();
   await change(topic!, "draft");
   expect(project.getAttribute("data-tooltip")).toBe("/one");
   await enterText("现在进度怎么样？");

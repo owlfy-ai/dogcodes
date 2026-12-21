@@ -215,7 +215,7 @@ impl Shared {
         &self,
         peer: &str,
         scope: Scope,
-        mut stream: TcpStream,
+        mut stream: wire::Stream,
         cipher: wire::Cipher,
     ) -> Result<()> {
         let browser = match scope.device {

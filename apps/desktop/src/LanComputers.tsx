@@ -81,6 +81,7 @@ function SectionHeader({ title, count, hint, children }: { title: string; count?
 }
 
 export function LanComputers({ lang, projects = [] }: { lang: string; projects?: ProjectSummary[] }) {
+  const [internet, setInternet] = useState<{ key: string; revision: string; name: string }>();
   const [share, setShare] = useState<{ key: string; revision: string; name: string; project: ProjectSummary }>();
   const servers = projects.filter(p => p.targetId && p.streamVersion != null);
   const targetIds = JSON.stringify(servers.map(p => p.targetId));
@@ -182,8 +183,8 @@ export function LanComputers({ lang, projects = [] }: { lang: string; projects?:
                   <div className="page-row">
                     <span className="page-row-icon"><LanIcon kind="computer" /></span>
                     <div className="page-row-main">
-                      <span className="page-row-title"><bdi>{label}</bdi>{l.nearby && <span className="page-badge" data-tone="ok">{copy.visible}</span>}</span>
-                      <span className="page-row-meta"><code data-tooltip={l.key}>{l.key.slice(0, 12)}</code>
+                      <span className="page-row-title"><bdi>{label}</bdi>{!catalog?.error && l.path ? <span className="page-badge" data-tone="ok">{copy[l.path]}</span> : l.nearby && <span className="page-badge">{copy.visible}</span>}</span>
+                      <span className="page-row-meta"><code data-tooltip={l.key}>{l.key.slice(0, 12)}</code>{l.internet && <span>{copy.readyWan}</span>}
                         {catalog && !catalog.error && <span>{lanFormat(copy.projectCount, { count: catalog.projects.length })}</span>}</span>
                     </div>
                     <div className="page-row-actions">
@@ -243,9 +244,13 @@ export function LanComputers({ lang, projects = [] }: { lang: string; projects?:
                   <span className="page-row-icon"><LanIcon kind="computer" /></span>
                   <div className="page-row-main">
                     <span className="page-row-title"><bdi>{g.name}</bdi></span>
-                    <span className="page-row-meta"><code data-tooltip={g.key}>{g.key.slice(0, 12)}</code></span>
+                    <span className="page-row-meta"><code data-tooltip={g.key}>{g.key.slice(0, 12)}</code>{g.internet && <span>{!g.listening ? copy.connectingWan : g.synced ? copy.readyWan : copy.syncWan}</span>}</span>
                   </div>
                   <div className="page-row-actions">
+                    <button type="button" className="page-button" disabled={busy} onClick={() => g.internet
+                      ? run({ type: "setInternet", key: g.key, revision: g.revision, enabled: false }) : setInternet(g)}>
+                      {g.internet ? copy.disableWan : copy.enableWan}
+                    </button>
                     {g.sharing && <button type="button" className="page-button" onClick={() => run({ type: "releaseDevices", key: g.key, revision: g.revision })}>{copy.stopSharing}</button>}
                     <button type="button" className="page-button" data-tone="danger" onClick={event => setConfirm({ type: "revoke", key: g.key, name: g.name }, event.currentTarget)}>{copy.revoke}</button>
                   </div>
@@ -270,6 +275,14 @@ export function LanComputers({ lang, projects = [] }: { lang: string; projects?:
         </>}
       </fieldset>
     </div>
+    {internet && <ConfirmDialog title={copy.enableWan} busy={busy} confirmLabel={copy.enableWan} cancelLabel={copy.cancel}
+      onCancel={() => setInternet(undefined)} onConfirm={() => {
+        run({ type: "setInternet", key: internet.key, revision: internet.revision, enabled: true });
+        setInternet(undefined);
+      }}>
+      <p><bdi>{internet.name}</bdi> · <code>{internet.key.slice(0, 12)}</code></p>
+      <p>{copy.riskWan}</p>
+    </ConfirmDialog>}
     {share && <ConfirmDialog title={copy.shareSsh} busy={busy} confirmLabel={copy.shareSsh} cancelLabel={copy.cancel}
       onCancel={() => setShare(undefined)} onConfirm={() => {
         run({ type: "shareSsh", key: share.key, revision: share.revision, project: share.project.projectId, version: share.project.streamVersion!, target: share.project.targetId! });

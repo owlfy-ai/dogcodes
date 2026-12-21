@@ -10,6 +10,7 @@ import { ConversationSearch } from "./ConversationSearch";
 import { ConversationHistory } from "./ConversationHistory";
 import { LanProvider, type LanProject } from "./LanProjects";
 import { SidebarProjectMenu } from "./SidebarProjectMenu";
+import { RemoteTask, type RemoteProposal } from "./workflow/RemoteTask";
 import { ProjectPicker } from "./ProjectPicker";
 
 const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }));
@@ -74,7 +75,7 @@ describe("LAN computers", () => {
     invoke.mockResolvedValue(base);
     await mount();
     expect(node.textContent).toContain("附近电脑");
-    expect(node.textContent).not.toContain("开启局域网");
+    expect(node.textContent).not.toContain("开启电脑互联");
     await act(async () => vi.advanceTimersByTimeAsync(4100));
     expect(invoke.mock.calls.map(([, args]) => args.call.type)).toEqual(["startup", "status", "status"]);
   });
@@ -84,7 +85,7 @@ describe("LAN computers", () => {
     invoke.mockResolvedValue({ enabled: false, name: "Windows-PC" });
     await mount();
     expect(node.querySelector("input")?.value).toBe("Windows-PC");
-    expect(button("开启局域网").disabled).toBe(false);
+    expect(button("开启电脑互联").disabled).toBe(false);
     await act(async () => vi.advanceTimersByTimeAsync(4100));
     expect(invoke).toHaveBeenCalledTimes(1);
   });
@@ -265,6 +266,39 @@ describe("LAN computers", () => {
     expect(invoke).toHaveBeenCalledWith("core_lan_control", { call: expect.objectContaining({ type: "rename", expected: 8 }) });
     expect(input.value).toBe("我的修改");
     expect(node.querySelector(".history-rename [role=alert]")).not.toBeNull();
+  });
+
+  it("pins a remote Bot proposal, waits for confirmation and reloads only its receipt", async () => {
+    const task: RemoteProposal = { key: "pin", revision: "rev", operation: crypto.randomUUID(), target: { kind: "project", id: project.id, version: 1 },
+      computer: "Office", project: "DogCodes", environment: "macOS", provider: "codex", prompt: "Run tests" };
+    invoke.mockImplementation(async (_, { call }) => {
+      if (call.type === "catalog") return catalog;
+      if (call.type === "history") return { History: { tasks: [], next: null } };
+      if (call.type === "mention") return call.request.action.kind === "start" ? { Sent: { task: "one" } }
+        : { Mention: { running: false, waiting: false, failed: false, answer: "Checks passed" } };
+      return { ...base, links: [{ name: "Office", key: "pin", revision: "rev", path: "relay" }] };
+    });
+    const startCalls = () => invoke.mock.calls.filter(([, { call }]) => call.request?.action.kind === "start");
+    await mount(<RemoteTask language="zh-CN" task={task} current />);
+    expect(node.textContent).toContain("加密中继");
+    expect(startCalls()).toHaveLength(0);
+    await act(async () => button("确认并在远端执行").click());
+    expect(startCalls()[0][1].call).toMatchObject({ key: "pin", revision: "rev", request: { operation: task.operation, target: task.target } });
+    expect(node.textContent).toContain("Checks passed");
+    await mount(<RemoteTask key="remount" language="zh-CN" task={task} current />);
+    expect(startCalls()).toHaveLength(1);
+    expect(node.textContent).toContain("Checks passed");
+  });
+
+  it("requires opt-in and binds remote access to the current pairing revision", async () => {
+    invoke.mockResolvedValue({ ...base, grants: [{ name: "Office", key: "pin", revision: "rev1", approved: [] }] });
+    await mount();
+    await act(async () => button("开启远程访问").click());
+    expect(invoke.mock.calls.some(([, { call }]) => call.type === "setInternet")).toBe(false);
+    const dialog = document.querySelector("dialog[open]")!;
+    expect(dialog.textContent).toContain("Office");
+    await act(async () => [...dialog.querySelectorAll("button")].find(b => b.textContent?.includes("开启远程访问"))!.click());
+    expect(invoke).toHaveBeenCalledWith("core_lan_control", { call: { type: "setInternet", key: "pin", revision: "rev1", enabled: true } });
   });
 
   it("allows stopping devices without any access policy selectors", async () => {

@@ -24,6 +24,7 @@ mod conversation_drafts;
 mod exclusive_turns;
 mod execution_admission;
 mod followups;
+pub mod paired_computers;
 pub mod workflow;
 pub use execution_admission::{AcceptedExecution, ExecutionAdmission};
 mod browser_use;
@@ -844,6 +845,7 @@ fn validate_model_selection(
 }
 
 pub struct Core {
+    computers: std::sync::RwLock<Option<std::sync::Weak<dyn paired_computers::Directory>>>,
     catalogs: Arc<catalog_cache::Catalogs>,
     turn_timing_sink: Option<TurnTimingSink>,
     active_reviews: tokio::sync::Mutex<turn_review::ActiveReviews>,
@@ -1121,6 +1123,7 @@ impl Core {
     ) -> Self {
         let (events, _) = broadcast::channel(1_024);
         Self {
+            computers: Default::default(),
             turn_timing_sink: None,
             catalogs: Arc::default(),
             active_reviews: tokio::sync::Mutex::default(),

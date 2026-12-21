@@ -15,6 +15,7 @@ export type MentionAddress = {
 };
 export type MentionAction = { kind: "askBot"; prompt: string } | { kind: "start"; provider: string; prompt: string } | { kind: "result" | "cancel" };
 export type Action =
+  | { type: "setInternet"; key: string; revision: string; enabled: boolean }
   | { type: "shareSsh"; key: string; revision: string; project: string; target: string; version: number }
   | { type: "releaseDevices"; key: string; revision: string }
   | { type: "enable"; name: string } | { type: "disable" }

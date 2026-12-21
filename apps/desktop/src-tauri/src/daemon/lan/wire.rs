@@ -14,6 +14,11 @@ use tokio::{
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) enum Request {
+    Internet {
+        link: String,
+        generation: String,
+        ack: bool,
+    },
     Provide(super::bridge::Scope),
     Forward {
         scope: super::bridge::Scope,
@@ -103,6 +108,7 @@ pub(super) enum Request {
 }
 #[derive(Serialize, Deserialize, Debug)]
 pub(super) enum Reply {
+    Internet(Option<super::wan::Route>),
     Runtime(serde_json::Value),
     Renamed,
     Cancelled,
@@ -148,6 +154,12 @@ pub(super) enum Reply {
     Waiting,
     Accepted,
     Catalog {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        internet: Option<String>,
+        #[serde(default)]
+        synced: bool,
+        #[serde(default)]
+        environment: Option<String>,
         bots: Vec<agent_core::workflow::BotListing>,
         #[serde(default)]
         assistants: Option<Vec<String>>,
@@ -237,7 +249,23 @@ async fn handshake(
     if !client {
         stream.write_all(&me.public).await?;
     }
-    let mut noise = Session::new(client, &me.private, Some(peer), None, MAGIC)?;
+    pinned(stream, me, client, peer, MAGIC).await
+}
+
+pub(super) trait Transport:
+    tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send
+{
+}
+impl<T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send> Transport for T {}
+pub(super) type Stream = Box<dyn Transport>;
+pub(super) async fn pinned(
+    stream: &mut impl Transport,
+    me: &Identity,
+    client: bool,
+    peer: [u8; 32],
+    context: &[u8],
+) -> Result<Session> {
+    let mut noise = Session::new(client, &me.private, Some(peer), None, context)?;
     for turn in 0..3 {
         if (turn % 2 == 0) == client {
             send(stream, &noise.write_handshake()?).await?;
@@ -255,6 +283,11 @@ async fn handle(
     request: Request,
 ) -> Result<Reply> {
     let response = match request {
+        Request::Internet {
+            link,
+            generation,
+            ack,
+        } => shared.provision(&peer, &link, &generation, ack).await?,
         Request::Forward { .. } | Request::Provide(_) => return Err(Error::Denied),
         Request::Runtime {
             link,
@@ -414,9 +447,22 @@ pub(super) async fn serve(shared: Arc<Shared>, mut stream: TcpStream) -> Result<
     )
     .await
     .map_err(|_| Error::Network)??;
-    let peer = hex::encode(noise.authenticated_peer()?);
-    let binding = hex::encode(noise.binding()?);
-    let cipher = Arc::new(Mutex::new(noise));
+    serve_authenticated(shared, Box::new(stream), Arc::new(Mutex::new(noise)), None).await
+}
+
+pub(super) async fn serve_authenticated(
+    shared: Arc<Shared>,
+    mut stream: Stream,
+    cipher: Cipher,
+    device: Option<&str>,
+) -> Result<()> {
+    let peer = hex::encode(cipher.lock().await.authenticated_peer()?);
+    let binding = hex::encode(cipher.lock().await.binding()?);
+    if let Some(id) = device
+        && !shared.authorized(&peer, id).await
+    {
+        return Err(Error::Denied);
+    }
     let paired = shared.state.lock().await.config.grants.contains_key(&peer);
     let (first_id, raw) = timeout(
         CONNECT,
@@ -442,7 +488,7 @@ pub(super) async fn serve(shared: Arc<Shared>, mut stream: TcpStream) -> Result<
         return shared.receive_provider(&peer, scope, stream, cipher).await;
     }
     let mut first = Some((first_id, request));
-    let (mut reader, mut writer) = stream.into_split();
+    let (mut reader, mut writer) = tokio::io::split(stream);
     let (tx, mut rx) = mpsc::channel::<(u64, Vec<u8>)>(4);
     let write = async {
         while let Some((id, bytes)) = rx.recv().await {
@@ -477,6 +523,13 @@ pub(super) async fn serve(shared: Arc<Shared>, mut stream: TcpStream) -> Result<
                 (id, request)
             };
             let once = matches!(request, Request::Pair { .. } | Request::Check { .. });
+            if let Some(device) = device
+                && (once
+                    || matches!(request, Request::Internet { .. })
+                    || !shared.authorized(&peer, device).await)
+            {
+                return Err(Error::Denied);
+            }
             let output = tx.clone();
             let future = handle(shared.clone(), peer.clone(), binding.clone(), request);
             jobs.spawn(async move {
@@ -502,13 +555,27 @@ pub(super) async fn serve(shared: Arc<Shared>, mut stream: TcpStream) -> Result<
     tokio::select! {result=&mut write=>result, result=read=>{result?; write.await}}
 }
 
-struct Job {
+pub(super) struct Job {
     data: Vec<u8>,
     reply: oneshot::Sender<Result<Reply>>,
 }
-type Pipe = mpsc::Sender<Job>;
+pub(super) type Pipe = mpsc::Sender<Job>;
 #[derive(Default)]
-pub(super) struct Pool(Mutex<BTreeMap<String, (SocketAddrV4, Pipe)>>);
+pub(super) struct Pool {
+    connections: Mutex<BTreeMap<String, Connection>>,
+    gates: Mutex<BTreeMap<String, Arc<Mutex<()>>>>,
+    attempts: Mutex<BTreeMap<String, (std::time::Instant, u64)>>,
+}
+#[derive(Clone)]
+struct Connection {
+    revision: String,
+    address: Option<SocketAddrV4>,
+    generation: Option<String>,
+    path: &'static str,
+    pipe: Pipe,
+    last_probe: std::time::Instant,
+    verified: Arc<std::sync::atomic::AtomicBool>,
+}
 
 async fn connect(
     me: &Identity,
@@ -523,8 +590,14 @@ async fn connect(
     let noise = handshake(&mut stream, me, true, pin.map(decode_key).transpose()?).await?;
     let binding = hex::encode(noise.binding()?);
     let peer = hex::encode(noise.authenticated_peer()?);
-    let cipher = Arc::new(Mutex::new(noise));
-    let (mut reader, mut writer) = stream.into_split();
+    Ok((
+        binding,
+        peer,
+        make_pipe(Box::new(stream), Arc::new(Mutex::new(noise))),
+    ))
+}
+fn make_pipe(stream: Stream, cipher: Cipher) -> Pipe {
+    let (mut reader, mut writer) = tokio::io::split(stream);
     let (tx, mut rx) = mpsc::channel::<Job>(24);
     tokio::spawn(async move {
         let pending = Mutex::new(BTreeMap::new());
@@ -563,9 +636,9 @@ async fn connect(
         };
         tokio::select! {()=write=>{},()=read=>{}}
     });
-    Ok((binding, peer, tx))
+    tx
 }
-async fn submit(pipe: Pipe, request: &Request) -> Result<Reply> {
+pub(super) async fn submit(pipe: Pipe, request: &Request) -> Result<Reply> {
     let data = serde_json::to_vec(request).map_err(|_| Error::Invalid)?;
     if data.len() > MAX_REQUEST {
         return Err(Error::Invalid);
@@ -577,37 +650,191 @@ async fn submit(pipe: Pipe, request: &Request) -> Result<Reply> {
     rx.await.map_err(|_| Error::Network)?
 }
 impl Pool {
-    pub(super) async fn call(
+    #[cfg(test)]
+    pub(super) async fn disconnect(&self, key: &str) {
+        self.connections.lock().await.remove(key);
+    }
+    pub(super) async fn paths(&self) -> BTreeMap<String, &'static str> {
+        self.connections
+            .lock()
+            .await
+            .iter()
+            .filter(|(_, c)| !c.pipe.is_closed())
+            .map(|(k, c)| (k.clone(), c.path))
+            .collect()
+    }
+    async fn acquire(
         &self,
-        me: &Identity,
-        address: SocketAddrV4,
+        shared: &Shared,
         key: &str,
-        request: &Request,
-    ) -> Result<Reply> {
+        link: &super::Link,
+        addresses: &[SocketAddrV4],
+        probe: bool,
+    ) -> Result<Connection> {
+        let gate = self
+            .gates
+            .lock()
+            .await
+            .entry(key.into())
+            .or_default()
+            .clone();
+        let _guard = gate.lock().await;
         let cached = self
-            .0
+            .connections
             .lock()
             .await
             .get(key)
-            .filter(|(a, pipe)| *a == address && !pipe.is_closed())
-            .map(|(_, p)| p.clone());
-        let pipe = if let Some(p) = cached {
-            p
-        } else {
-            let (_, _, p) = timeout(CONNECT, connect(me, address, Some(key)))
-                .await
-                .map_err(|_| Error::Network)??;
-            let mut pool = self.0.lock().await;
-            pool.retain(|_, (_, p)| !p.is_closed());
-            let entry = pool.entry(key.to_owned()).or_insert((address, p.clone()));
-            if entry.0 != address {
-                *entry = (address, p);
+            .filter(|c| {
+                c.revision == link.id
+                    && !c.pipe.is_closed()
+                    && (c.address.is_some_and(discovery::local)
+                        || c.address.is_none() && c.generation == link.internet)
+            })
+            .cloned();
+        if let Some(c) = &cached
+            && (c.address.is_some() || !probe || c.last_probe.elapsed() < Duration::from_secs(12))
+        {
+            return Ok(c.clone());
+        }
+        for &address in addresses {
+            if !discovery::local(address) {
+                continue;
             }
-            entry.1.clone()
+            let wait = if link.internet.is_some() {
+                Duration::from_millis(1200)
+            } else {
+                CONNECT
+            };
+            if let Ok(Ok((_, _, pipe))) =
+                timeout(wait, connect(&shared.identity, address, Some(key))).await
+            {
+                let c = Connection {
+                    revision: link.id.clone(),
+                    address: Some(address),
+                    generation: None,
+                    path: "lan",
+                    pipe,
+                    last_probe: std::time::Instant::now(),
+                    verified: Default::default(),
+                };
+                self.connections.lock().await.insert(key.into(), c.clone());
+                self.attempts.lock().await.remove(key);
+                return Ok(c);
+            }
+        }
+        if let Some(mut c) = cached {
+            c.last_probe = std::time::Instant::now();
+            self.connections.lock().await.insert(key.into(), c.clone());
+            return Ok(c);
+        }
+        if link.internet.is_none() {
+            return Err(Error::Network);
+        }
+        let failures = self.attempts.lock().await.get(key).copied();
+        if failures.is_some_and(|(until, _)| until > std::time::Instant::now()) {
+            return Err(Error::Network);
+        }
+        #[cfg(test)]
+        let direct = std::env::var_os("DOGCODES_WAN_TEST_RELAY").is_none();
+        #[cfg(not(test))]
+        let direct = true;
+        let (io, cipher, path) = match Box::pin(super::wan::dial(
+            shared,
+            key,
+            link,
+            direct && failures.is_none(),
+        ))
+        .await
+        {
+            Ok(c) => c,
+            Err(e) => {
+                let secs = failures.map_or(2, |(_, s)| (s * 2).min(30));
+                self.attempts.lock().await.insert(
+                    key.into(),
+                    (std::time::Instant::now() + Duration::from_secs(secs), secs),
+                );
+                return Err(e);
+            }
         };
-        timeout(Duration::from_secs(45), submit(pipe, request))
-            .await
-            .map_err(|_| Error::Network)?
+        self.attempts.lock().await.remove(key);
+        let c = Connection {
+            revision: link.id.clone(),
+            address: None,
+            generation: link.internet.clone(),
+            path,
+            pipe: make_pipe(io, cipher),
+            last_probe: std::time::Instant::now(),
+            verified: Default::default(),
+        };
+        self.connections.lock().await.insert(key.into(), c.clone());
+        Ok(c)
+    }
+    pub(super) async fn call(
+        &self,
+        shared: &Shared,
+        key: &str,
+        link: &super::Link,
+        addresses: &[SocketAddrV4],
+        request: &Request,
+        mutating: bool,
+    ) -> Result<(Reply, Option<SocketAddrV4>)> {
+        let catalog = matches!(request, Request::Catalog { offset: 0, .. });
+        for attempt in 0..2 {
+            let c = Box::pin(self.acquire(shared, key, link, addresses, catalog)).await?;
+            {
+                let state = shared.state.lock().await;
+                if state.config.disabled
+                    || state.config.links.get(key).is_none_or(|l| {
+                        l.id != link.id || (c.address.is_none() && c.generation != l.internet)
+                    })
+                {
+                    return Err(Error::Denied);
+                }
+            }
+            let result = timeout(Duration::from_secs(45), submit(c.pipe.clone(), request))
+                .await
+                .unwrap_or(Err(Error::Network));
+            match result {
+                Ok(mut reply) => {
+                    if let Reply::Catalog {
+                        internet, synced, ..
+                    } = &mut reply
+                    {
+                        let generation = internet.take();
+                        if catalog
+                            && c.address.is_some()
+                            && (generation != link.internet
+                                || generation.is_some()
+                                    && (!*synced
+                                        || !c.verified.load(std::sync::atomic::Ordering::Acquire)))
+                        {
+                            // A failed provisioning exchange must not disable LAN browsing.
+                            if let Ok(Ok(())) = timeout(
+                                Duration::from_secs(8),
+                                shared.sync_route(key, link, generation, c.pipe.clone()),
+                            )
+                            .await
+                            {
+                                c.verified.store(true, std::sync::atomic::Ordering::Release)
+                            }
+                        }
+                    }
+                    return Ok((reply, c.address));
+                }
+                Err(Error::Network) => {
+                    self.connections
+                        .lock()
+                        .await
+                        .retain(|_, v| !v.pipe.same_channel(&c.pipe));
+                    // A lost response can follow a successful write. Never replay it.
+                    if mutating || attempt != 0 {
+                        return Err(Error::Network);
+                    }
+                }
+                Err(e) => return Err(e),
+            }
+        }
+        Err(Error::Network)
     }
 }
 pub(super) async fn exchange(
@@ -632,19 +859,32 @@ pub(super) async fn open_channel(
     key: &str,
     link: &super::Link,
     request: &Request,
-) -> Result<(TcpStream, Cipher)> {
+) -> Result<(Stream, Cipher)> {
     timeout(
-        if matches!(request, Request::Forward { .. }) {
+        if link.internet.is_some() || matches!(request, Request::Forward { .. }) {
             Duration::from_secs(42)
         } else {
             CONNECT
         },
         async {
-            let mut stream = TcpStream::connect(link.address).await?;
-            stream.set_nodelay(true)?;
-            let noise =
-                handshake(&mut stream, &shared.identity, true, Some(decode_key(key)?)).await?;
-            let cipher = Arc::new(Mutex::new(noise));
+            let local = async {
+                if !discovery::local(link.address) {
+                    return Err(Error::Network);
+                }
+                let mut stream = TcpStream::connect(link.address).await?;
+                stream.set_nodelay(true)?;
+                let noise =
+                    handshake(&mut stream, &shared.identity, true, Some(decode_key(key)?)).await?;
+                Ok((Box::new(stream) as Stream, Arc::new(Mutex::new(noise))))
+            };
+            let (mut stream, cipher) = match timeout(Duration::from_secs(2), local).await {
+                Ok(Ok(c)) => c,
+                _ if link.internet.is_some() => {
+                    let (s, c, _) = Box::pin(super::wan::dial(shared, key, link, false)).await?;
+                    (s, c)
+                }
+                _ => return Err(Error::Network),
+            };
             write_packet(
                 &mut stream,
                 &cipher,

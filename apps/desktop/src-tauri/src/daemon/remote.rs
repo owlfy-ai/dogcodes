@@ -17,9 +17,9 @@ use tokio_tungstenite::{
     tungstenite::{Message, client::IntoClientRequest},
 };
 
-type WebSocket =
+pub(super) type WebSocket =
     tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
-enum Socket {
+pub(super) enum Socket {
     Relay(Box<WebSocket>),
     Direct(dogcodes_remote_transport::Channel),
 }
@@ -33,7 +33,7 @@ struct Established<'a> {
     video: Option<dogcodes_remote_transport::VideoSender>,
 }
 impl Socket {
-    async fn send(&mut self, message: Message) -> Result<(), String> {
+    pub(super) async fn send(&mut self, message: Message) -> Result<(), String> {
         match self {
             Self::Relay(socket) => socket.send(message).await.map_err(failure),
             Self::Direct(socket) => match message {
@@ -44,7 +44,7 @@ impl Socket {
             },
         }
     }
-    async fn next(&mut self) -> Option<Result<Message, String>> {
+    pub(super) async fn next(&mut self) -> Option<Result<Message, String>> {
         match self {
             Self::Relay(socket) => socket.next().await.map(|value| value.map_err(failure)),
             Self::Direct(socket) => match socket.receive().await {
@@ -716,9 +716,10 @@ mod power;
 mod preview;
 mod recovery;
 mod registration;
+pub(super) use registration::register_route;
 use registration::{current_registration, register_host, save_registration};
 mod video;
-mod wire;
+pub(super) mod wire;
 mod workspace;
 
 /// Display name for nearby devices. Never used for identity or authorization.
@@ -982,7 +983,7 @@ async fn http_request(
         .await
         .map_err(|_| "phone.serviceUnreachable".into())
 }
-async fn decode_http(response: reqwest::Response) -> Result<Value, String> {
+pub(super) async fn decode_http(response: reqwest::Response) -> Result<Value, String> {
     let status = response.status();
     if status == reqwest::StatusCode::UNAUTHORIZED {
         return Err("phone.registrationExpired".into());
@@ -1009,7 +1010,7 @@ fn initialize_tls_provider() {
     let _ = rustls::crypto::ring::default_provider().install_default();
 }
 
-async fn socket(service: &str, path: &str, token: &str) -> Result<Socket, String> {
+pub(super) async fn socket(service: &str, path: &str, token: &str) -> Result<Socket, String> {
     initialize_tls_provider();
     let url = format!(
         "{}{path}",
@@ -1090,7 +1091,7 @@ const LISTEN_SILENCE: Duration = Duration::from_secs(45);
 const LISTEN_SLEEP_GAP: Duration = Duration::from_secs(10);
 /// Whether the listener socket must be re-dialed: the service has gone quiet,
 /// or the computer slept, after which the old TCP connection is usually dead.
-fn listener_stale(silent: Duration, wall: Duration, awake: Duration) -> bool {
+pub(super) fn listener_stale(silent: Duration, wall: Duration, awake: Duration) -> bool {
     silent > LISTEN_SILENCE || wall.saturating_sub(awake) > LISTEN_SLEEP_GAP
 }
 
@@ -1204,7 +1205,7 @@ pub(super) async fn acceptance_run(service: String, directory: PathBuf) -> Resul
     acceptance::run(service, directory).await
 }
 
-fn http_client(service: &str) -> Result<reqwest::Client, String> {
+pub(super) fn http_client(service: &str) -> Result<reqwest::Client, String> {
     let mut builder = reqwest::Client::builder()
         .timeout(Duration::from_secs(10))
         .redirect(reqwest::redirect::Policy::none());

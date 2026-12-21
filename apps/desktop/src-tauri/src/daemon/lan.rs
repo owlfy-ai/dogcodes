@@ -5,11 +5,13 @@ mod attachments;
 mod bridge;
 mod catalog;
 mod chat;
+mod computers;
 mod discovery;
 mod identity;
 mod mention;
 mod preview;
 mod runtime;
+mod wan;
 mod wire;
 
 use super::Core;
@@ -65,6 +67,8 @@ fn label(s: &str) -> Option<String> {
 struct Config {
     identity: String,
     #[serde(default)]
+    internet_host: Option<String>,
+    #[serde(default)]
     name: String,
     #[serde(default)]
     port: u16,
@@ -78,12 +82,18 @@ struct Config {
 }
 #[derive(Clone, Deserialize, Serialize)]
 struct Link {
+    #[serde(default)]
+    internet: Option<String>,
     name: String,
     address: SocketAddrV4,
     id: String,
 }
 #[derive(Clone, Deserialize, Serialize, PartialEq)]
 struct Grant {
+    #[serde(default)]
+    synced: bool,
+    #[serde(default)]
+    internet: Option<String>,
     name: String,
     approved: BTreeMap<String, Project>,
     id: String,
@@ -107,6 +117,7 @@ struct State {
     pending: BTreeMap<String, Pending>,
 }
 struct Shared {
+    internet: wan::Internet,
     pool: wire::Pool,
     control: std::sync::Weak<super::ServiceControl>,
     project_gate: Arc<tokio::sync::RwLock<()>>,
@@ -281,6 +292,7 @@ impl Shared {
                 config.links.insert(
                     peer.clone(),
                     Link {
+                        internet: None,
                         name: pending.name.clone(),
                         address,
                         id: id.clone(),
@@ -289,6 +301,7 @@ impl Shared {
                 if identity::save(&self.directory, &config).is_err() {
                     state.pair_error = Some(Error::Storage);
                 } else {
+                    self.internet.changed(&state.config, &config);
                     state.config = config;
                 }
             } else {
@@ -338,6 +351,8 @@ impl Shared {
                     return Err(Error::Invalid);
                 }
                 let grant = Grant {
+                    synced: false,
+                    internet: None,
                     name: p.name.clone(),
                     approved: BTreeMap::new(),
                     id: id.clone(),
@@ -396,6 +411,7 @@ impl Shared {
             .access
             .local
             .retain(|l| config.links.contains_key(&l.key));
+        self.internet.changed(&state.config, &config);
         state.config = config;
         if let Some((peer, project)) = reset {
             self.close_owned(state.access.revoke(&peer, project.as_deref()));
@@ -462,10 +478,13 @@ impl Runtime {
                 }
             }
         });
+        shared.core.attach_computers(shared.clone());
+        let mut approvals = JoinSet::new();
+        approvals.spawn(wan::supervise(shared.clone()));
         Ok(Self {
             shared,
             listener,
-            approvals: JoinSet::new(),
+            approvals,
             discovery,
             port,
         })
@@ -494,13 +513,14 @@ impl Runtime {
                 })
             })
             .collect::<Vec<_>>();
+        let paths = self.shared.pool.paths().await;
         let links = state
             .config
             .links
             .iter()
             .map(|(key, link)| {
                 let visible = decode_key(key).is_ok_and(|k| nearby.iter().any(|n| n.matches(&k)));
-                json!({"key": key, "name": link.name, "nearby": visible, "revision":link.id})
+                json!({"key": key, "name": link.name, "nearby": visible, "internet":link.internet.is_some(),"path":paths.get(key), "revision":link.id})
             })
             .collect::<Vec<_>>();
         let grants = state.config
@@ -508,7 +528,7 @@ impl Runtime {
             .iter()
             .map(|(key, g)| {
                 json!({
-                    "key": key, "name": g.name, "revision": g.id,"sharing":state.access.sharing(key),
+                    "key": key, "name": g.name, "revision": g.id,"internet":g.internet.is_some(),"listening":self.shared.internet.listening(),"synced":g.synced,"sharing":state.access.sharing(key),
                     "approved": g.approved.values().collect::<Vec<_>>()
                 })
             })
@@ -525,6 +545,11 @@ impl Runtime {
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
 enum Call {
+    SetInternet {
+        key: String,
+        revision: String,
+        enabled: bool,
+    },
     Provide {
         key: String,
         project: String,
@@ -676,6 +701,7 @@ impl Lan {
             .await
             .map_err(|_| Error::Identity)??;
         let shared = Arc::new(Shared {
+            internet: Default::default(),
             pool: wire::Pool::default(),
             control: self.control.get().cloned().unwrap_or_default(),
             project_gate: self.project_gate.clone(),
@@ -712,7 +738,16 @@ impl Lan {
         Ok((name, saved.disabled))
     }
 
-    async fn execute(&self, core: &Arc<Core>, call: Call) -> Result<Value> {
+    // Keep the LAN call future small even for UI handlers that issue several
+    // requests. WebRTC negotiation holds large transport futures internally.
+    fn execute<'a>(
+        &'a self,
+        core: &'a Arc<Core>,
+        call: Call,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<Value>> + Send + 'a>> {
+        Box::pin(self.execute_inner(core, call))
+    }
+    async fn execute_inner(&self, core: &Arc<Core>, call: Call) -> Result<Value> {
         let mut running = self.running.lock().await;
         match call {
             Call::Enable { name } => {
@@ -756,6 +791,14 @@ impl Lan {
                 let runtime = running.as_ref().ok_or(Error::Disabled)?;
                 let shared = runtime.shared.clone();
                 match call {
+                    Call::SetInternet {
+                        key,
+                        revision,
+                        enabled,
+                    } => {
+                        drop(running);
+                        shared.set_internet(key, revision, enabled).await?;
+                    }
                     Call::Provide {
                         key,
                         project,
@@ -966,58 +1009,49 @@ impl Lan {
                             // Prefer the last route authenticated by browsing this project.
                             routes.rotate_right(1);
                         }
-                        let mut error = Error::Network;
-                        for address in routes {
-                            match shared
-                                .pool
-                                .call(&shared.identity, address, &key, &request)
-                                .await
-                            {
-                                Ok(
-                                    reply @ (Reply::Runtime(_)
-                                    | Reply::Conversation { .. }
-                                    | Reply::Transfer { .. }
-                                    | Reply::Composer(_)
-                                    | Reply::Quota(_)
-                                    | Reply::Models(_)
-                                    | Reply::History { .. }
-                                    | Reply::Renamed
-                                    | Reply::Cancelled
-                                    | Reply::Unconfirmed
-                                    | Reply::Mention { .. }
-                                    | Reply::BotStarted
-                                    | Reply::Sent { .. }
-                                    | Reply::Catalog { .. }
-                                    | Reply::Project { .. }),
-                                ) => {
-                                    let guard = self.running.lock().await;
-                                    if !guard
-                                        .as_ref()
-                                        .is_some_and(|r| Arc::ptr_eq(&shared, &r.shared))
-                                    {
-                                        return Err(Error::Denied);
-                                    }
-                                    let mut state = shared.state.lock().await;
-                                    let current = state
-                                        .config
-                                        .links
-                                        .get_mut(&key)
-                                        .filter(|l| l.id == link.id)
-                                        .ok_or(Error::Denied)?;
+                        let (reply, address) = shared
+                            .pool
+                            .call(&shared, &key, &link, &routes, &request, mutating)
+                            .await?;
+                        return match reply {
+                            reply @ (Reply::Runtime(_)
+                            | Reply::Conversation { .. }
+                            | Reply::Transfer { .. }
+                            | Reply::Composer(_)
+                            | Reply::Quota(_)
+                            | Reply::Models(_)
+                            | Reply::History { .. }
+                            | Reply::Renamed
+                            | Reply::Cancelled
+                            | Reply::Unconfirmed
+                            | Reply::Mention { .. }
+                            | Reply::BotStarted
+                            | Reply::Sent { .. }
+                            | Reply::Catalog { .. }
+                            | Reply::Project { .. }) => {
+                                let guard = self.running.lock().await;
+                                if !guard
+                                    .as_ref()
+                                    .is_some_and(|r| Arc::ptr_eq(&shared, &r.shared))
+                                {
+                                    return Err(Error::Denied);
+                                }
+                                let mut state = shared.state.lock().await;
+                                let current = state
+                                    .config
+                                    .links
+                                    .get_mut(&key)
+                                    .filter(|l| l.id == link.id)
+                                    .ok_or(Error::Denied)?;
+                                if let Some(address) = address {
                                     current.address = address;
-                                    return Ok(json!(reply));
                                 }
-                                Ok(Reply::Conflict) => return Err(Error::Conflict),
-                                Ok(Reply::AgentUnavailable) => {
-                                    return Err(Error::AgentUnavailable);
-                                }
-                                Ok(_) => return Err(Error::Denied),
-                                // A lost reply may follow a successful write. Never replay it on another route.
-                                Err(e) if mutating => return Err(e),
-                                Err(e) => error = e,
+                                Ok(json!(reply))
                             }
-                        }
-                        return Err(error);
+                            Reply::Conflict => Err(Error::Conflict),
+                            Reply::AgentUnavailable => Err(Error::AgentUnavailable),
+                            _ => Err(Error::Denied),
+                        };
                     }
                     _ => shared.change(call).await?,
                 }

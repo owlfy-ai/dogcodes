@@ -20,7 +20,7 @@ const BULK_WINDOW: usize = 32 * 1024;
 const MAX_FLIGHTS: usize = 16;
 pub(super) type Noise<'a> = Arc<Mutex<&'a mut Session>>;
 
-pub(super) enum Reader<S = WebSocket> {
+pub(in crate::daemon) enum Reader<S = WebSocket> {
     Relay(SplitStream<S>),
     Direct(Arc<dogcodes_remote_transport::Channel>),
 }
@@ -28,7 +28,7 @@ enum Output<S = WebSocket> {
     Relay(SplitSink<S, Message>),
     Direct(Arc<dogcodes_remote_transport::Channel>),
 }
-pub(super) fn split(socket: Socket) -> (Reader, WriterTransport) {
+pub(in crate::daemon) fn split(socket: Socket) -> (Reader, WriterTransport) {
     match socket {
         Socket::Relay(socket) => split_relay(*socket),
         Socket::Direct(channel) => {
@@ -51,7 +51,7 @@ impl<S> Reader<S>
 where
     S: Stream<Item = Result<Message, tokio_tungstenite::tungstenite::Error>> + Unpin,
 {
-    pub(super) async fn next(&mut self) -> Option<Result<Message, String>> {
+    pub(in crate::daemon) async fn next(&mut self) -> Option<Result<Message, String>> {
         match self {
             Self::Relay(socket) => socket.next().await.map(|v| v.map_err(failure)),
             Self::Direct(socket) => match socket.receive().await {
@@ -71,12 +71,12 @@ where
         }
     }
 }
-pub(super) struct WriterTransport<S = WebSocket>(Output<S>);
+pub(in crate::daemon) struct WriterTransport<S = WebSocket>(Output<S>);
 impl<S> WriterTransport<S>
 where
     S: Sink<Message, Error = tokio_tungstenite::tungstenite::Error> + Unpin,
 {
-    async fn send(&mut self, message: Message) -> Result<(), String> {
+    pub(in crate::daemon) async fn send(&mut self, message: Message) -> Result<(), String> {
         let send = async {
             match &mut self.0 {
                 Output::Relay(socket) => socket.send(message).await.map_err(failure),

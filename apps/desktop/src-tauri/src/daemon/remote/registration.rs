@@ -13,31 +13,32 @@ pub(super) async fn register_host(
     public_key: String,
     private_key: String,
 ) -> Result<(Config, Secrets), String> {
+    let (host_id, token) = register_route(service).await?;
+    Ok((
+        Config {
+            service: service.into(),
+            host_id,
+            public_key,
+        },
+        Secrets { token, private_key },
+    ))
+}
+
+pub(in crate::daemon) async fn register_route(service: &str) -> Result<(String, String), String> {
     let response = http_client(service)?
         .post(format!("{service}/v1/hosts"))
         .send()
         .await
         .map_err(|_| "backendText.me950fb54")?;
     let registration = decode_http(response).await?;
-    Ok((
-        Config {
-            service: service.into(),
-            host_id: registration["hostId"]
-                .as_str()
-                .filter(|id| !id.is_empty())
-                .ok_or("backendText.m9549c944")?
-                .into(),
-            public_key,
-        },
-        Secrets {
-            token: registration["hostToken"]
-                .as_str()
-                .filter(|token| !token.is_empty())
-                .ok_or("backendText.m28ff92e0")?
-                .into(),
-            private_key,
-        },
-    ))
+    let field = |name: &str| {
+        registration[name]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .ok_or_else(|| "phone.serviceResponseInvalid".to_owned())
+    };
+    Ok((field("hostId")?, field("hostToken")?))
 }
 
 pub(super) async fn save_registration(

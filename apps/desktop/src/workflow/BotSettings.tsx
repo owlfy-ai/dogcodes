@@ -201,7 +201,7 @@ export function BotSettings({ initial, client, request, onClose, section = "main
               <span data-tooltip-overflow="">{!key && c.auto}{primary && (key ? "" : " · ") + [providerLabel(primary.providerId), detail].filter(Boolean).join(" · ")}
                 {selected && " · " + selected.label}</span>
             </>}>
-            <small>{needsChoice ? c.chooseHint : c.coordinator}</small>
+            <small data-tooltip={c.scope}>{needsChoice ? c.chooseHint : c.coordinator}</small>
             {loading ? <LoadingStatus>{a.loading}</LoadingStatus> : <>
               {!enabled.length && <small>{c.noAgent}</small>}
               <div className="be-field">

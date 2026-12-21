@@ -189,8 +189,7 @@
   border-radius: 4px;
 }
 .bot-topic:hover,
-.bot-composer .bot-mode:hover,
-.bot-info:hover {
+.bot-composer .bot-mode:hover {
   color: var(--approval-fg, inherit);
 }
 .bot-composer.composer {
@@ -207,8 +206,7 @@
   border: none;
   resize: none;
 }
-.bot-composer .bot-mode,
-.bot-info {
+.bot-composer .bot-mode {
   background: transparent;
   color: inherit;
   cursor: pointer;
@@ -221,8 +219,7 @@
   min-width: 0;
   border-radius: 6px;
 }
-.bot-composer .bot-mode:hover,
-.bot-info:hover {
+.bot-composer .bot-mode:hover {
   background: color-mix(in srgb, currentColor 6%, transparent);
 }
 .bot-composer .bot-model {
@@ -231,9 +228,6 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   max-width: 36%;
-}
-.bot-info {
-  font-size: 1.2em;
 }
 .bot-locate,
 .bot-log article > button,
@@ -292,8 +286,7 @@
   .bot-selects:has(.bot-locate) .bot-topic {
     max-width: 40%;
   }
-  .bot-composer .bot-model,
-  .bot-info {
+  .bot-composer .bot-model {
     display: none;
   }
   .bot-dock,

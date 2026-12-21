@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { CoreClient, ProjectSummary, TaskSummary } from "@dogcodes/protocol";
 import { ulid } from "ulid";
+import { RemoteTask, type RemoteProposal } from "./RemoteTask";
 import { BotAvatar } from "./BotAvatar";
 import { BotTools, BotIcon, BotMenu } from "./BotNavigation";
 import { enabledAgents, readAgentPreferences } from "../agentPreferences";
@@ -64,6 +65,7 @@ export type Item = {
     workflowId?: string;
     response?: {
       text?: string;
+      remoteTask?: RemoteProposal;
       dispatch?: { id: string; plan: Plan; directory?: ProjectSummary };
       directoryLink?: string;
       memoryChange?: MemoryChange;
@@ -660,12 +662,14 @@ export function BotHome({
               )}
             </>
           )}
+          {reply?.remoteTask && <RemoteTask key={reply.remoteTask.operation} task={reply.remoteTask} language={resolvedLanguage} current={item === lastTurn && !busy && !pending} />}
           {reply?.text && <MarkdownMessage text={reply.text} />}
           {runId && renderRun(item, runId)}
           {reply?.error && (
             <p role="alert">
               {reply.error === "not_saved"
                 ? c.notSaved
+                : reply.error === "computer_unavailable" ? c.remoteUnavailable
                 : reply.error === "quota_exhausted" ? c.quotaExhausted
                 : reply.error === "mcp_unavailable" ? c.mcpUnavailable
                 : reply.error === "runtime_unavailable"
@@ -867,16 +871,6 @@ export function BotHome({
                 />
               )}
               <span className="spacer" />
-              <button
-                type="button"
-                className="bot-info"
-                aria-label={c.help}
-                data-tooltip={c.scope + " " + c.privacy}
-                onClick={event => { editTrigger.current = event.currentTarget; setEditing("memory"); }}
-                disabled={!profile || busy || pending}
-              >
-                ⓘ
-              </button>
               <ComposerVoiceInput
                 disabled={busy}
                 lang={resolvedLanguage}

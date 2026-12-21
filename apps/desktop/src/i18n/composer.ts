@@ -38,7 +38,7 @@ export const group = () => ({
   bot: "Bots",
   history: tr("历史会话", "歷史對話", "Chat history"),
   message: tr("消息", "訊息", "Messages"),
-  machine: tr("局域网电脑", "區域網路電腦", "LAN computers"),
+  machine: tr("我的电脑", "我的電腦", "My computers"),
   skill: tr("技能", "技能", "Skills"),
 });
 export const unavailable = () =>

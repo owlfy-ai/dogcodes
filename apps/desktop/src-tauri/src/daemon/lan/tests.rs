@@ -25,6 +25,7 @@ impl Computer {
         let key = hex::encode(identity.public);
         let services = super::super::ServiceControl::shared(dir.path());
         let shared = Arc::new(Shared {
+            internet: Default::default(),
             pool: wire::Pool::default(),
             control: Arc::downgrade(&services),
             project_gate: lan.project_gate.clone(),
@@ -1657,7 +1658,7 @@ async fn machine_mention_runs_without_a_project_and_only_returns_its_own_turn() 
     let requests = driver.received_requests().await;
     assert_eq!(requests.len(), 1);
     assert!(requests[0].prompt.contains("check Docker"));
-    assert!(requests[0].prompt.contains("this computer over the LAN"));
+    assert!(requests[0].prompt.contains("this paired computer"));
     assert_eq!(answer["question"], "check Docker");
     assert!(!answer["answer"].as_str().unwrap().is_empty());
     let snapshot = b.core.bootstrap().await.unwrap();
@@ -1808,4 +1809,227 @@ async fn personal_bot_mention_is_scoped_and_replayable() {
     );
     b.call(json!({"type":"revoke","key":a.key})).await;
     assert_eq!(a.lan.call(&a.core, result).await.unwrap_err(), "Denied");
+}
+
+#[tokio::test]
+async fn legacy_grants_never_enable_internet_and_stale_requests_cannot_register() {
+    let grant: Grant = serde_json::from_value(json!({"name":"A","approved":{},"id":"v1"})).unwrap();
+    assert!(grant.internet.is_none() && !grant.synced);
+    let a = Computer::boot("A").await;
+    let b = Computer::boot("B").await;
+    a.connect(&b).await;
+    assert_eq!(b.status().await["grants"][0]["internet"], false);
+    assert_eq!(
+        b.lan
+            .execute(
+                &b.core,
+                Call::SetInternet {
+                    key: a.key.clone(),
+                    revision: "old".into(),
+                    enabled: true
+                }
+            )
+            .await,
+        Err(Error::Denied)
+    );
+    let link = a.status().await["links"][0]["revision"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let shared = b.lan.running.lock().await.as_ref().unwrap().shared.clone();
+    assert!(shared.provision(&a.key, &link, "bad", false).await.is_err());
+    assert!(!shared.authorized(&a.key, "bad").await);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "real relay. Set DOGCODES_WAN_TEST_PORT or explicitly opt in to DOGCODES_WAN_PUBLIC_TEST=1"]
+async fn wan_relay_roundtrip() {
+    use agent_core::paired_computers::Directory;
+    assert!(
+        std::env::var("DOGCODES_WAN_TEST_PORT").is_ok_and(|s| s.parse::<u16>().is_ok())
+            || std::env::var("DOGCODES_WAN_PUBLIC_TEST").as_deref() == Ok("1")
+    );
+    let a = Computer::boot("Travel").await;
+    let b = Computer::boot("Office").await;
+    let driver = Arc::new(driver_api::FakeDriver::with_executor(
+        ready(&b.core, "test-agent").await,
+    ));
+    b.core.register_driver(driver).await;
+    let (project, task) = b.project("synthetic").await;
+    a.connect(&b).await;
+    let revision = a.status().await["links"][0]["revision"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let change = |enabled| Call::SetInternet {
+        key: a.key.clone(),
+        revision: revision.clone(),
+        enabled,
+    };
+    b.lan
+        .execute(&b.core, change(true))
+        .await
+        .expect("register");
+    let page = a.list(&b).await.unwrap();
+    assert!(!page.to_string().contains("token"));
+    assert_eq!(a.status().await["links"][0]["path"], "lan");
+    assert_eq!(a.status().await["links"][0]["internet"], true);
+    assert_eq!(b.status().await["grants"][0]["synced"], true);
+    timeout(Duration::from_secs(30), async {
+        while b.status().await["grants"][0]["listening"] != true {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .expect("listen");
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let shared = a.lan.running.lock().await.as_ref().unwrap().shared.clone();
+    let old = shared.state.lock().await.config.links[&b.key].clone();
+    let stored = std::fs::read_to_string(a.lan.directory.join("peers.json")).unwrap();
+    assert!(!stored.contains("token"));
+    // Remove the local route completely, including the already open LAN pipe.
+    shared
+        .state
+        .lock()
+        .await
+        .config
+        .links
+        .get_mut(&b.key)
+        .unwrap()
+        .address = "192.0.2.1:4444".parse().unwrap();
+    shared.pool.disconnect(&b.key).await;
+    let list = a.list(&b).await.expect("remote catalog");
+    assert_eq!(list["Catalog"]["projects"][0]["id"], json!(project));
+    let path = a.status().await["links"][0]["path"].clone();
+    eprintln!("WAN authenticated path {path}");
+    if std::env::var_os("DOGCODES_WAN_TEST_RELAY").is_some() {
+        assert_eq!(path, "relay")
+    } else {
+        assert!(matches!(
+            path.as_str(),
+            Some("direct" | "webrtc" | "turn" | "relay")
+        ))
+    }
+    assert!(a.read(&b, &project).await.is_ok());
+    assert_eq!(b.list(&a).await, Err(Error::Denied));
+    let history = a
+        .call(json!({"type":"history","key":b.key,"offset":0}))
+        .await;
+    assert_eq!(history["History"]["tasks"][0]["id"], json!(task));
+    // This fixture uses an independent LAN manager. Put it in the real
+    // service slot for the orchestrator lookup.
+    *a._services.lan.running.lock().await = a.lan.running.lock().await.take();
+    let candidates = shared.projects().await;
+    assert_eq!(candidates.len(), 1);
+    assert_eq!(candidates[0].computer, "Office");
+    assert_eq!(shared.agents(&candidates[0]).await[0].0, "test-agent");
+    *a.lan.running.lock().await = a._services.lan.running.lock().await.take();
+    let op = uuid::Uuid::new_v4().to_string();
+    let request = |action: Value| json!({"type":"mention","key":b.key,"revision":revision,"request":{"operation":op,"target":{"kind":"project","id":project,"version":1},"action":action}});
+    let start = request(json!({"kind":"start","prompt":"synthetic task","provider":"test-agent"}));
+    let sent = a.call(start.clone()).await;
+    shared.pool.disconnect(&b.key).await;
+    let result = request(json!({"kind":"result"}));
+    let answer = a.call(result).await;
+    assert_eq!(answer["Mention"]["question"], "synthetic task");
+    assert_eq!(a.call(start).await, sent);
+    let history = a
+        .call(json!({"type":"history","key":b.key,"offset":0}))
+        .await;
+    assert_eq!(history["History"]["tasks"].as_array().unwrap().len(), 2);
+    b.lan.execute(&b.core, change(false)).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(a.read(&b, &project).await.is_err());
+    shared
+        .state
+        .lock()
+        .await
+        .config
+        .links
+        .get_mut(&b.key)
+        .unwrap()
+        .address = old.address;
+    a.list(&b).await.unwrap();
+    assert_eq!(a.status().await["links"][0]["path"], "lan");
+    assert_eq!(a.status().await["links"][0]["internet"], false);
+    a.connect(&b).await;
+    assert_ne!(a.status().await["links"][0]["revision"], revision);
+    assert!(
+        !b.lan
+            .running
+            .lock()
+            .await
+            .as_ref()
+            .unwrap()
+            .shared
+            .authorized(&a.key, old.internet.as_ref().unwrap())
+            .await
+    );
+}
+
+#[tokio::test]
+async fn internet_sessions_cannot_pair_or_request_routing_tokens() {
+    let a = Computer::boot("A").await;
+    let b = Computer::boot("B").await;
+    a.connect(&b).await;
+    let client = a.lan.running.lock().await.as_ref().unwrap().shared.clone();
+    let host = b.lan.running.lock().await.as_ref().unwrap().shared.clone();
+    let link = client.state.lock().await.config.links[&b.key].id.clone();
+    let id = "ab".repeat(32);
+    host.state
+        .lock()
+        .await
+        .config
+        .grants
+        .get_mut(&a.key)
+        .unwrap()
+        .internet = Some(id.clone());
+    for request in [
+        Request::Pair {
+            name: "illegal".into(),
+        },
+        Request::Check { link: link.clone() },
+        Request::Internet {
+            link: link.clone(),
+            generation: id.clone(),
+            ack: false,
+        },
+    ] {
+        let (mut left, mut right) = tokio::io::duplex(4096);
+        let (initiator, responder) = tokio::join!(
+            wire::pinned(
+                &mut left,
+                &client.identity,
+                true,
+                host.identity.public,
+                b"wan-test"
+            ),
+            wire::pinned(
+                &mut right,
+                &host.identity,
+                false,
+                client.identity.public,
+                b"wan-test"
+            )
+        );
+        wire::write_packet(
+            &mut left,
+            &Arc::new(Mutex::new(initiator.unwrap())),
+            1,
+            &serde_json::to_vec(&request).unwrap(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            wire::serve_authenticated(
+                host.clone(),
+                Box::new(right),
+                Arc::new(Mutex::new(responder.unwrap())),
+                Some(&id)
+            )
+            .await,
+            Err(Error::Denied)
+        );
+    }
+    assert!(b.status().await["pending"].as_array().unwrap().is_empty());
 }

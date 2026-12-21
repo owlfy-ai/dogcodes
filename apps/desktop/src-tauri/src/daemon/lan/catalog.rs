@@ -73,6 +73,13 @@ pub(super) async fn list(core: &Core, grant: &Grant, name: &str, offset: usize) 
         None
     };
     Ok(Reply::Catalog {
+        environment: Some(format!(
+            "{} · {}",
+            std::env::consts::OS,
+            std::env::consts::ARCH
+        )),
+        internet: grant.internet.clone(),
+        synced: grant.synced,
         bots: if offset == 0 {
             core.bot_directory().await.unwrap_or_default()
         } else {

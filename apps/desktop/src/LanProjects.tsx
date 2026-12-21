@@ -12,8 +12,8 @@ type Status = { enabled: false; name: string; startupError?: string } | {
   enabled: true; name: string; addresses: string[]; discovery: boolean;
   nearby: { instance: string; name: string; addresses: string[] }[];
   pending: Pending[]; pairError?: string;
-  links: (Computer & { nearby: boolean; revision: string })[];
-  grants: (Computer & { sharing?: boolean; approved: Project[]; revision: string })[];
+  links: (Computer & { internet?: boolean; path?: "lan" | "direct" | "relay" | "turn" | "webrtc"; nearby: boolean; revision: string })[];
+  grants: (Computer & { internet?: boolean; listening?: boolean; synced?: boolean; sharing?: boolean; approved: Project[]; revision: string })[];
 };
 type Project = { target?: string; id: string; name: string; version: number };
 export type LanTask = {
