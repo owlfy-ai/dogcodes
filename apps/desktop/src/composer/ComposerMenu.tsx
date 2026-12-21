@@ -104,19 +104,26 @@ export function ComposerMenu({
             onClick={() => pick(row)}
           >
             {row.ref && <ReferenceIcon value={row.ref} />}
-            <bdi data-tooltip={row.label} data-tooltip-overflow="">
-              {row.label}
+            <bdi data-tooltip={row.display ?? row.label} data-tooltip-overflow="">
+              {row.display ?? row.label}
             </bdi>
             <small data-tooltip={row.hint} data-tooltip-overflow="">
               {detail(row)}
             </small>
-            <svg className="cs-enter" viewBox="0 0 16 16" aria-hidden="true">
-              <path d="M13 3v5a2 2 0 0 1-2 2H3m3-3-3 3 3 3" />
-            </svg>
+            {row.branch ? (
+              <span className="cs-next" aria-hidden="true">
+                ›
+              </span>
+            ) : (
+              <svg className="cs-enter" viewBox="0 0 16 16" aria-hidden="true">
+                <path d="M13 3v5a2 2 0 0 1-2 2H3m3-3-3 3 3 3" />
+              </svg>
+            )}
           </button>
         </div>
       ))}
-      {loading && !items.length && <LoadingStatus>{phrase.searching()}</LoadingStatus>}
+      {error && items[0]?.back && <p role="alert">{error}</p>}
+      {loading && (!items.length || items[0]?.back) && <LoadingStatus>{phrase.searching()}</LoadingStatus>}
       {!loading && !items.length && <p role="status">{error || phrase.noMatches()}</p>}
     </div>,
     document.body

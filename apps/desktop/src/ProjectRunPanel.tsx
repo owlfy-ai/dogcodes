@@ -1,4 +1,6 @@
-import {filterTests,isTest,useTestsOnly} from "./composer/runFilter";
+import {isTest} from "./composer/runFilter";
+import {projectHost} from "./projectRuntime";
+import type {OutputBatch, TerminalInfo} from "./terminalClient";
 import {phrase} from "./i18n/composer";
 import { useWorkspaceStatus } from "./WorkspaceShell";
 import { RunOutputResize, RunServer } from "./RunOutputTools";
@@ -22,10 +24,14 @@ import "./projectRun.css";
 import { terminalEnded } from "./terminalClient";
 import { translate as t } from "./i18n";
 
-type Execution = { key: string; directoryIndex: number; path: string; command: ProjectRunCommand; process: RunProcess; projectId: string; exited: boolean; uncertain?: boolean; /** Closed by the person: kept so polling cannot bring it back while it ends. */ closed?: boolean };
+type Execution = { key: string; directoryIndex: number; path: string; command: ProjectRunCommand; process: RunProcess; projectId: string; exited: boolean; failure?: TerminalInfo; uncertain?: boolean; /** Closed by the person: kept so polling cannot bring it back while it ends. */ closed?: boolean };
 const directoryName = (path: string) => path.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || path;
+function failedRun(info?: TerminalInfo) {
+  return info && (info.status === "failed" || (info.exitCode != null && info.exitCode !== 0)) ? info : undefined;
+}
 export function ProjectRunPanel({ taskId, visible, api = projectRunClient, onEditProject }: { taskId: string; visible: boolean; api?: ProjectRunApi; onEditProject?: () => void }) {
-  const testsOnly = useTestsOnly(taskId);
+  const [testTask, setTestTask] = useState<string>();
+  const testsOnly = testTask === taskId;
   const [catalog, setCatalog] = useState<ProjectRunCatalog | null>(null);
   const [discoveredAgents, setAgents] = useState<Awaited<ReturnType<ProjectRunApi["executors"]>>>([]);
   const agents = useEnabledAgents(discoveredAgents);
@@ -77,12 +83,12 @@ export function ProjectRunPanel({ taskId, visible, api = projectRunClient, onEdi
           const next = [...items];
           for (const info of resources.filter(info => info.taskId === taskId && info.commandId)) {
             const existing = next.findIndex(item => item.key === info.id);
-            if (existing >= 0) { next[existing] = { ...next[existing], exited: terminalEnded(info), uncertain: info.status === "unknown" }; continue; }
+            if (existing >= 0) { next[existing] = { ...next[existing], exited: terminalEnded(info), failure: failedRun(info), uncertain: info.status === "unknown" }; continue; }
             if (terminalEnded(info)) continue;
             next.push({ key: info.id, directoryIndex: info.directoryIndex, path: info.cwd, projectId: info.projectId,
               command: { id: info.commandId!, label: info.label, command: info.command ?? "", cwd: info.cwd, source: "restored" },
-              exited: false, uncertain: info.status === "unknown", process: api.restore(info, () => {
-                if (mounted.current) setExecutions(current => current.map(item => item.key === info.id ? { ...item, exited: true } : item));
+              exited: false, uncertain: info.status === "unknown", process: api.restore(info, result => {
+                if (mounted.current) setExecutions(current => current.map(item => item.key === info.id ? { ...item, exited: true, failure: failedRun(result) } : item));
               }),
             });
           }
@@ -145,12 +151,25 @@ export function ProjectRunPanel({ taskId, visible, api = projectRunClient, onEdi
     const existing = executions.find(item => item.command.id === command.id && !item.exited && !item.closed);
     if (existing) { setSelected(existing.key); if (existing.uncertain) setRevision(n => n + 1); return; }
     let key = "";
-    const process = api.launch(taskId, catalog, directoryIndex, command.id, () => {
-      if (mounted.current) setExecutions(items => items.map(item => item.key === key ? { ...item, exited: true } : item));
+    const process = api.launch(taskId, catalog, directoryIndex, command.id, result => {
+      if (mounted.current) setExecutions(items => items.map(item => item.key === key ? { ...item, exited: true, failure: failedRun(result) } : item));
     });
     key = process.id;
     setExecutions(items => [...items, { key, directoryIndex, path: catalog.directories[directoryIndex].path, command, process, projectId: catalog.projectId, exited: false }]);
     setSelected(key);
+  };
+  const repairRun = async (info: TerminalInfo) => {
+    try {
+      const result = await projectHost(taskId).output<OutputBatch>(info.id, Math.max(0, info.outputEnd - 4096));
+      if (!mounted.current || !isVisible.current) return;
+      if (result.info.epoch !== info.epoch || result.info.id !== info.id || result.info.taskId !== taskId)
+        throw new Error(t("runClient.identityChanged"));
+      const output = new TextDecoder().decode(new Uint8Array(result.bytes)).replace(/\x1b\[[0-9;]*[a-z]/gi, "").slice(-2000);
+      const text = [phrase.fixPrompt(), info.command ?? info.label, info.error, output].filter(Boolean).join("\n");
+      window.dispatchEvent(new CustomEvent("dogcodes:repair-run", { detail: { task: taskId, text } }));
+    } catch (cause) {
+      if (mounted.current) setError(userFacingError(cause, t("projectRun.loadFailed")));
+    }
   };
   const outputs = executions.filter(item => !item.closed);
   const [maximized, setMaximized] = useState(false);
@@ -203,10 +222,13 @@ export function ProjectRunPanel({ taskId, visible, api = projectRunClient, onEdi
     {error && <InlineError>{error}</InlineError>}
     {loadError && <InlineError onRetry={() => setRevision(n => n + 1)}>{loadError}</InlineError>}
     {!catalog && !error && !loadError && <LoadingStatus layout="panel">{t("projectRun.loading")}</LoadingStatus>}
+    {!testsOnly && catalog?.directories.some(d => d.commands.some(isTest)) && <div className="composer-test-filter">
+      <button type="button" onClick={() => setTestTask(taskId)}>{phrase.testsOnly()}</button>
+    </div>}
     {testsOnly && <div className="composer-test-filter">
       <span>{catalog?.directories.some(d=>d.commands.some(isTest)) ? phrase.testsOnly() :
         phrase.noTestsFoundReanalyzeProjectCommands()}</span>
-      <button type="button" onClick={()=>filterTests(null)}>{phrase.showAll()}</button>
+      <button type="button" onClick={()=>setTestTask(undefined)}>{phrase.showAll()}</button>
     </div>}
     <div className={`project-run-directories${emptyCatalog ? " project-run-directories--empty" : ""}`}>
       {emptyCatalog ? <ReviewEmptyState kind="run" title={t(hasDirectories ? "projectRun.emptyTitle" : "projectRun.noDirectoriesTitle")}
@@ -238,6 +260,7 @@ export function ProjectRunPanel({ taskId, visible, api = projectRunClient, onEdi
       }))} />
       {outputs.map(item => <div className="project-run-console" key={item.key} hidden={selected !== item.key}>
         <div className="project-run-console-bar"><code data-tooltip={item.command.command}>{item.command.command}</code>
+          {item.failure && <button type="button" className="composer-run-repair" onClick={() => void repairRun(item.failure!)}>{phrase.fixRun()}</button>}
           {visible && item.key === selected && shell?.task === taskId && shell.openServer && !item.exited && !item.uncertain &&
             <RunServer taskId={taskId} id={item.key} open={shell.openServer} />}
           <button type="button" className="project-run-stop" aria-label={t(expanded ? "windowControls.restore" : "windowControls.maximize")}

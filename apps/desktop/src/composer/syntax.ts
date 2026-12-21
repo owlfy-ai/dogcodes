@@ -10,7 +10,7 @@ export function triggerAt(value: string, position: number): Trigger | null {
   const kind = match[1] as Trigger["kind"];
   const query = match[2];
   if (kind === "/") {
-    if (before.trim() || !/^[a-z\d_-]*$/i.test(query)) return null;
+    if (before.trim() || !/^[a-z\d_.:-]*$/i.test(query)) return null;
   } else if (/[a-z\d_.%+\-/:\\@]$/i.test(before) || /(?:https?:\/\/|\S+@)[^\s]*$/i.test(before.split(/\s/).at(-1) ?? ""))
     return null;
   if (kind === "$" && /[{}()]/.test(query)) return null;
@@ -18,7 +18,7 @@ export function triggerAt(value: string, position: number): Trigger | null {
 }
 
 export function parseCommand(value: string) {
-  const hit = /^\s*\/([a-zA-Z][\w-]*)(?:\s+([\s\S]*))?$/.exec(value);
+  const hit = /^\s*\/([a-zA-Z][\w:.-]*)(?:\s+([\s\S]*))?$/.exec(value);
   if (hit && !["tmp", "usr", "opt", "home", "Users", "etc", "root", "bin", "dev", "var"].includes(hit[1])) {
     return { name: hit[1].toLowerCase(), args: (hit[2] ?? "").trim() };
   }

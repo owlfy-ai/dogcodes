@@ -24,6 +24,52 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use thiserror::Error;
 
+/// Public, display-only metadata advertised by one live native session.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct SessionCommand {
+    pub name: String,
+    pub description: String,
+    pub hint: Option<String>,
+}
+
+impl SessionCommand {
+    /// Only expose simple prompt commands, never process/session lifetime controls.
+    pub fn catalog<'a>(rows: impl Iterator<Item = (&'a str, &'a str, &'a str)>) -> Vec<Self> {
+        let mut seen = std::collections::HashSet::new();
+        let text = |value: &str| {
+            value
+                .chars()
+                .take(160)
+                .map(|ch| if ch.is_control() { ' ' } else { ch })
+                .collect::<String>()
+        };
+        rows.filter_map(|(name, description, hint)| {
+            let name = name.strip_prefix('/').unwrap_or(name);
+            let key = name.to_ascii_lowercase();
+            if name.is_empty()
+                || name.len() > 80
+                || !name.as_bytes()[0].is_ascii_alphabetic()
+                || !name
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || b":_-.".contains(&c))
+                || matches!(
+                    key.as_str(),
+                    "exit" | "quit" | "clear" | "reset" | "resume" | "rename" | "login" | "logout"
+                )
+                || !seen.insert(key)
+            {
+                return None;
+            }
+            Some(Self {
+                name: name.into(),
+                description: text(description),
+                hint: (!hint.is_empty()).then(|| text(hint)),
+            })
+        })
+        .take(128)
+        .collect()
+    }
+}
 pub type DriverEventStream =
     Pin<Box<dyn Stream<Item = Result<DriverEvent, DriverError>> + Send + 'static>>;
 
@@ -997,6 +1043,11 @@ pub trait AgentDriver: Send + Sync {
     /// never submits input or starts model work.
     async fn take_autonomous_events(&self, _handle: &SessionHandle) -> Option<DriverEventStream> {
         None
+    }
+
+    /// Read only the existing session. Never launch a process to complete a slash token.
+    async fn session_commands(&self, _id: &str) -> Vec<SessionCommand> {
+        Vec::new()
     }
 
     /// Covers the short interval before unsolicited execution is persisted by Core.

@@ -1,3 +1,4 @@
+import { recordWorkspacePath, clearWorkspacePaths } from "./recentWorkspaceFiles";
 import { useWorkspaceStatus } from "./WorkspaceShell";
 import { ReviewFilesSplit } from "./ReviewFilesSplit";
 import { TabBar } from "./TabBar";
@@ -65,7 +66,7 @@ export function WorkspaceFiles({ taskId, visible = true, reveal, onEditProject, 
   const [filter, setFilter] = useState("");
   const searchInput = useRef<HTMLInputElement>(null);
   const [rootsVersion, setRootsVersion] = useState(0);
-  const scopeChanged = useCallback(() => { setRootsVersion(value => value + 1); setRecent([]); setSelection(null); setRevealSelection(undefined); }, []);
+  const scopeChanged = useCallback(() => { clearWorkspacePaths(taskId); setRootsVersion(value => value + 1); setRecent([]); setSelection(null); setRevealSelection(undefined); }, [taskId]);
   const [roots, setRoots] = useState<string[]>([]);
   const [error, setError] = useState("");
   const [loaded, setLoaded] = useState(false);
@@ -109,6 +110,7 @@ export function WorkspaceFiles({ taskId, visible = true, reveal, onEditProject, 
         const next = await invoke<Preview>("core_workspace_preview", { taskId, ...selection });
         if (token !== sequence) return;
         setPreviewError("");
+        recordWorkspacePath(taskId, { root: selection.root, path: selection.path, directory: false });
         setPreview(old => old?.text === next.text && old?.image === next.image ? old : next);
       } catch (cause) {
         if (token === sequence) setPreviewError(userFacingError(cause, t("reviewPanel.previewFailed")));

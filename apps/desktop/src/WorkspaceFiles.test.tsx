@@ -2,6 +2,7 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
+import { recentWorkspacePaths } from "./recentWorkspaceFiles";
 import { WorkspaceFiles } from "./WorkspaceFiles";
 import { bindRuntime, ProjectRuntime } from "./projectRuntime";
 import { ContextMenuHost } from "./ContextMenu";
@@ -37,6 +38,8 @@ it("reads a quiet LAN folder and its file preview without waiting for a change",
     await click('[data-tooltip="src"]');
     await click('[data-tooltip="src/hello.txt"]');
     expect(container.textContent).toContain("first snapshot");
+    expect(recentWorkspacePaths(runtime.id)).toEqual([{root:0,path:"src/hello.txt",directory:false}]);
+    expect(recentWorkspacePaths("tsk_42")).toEqual([]);
     expect(notifications).toHaveLength(2);
     text = "updated file";
     await act(async () => notifications[1](true));

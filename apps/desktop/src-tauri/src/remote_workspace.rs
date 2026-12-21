@@ -234,6 +234,24 @@ pub(crate) async fn composer(
         .iter()
         .find(|p| p.project_id.as_str() == query.project && p.stream_version == query.version)
         .ok_or("backendText.projectMissing")?;
+    if let crate::workspace_service::composer::Action::Commands { executor } = &query.action {
+        let task = snapshot
+            .tasks
+            .iter()
+            .find(|row| {
+                Some(row.task_id.as_str()) == query.task.as_deref()
+                    && row.project_id == project.project_id
+            })
+            .ok_or("backendText.projectMissing")?;
+        if !personal && executor.account_id.is_some() {
+            return Err("backendText.projectMissing".into());
+        }
+        return core
+            .session_commands(&task.task_id, executor)
+            .await
+            .map(|commands| serde_json::json!(commands))
+            .map_err(|e| e.to_string());
+    }
     if matches!(
         query.action,
         crate::workspace_service::composer::Action::Analysts

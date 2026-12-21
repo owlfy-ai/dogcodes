@@ -395,7 +395,21 @@ struct ClaudeQuotaState {
     context: std::sync::Mutex<HashMap<String, (i64, ContextUsageSnapshot)>>,
 }
 
+fn init_commands(frame: &Value) -> Option<Vec<driver_api::SessionCommand>> {
+    if frame["type"] != "system" || frame["subtype"] != "init" {
+        return None;
+    }
+    Some(driver_api::SessionCommand::catalog(
+        frame["slash_commands"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|entry| Some((entry.as_str()?, "", ""))),
+    ))
+}
+
 struct SessionProcess {
+    slash_commands: std::sync::Mutex<Vec<driver_api::SessionCommand>>,
     desktop_auth: tokio::sync::Mutex<Option<desktop_auth::Lease>>,
     /// False on another machine, where the paths it reports mean nothing here.
     reads_local_files: bool,
@@ -749,6 +763,7 @@ impl ClaudeDriver {
         let (autonomous_tx, autonomous_rx) = mpsc::unbounded_channel();
         let (commands, command_rx) = mpsc::unbounded_channel();
         let process = Arc::new(SessionProcess {
+            slash_commands: Default::default(),
             desktop_auth: tokio::sync::Mutex::new(started.desktop_auth),
             auth_failed: AtomicBool::new(false),
             reads_local_files: self.executable.target.is_local(),
@@ -1151,6 +1166,12 @@ async fn run_session(
             latest_message = event.get("message").cloned();
         }
         if let Ok(mut raw) = serde_json::from_str::<Value>(&line) {
+            if let Some(rows) = init_commands(&raw) {
+                *process
+                    .slash_commands
+                    .lock()
+                    .expect("Claude slash commands") = rows;
+            }
             if process.respond_to_auth(&raw).await {
                 continue;
             }
@@ -1734,6 +1755,20 @@ impl ClaudeDriver {
 
 #[async_trait]
 impl AgentDriver for ClaudeDriver {
+    async fn session_commands(&self, id: &str) -> Vec<driver_api::SessionCommand> {
+        let processes = self.processes.lock().await;
+        let Some(process) = processes.get(id) else {
+            return vec![];
+        };
+        if process.finished.load(Ordering::Acquire) || process.closing.load(Ordering::Acquire) {
+            return vec![];
+        }
+        process
+            .slash_commands
+            .lock()
+            .expect("Claude slash commands")
+            .clone()
+    }
     fn execution_target(&self) -> agent_runtime::SharedTarget {
         self.executable.target.clone()
     }
@@ -2536,6 +2571,22 @@ mod tests {
         }
     }
 
+    #[test]
+    fn only_init_advertises_stream_commands_and_lifetime_controls_stay_hidden() {
+        let frame = json!({"type":"system","subtype":"init","slash_commands":["compact","model","__internal","clear","verify","rename","tool:check"]});
+        let names = init_commands(&frame)
+            .unwrap()
+            .into_iter()
+            .map(|c| c.name)
+            .collect::<Vec<_>>();
+        assert_eq!(names, ["compact", "model", "verify", "tool:check"]);
+        assert!(init_commands(&json!({"type":"assistant","slash_commands":["fake"]})).is_none());
+        assert!(
+            init_commands(&json!({"type":"system","subtype":"init"}))
+                .unwrap()
+                .is_empty()
+        );
+    }
     #[test]
     fn result_events_carry_context_usage() {
         let result = r#"{"type":"result","subtype":"success","usage":{"input_tokens":228,"cache_read_input_tokens":28160,"cache_creation_input_tokens":0,"output_tokens":23},"modelUsage":{"claude-opus-4-8[1m]":{"contextWindow":1000000}}}"#;

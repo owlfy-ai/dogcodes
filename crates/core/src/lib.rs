@@ -97,8 +97,34 @@ fn workspace_prompt(primary: &str, additional: &[String], prompt: &str) -> Strin
     )
 }
 
+fn is_native_command(raw: &str, commands: &[driver_api::SessionCommand]) -> bool {
+    raw.split_whitespace()
+        .next()
+        .and_then(|token| token.strip_prefix('/'))
+        .is_some_and(|name| commands.iter().any(|c| c.name == name))
+}
+
 #[cfg(test)]
 mod multi_root_tests {
+    #[test]
+    fn only_whole_advertised_names_bypass_the_prompt_preamble() {
+        let commands = [driver_api::SessionCommand {
+            name: "plugin:run".into(),
+            description: String::new(),
+            hint: None,
+        }];
+        assert!(super::is_native_command("/plugin:run file", &commands));
+        for raw in [
+            "/plugin",
+            "/plugin:run/sub",
+            "/tmp",
+            "/ plugin:run",
+            "explain /plugin:run",
+        ] {
+            assert!(!super::is_native_command(raw, &commands));
+        }
+    }
+
     #[test]
     fn workspace_manifest_is_explicit_escaped_and_preserves_user_prompt() {
         assert_eq!(super::workspace_prompt("/a", &[], "hello"), "hello");
@@ -914,6 +940,42 @@ impl Core {
             .try_undo(scope)
             .ok_or("backendText.undoAgentBusy")?;
         Ok((global, scoped))
+    }
+    /// Session metadata stays with its actual adapter, including private concurrent
+    /// lanes and adapters controlling SSH processes. No catalog is shared across tasks.
+    pub async fn session_commands(
+        &self,
+        task: &TaskId,
+        executor: &ExecutorRef,
+    ) -> Result<Vec<driver_api::SessionCommand>, CoreError> {
+        let Some(state) = self.repository.task_execution_state(task).await? else {
+            return Ok(vec![]);
+        };
+        let Some(mapping) = state.session_maps.iter().find(|m| {
+            &m.task_id == task
+                && &m.executor == executor
+                && matches!(
+                    m.status,
+                    SessionMapStatus::Active | SessionMapStatus::Resumable
+                )
+        }) else {
+            return Ok(vec![]);
+        };
+        let driver = if let Some(run) = state
+            .task
+            .active_primary_run
+            .filter(|run| &run.executor == executor)
+        {
+            self.run_driver(&run.run_id, executor).ok()
+        } else if let Some((lane, _)) = self.session_lanes.existing(task, executor) {
+            Some(lane)
+        } else {
+            self.drivers.read().await.get(executor).cloned()
+        };
+        let Some(driver) = driver else {
+            return Ok(vec![]);
+        };
+        Ok(driver.session_commands(&mapping.native_session_id).await)
     }
     pub async fn available_models(&self, executor: &ExecutorRef) -> Result<Vec<String>, CoreError> {
         let driver = self
@@ -3965,6 +4027,10 @@ impl Core {
         let auxiliary_timing = timing.stage("auxiliary_context");
         // Child tasks may use only confirmed devices. Never expose unrelated history.
         let interactive = workflow_id.is_none();
+        // ACP slash commands must be the whole native prompt. Remember the raw
+        // user text before optional project notes, history and device preambles.
+        let slash = (interactive && prompt.starts_with('/') && attachments.is_empty())
+            .then(|| prompt.clone());
         let prompt = if interactive {
             self.auxiliary_turn_context(task_id, prompt).await?
         } else {
@@ -4107,7 +4173,6 @@ impl Core {
                 )));
             }
         }
-        let prompt = device_prompt(&app_mcps, prompt);
         let existing_session = snapshot
             .session_maps
             .into_iter()
@@ -4537,6 +4602,14 @@ impl Core {
             .await;
         let mut usage_meter = turn_usage::TurnMeter::new(timing.elapsed_ms());
         let prompt_timing = timing.stage("native_prompt_dispatch");
+        let native = if let Some(raw) = slash
+            && context.is_empty()
+        {
+            let commands = driver.session_commands(&session.native_session_id).await;
+            is_native_command(&raw, &commands).then_some(raw)
+        } else {
+            None
+        };
         // Admission may precede session/context preparation by several seconds.
         // Recheck the original bytes immediately before handing them to a driver.
         if !control.stopping() {
@@ -4574,6 +4647,13 @@ impl Core {
             ));
             return Ok(());
         }
+        let prompt = native.unwrap_or_else(|| {
+            workspace_prompt(
+                &project.path,
+                &project.additional_directories,
+                &device_prompt(&app_mcps, prompt),
+            )
+        });
         let mut stream = match driver
             .prompt(
                 &session,
@@ -4586,11 +4666,7 @@ impl Core {
                         .cloned()
                         .chain(attachment_directories)
                         .collect(),
-                    prompt: workspace_prompt(
-                        &project.path,
-                        &project.additional_directories,
-                        &prompt,
-                    ),
+                    prompt,
                     working_directory: project.path,
                     context,
                 },

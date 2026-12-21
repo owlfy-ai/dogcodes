@@ -1,3 +1,4 @@
+import * as hosts from "./projectRuntime";
 import { RunOperationRejected } from "./projectRunOperations";
 // @vitest-environment jsdom
 import { act } from "react";
@@ -374,4 +375,37 @@ it("offers a command's actions on right click, and leaves its rename field to th
   const field = element.querySelector<HTMLInputElement>(".project-run-rename input")!;
   await rightClick(field);
   expect(labels()).toEqual(["剪切", "复制", "粘贴", "全选"]);
+});
+
+it("filters tests inside Run and prepares a fix only from the selected failed execution", async () => {
+  const { api } = fixture();
+  vi.mocked(api.get).mockResolvedValue({...catalog,directories:[{...catalog.directories[0], commands:[
+    ...catalog.directories[0].commands,{id:"unit",label:"unit",command:"pnpm test",cwd:".",source:"package.json"}
+  ]}]});
+  const repair = vi.fn();
+  const listener = (e:Event) => repair((e as CustomEvent).detail);
+  const output = vi.fn();
+  const host = vi.spyOn(hosts, "projectHost").mockReturnValue({output} as any);
+  window.addEventListener("dogcodes:repair-run",listener);
+  try{
+    await act(async()=>root.render(<ProjectRunPanel taskId="task" visible api={api}/>));
+    await click("仅显示测试");
+    expect(element.textContent).not.toContain("运行本地调试");
+    expect(api.launch).not.toHaveBeenCalled();
+    await click("unit");
+    const launch=vi.mocked(api.launch);
+    const id=launch.mock.results[0].value.id;
+    const info={id,epoch:"epoch",taskId:"task",exitCode:1,outputEnd:5000,command:"pnpm test",status:"exited"} as const;
+    output.mockResolvedValue({info,bytes:[65,66,67]});
+    await act(async()=>launch.mock.calls[0][4](info as any));
+    await click("请 Agent 修复");
+    expect(output).toHaveBeenCalledWith(id,904);
+    expect(repair).toHaveBeenCalledWith({task:"task",text:expect.stringContaining("pnpm test\nABC")});
+    output.mockResolvedValue({info:{...info,epoch:"other"},bytes:[]});
+    await click("请 Agent 修复");
+    expect(repair).toHaveBeenCalledTimes(1);
+  } finally {
+    window.removeEventListener("dogcodes:repair-run",listener);
+    host.mockRestore();
+  }
 });

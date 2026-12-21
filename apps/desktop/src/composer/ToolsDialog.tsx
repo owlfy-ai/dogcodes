@@ -11,7 +11,7 @@ import { cancel, commands, phrase, unavailable, type Command } from "../i18n/com
 import { clean, fail, identity, material, peerProject, summary, type Binding, type Env, type Entry } from "./context";
 import { markerPattern, markers, splitContext, withContext } from "./syntax";
 import { LibraryDialog } from "./LibraryDialog";
-import { Verification } from "./Verification";
+import { enabledAgents, readAgentPreferences } from "../agentPreferences";
 import { destination, dispatch, freeze, peers, ready, type Mode } from "./consult";
 
 export type ActionProps = {
@@ -21,14 +21,13 @@ export type ActionProps = {
   close: () => void;
   edit: (text: string) => void;
   insert: (row: Entry) => void;
+  manageMemory?: () => void;
 };
 export function ToolsDialog(props: ActionProps) {
   switch (props.name) {
     case "skills":
     case "memory":
       return <LibraryDialog {...props} />;
-    case "verify":
-      return <Verification {...props} />;
     case "fork":
       return <Fork {...props} />;
     default:
@@ -99,15 +98,16 @@ export async function runCommand(name: Command, args: string, selected: Binding[
   const refs = selected.filter((b) => b.ref.kind !== "agent" && b.ref.kind !== "peer");
   const agents = selected.flatMap((b) => (b.ref.kind === "agent" ? [b.ref.executor] : []));
   if (peer && (!["compare", "review"].includes(mode) || refs.length || agents.length)) throw new Error(phrase.remoteScope());
-  if (refs.some((b) => b.ref.kind === "bot") || (agents.length && mode === "fix")) throw new Error(phrase.oneTarget());
-  const direct = mode === "handoff" || mode === "fix";
+  if (refs.some((b) => b.ref.kind === "bot")) throw new Error(phrase.oneTarget());
+  const direct = mode === "handoff";
   if (!direct && ctx.hasAttachments) throw new Error(phrase.unsupportedAttachments());
   if (peer && !peer.task) {
     peerProject(ctx, peer);
     const { key, id, version } = peer;
     const { Project } = await lanCall<{ Project: { agents: string[] } }>({ type: "read", key, project: id });
-    const provider = peer.provider ?? Project.agents[0];
-    if (!provider || !Project.agents.includes(provider)) return fail();
+    const enabled = enabledAgents(Project.agents, (id) => id, readAgentPreferences());
+    const provider = peer.provider ?? enabled[0];
+    if (!provider || !enabled.includes(provider)) return fail();
     peerProject(delivery.current(), peer);
     const { Composer } = await lanCall<{ Composer: { task: string } }>({
       type: "consultTask",
@@ -164,29 +164,22 @@ export async function runCommand(name: Command, args: string, selected: Binding[
           );
     body.push(phrase.chatExcerpts() + "\n" + history);
   }
-  if (mode === "fix" || mode === "handoff") {
-    const sources = mode === "fix" ? (["findings", "issue"] as const) : (["changes", "issue", "findings"] as const);
-    let count = 0;
+  if (mode === "handoff") {
+    const sources = ["changes", "issue", "findings"] as const;
     for (const kind of sources) {
       if (refs.some((b) => b.ref.kind === kind)) {
-        count++;
         continue;
       }
       try {
         const data = await material(ctx, { ref: { kind }, token: "", scope: identity(ctx), label: kind, category: "context" });
         body.push(kind + "\n" + data.text);
-        count++;
       } catch {
         /* Missing evidence is never interpreted as a passing result. */
       }
     }
-    if (mode === "fix" && !count) throw new Error(phrase.noFixEvidence());
   }
   const prompt = direct
-    ? withContext(
-        [mode === "fix" ? phrase.fixPrompt() : phrase.handoffPrompt(), text].filter(Boolean).join("\n"),
-        body.join("\n\n")
-      )
+    ? withContext([phrase.handoffPrompt(), text].filter(Boolean).join("\n"), body.join("\n\n"))
     : [text, ...body].filter(Boolean).join("\n\n");
   if (new TextEncoder().encode(prompt).length > 32768) throw new Error(phrase.approachingLimit());
   if (direct) return delivery.send(prompt, mode === "handoff" ? choices[0] : undefined);

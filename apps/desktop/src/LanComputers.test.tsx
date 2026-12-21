@@ -454,6 +454,11 @@ describe("LAN remote chats", () => {
     await act(async () => button("Windows chat").click());
     await typeMessage("Docker? @" + query);
     await act(async () => document.querySelector<HTMLButtonElement>('.composer-suggestions [role=option]')!.click());
+    if (target.kind === "machine") {
+      expect(document.querySelector(".composer-suggestions")?.textContent).toContain("Shepherd");
+      expect(invoke.mock.calls.some(([,args]) => args.call.type === "mention")).toBe(false);
+      await act(async () => document.querySelector<HTMLButtonElement>('.composer-suggestions [aria-selected=true]')!.click());
+    }
     await act(async () => button("发送").click());
     expect(document.querySelector("dialog[open]")).toBeNull();
     expect(node.querySelector(".lan-reply")?.textContent).toContain("Docker?");

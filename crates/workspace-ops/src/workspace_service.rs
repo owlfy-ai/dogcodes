@@ -1,4 +1,5 @@
 pub mod composer;
+mod file_index;
 use crate::ReviewFacts;
 use agent_domain::TaskId;
 use serde::{Deserialize, Serialize};
@@ -214,54 +215,25 @@ fn find_files(roots: &[PathBuf], query: &str, hide_noise: bool) -> Result<FileMa
     } else {
         None
     };
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
-    let mut visited = 0;
-    for (root, base) in roots.iter().enumerate() {
-        let mut pending = vec![base.clone()];
-        while let Some(directory) = pending.pop() {
-            let Ok(entries) = std::fs::read_dir(&directory) else {
-                result.partial = true;
-                continue;
-            };
-            for entry in entries {
-                visited += 1;
-                if visited > 200_000
-                    || std::time::Instant::now() >= deadline
-                    || result.files.len() >= 2000
-                {
-                    result.partial = true;
-                    return Ok(result);
-                }
-                let Ok(entry) = entry else {
-                    result.partial = true;
-                    continue;
-                };
-                let Ok(kind) = entry.file_type() else {
-                    result.partial = true;
-                    continue;
-                };
-                if hide_noise && is_noise_name(&entry.file_name().to_string_lossy()) {
-                    continue;
-                }
-                if kind.is_dir() {
-                    pending.push(entry.path());
-                } else if kind.is_file() || kind.is_symlink() {
-                    let path = entry
-                        .path()
-                        .strip_prefix(base)
-                        .unwrap_or(entry.path().as_path())
-                        .to_string_lossy()
-                        .replace('\\', "/");
-                    if pattern.as_ref().map_or_else(
-                        || path.to_lowercase().contains(&query),
-                        |pattern| pattern.is_match(path.to_lowercase()),
-                    ) {
-                        result.files.push(FileMatch { root, path });
-                    }
-                }
+    result.partial = file_index::search(
+        roots,
+        true,
+        |e| !hide_noise || !e.noise,
+        |root, e| {
+            if !e.directory
+                && pattern.as_ref().map_or_else(
+                    || e.lower.contains(&query),
+                    |pattern| pattern.is_match(&e.lower),
+                )
+            {
+                result.files.push(FileMatch {
+                    root,
+                    path: e.path.clone(),
+                });
             }
-        }
-    }
+            result.files.len() < 2000
+        },
+    );
     result
         .files
         .sort_by(|a, b| a.root.cmp(&b.root).then_with(|| a.path.cmp(&b.path)));

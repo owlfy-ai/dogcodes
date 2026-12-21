@@ -1,8 +1,9 @@
+import { recordWorkspacePath } from "../recentWorkspaceFiles";
 import { DraftReplies } from "./LanReply";
 import { LoadingStatus } from "../LoadingStatus";
 import { BotResult } from "./BotCall";
 import { Consultations } from "./Consultations";
-import { filterTests } from "./runFilter";
+
 import type { ExecutorRef } from "@dogcodes/protocol";
 import { InlinePrompt, readEditor, setCaret } from "./InlinePrompt";
 import {
@@ -32,7 +33,18 @@ import {
   type Material,
   type Entry,
 } from "./context";
-import { available, suggestions, type FileSearch, type MenuItem } from "./menu";
+import {
+  alias,
+  available,
+  nativeOnly,
+  nativeCommands,
+  recentKey,
+  suggestions,
+  type MenuTrigger,
+  type SlashSearch,
+  type FileSearch,
+  type MenuItem,
+} from "./menu";
 import { marker, markers, parseCommand, replaceAt, triggerAt, type Trigger } from "./syntax";
 import { cancel, choose, commands, phrase, unavailable, type Command } from "../i18n/composer";
 import { discardSentDraft, draftKey } from "./draftStorage";
@@ -78,7 +90,8 @@ export function ComposerForm({
   const ownInput = useRef<HTMLElement>(null);
   const input = inputRef ?? ownInput;
   const menuId = useId();
-  const [token, setToken] = useState<Trigger | null>(null);
+  const [token, setToken] = useState<MenuTrigger | null>(null);
+  const slashSearch = useRef<SlashSearch | null>(null);
   const fileSearch = useRef<FileSearch | null>(null);
   const [items, setItems] = useState<MenuItem[]>([]);
   const [active, setActive] = useState(0);
@@ -98,7 +111,16 @@ export function ComposerForm({
   const live = useRef(true);
   const current = useRef({ ctx, draft, submit });
   current.current = { ctx, draft, submit };
-  const signature = ctx.agents.map((x) => executorKey(x.executor)).join(",") + executorKey(ctx.current);
+  const nativePick = useRef<{ name: string; owner: string } | null>(null);
+  const owner = JSON.stringify([scope, executorKey(ctx.current)]);
+  const signature =
+    JSON.stringify([
+      ctx.running,
+      ctx.features,
+      ctx.lan?.status?.enabled && ctx.lan.status.links.map((l) => [l.key, l.revision]),
+    ]) +
+    ctx.agents.map((x) => executorKey(x.executor)).join(",") +
+    executorKey(ctx.current);
   useLayoutEffect(() => {
     live.current = true;
     return () => {
@@ -107,11 +129,14 @@ export function ComposerForm({
   }, []);
   useLayoutEffect(() => {
     const last = fileSearch.current;
-    const continuing = token?.kind === "@" && last?.scope === scope && last.start === token.start;
+    const continuing = !token?.branch && token?.kind === "@" && last?.scope === scope && last.start === token.start;
     if (!continuing) {
       highlighted.current = null;
-      fileSearch.current = token?.kind === "@" && (ctx.project || ctx.remote) ? { scope, start: token.start, files: [] } : null;
+      fileSearch.current =
+        !token?.branch && token?.kind === "@" && (ctx.project || ctx.remote) ? { scope, start: token.start, files: [] } : null;
     }
+    if (token?.kind !== "/") slashSearch.current = null;
+    else if (slashSearch.current?.owner !== owner + signature) slashSearch.current = { owner: owner + signature };
     if (!token) return;
     return suggestions(
       current.current.ctx,
@@ -121,13 +146,15 @@ export function ComposerForm({
         setLoading(waiting);
         setMenuError(error);
         setActive(
-          Math.max(
-            0,
-            rows.findIndex((row) => row.key === highlighted.current)
-          )
+          highlighted.current && rows.some((row) => row.key === highlighted.current)
+            ? rows.findIndex((row) => row.key === highlighted.current)
+            : token.branch && rows.length > 1 && !rows[1].disabled
+            ? 1
+            : 0
         );
       },
-      fileSearch.current ?? undefined
+      fileSearch.current ?? undefined,
+      slashSearch.current ?? undefined
     );
   }, [token, signature, scope]);
 
@@ -137,6 +164,7 @@ export function ComposerForm({
     const first = lastDraft.current === null;
     if (changed) {
       previous.current = scope;
+      nativePick.current = null;
       setBindings(read(scope));
       setDialog(undefined);
       setToken(null);
@@ -164,6 +192,9 @@ export function ComposerForm({
       /* optional draft recovery */
     }
   }, [scope, draft, draftScope]);
+  useLayoutEffect(() => {
+    if (nativePick.current && parseCommand(draft)?.name !== nativePick.current.name) nativePick.current = null;
+  }, [draft]);
   const tokens = markers(draft);
   const selected = tokens.flatMap((t) => bindings.filter((row) => row.token === t && row.scope === scope));
   useEffect(() => {
@@ -214,9 +245,17 @@ export function ComposerForm({
       const { origin, text } = (event as CustomEvent).detail;
       if (origin === ctx.scope) put([draft, text].filter(Boolean).join("\n"));
     }
+    function repair(event: Event) {
+      const { task, text } = (event as CustomEvent).detail;
+      if (task === ctx.task && !busy && !disabled) put([draft, text].filter(Boolean).join("\n\n"));
+    }
+    window.addEventListener("dogcodes:repair-run", repair);
     window.addEventListener("dogcodes:insert-lan-answer", receive);
-    return () => window.removeEventListener("dogcodes:insert-lan-answer", receive);
-  }, [ctx.scope, draft]);
+    return () => {
+      window.removeEventListener("dogcodes:insert-lan-answer", receive);
+      window.removeEventListener("dogcodes:repair-run", repair);
+    };
+  }, [ctx.scope, ctx.task, draft, busy, disabled]);
   function insert(row: Entry, at: Trigger | null = token) {
     const key = JSON.stringify(row.ref);
     const label =
@@ -230,7 +269,8 @@ export function ComposerForm({
     while (bindings.some((b) => b.token === name && JSON.stringify(b.ref) !== key)) name = marker(label + " · " + ++n);
     const ref = { ...row, token: name, scope };
     setBindings((old) => [ref, ...old.filter((b) => b.token !== name)].filter((b, i) => i < 64 || draft.includes(b.token)));
-    remember("recent", [key, ...preferences("recent").filter((k) => k !== key)].slice(0, 12));
+    if (row.ref.kind === "file") recordWorkspacePath(ctx.task ?? recentKey(ctx), row.ref.file);
+    else remember(recentKey(ctx), [key, ...preferences(recentKey(ctx)).filter((k) => k !== key)].slice(0, 12));
     const text = at
       ? replaceAt(draft, at, name + " ")
       : { text: draft + " " + name + " ", caret: draft.length + name.length + 2 };
@@ -266,15 +306,32 @@ export function ComposerForm({
       setError(unavailable());
       return;
     }
-    if (["review", "compare", "handoff", "side", "btw"].includes(name) && /(?:^|\s)@(?!【)/.test(args)) {
+    const mode = alias(name) as Command;
+    const acceptsRefs = ["review", "compare", "handoff", "side"].includes(mode);
+    if (/(?:^|\s)@(?!【)/.test(args)) {
       setError(phrase.selectFromMenu());
       return;
     }
-    if (selected.some((b) => b.ref.kind === "machine" || b.ref.kind === "remoteBot")) {
-      setError(phrase.machineOnly());
+    if (
+      selected.length &&
+      !acceptsRefs &&
+      !(name === "agent" && selected.length === 1 && selected[0].ref.kind === "agent" && ctx.switchAgent)
+    ) {
+      setError(phrase.currentOnly());
       return;
     }
-    if (!available(ctx).includes(name)) {
+    if (
+      selected.some(
+        (b) =>
+          b.ref.kind === "machine" ||
+          b.ref.kind === "remoteBot" ||
+          (b.ref.kind === "peer" && !["review", "compare"].includes(mode))
+      )
+    ) {
+      setError(phrase.currentOnly());
+      return;
+    }
+    if (!available(ctx).includes(mode)) {
       setError(unavailable());
       return;
     }
@@ -288,7 +345,7 @@ export function ComposerForm({
       put(args.replace(selected[0].token, "").trim());
       return;
     }
-    if (name === "agent" || name === "model" || name === "usage") {
+    if (mode === "model") {
       const btn = form.current?.querySelector<HTMLElement>(".composer-model-trigger,.bot-model,.agent-picker summary");
       if (!btn || btn.matches(":disabled")) {
         setError(unavailable());
@@ -303,17 +360,6 @@ export function ComposerForm({
       ctx.start?.();
       return;
     }
-    if (name === "memory" && ctx.memory) {
-      edit(args);
-      ctx.memory();
-      return;
-    }
-    if (name === "test" || name === "run") filterTests(name === "test" ? ctx.task ?? null : null);
-    if (name === "test") {
-      edit("");
-      ctx.open?.("run");
-      return;
-    }
     if (
       name === "diff" ||
       name === "commit" ||
@@ -326,7 +372,7 @@ export function ComposerForm({
       ctx.open?.(name === "diff" ? "changes" : name);
       return;
     }
-    if (["skills", "memory", "verify", "fork"].includes(name)) {
+    if (["skills", "fork"].includes(name)) {
       setDialog({ kind: "action", name, args });
       return;
     }
@@ -335,10 +381,25 @@ export function ComposerForm({
   const pick = (item: MenuItem) => {
     if (!token || item.stale || item.disabled || busy || draft.slice(token.start, token.end) !== token.kind + token.query)
       return;
-    if (item.command) {
+    if (item.back) {
+      const b = token.branch;
+      setToken({
+        ...token,
+        branch:
+          b?.kind === "peer" && b.revision && ctx.lan?.catalogs.get(b.key)?.name
+            ? { kind: "machine", key: b.key, revision: b.revision }
+            : undefined,
+      });
+    } else if (item.branch) {
+      setToken({ ...token, branch: item.branch });
+    } else if (item.native) {
+      const prefix = "/" + item.native.name + " ";
+      nativePick.current = { name: item.native.name.toLowerCase(), owner };
+      put(prefix + draft.slice(token.end).trimStart(), prefix.length);
+    } else if (item.command) {
       const command = item.command;
       const rest = draft.slice(token.end).trimStart();
-      if (["side", "btw", "handoff", "compare", "review", "verify", "fix"].includes(command)) {
+      if (["side", "handoff", "compare", "review", "compact"].includes(command)) {
         const prefix = "/" + command + " ";
         put(prefix + rest, prefix.length);
       } else dispatch(command, rest);
@@ -375,7 +436,32 @@ export function ComposerForm({
     setToken(null);
     setError("");
     const command = parseCommand(draft);
-    if (command && Object.hasOwn(commands(), command.name)) dispatch(command.name as Command, command.args);
+    if (command && (nativePick.current || !Object.hasOwn(commands(), command.name) || command.name === "compact")) {
+      const pick = nativePick.current;
+      if (
+        (pick && pick.owner !== owner) ||
+        selected.some((b) => ["agent", "bot", "peer", "machine", "remoteBot"].includes(b.ref.kind)) ||
+        /(?:^|\s)@(?!【)/.test(command.args)
+      ) {
+        setError(phrase.currentOnly());
+        return;
+      }
+      void guard(async () => {
+        const rows = await nativeCommands(ctx);
+        const latest = currentContext();
+        const native = rows.find((row) => row.name.toLowerCase() === command.name);
+        if (native) {
+          if (latest.running || ctx.hasAttachments || tokens.length) throw new Error(phrase.currentOnly());
+          delivery.send("/" + native.name + (command.args ? " " + command.args : ""));
+        } else if (pick) throw new Error(unavailable());
+        else if (command.name === "compact") {
+          if (!available(latest).includes("compact") || tokens.length) throw new Error(unavailable());
+          await runCommand("compact", command.args, [], delivery);
+        } else if (nativeOnly.has(command.name)) throw new Error(unavailable());
+        else if (tokens.length) await sendMentions(draft, selected, delivery);
+        else delivery.send(draft);
+      });
+    } else if (command && Object.hasOwn(commands(), command.name)) dispatch(command.name as Command, command.args);
     else if (tokens.length) void guard(() => sendMentions(draft, selected, delivery));
     else submit(event);
   }
@@ -435,7 +521,7 @@ export function ComposerForm({
       detect(e.currentTarget);
     },
     onKeyUp: (e) => {
-      if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) detect(e.currentTarget);
+      if (!token?.branch && ["Home", "End", "ArrowLeft", "ArrowRight"].includes(e.key)) detect(e.currentTarget);
     },
     onKeyDown: (e) => {
       if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229 || composing.current) return;
@@ -450,6 +536,17 @@ export function ComposerForm({
         }
       }
       if (!token || e.metaKey || e.altKey || e.ctrlKey || e.shiftKey) return;
+      if ((e.key === "ArrowLeft" || e.key === "Escape") && token.branch && items[0]?.back) {
+        e.preventDefault();
+        e.stopPropagation();
+        pick(items[0]);
+        return;
+      }
+      if (e.key === "ArrowRight" && items[active]?.branch) {
+        e.preventDefault();
+        pick(items[active]);
+        return;
+      }
       if (e.key === "Escape") {
         e.stopPropagation();
         e.preventDefault();
@@ -483,8 +580,9 @@ export function ComposerForm({
       <form className={ctx.bot ? "bot-composer composer" : "composer"} ref={form} onSubmit={onSubmit}>
         {before}
         {(ctx.bot || (ctx.remote && !ctx.task)) && <DraftReplies scope={ctx.scope} />}
-        {busy && selected.some((b) => b.ref.kind === "machine" || b.ref.kind === "remoteBot" || b.ref.kind === "peer") &&
-          <LoadingStatus>{phrase.contacting()}</LoadingStatus>}
+        {busy && selected.some((b) => b.ref.kind === "machine" || b.ref.kind === "remoteBot" || b.ref.kind === "peer") && (
+          <LoadingStatus>{phrase.contacting()}</LoadingStatus>
+        )}
         <BotResult key={"bot" + scope} ctx={ctx} insert={(answer) => put([draft, answer].filter(Boolean).join("\n"))} />
         {ctx.task && <Consultations key={scope} ctx={ctx} draft={draft} edit={edit} />}
         {selected.length ? (
@@ -552,7 +650,18 @@ export function ComposerForm({
           {dialog.data.preview && <pre className="composer-review-data">{dialog.data.preview}</pre>}
         </AppDialog>
       )}
-      {actions && <ToolsDialog {...actions} />}
+      {actions && (
+        <ToolsDialog
+          key={actions.name}
+          {...actions}
+          manageMemory={() => {
+            if (ctx.memory) {
+              dismiss();
+              ctx.memory();
+            } else setDialog({ kind: "action", name: "memory", args: "" });
+          }}
+        />
+      )}
     </>
   );
 }

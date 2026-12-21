@@ -185,7 +185,7 @@ impl Shared {
             .ok_or(Error::Denied)?;
         drop(state);
         let response = match request {
-            Request::Composer { query, .. } => {
+            Request::Composer { mut query, .. } => {
                 let _gate = self.project_gate.read().await;
                 let snapshot = catalog::snapshot(&self.core).await?;
                 if !catalog::projects(&snapshot).any(|p| {
@@ -195,6 +195,16 @@ impl Shared {
                 }
                 if let Some(task) = &query.task {
                     chat::checked_task(&snapshot, &grant, &query.project, task)?;
+                }
+                if let crate::workspace_service::composer::Action::Commands { executor } =
+                    &mut query.action
+                {
+                    // Resolve the public provider exactly as a subsequent LAN turn does.
+                    *executor = chat::executors(&self.core, &snapshot, &query.project)
+                        .await?
+                        .into_iter()
+                        .find(|e| e.provider_id == executor.provider_id)
+                        .ok_or(Error::Denied)?;
                 }
                 let c = self.control.upgrade().ok_or(Error::Disabled)?;
                 Reply::Composer(

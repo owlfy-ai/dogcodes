@@ -22,7 +22,12 @@ it("debounces filtering and opens matches with their root and path", async () =>
     expect(container.textContent).toContain("src");
     await act(async () => (container.querySelector('button') as HTMLElement).click());
     expect(onSelect).toHaveBeenCalledWith({ root: 1, path: "src/Readme.md" });
+    const button = container.querySelector("button");
+    await render("readme.md");
+    expect(container.querySelector("button")).toBe(button);
+    expect(container.querySelector("[inert]")).toBeTruthy();
     await render("readme", true);
+    expect(container.textContent).not.toContain("Readme.md");
     await act(async () => vi.advanceTimersByTime(300));
     expect(invoke).toHaveBeenLastCalledWith("core_workspace_find_files", { taskId: "task", query: "readme", hideNoise: true });
   } finally { await act(async () => root.unmount()); vi.useRealTimers(); vi.unstubAllGlobals(); }

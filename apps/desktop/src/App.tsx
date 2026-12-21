@@ -1772,6 +1772,8 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
             scope: selectedTaskId ?? newDraftScope.current, project: selectedProject, hasAttachments: attachments.items.length > 0,
             projects: snapshot.projects.filter(p => p.displayName !== SCRATCH_PROJECT_NAME), task: selectedTaskId,
             tasks: snapshot.tasks, timeline: displayedTimeline, client, agents: executorOptions, current: selectedTask.preferredExecutor,
+            running: !!selectedTask.activePrimaryRun,
+            features: isTauri() ? undefined : ["changes", "runs", "reviews", "fork"],
             fresh: text => { if (selectedProject) { createProjectConversation(selectedProject); setDraft(text); } }, start: startConversation, open: openComposerPanel, openTask: selectHistoryTask, onFork: openFork,
             switchAgent: executor => void switchAgent(executor),
           }} submit={(event, text, agent) => void submit(event, undefined, text, agent)} draft={draft} edit={setDraft} footer={{
@@ -2239,6 +2241,16 @@ function ConnectedConversation({ hub, openPanel, shell, workspaceOpen, onOpenSub
     lan.open({ ...selected, ...target, task: { id, title: task.title, provider, version: 1, running: false, project: target.id } });
   };
   const session = useLanConversation(selected, copy);
+  const runtime = lan.runtime;
+  const [capabilities, setCapabilities] = useState<{ owner: typeof runtime; features: string[] }>();
+  useEffect(() => {
+    if (!runtime) return;
+    let live = true;
+    void runtime.call<{ features: string[] }>("capabilities").then(result => {
+      if (live && Array.isArray(result?.features)) setCapabilities({ owner: runtime, features: result.features });
+    }).catch(() => { if (live) setCapabilities({ owner: runtime, features: [] }); });
+    return () => { live = false; };
+  }, [runtime]);
   const attachmentInput = useRef<HTMLInputElement>(null);
   const [subagent, setSubagent] = useState<string>();
   useEffect(() => { if (workspaceOpen) setSubagent(undefined); }, [workspaceOpen]);
@@ -2307,6 +2319,7 @@ function ConnectedConversation({ hub, openPanel, shell, workspaceOpen, onOpenSub
         context={{
           scope: session.scope, remote: selected, project: lanSummary(selected), projects, hasAttachments: session.files.items.length > 0,
           task: history ? task.taskId : null, timeline: messages, client: lan.runtime?.client, hub,
+          features: capabilities && capabilities.owner === runtime ? capabilities.features : [], running: !!active,
           agents: options, current: task.preferredExecutor, start: () => lan.open({ ...selected, task: undefined }),
           fresh: text => {
             const scope = JSON.parse(session.scope); scope[4] = null;

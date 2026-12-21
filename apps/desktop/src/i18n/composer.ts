@@ -7,8 +7,7 @@ function tr(zh: string, tw: string, en: string) {
 export const commands = () => ({
   new: tr("新建会话", "新增對話", "New chat"),
   agent: tr("切换 Agent", "切換 Agent", "Switch Agent"),
-  model: tr("选择模型与思考等级", "選擇模型與思考等級", "Choose model and effort"),
-  usage: tr("查看 Agent 额度", "檢視 Agent 額度", "View Agent usage"),
+  model: tr("选择 Agent、模型与思考等级", "選擇 Agent、模型與思考等級", "Choose Agent, model and effort"),
   diff: tr("查看项目变更", "檢視專案變更", "View project changes"),
   run: tr("选择项目运行命令", "選擇專案執行指令", "Choose a project command"),
   review: tr("邀请 Agent 独立审查当前变更", "邀請 Agent 獨立審查目前變更", "Review changes independently"),
@@ -21,16 +20,16 @@ export const commands = () => ({
   phone: tr("打开手机或模拟器", "開啟手機或模擬器", "Open phone or simulator"),
   handoff: tr("交接当前任务并切换执行者", "交接目前任務並切換執行者", "Hand off this task to another Agent"),
   compare: tr("多个 Agent 独立分析同一版本", "多個 Agent 獨立分析同一版本", "Compare independent analyses"),
-  test: tr("选择测试命令", "選擇測試指令", "Choose a test"),
-  verify: tr("逐项验收并记录证据", "逐項驗收並記錄證據", "Verify requirements and record evidence"),
-  fix: tr("从审查或运行错误生成修复请求", "從審查或執行錯誤產生修復請求", "Prepare a fix from a review or error"),
-  compact: tr("压缩当前会话上下文", "壓縮目前對話內容", "Compact conversation context"),
+  compact: tr("生成摘要，以摘要新建会话", "產生摘要，以摘要新增對話", "Summarize to start a new chat"),
   skills: tr("搜索和管理技能", "搜尋及管理技能", "Browse and manage skills"),
   memory: tr("管理项目记忆", "管理專案記憶", "Manage project memory"),
 });
 export type Command = keyof ReturnType<typeof commands>;
 export type Panel = "changes" | "run" | "terminal" | "phone" | "browser" | "files" | "commit";
 export const group = () => ({
+  recent: tr("最近使用", "最近使用", "Recent"),
+  workspace: tr("工作区", "工作區", "Workspace"),
+  native: tr("Agent 原生命令", "Agent 原生指令", "Agent commands"),
   command: tr("命令", "指令", "Commands"),
   file: tr("文件与目录", "檔案與目錄", "Files and folders"),
   context: tr("当前项目", "目前專案", "Current project"),
@@ -54,6 +53,20 @@ export const findings = () => tr("审查结果", "審查結果", "Review results
 export const cancel = () => tr("取消", "取消", "Cancel");
 export const choose = () => tr("重新选择", "重新選擇", "Choose again");
 export const phrase = {
+  back: () => tr("返回", "返回", "Back"),
+  defaultAgent: () => tr("默认 Agent", "預設 Agent", "Default Agent"),
+  nativeCompact: () => tr("压缩当前会话上下文", "壓縮目前對話內容", "Compact this conversation"),
+  runHere: () => tr("在这台电脑上执行", "在這台電腦上執行", "Run on this computer"),
+  fixRun: () => tr("请 Agent 修复", "請 Agent 修復", "Ask Agent to fix"),
+  currentOnly: () =>
+    tr(
+      "此命令仅适用于当前会话。请移除引用或先打开目标项目。",
+      "此指令僅適用於目前對話。請移除引用或先開啟目標專案。",
+      "This command applies to the current chat. Remove mentions or open the target project first."
+    ),
+  execution: () => tr("交给此 Agent 执行", "交給此 Agent 執行", "Run with this Agent"),
+  askBot: () => tr("向 Bot 提问", "向 Bot 提問", "Ask this Bot"),
+  reference: () => tr("引用路径", "引用路徑", "Reference path"),
   oneTarget: () =>
     tr(
       "一次只能指定一个执行者。多 Agent 分析请使用 /compare。",
@@ -62,13 +75,27 @@ export const phrase = {
     ),
   directQuestion: () => tr("请在引用后输入要发送的内容。", "請在引用後輸入要傳送的內容。", "Add a message after the mention."),
   remoteChat: () => tr("在此项目执行，回复到当前会话", "在此專案執行，回覆到目前對話", "Run in this project and reply here"),
-  updatePeer: () => tr("请更新对方电脑上的 DogCodes 并重启，再使用跨机提问。", "請更新對方電腦上的 DogCodes 並重新啟動，再使用跨機提問。", "Update and restart DogCodes on the other computer to ask questions here."),
-  machineChat: () => tr("询问这台电脑，无需项目，回复到当前会话", "詢問這台電腦，無需專案，回覆到目前對話", "Ask this computer without a project and reply here"),
-  remoteBot: () => tr("询问远端 Bot，单独回答，不派发任务", "詢問遠端 Bot，單獨回答，不派發任務", "Ask this remote bot a standalone question without starting tasks"),
+  updatePeer: () =>
+    tr(
+      "请更新对方电脑上的 DogCodes 并重启，再使用跨机提问。",
+      "請更新對方電腦上的 DogCodes 並重新啟動，再使用跨機提問。",
+      "Update and restart DogCodes on the other computer to ask questions here."
+    ),
+  machineChat: () =>
+    tr(
+      "询问这台电脑，无需项目，回复到当前会话",
+      "詢問這台電腦，無需專案，回覆到目前對話",
+      "Ask this computer without a project and reply here"
+    ),
+  remoteBot: () =>
+    tr(
+      "询问远端 Bot，单独回答，不派发任务",
+      "詢問遠端 Bot，單獨回答，不派發任務",
+      "Ask this remote bot a standalone question without starting tasks"
+    ),
   contacting: () => tr("正在联系对方电脑", "正在聯絡對方電腦", "Contacting the remote computer"),
   remoteRunning: () => tr("正在对方电脑执行", "正在對方電腦執行", "Running on the remote computer"),
   remoteStop: () => tr("停止远端任务", "停止遠端任務", "Stop remote task"),
-  machineOnly: () => tr("请直接向电脑提问。使用项目命令时请选择具体项目。", "請直接向電腦提問。使用專案命令時請選擇具體專案。", "Ask the computer directly. Select a project for project commands."),
   remoteOnly: () =>
     tr(
       "跨机提问只发送正文。请移除其他引用和附件，或在目标项目中发起会话。",
@@ -94,8 +121,6 @@ export const phrase = {
       "No read-only analyst is available on this computer."
     ),
   askQuestion: () => tr("请在命令后输入问题。", "請在指令後輸入問題。", "Enter a question after the command."),
-  previousEvidence: () => tr("历史验收记录", "歷史驗收紀錄", "Previous checks"),
-  changed: () => tr("项目变更已更新，请重新验证。", "專案變更已更新，請重新驗證。", "The project has changed. Verify again."),
   followUp: () => tr("追问", "追問", "Follow up"),
   compareResults: () => tr("对比结果", "比較結果", "Compare results"),
   approachingLimit: () => tr("内容过长，请缩短后发送。", "內容過長，請縮短後傳送。", "Shorten the message before sending."),
@@ -113,14 +138,6 @@ export const phrase = {
     tr("仅保存在本机，按远程项目区分。", "只儲存在本機，依遠端專案區分。", "Stored locally for this remote project."),
   new: () => tr("新增", "新增", "New"),
   loading: () => tr("正在读取…", "正在讀取…", "Loading…"),
-  unverified: () => tr("待验证", "待驗證", "Unverified"),
-  manuallyVerified: () => tr("人工确认通过", "人工確認通過", "Manually verified"),
-  failed: () => tr("未通过", "未通過", "Failed"),
-  saveAndInsertInDraft: () => tr("保存并插入草稿", "儲存並插入草稿", "Save and insert in draft"),
-  requirement: () => tr("需求", "需求", "Requirement"),
-  method: () => tr("验证方式", "驗證方式", "Method"),
-  evidence: () => tr("验证证据", "驗證證據", "Evidence"),
-  importFailure: () => tr("导入运行错误", "匯入執行錯誤", "Import failure"),
   truncated: () => tr("已截断", "已截斷", "truncated"),
   noFailedRunAvailable: () => tr("没有可用的失败记录", "沒有可用的失敗記錄", "No failed run available"),
   noChanges: () => tr("没有变更", "沒有變更", "No changes"),
@@ -142,7 +159,6 @@ export const phrase = {
       "Only select the target computer's project and agents for remote review."
     ),
   chatExcerpts: () => tr("会话摘录", "對話摘錄", "Chat excerpts"),
-  noFixEvidence: () => tr("没有可用的审查或失败记录", "沒有可用的審查或失敗記錄", "No review or failed run available"),
   fixPrompt: () =>
     tr(
       "请核实并修复以下问题，再执行相关验证。",

@@ -461,6 +461,10 @@ impl ConnectionHandle {
 }
 
 enum Command {
+    SessionCommands {
+        id: String,
+        reply: oneshot::Sender<Vec<driver_api::SessionCommand>>,
+    },
     Steer(steering::Request),
     ProbeReady {
         reply: oneshot::Sender<Result<ProbeReport, DriverError>>,
@@ -1881,6 +1885,10 @@ async fn handle_command(
     quota: Arc<AcpQuotaState>,
 ) {
     match command {
+        Command::SessionCommands { id, reply } => {
+            let rows = session_states.lock().expect("session states").commands(&id);
+            let _ = reply.send(rows);
+        }
         Command::Steer(request) => request.dispatch(&connection).await,
         Command::CloseSession { session_id, reply } => {
             let result: Result<CloseSessionResponse, _> = connection
@@ -2470,7 +2478,9 @@ fn map_session_update(notification: &SessionNotification) -> Vec<DriverEvent> {
         }
         // UserMessageChunk echoes the user's own prompt; AgentThoughtChunk is
         // reasoning with unverified visibility and is deliberately not recorded.
-        SessionUpdate::UserMessageChunk(_) | SessionUpdate::AgentThoughtChunk(_) => {}
+        SessionUpdate::UserMessageChunk(_)
+        | SessionUpdate::AgentThoughtChunk(_)
+        | SessionUpdate::AvailableCommandsUpdate(_) => {}
         other => events.push(DriverEvent::VendorExtension {
             method: "session/update".into(),
             payload: serde_json::to_value(update_name(other)).unwrap_or_default(),
@@ -2592,6 +2602,36 @@ fn context_block(delivery: &ContextDelivery) -> ContentBlock {
 
 #[async_trait]
 impl AgentDriver for AcpDriver {
+    async fn session_commands(&self, id: &str) -> Vec<driver_api::SessionCommand> {
+        if self.shared.reconnect_required.load(Ordering::Acquire) {
+            return vec![];
+        }
+        let (reply, rx) = oneshot::channel();
+        {
+            let Ok(connection) = self.shared.connection.try_lock() else {
+                return vec![];
+            };
+            let Some(conn) = connection.as_ref() else {
+                return vec![];
+            };
+            if conn.finished.load(Ordering::Acquire)
+                || conn
+                    .commands
+                    .send(Command::SessionCommands {
+                        id: id.into(),
+                        reply,
+                    })
+                    .is_err()
+            {
+                return vec![];
+            }
+        }
+        tokio::time::timeout(std::time::Duration::from_secs(2), rx)
+            .await
+            .ok()
+            .and_then(Result::ok)
+            .unwrap_or_default()
+    }
     fn execution_target(&self) -> SharedTarget {
         self.shared.launch.executable.target.clone()
     }
@@ -4732,6 +4772,13 @@ mod tests {
                                     responder: Responder<PromptResponse>,
                                     connection| {
                             assert_eq!(request.session_id, prompt_session);
+                            use agent_client_protocol::schema::v1::{AvailableCommand,AvailableCommandsUpdate};
+                            connection.send_notification(SessionNotification::new(
+                                request.session_id.clone(),
+                                SessionUpdate::AvailableCommandsUpdate(AvailableCommandsUpdate::new(vec![
+                                    AvailableCommand::new("compact","Compact context")
+                                ])),
+                            ))?;
                             // The context block must precede the user prompt.
                             assert_eq!(request.prompt.len(), 2);
                             connection
@@ -4858,6 +4905,11 @@ mod tests {
                     }
                 }
                 assert_eq!(streamed, "streamed answer");
+                let (reply,rx)=oneshot::channel();
+                commands_tx.send(Command::SessionCommands{id:session_id.to_string(),reply}).unwrap();
+                let catalog=rx.await.unwrap();
+                assert_eq!(catalog.len(),1);
+                assert_eq!(catalog[0].name,"compact");
                 // A second turn on the same connection uses the resident session.
                 // Changed workspace or MCP configuration must still restore.
                 for (cwd, directories, expected_loads) in [

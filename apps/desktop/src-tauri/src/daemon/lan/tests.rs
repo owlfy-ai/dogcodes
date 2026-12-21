@@ -515,6 +515,13 @@ async fn composer_checks_scope_and_only_creates_an_idle_consultation_once() {
             .unwrap_err(),
         "Denied"
     );
+    let commands = |id: &TaskId| json!({"type":"composer","key":b.key,"query":{"project":project,"version":1,"task":id,"action":{"kind":"commands","executor":{"providerId":"test-agent","installationId":null}}}});
+    // Reading command metadata must not launch a task or consult another project.
+    assert_eq!(a.call(commands(&task)).await["Composer"], json!([]));
+    assert_eq!(
+        a.lan.call(&a.core, commands(&foreign)).await.unwrap_err(),
+        "Denied"
+    );
     let first = a.call(consult.clone()).await;
     assert!(first["Composer"]["task"].is_string());
     assert_eq!(a.call(consult.clone()).await, first);
@@ -529,6 +536,10 @@ async fn composer_checks_scope_and_only_creates_an_idle_consultation_once() {
     b.call(json!({"type":"revoke","key":a.key})).await;
     assert_eq!(
         a.lan.call(&a.core, list(None, 1)).await.unwrap_err(),
+        "Denied"
+    );
+    assert_eq!(
+        a.lan.call(&a.core, commands(&task)).await.unwrap_err(),
         "Denied"
     );
     assert_eq!(a.lan.call(&a.core, consult).await.unwrap_err(), "Denied");
@@ -1342,6 +1353,32 @@ mod interactions {
         fn supports_orchestrator(&self) -> bool {
             true
         }
+        fn supports_planning_mcp(&self) -> bool {
+            true
+        }
+        fn supports_live_session_reuse(&self) -> bool {
+            true
+        }
+        async fn session_commands(&self, session: &str) -> Vec<SessionCommand> {
+            assert_eq!(session, "session");
+            vec![SessionCommand {
+                name: "inspect".into(),
+                description: "Inspect this task".into(),
+                hint: None,
+            }]
+        }
+        async fn create_planning_session(
+            &self,
+            dir: &str,
+            model: Option<&str>,
+            thinking: Option<&str>,
+            system: &str,
+            server: Option<&AppMcp>,
+        ) -> Result<SessionHandle, DriverError> {
+            assert!(server.is_some_and(AppMcp::is_planner));
+            self.create_orchestrator_session(dir, model, thinking, system)
+                .await
+        }
         async fn create_orchestrator_session(
             &self,
             _: &str,
@@ -1361,7 +1398,7 @@ mod interactions {
                 return Ok(Box::pin(futures_util::stream::iter([
                     Ok(DriverEvent::TextDelta {
                         item_id: "answer".into(),
-                        text: "<answer>LAN bot reply</answer>".into(),
+                        text: "LAN bot reply".into(),
                     }),
                     Ok(DriverEvent::TurnCompleted {
                         summary: "done".into(),
@@ -1498,6 +1535,15 @@ mod interactions {
         })
         .await
         .unwrap();
+        // The picker is opened between turns, after the active run is gone.
+        let commands = a.call(json!({
+            "type": "composer", "key": b.key,
+            "query": {
+                "project": project, "version": 1, "task": task,
+                "action": {"kind": "commands", "executor": {"providerId": "test-agent", "installationId": null}}
+            }
+        })).await;
+        assert_eq!(commands["Composer"][0]["name"], "inspect", "{commands}");
     }
 }
 

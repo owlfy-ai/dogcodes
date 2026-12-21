@@ -14,7 +14,7 @@ export interface ProjectRunDirectory { path: string; status: "analyzing" | "read
 export type ProjectRunEdit = { action: "rename"; label: string } | { action: "delete" } | { action: "pin"; pinned: boolean };
 export interface ProjectRunCatalog { projectId: string; platform: string; shell: string; generation: string; executor: ExecutorRef | null; model?: string | null; thinking?: string | null; directories: ProjectRunDirectory[] }
 export interface RunProcess { id: string; api: TerminalApi; stop: () => Promise<void> }
-function process(id: string, onExit: () => void, start?: (cols: number, rows: number) => Promise<TerminalInfo>, restored?: TerminalInfo, terminal = terminalClient): RunProcess {
+function process(id: string, onExit: (info?: TerminalInfo) => void, start?: (cols: number, rows: number) => Promise<TerminalInfo>, restored?: TerminalInfo, terminal = terminalClient): RunProcess {
   let stopping = false, attempted = false, canceledBeforeStart = false;
   let opening: Promise<TerminalInfo> | undefined, closing: Promise<void> | undefined;
   let target = restored && { id: restored.id, epoch: restored.epoch };
@@ -48,11 +48,11 @@ function process(id: string, onExit: () => void, start?: (cols: number, rows: nu
         try {
           const info = await pending;
           if (stopping) await closeTarget();
-          return terminal === terminalClient ? followTerminal(info, event => { receive(event); if (event.kind === "state" && terminalEnded(event.info)) onExit(); }) : terminal.attach(info.id, event => { receive(event); if (event.kind === "state" && terminalEnded(event.info)) onExit(); });
+          return terminal === terminalClient ? followTerminal(info, event => { receive(event); if (event.kind === "state" && terminalEnded(event.info)) onExit(event.info); }) : terminal.attach(info.id, event => { receive(event); if (event.kind === "state" && terminalEnded(event.info)) onExit(event.info); });
         } finally { if (opening === pending) opening = undefined; }
       },
       attach: async (_id, receive) => terminal.attach(bind(await terminal.get(id)).id, event => {
-        receive(event); if (event.kind === "state" && terminalEnded(event.info)) onExit();
+        receive(event); if (event.kind === "state" && terminalEnded(event.info)) onExit(event.info);
       }),
     },
     stop: async () => {
@@ -79,8 +79,8 @@ export const projectRunClient = {
   edit: (taskId: string, generation: string, directoryIndex: number, commandId: string, edit: ProjectRunEdit) => runOperations.mutate("core_project_run_edit", { operationId: crypto.randomUUID(), taskId, generation, directoryIndex, commandId, edit }),
   executors: availableAgentExecutors,
   list: terminalClient.list,
-  restore: (info: TerminalInfo, onExit: () => void) => process(info.id, onExit, undefined, info),
-  launch(taskId: string, catalog: ProjectRunCatalog, directoryIndex: number, commandId: string, onExit: () => void): RunProcess {
+  restore: (info: TerminalInfo, onExit: (info?: TerminalInfo) => void) => process(info.id, onExit, undefined, info),
+  launch(taskId: string, catalog: ProjectRunCatalog, directoryIndex: number, commandId: string, onExit: (info?: TerminalInfo) => void): RunProcess {
     const operationId = crypto.randomUUID();
     return process(operationId, onExit, (cols, rows) => invoke<TerminalInfo>("core_project_run_open", {
       taskId, generation: catalog.generation, directoryIndex, commandId, cols, rows, operationId,

@@ -29,7 +29,32 @@ fn binding(mut params: Value) -> Value {
     }
     params
 }
+fn catalog(update: &Value) -> Vec<driver_api::SessionCommand> {
+    driver_api::SessionCommand::catalog(
+        update["availableCommands"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|row| {
+                Some((
+                    row["name"].as_str()?,
+                    row["description"].as_str().unwrap_or_default(),
+                    row["input"]["hint"].as_str().unwrap_or_default(),
+                ))
+            }),
+    )
+}
 impl SessionStates {
+    pub fn commands(&self, id: &str) -> Vec<driver_api::SessionCommand> {
+        if self.pending.contains_key(id) || !self.bindings.contains_key(id) {
+            return vec![];
+        }
+        self.values
+            .get(id)
+            .and_then(|v| v.get("dogcodesCommands"))
+            .and_then(|v| serde_json::from_value(v.clone()).ok())
+            .unwrap_or_default()
+    }
     pub fn mcp_changed(&self, id: &str, params: &Value) -> bool {
         self.bindings
             .get(id)
@@ -110,6 +135,7 @@ impl SessionStates {
         }
         let update = &event["update"];
         let patch = match update["sessionUpdate"].as_str() {
+            Some("available_commands_update") => json!({"dogcodesCommands":catalog(update)}),
             Some("config_option_update") => json!({"configOptions":update["configOptions"]}),
             Some("current_mode_update") => {
                 let mut modes = self
@@ -292,6 +318,29 @@ mod tests {
                 .get("configOptions")
                 .is_none()
         );
+    }
+    #[test]
+    fn commands_are_bounded_scoped_and_invalidated_with_their_connection() {
+        let mut state = SessionStates::default();
+        let update = |rows: Value| json!({"sessionId":"a","update":{"sessionUpdate":"available_commands_update","availableCommands":rows}});
+        state.observe(&update(json!([
+            {"name":"plugin:check","description":"check\nchanges","input":{"hint":"file"}},
+            {"name":"bad argument"},{"name":"../../file"},{"name":"plugin:CHECK"},
+            {"name":"/compact","description":"x".repeat(500)}])));
+        assert!(state.commands("a").is_empty());
+        let rev = state.begin("a");
+        state.finish_setup("a", rev, json!({}), json!({})).unwrap();
+        let rows = state.commands("a");
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].description, "check changes");
+        assert_eq!(rows[0].hint.as_deref(), Some("file"));
+        assert_eq!(rows[1].description.len(), 160);
+        assert!(state.commands("b").is_empty());
+        state.observe(&update(json!([])));
+        assert!(state.commands("a").is_empty());
+        state.forget("a");
+        state.observe(&update(json!([{"name":"late"}])));
+        assert!(state.commands("a").is_empty());
     }
     #[test]
     fn early_mode_notification_keeps_available_modes() {

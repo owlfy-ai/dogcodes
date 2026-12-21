@@ -8,7 +8,7 @@ import type { ActionProps } from "./ToolsDialog";
 
 const add = () => phrase.insertReference();
 const refresh = () => phrase.refresh();
-export function LibraryDialog({ ctx, name, close, insert, args }: ActionProps) {
+export function LibraryDialog({ ctx, name, close, insert, args, manageMemory }: ActionProps) {
   const [list, setList] = useState<Skill[]>([]);
   const [memory, setMemory] = useState<Awaited<ReturnType<typeof notes>>>([]);
   const [revision, reload] = useState(0);
@@ -68,6 +68,7 @@ export function LibraryDialog({ ctx, name, close, insert, args }: ActionProps) {
       onCancel={close}
       actions={
         <>
+          {name === "skills" && manageMemory && <DialogButton onClick={manageMemory}>{commands().memory}</DialogButton>}
           <DialogButton onClick={close}>{cancel()}</DialogButton>
           <DialogButton disabled={busy} onClick={reset} icon="refresh">
             {refresh()}

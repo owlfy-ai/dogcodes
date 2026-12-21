@@ -1,6 +1,6 @@
 //! Resolve composer references on the execution host, including unsent drafts.
 //! All paths are relative to roots obtained from the authorized project.
-use super::{is_noise_name, list_directory, resolve};
+use super::{file_index, list_directory, resolve};
 use crate::ReviewFacts;
 use redaction::{DeterministicRedactor, SecretRedactor};
 use serde::{Deserialize, Serialize};
@@ -9,7 +9,6 @@ use sha2::{Digest, Sha256};
 use std::{
     io::Read,
     path::{Path, PathBuf},
-    time::{Duration, Instant},
 };
 
 #[derive(Serialize, Deserialize)]
@@ -25,6 +24,9 @@ pub struct Query {
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub enum Action {
     Analysts,
+    Commands {
+        executor: agent_domain::ExecutorRef,
+    },
     Files {
         query: String,
     },
@@ -78,7 +80,7 @@ pub async fn dispatch(
 
 fn read(roots: &[PathBuf], action: Action, personal: bool) -> Result<Value, String> {
     match action {
-        Action::Analysts => Err(INVALID.into()),
+        Action::Commands { .. } | Action::Analysts => Err(INVALID.into()),
         Action::Files { query } => files(roots, &query),
         Action::Inspect {
             root,
@@ -141,36 +143,21 @@ fn files(roots: &[PathBuf], query: &str) -> Result<Value, String> {
         return Err(INVALID.into());
     }
     let query = query.trim().replace('\\', "/").to_lowercase();
-    let deadline = Instant::now() + Duration::from_millis(450);
-    let mut pending = std::collections::VecDeque::from_iter(
-        roots.iter().enumerate().map(|(i, _)| (i, String::new())),
-    );
-    let mut visited = 0;
     let mut entries = vec![];
-    let mut partial = false;
-    'scan: while let Some((root, prefix)) = pending.pop_front() {
-        let Ok(children) = list_directory(&roots[root], &prefix) else {
-            partial = true;
-            continue;
-        };
-        for e in children {
-            visited += 1;
-            if visited > 60_000 || Instant::now() >= deadline {
-                partial = true;
-                break 'scan;
-            }
-            if e.name == ".git"
-                || (is_noise_name(&e.name)
-                    && !query.contains(&e.name.to_lowercase())
-                    && !(e.name.starts_with('.') && query.contains('.')))
-            {
-                continue;
-            }
-            if !query.is_empty() && e.directory && !roots[root].join(&e.path).is_symlink() {
-                pending.push_back((root, e.path.clone()));
-            }
-            let name = e.name.to_lowercase();
-            let path = e.path.to_lowercase();
+    let mut truncated = false;
+    let mut partial = file_index::search(
+        roots,
+        !query.is_empty(),
+        |e| {
+            let name = e.lower.rsplit('/').next().unwrap_or_default();
+            name != ".git"
+                && (!e.noise
+                    || query.contains(name)
+                    || (name.starts_with('.') && query.starts_with('.')))
+        },
+        |root, e| {
+            let path = &e.lower;
+            let name = path.rsplit('/').next().unwrap_or_default();
             let rank = if name == query {
                 0
             } else if name.starts_with(&query) {
@@ -180,19 +167,22 @@ fn files(roots: &[PathBuf], query: &str) -> Result<Value, String> {
             } else {
                 let mut chars = path.chars();
                 if !query.chars().all(|c| chars.any(|x| x == c)) {
-                    continue;
+                    return true;
                 }
                 3
             };
-            entries.push((rank, root, e.path, e.directory));
-            if entries.len() >= 2048 {
-                partial = true;
-                break 'scan;
+            entries.push((rank, root, e.path.clone(), e.directory));
+            if entries.len() == MAX * 4 {
+                entries.sort();
+                entries.truncate(MAX);
+                truncated = true;
+                // Keep scanning. An exact match may be in the final directory.
             }
-        }
-    }
+            true
+        },
+    );
     entries.sort();
-    partial |= entries.len() > MAX;
+    partial |= truncated || entries.len() > MAX;
     let files: Vec<_> = entries
         .into_iter()
         .take(MAX)
@@ -267,6 +257,26 @@ fn skills(roots: &[PathBuf], personal: bool) -> Vec<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn exact_deep_match_wins_over_broad_root_hits_and_dependency_noise() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        for i in 0..550 {
+            std::fs::write(root.join(format!("file{i}")), "").unwrap();
+        }
+        for name in ["src", "node_modules"] {
+            std::fs::create_dir(root.join(name)).unwrap();
+            std::fs::write(root.join(name).join("file"), "").unwrap();
+        }
+        let roots = [root.to_owned()];
+        let page = files(&roots, "file").unwrap();
+        assert_eq!(page["files"][0]["path"], "src/file");
+        assert_eq!(page["partial"], true);
+        assert_eq!(
+            files(&roots, "node_modules/file").unwrap()["files"][0]["path"],
+            "node_modules/file"
+        );
+    }
     #[test]
     fn drafts_keep_root_identity_and_never_walk_outside() {
         let a = tempfile::tempdir().unwrap();

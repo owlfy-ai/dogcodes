@@ -17,6 +17,8 @@ export type Context = {
   project?: ProjectSummary | null;
   projects: ProjectSummary[];
   task?: TaskId | null;
+  features?: readonly string[];
+  running?: boolean;
   tasks?: TaskSummary[];
   timeline: TimelineItem[];
   remote?: LanProject;
@@ -106,19 +108,12 @@ export function skillEntry(ctx: Context, skill: Skill): Entry {
 function msgLabel(item: TimelineItem) {
   return clean(splitContext(item.text).message.replace(/\s+/g, " ").trim(), 50);
 }
-export function selectable(ctx: Env): Entry[] {
+export function selectable(ctx: Env, term = ""): Entry[] {
   const entries: Entry[] = [];
-  if (ctx.task) {
-    entries.push(
-      { label: changes(), category: "context", ref: { kind: "changes" } },
-      { label: issue(), category: "context", ref: { kind: "issue" } },
-      { label: findings(), category: "context", ref: { kind: "findings" } }
-    );
-  }
   for (const { executor, detail } of ctx.bot ? [] : ctx.agents)
     entries.push({
       label: providerLabel(executor.providerId),
-      hint: detail || ctx.remote?.machine || ctx.project?.displayName,
+      hint: [phrase.execution(), detail || ctx.remote?.machine || ctx.project?.displayName].filter(Boolean).join(" · "),
       category: "agent",
       ref: { kind: "agent", executor },
     });
@@ -126,7 +121,7 @@ export function selectable(ctx: Env): Entry[] {
     for (const p of ctx.projects.filter((p) => (p.targetId ?? null) === (ctx.project?.targetId ?? null)))
       entries.push({
         label: p.displayName,
-        hint: p.path,
+        hint: phrase.reference() + " · " + p.path,
         category: "project",
         ref: { kind: "project", id: p.projectId, version: p.streamVersion, target: p.targetId },
       });
@@ -147,6 +142,8 @@ export function selectable(ctx: Env): Entry[] {
           category: "history",
           ref: { kind: "history", id: row.id as TaskId, version: row.version },
         });
+  if (!term) return entries;
+  if (ctx.task) entries.push({ label: changes(), category: "context", ref: { kind: "changes" } });
   for (const m of ctx.botMessages?.slice().reverse() ?? [])
     if (m.text.trim()) entries.push({ label: clean(m.text, 50), category: "message", ref: { kind: "message", id: m.id } });
   for (const m of ctx.timeline.slice().reverse())
@@ -163,23 +160,32 @@ export function selectable(ctx: Env): Entry[] {
 export async function searchFiles(ctx: Context, term: string): Promise<Entry[]> {
   if (!ctx.project && !ctx.remote) return [];
   const data = await query<{ files: Match[] }>(ctx, { kind: "files", query: term });
-  return data.files.map((file) => ({
+  return data.files.map((file) => fileEntry(ctx, file));
+}
+export function fileEntry(ctx: Context, file: Match): Entry {
+  return {
     category: "file",
     label: (file.path.split("/").at(-1) ?? file.path) + (file.directory ? "/" : ""),
     hint: [ctx.remote?.machine, "#" + (file.root + 1), file.path].filter(Boolean).join(" · "),
-    ref: { kind: "file", file },
-  }));
+    ref: { kind: "file", file: { root: file.root, path: file.path, directory: file.directory } },
+  };
 }
 export async function bots(ctx: Context): Promise<Entry[]> {
   const hub = ctx.hub ?? ctx.client;
   const rows = await hub?.workflow?.<{ id: string | null; name: string }[]>({ type: "bots" });
-  return (rows ?? []).map((b) => ({ category: "bot", label: b.name, ref: { kind: "bot", id: b.id } }));
+  return (rows ?? []).map((b) => ({ category: "bot", label: b.name, hint: phrase.askBot(), ref: { kind: "bot", id: b.id } }));
 }
-export function order(rows: Entry[], term: string) {
-  const recent = preferences("recent");
+export function order(rows: Entry[], term: string, recent: string[] = []) {
   const weighted = rows
     .map((row, index) => {
-      const score = Math.min(rank(row.label, term), rank(row.hint ?? "", term) + 1);
+      // Explanatory text such as "run with this Agent" is not a search key.
+      const detail =
+        row.ref.kind === "file"
+          ? row.ref.file.path
+          : row.ref.kind === "skill" || row.ref.kind === "project"
+          ? row.hint
+          : undefined;
+      const score = Math.min(rank(row.label, term), detail ? rank(detail, term) + 1 : Infinity);
       const last = recent.indexOf(JSON.stringify(row.ref));
       return { score, index, row, last: last < 0 ? 100 : last };
     })
@@ -189,7 +195,7 @@ export function order(rows: Entry[], term: string) {
   return weighted.flatMap(({ row }) => {
     const num = counts.get(row.category) ?? 0;
     counts.set(row.category, num + 1);
-    return num < (term ? 40 : 8) ? [row] : [];
+    return num < (row.category === "file" ? 20 : term ? 40 : 8) ? [row] : [];
   });
 }
 export function clean(value: string, limit = 2200) {
@@ -384,8 +390,14 @@ export async function material(ctx: Env, b: Binding, detail = false): Promise<Ma
 
 export function peerMachine(ctx: Env, r: Extract<Ref, { kind: "machine" | "remoteBot" }>) {
   const catalog = ctx.lan?.catalogs.get(r.key);
-  if (!catalog?.name || !catalog.assistants || catalog.error || !ctx.lan?.status?.enabled ||
-    !ctx.lan.status.links.some((l) => l.key === r.key && l.revision === r.revision)) return fail();
+  if (
+    !catalog?.name ||
+    !catalog.assistants ||
+    catalog.error ||
+    !ctx.lan?.status?.enabled ||
+    !ctx.lan.status.links.some((l) => l.key === r.key && l.revision === r.revision)
+  )
+    return fail();
   return { name: catalog.name, agents: catalog.assistants, bots: catalog.bots };
 }
 

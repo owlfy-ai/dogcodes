@@ -3,14 +3,22 @@ import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
+import { clearWorkspacePaths, recordWorkspacePath } from "../recentWorkspaceFiles";
 import { readEditor, setCaret } from "./InlinePrompt";
 import { ComposerForm } from "./ComposerForm";
+import { useLan } from "../LanProjects";
+import { lanCall } from "../lanApi";
 import { type Context } from "./context";
 import { setGlobalResolvedLanguage } from "../i18n";
 vi.mock("@tauri-apps/api/core", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@tauri-apps/api/core")>()),
   invoke: vi.fn(),
 }));
+vi.mock("../LanProjects", async (original) => ({
+  ...(await original<typeof import("../LanProjects")>()),
+  useLan: vi.fn(() => null),
+}));
+vi.mock("../lanApi", async (original) => ({ ...(await original<typeof import("../lanApi")>()), lanCall: vi.fn() }));
 let root: Root, container: HTMLDivElement, ctx: Context;
 const submit = vi.fn(),
   open = vi.fn(),
@@ -52,6 +60,7 @@ function Fixture({ context }: { context: Context }) {
 beforeEach(async () => {
   vi.useFakeTimers();
   vi.clearAllMocks();
+  clearWorkspacePaths("tsk_chat");
   localStorage.clear();
   sessionStorage.clear();
   setGlobalResolvedLanguage("en");
@@ -104,11 +113,11 @@ it("keeps input mounted when changing scope, closes during IME and routes shortc
   const textarea = input();
   await act(async () => root.render(<Fixture context={{ ...ctx, scope: "b", task: null, bot: true }} />));
   expect(input()).toBe(textarea);
-  for (const name of ["model", "usage", "agent"]) {
+  for (const name of ["model", "agent"]) {
     await type("/" + name);
     await press("Enter");
   }
-  expect(picker).toHaveBeenCalledTimes(3);
+  expect(picker).toHaveBeenCalledTimes(2);
   expect(submit).not.toHaveBeenCalled();
 });
 it("recognizes only a selected root, supports undo/remount and sends the path only without a preview", async () => {
@@ -205,23 +214,35 @@ it("hands off directly to the selected destination without a separate switch or 
   expect(context.switchAgent).not.toHaveBeenCalled();
 });
 it("stores project notes with explicit project scope and never turns a memory action into a chat request", async () => {
+  vi.mocked(invoke).mockResolvedValue([]);
   const workflow = vi.fn(async () => []);
   await act(async () => root.render(<Fixture context={{ ...ctx, client: { workflow } as any }} />));
-  await type("/memory Keep the API stable");
+  await type("/skills");
   await click(".send");
+  await click("dialog .app-dialog-button");
+  await act(async () => {
+    const note = document.querySelector<HTMLTextAreaElement>("dialog textarea")!;
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(note, "Keep the API stable");
+    note.dispatchEvent(new Event("input", { bubbles: true }));
+  });
   await click("dialog .app-dialog-button--primary");
   expect(workflow).toHaveBeenCalledWith(
     expect.objectContaining({ type: "save_memory", projectId: "prj_1", version: 0, text: "Keep the API stable" })
   );
   expect(submit).not.toHaveBeenCalled();
 });
-it("does not allow a pass with no verification method, no evidence or a missing baseline", async () => {
-  vi.mocked(invoke).mockRejectedValue(new Error("unavailable"));
-  await type("/verify login");
-  await click(".send");
-  expect(document.querySelector<HTMLOptionElement>("dialog select option[value='1']")?.disabled).toBe(true);
-  await click("dialog .app-dialog-button--primary");
-  expect(value()).toContain("Unverified");
+it("keeps unsupported retired actions out of the picker and never sends them as chat", async () => {
+  vi.mocked(invoke).mockResolvedValue([]);
+  for (const name of ["verify", "fix", "usage", "test", "memory"]) {
+    await type("/" + name);
+    await flush();
+    expect(document.querySelector('[role="listbox"]')?.textContent).not.toContain("/" + name);
+    await click(".send");
+    expect(value()).toBe("/" + name);
+    expect(container.querySelector('[role="alert"]')).toBeTruthy();
+  }
+  expect(document.querySelector("dialog")).toBeNull();
+  expect(picker).not.toHaveBeenCalled();
   expect(submit).not.toHaveBeenCalled();
 });
 it("only notifies an explicitly requested Bot and correlates the reply to the same request", async () => {
@@ -266,6 +287,7 @@ it("appends delayed results without moving or reselecting an existing suggestion
         resolve = done;
       })
   );
+  await act(async () => root.render(<Fixture context={{ ...ctx, projects: [ctx.project!] }} />));
   await type("@");
   await press("ArrowDown");
   const items = () => Array.from(document.querySelectorAll('[role="option"]'));
@@ -306,7 +328,7 @@ it("edits around inline references and removes only the chosen occurrence", asyn
 });
 
 it("keeps plain-text paste, IME, multiline and clipboard edits independent of reference metadata", async () => {
-  await type("@");
+  await type("@changes");
   await press("Enter");
   const token = value();
   await press("Enter", { isComposing: true });
@@ -442,4 +464,190 @@ it("keeps the draft if the project becomes inaccessible and never falls back to 
   expect(container.querySelector('[role="alert"]')).toBeTruthy();
   expect(editor().querySelector(".composer-ref")).toBeTruthy();
   expect(submit).not.toHaveBeenCalled();
+});
+
+const labels = () => Array.from(document.querySelectorAll('[role="option"] bdi'), (e) => e.textContent);
+const option = async (name: string) =>
+  act(async () => {
+    const i = labels().indexOf(name);
+    expect(i, labels().join(",")).toBeGreaterThanOrEqual(0);
+    document.querySelectorAll<HTMLButtonElement>('[role="option"]')[i].click();
+  });
+function paired() {
+  const remote = { key: "win", machine: "WinBox", id: "win-repo", name: "Repo", version: 3 };
+  vi.mocked(useLan).mockReturnValue({
+    status: { enabled: true, links: [{ key: "win", revision: "rev" }] },
+    catalogs: new Map([
+      [
+        "win",
+        {
+          name: "WinBox",
+          assistants: ["codex"],
+          bots: [{ id: "b", name: "Scout" }],
+          projects: [remote, { ...remote, name: "Two", id: "two" }],
+        },
+      ],
+    ]),
+    histories: new Map(),
+  } as any);
+  vi.mocked(lanCall).mockResolvedValue({ Project: { agents: ["codex", "claude-code"] } });
+  return remote;
+}
+it("limits / to usable features, keeping aliases and compare searchable", async () => {
+  const context = {
+    ...ctx,
+    features: ["changes", "runs", "reviews", "fork"],
+    start: vi.fn(),
+    fresh: vi.fn(),
+    onFork: vi.fn(),
+    agents: [...ctx.agents, { executor: { providerId: "claude-code", installationId: null } }],
+  };
+  await act(async () => root.render(<Fixture context={context} />));
+  vi.mocked(invoke).mockResolvedValue([]);
+  await type("/");
+  await flush();
+  expect(labels()).toEqual([
+    "/new",
+    "/model",
+    "/fork",
+    "/side",
+    "/review",
+    "/handoff",
+    "/compact",
+    "/skills",
+    "/diff",
+    "/commit",
+    "/run",
+  ]);
+  expect(document.querySelector("[role=listbox]")!.textContent).toContain("Summarize");
+  await type("/compare");
+  expect(labels()[0]).toBe("/compare");
+  await type("/btw");
+  expect(labels()[0]).toBe("/side");
+  await type("/terminal");
+  await click(".send");
+  expect(open).not.toHaveBeenCalled();
+  expect(value()).toBe("/terminal");
+  expect(submit).not.toHaveBeenCalled();
+});
+it("shares recent tree visits with @, keeps file references singular and isolates conversations", async () => {
+  const f = { root: 1, path: "src/recent.ts", directory: false };
+  recordWorkspacePath("tsk_chat", f);
+  vi.mocked(invoke).mockResolvedValue({ files: [f] });
+  await type("@");
+  expect(labels()[0]).toBe("recent.ts");
+  await flush();
+  expect(labels().filter((s) => s === "recent.ts")).toHaveLength(1);
+  expect(document.querySelector(".cs-group")!.textContent).toBe("Recent");
+  expect(labels()).not.toContain("Latest run error");
+  await type("");
+  await act(async () => root.render(<Fixture context={{ ...ctx, task: "tsk_else", scope: "b" }} />));
+  await type("@");
+  expect(labels()).not.toContain("recent.ts");
+});
+it("drills down a paired host without querying every project and supports keyboard back", async () => {
+  paired();
+  await type("ask @WinBox");
+  await flush();
+  expect(labels()).toEqual(["WinBox"]);
+  await press("ArrowRight");
+  expect(labels()).toContain("Repo");
+  expect(labels()).toContain("Scout");
+  expect(lanCall).not.toHaveBeenCalled();
+  await option("Repo");
+  expect(lanCall).toHaveBeenCalledExactlyOnceWith({ type: "read", key: "win", project: "win-repo" });
+  expect(labels()).toContain("Codex");
+  await press("Escape");
+  expect(labels()).toContain("Repo");
+  await press("ArrowLeft");
+  expect(labels()).toContain("WinBox");
+  await press("Enter");
+  await option("Repo");
+  await option("Codex");
+  expect(value()).toContain("WinBox · Repo · Codex");
+});
+it.each(["run", "terminal", "diff", "commit", "phone", "browser", "model", "side", "skills"])(
+  "never drops a selected remote project when dispatching /%s",
+  async (name) => {
+    paired();
+    await type("/" + name + " @Repo");
+    await option("WinBox · Repo");
+    await option("Default Agent");
+    const draft = value();
+    await click(".send");
+    expect(open).not.toHaveBeenCalled();
+    expect(picker).not.toHaveBeenCalled();
+    expect(submit).not.toHaveBeenCalled();
+    expect(container.querySelector("[role=alert]")).toBeTruthy();
+    expect(value()).toBe(draft);
+    expect(lanCall).toHaveBeenCalledTimes(1);
+  }
+);
+it("shows only advertised commands, resolves collisions and sends the exact ACP invocation", async () => {
+  const rows = ["model", "compact", "usage", "plugin:lint", "PLUGIN:lint", "bad command"].map((name) => ({
+    name,
+    description: "native action",
+    hint: "file",
+  }));
+  vi.mocked(invoke).mockImplementation(async (_name, args: any) => (args.query.action.kind === "commands" ? rows : []));
+  await act(async () => root.render(<Fixture context={{ ...ctx, fresh: vi.fn() }} />));
+  await type("/");
+  await flush();
+  expect(labels().filter((n) => n === "/model")).toHaveLength(1);
+  expect(labels().filter((n) => n === "/compact")).toHaveLength(1);
+  expect(labels()).toContain("/usage");
+  expect(labels()).not.toContain("/bad command");
+  expect(labels()).not.toContain("/PLUGIN:lint");
+  expect(document.querySelector("[role=listbox]")!.textContent).not.toContain("Summarize");
+  await type("/plugin:l");
+  await flush();
+  expect(vi.mocked(invoke).mock.calls.filter(([, args]: any) => args.query.action.kind === "commands")).toHaveLength(1);
+  await press("Enter");
+  expect(value()).toBe("/plugin:lint ");
+  expect(submit).not.toHaveBeenCalled();
+  await type("/plugin:lint src/lib.ts");
+  await click(".send");
+  expect(submit).toHaveBeenCalledExactlyOnceWith(expect.anything(), "/plugin:lint src/lib.ts", undefined);
+});
+it("does not send a selected native command when the provider changes or withdraws it", async () => {
+  vi.mocked(invoke).mockResolvedValue([{ name: "inspect", description: "native" }]);
+  await type("/");
+  await flush();
+  await option("/inspect");
+  vi.mocked(invoke).mockResolvedValue([]);
+  await click(".send");
+  expect(container.querySelector("[role=alert]")).toBeTruthy();
+  await act(async () => root.render(<Fixture context={{ ...ctx, current: { providerId: "other", installationId: null } }} />));
+  vi.mocked(invoke).mockResolvedValue([{ name: "inspect", description: "other" }]);
+  await click(".send");
+  expect(value()).toBe("/inspect ");
+  expect(submit).not.toHaveBeenCalled();
+});
+it("gets remote commands from the owning task, including the host executor", async () => {
+  const remote = paired();
+  vi.mocked(lanCall).mockResolvedValue({ Composer: [{ name: "compact", description: "server command" }] });
+  await act(async () =>
+    root.render(
+      <Fixture
+        context={{
+          ...ctx,
+          remote: {
+            ...remote,
+            task: { id: "native", project: remote.id, provider: "codex", running: false, title: "X", version: 1 },
+          },
+        }}
+      />
+    )
+  );
+  await type("/");
+  await flush();
+  expect(lanCall).toHaveBeenCalledWith({
+    type: "composer",
+    key: "win",
+    query: { project: "win-repo", version: 3, task: "native", action: { kind: "commands", executor: ctx.current } },
+  });
+  await option("/compact");
+  await click(".send");
+  expect(submit).toHaveBeenCalledExactlyOnceWith(expect.anything(), "/compact", undefined);
+  expect(invoke).not.toHaveBeenCalled();
 });

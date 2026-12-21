@@ -65,11 +65,16 @@
 }
 .composer-suggestions button bdi:first-child {
   font: 500 0.95em ui-monospace, monospace;
-  width: 6.3em;
+  min-width: 6.3em;
 }
 .composer-suggestions small {
   font-size: 0.91em;
   color: color-mix(in srgb, currentColor 61%, transparent);
+}
+.composer-suggestions .cs-next {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 1.3em;
 }
 .composer-suggestions .cs-enter,
 .composer-ref button > svg {
@@ -227,6 +232,14 @@
   gap: 8px;
   align-items: center;
   flex-wrap: wrap;
+}
+.project-run-console-bar .composer-run-repair {
+  border: 0;
+  background: transparent;
+  color: var(--green);
+  cursor: pointer;
+  font: inherit;
+  white-space: nowrap;
 }
 .composer-test-filter {
   padding: 6px 12px;
