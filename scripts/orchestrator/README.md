@@ -2,6 +2,8 @@
 
 [Bot 连续会话、Worker 回传与按需编排设计](continuous-bot.md)
 
+[主 Agent 持续编排、Bot 独立目录与验证记录](agent-led.md)
+
 日常回归执行 `node scripts/orchestrator/replay.mjs`。使用离线驱动、临时 Git 仓库与回环端口，不请求在线模型。结果保存在 `target/orchestrator/replay-*.json`。
 
 ## P40 真实 Agent 联测
@@ -18,6 +20,8 @@ node scripts/orchestrator/live.mjs --run
 
 | 参数 | 验证内容 | 通过条件 |
 | --- | --- | --- |
+| worker | 单人调研与追问 | 在新任务中复用原执行者的交付，检查任务关联与回传 |
+| lead | 主 Agent 根据交付继续调查 | 通过 MCP 读取专属技能。首份报告到达后新增一次检查，最终答复包含两份证据，Worker 报告不包含私有标记 |
 | concurrent | 全局 Bot 自主选择项目，两个 Agent 并行调研后交叉核对 | 汇总节点的两份输入逐一匹配上游报告、任务和尝试次数 |
 | concurrent | 同时运行另一项目的独立任务 | 记录三个节点同时执行的快照，报告包含各自项目文件里的随机批次号，不能混入另一项目的批次号 |
 | development | 从自然语言需求到交付 | 探索官网下载模块，自动分配实现和独立测试，编写代码，运行 Node、验收和审查，核对批准的提交 |

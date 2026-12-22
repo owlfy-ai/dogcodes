@@ -14,28 +14,42 @@ type Events = mpsc::Sender<Result<DriverEvent, DriverError>>;
 // streaming-json also carries thoughts, tool arguments and tool results. Only
 // Grok's public text events belong to the assistant message.
 async fn read_answer(stdout: impl AsyncRead + Unpin, tx: &Events) -> Result<(), DriverError> {
-    const LIMIT: u64 = 1024 * 1024;
-    let mut reader = BufReader::new(stdout.take(LIMIT + 1));
+    // A project inspection can generate many large tool updates. Bound both
+    // the allocation per line and the whole wire stream, separately from text.
+    const FRAME: u64 = 1024 * 1024;
+    const TOTAL: usize = 16 * 1024 * 1024;
+    let mut reader = BufReader::new(stdout);
+    let mut bytes = 0;
     let mut line = String::new();
     let mut ended = false;
     let mut answered = false;
     loop {
         line.clear();
-        if reader
+        let size = (&mut reader)
+            .take(FRAME + 1)
             .read_line(&mut line)
             .await
-            .map_err(|_| unavailable())?
-            == 0
-        {
+            .map_err(|_| interrupted("read", bytes))?;
+        if size == 0 {
             break;
         }
-        if reader.get_ref().limit() == 0 || ended {
-            return Err(unavailable());
+        bytes += size;
+        if size as u64 > FRAME || bytes > TOTAL {
+            return Err(interrupted("wire_limit", bytes));
         }
-        let event: serde_json::Value = serde_json::from_str(&line).map_err(|_| unavailable())?;
+        if line.trim().is_empty() {
+            continue;
+        }
+        if ended {
+            return Err(interrupted("after_end", bytes));
+        }
+        let event: serde_json::Value =
+            serde_json::from_str(&line).map_err(|_| interrupted("invalid_frame", bytes))?;
         match event["type"].as_str() {
             Some("text") => {
-                let text = event["data"].as_str().ok_or_else(unavailable)?;
+                let text = event["data"]
+                    .as_str()
+                    .ok_or_else(|| interrupted("invalid_text", bytes))?;
                 answered |= !text.trim().is_empty();
                 tx.send(Ok(DriverEvent::TextDelta {
                     item_id: "answer".into(),
@@ -57,25 +71,58 @@ async fn read_answer(stdout: impl AsyncRead + Unpin, tx: &Events) -> Result<(), 
                 .await
                 .map_err(|_| unavailable())?;
             }
-            Some("end") => {
-                if event["stopReason"] != "end_turn"
-                    || event["isError"] == true
-                    || event["toolCalls"]
-                        .as_array()
-                        .is_some_and(|calls| !calls.is_empty())
+            Some("error") | Some("end") if event["type"] == "error" || event["isError"] == true => {
+                // Never log vendor payloads or classify a tool result as quota.
+                agent_runtime::record_diagnostic("grok_bot_stream", "provider_error");
+                if ["message", "error", "data"]
+                    .iter()
+                    .filter_map(|key| event[*key].as_str())
+                    .any(driver_api::explicitly_reports_quota_exhaustion)
                 {
-                    return Err(unavailable());
+                    return Err(DriverError::QuotaExhausted {
+                        resets_at_unix: None,
+                    });
+                }
+                return Err(unavailable());
+            }
+            Some("end") => {
+                match event["stopReason"].as_str() {
+                    Some("end_turn") => {}
+                    Some("max_turns" | "max_tokens" | "length") => {
+                        return Err(interrupted("generation_limit", bytes));
+                    }
+                    Some("tool_use" | "tool_calls") => {
+                        return Err(interrupted("unfinished_tool", bytes));
+                    }
+                    _ => {
+                        agent_runtime::record_diagnostic("grok_bot_stream", "stopped");
+                        return Err(unavailable());
+                    }
+                }
+                if event["toolCalls"]
+                    .as_array()
+                    .is_some_and(|calls| !calls.is_empty())
+                {
+                    return Err(interrupted("unfinished_tool", bytes));
                 }
                 ended = true;
             }
-            Some("error") | None => return Err(unavailable()),
+            None => return Err(interrupted("invalid_frame", bytes)),
             _ => {}
         }
     }
-    if !ended || !answered {
-        return Err(unavailable());
+    if !ended {
+        return Err(interrupted("missing_end", bytes));
+    }
+    if !answered {
+        return Err(interrupted("empty", bytes));
     }
     Ok(())
+}
+
+fn interrupted(reason: &'static str, bytes: usize) -> DriverError {
+    agent_runtime::record_diagnostic("grok_bot_stream", &format!("reason={reason} bytes={bytes}"));
+    DriverError::Disconnected("incomplete Grok response".into())
 }
 
 pub(super) struct GrokText {
@@ -175,7 +222,7 @@ impl AgentDriver for GrokText {
                 "mcp__dogcodes_orchestrator__*",
             ]);
         } else {
-            command.args(["--deny", "*"]);
+            command.args(["--deny", "*", "--max-turns", "1"]);
         }
         command
             .current_dir(agent_runtime::external_path(directory))
@@ -185,8 +232,6 @@ impl AgentDriver for GrokText {
                 "--no-memory",
                 "--no-subagents",
                 "--disable-web-search",
-                "--max-turns",
-                if server.is_some() { "16" } else { "1" },
                 "--output-format",
                 "streaming-json",
                 "--system-prompt-file",
@@ -247,14 +292,12 @@ impl AgentDriver for GrokText {
                 };
                 // Keep process-tree retirement and require both a valid end
                 // event and a successful exit before committing the answer.
-                let wait = async {
-                    let output = child.wait_with_output(0).await.map_err(|_| unavailable())?;
-                    if !output.status.success() {
-                        return Err(unavailable());
-                    }
-                    Ok(())
-                };
-                tokio::try_join!(send, read_answer(stdout, &tx), wait)?;
+                let wait = async { child.wait_with_output(0).await.map_err(|_| unavailable()) };
+                let (_, _, output) = tokio::try_join!(send, read_answer(stdout, &tx), wait)?;
+                if !output.status.success() {
+                    agent_runtime::record_diagnostic("grok_bot_stream", "unsuccessful_exit");
+                    return Err(unavailable());
+                }
                 Ok(DriverEvent::TurnCompleted {
                     summary: String::new(),
                 })
@@ -318,6 +361,47 @@ fn planner_home(target: &dyn agent_runtime::ExecutionTarget) -> std::io::Result<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn large_tool_updates_do_not_use_the_answer_budget() {
+        let frame = serde_json::json!({"type":"tool_call_update","rawOutput":"x".repeat(120_000)})
+            .to_string();
+        let wire = format!(
+            "{}{}\n{}\n",
+            (frame + "\n").repeat(10),
+            r#"{"type":"text","data":"done"}"#,
+            r#"{"type":"end","stopReason":"end_turn"}"#
+        );
+        let (tx, mut rx) = mpsc::channel(2);
+        read_answer(wire.as_bytes(), &tx).await.unwrap();
+        assert!(matches!(rx.try_recv(), Ok(Ok(DriverEvent::TextDelta {text,..})) if text=="done"));
+        assert!(rx.try_recv().is_err());
+        let huge = "x".repeat(1_048_577);
+        assert!(matches!(
+            read_answer(huge.as_bytes(), &tx).await,
+            Err(DriverError::Disconnected(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn distinguishes_quota_cancel_and_stream_loss() {
+        let (tx, _) = mpsc::channel(2);
+        let quota = br#"{"type":"error","message":"usage limit reached"}"#;
+        assert!(matches!(
+            read_answer(&quota[..], &tx).await,
+            Err(DriverError::QuotaExhausted { .. })
+        ));
+        let cancel = br#"{"type":"end","stopReason":"cancelled"}"#;
+        assert!(matches!(
+            read_answer(&cancel[..], &tx).await,
+            Err(DriverError::Protocol(_))
+        ));
+        let limit = br#"{"type":"end","stopReason":"max_turns"}"#;
+        assert!(matches!(
+            read_answer(&limit[..], &tx).await,
+            Err(DriverError::Disconnected(_))
+        ));
+    }
 
     #[tokio::test]
     async fn only_public_text_and_a_file_read_indicator_cross_the_stream() {

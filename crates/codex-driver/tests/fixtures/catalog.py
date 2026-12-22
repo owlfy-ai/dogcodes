@@ -53,6 +53,11 @@ for line in sys.stdin:
             result(request, {'data': [{'id': 'fixture-alt', 'model': 'fixture-alt', 'displayName': 'Other', 'supportedReasoningEfforts': [{'reasoningEffort': 'high'}]}], 'nextCursor': None})
         else:
             result(request, {'data': [{'id': 'fixture-default', 'model': 'fixture-default', 'displayName': 'Default', 'isDefault': True, 'defaultReasoningEffort': 'medium', 'supportedReasoningEfforts': [{'reasoningEffort': 'medium'}, {'reasoningEffort': 'high'}]}], 'nextCursor': 'second'})
+    elif method == 'permissionProfile/list':
+        if mode == 'no-profiles':
+            print(json.dumps({'id': request['id'], 'error': {'code': -32601, 'message': 'method not found'}}), flush=True)
+        else:
+            result(request, {'data': [{'id': ':read-only', 'allowed': True}, {'id': ':workspace', 'allowed': True}, {'id': ':danger-full-access', 'allowed': False}, {'id': ':guarded', 'allowed': True}, {'id': 'my-profile', 'allowed': True}], 'nextCursor': None})
     elif method == 'thread/read':
         if mode == 'blocked-read':
             while True:

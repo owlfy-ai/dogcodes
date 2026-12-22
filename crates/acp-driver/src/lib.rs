@@ -831,6 +831,7 @@ pub struct AcpLaunch {
 }
 
 pub struct AcpDriver {
+    help_modes: driver_api::permission_help::HelpModes,
     startup_catalogs: std::sync::Mutex<driver_api::models::StartupCatalogs>,
     executor: ExecutorRef,
     native_version: Option<String>,
@@ -870,6 +871,32 @@ impl AcpDriver {
             .account_id
             .clone_from(&self.executor.account_id);
         Ok(Some(Arc::new(driver)))
+    }
+
+    /// Grok's ACP session reports work modes only; its permission modes are
+    /// listed in `--help`. Without a known release there is nothing to follow.
+    async fn help_modes(&self) -> Option<&[String]> {
+        if self.executor.provider_id.as_str() != "grok" || self.native_version.is_none() {
+            return None;
+        }
+        self.help_modes
+            .read(&self.shared.launch.executable, ENV_ALLOWLIST)
+            .await
+    }
+    async fn read_help_modes(&self) {
+        self.help_modes().await;
+    }
+    async fn follow_help(
+        &self,
+        catalog: driver_api::PermissionCatalog,
+    ) -> driver_api::PermissionCatalog {
+        match self.help_modes().await {
+            Some(modes) => catalog.reconciled(
+                "grok",
+                &driver_api::PermissionCatalog::listed(modes.iter().map(String::as_str)),
+            ),
+            None => catalog,
+        }
     }
 
     async fn configured_session(
@@ -932,6 +959,7 @@ impl AcpDriver {
             launch
         };
         Ok(Self {
+            help_modes: driver_api::permission_help::HelpModes::default(),
             startup_catalogs: std::sync::Mutex::default(),
             executor: ExecutorRef {
                 provider_id: ProviderId::parse(provider_id)?,
@@ -1004,7 +1032,7 @@ impl AcpDriver {
             SessionResumeCapability::Unsupported,
         )
         .map_err(|_| DriverError::Protocol("invalid ACP installation identity".into()))?;
-        let report = tokio::time::timeout(std::time::Duration::from_secs(45), async {
+        let ready = tokio::time::timeout(std::time::Duration::from_secs(45), async {
             let connection = driver.ensure_connection().await?;
             let (reply, response) = oneshot::channel();
             connection
@@ -1012,9 +1040,10 @@ impl AcpDriver {
                 .send(Command::ProbeReady { reply })
                 .map_err(|_| driver_error_from_channel())?;
             response.await.map_err(|_| driver_error_from_channel())?
-        })
-        .await
-        .map_err(|_| DriverError::Disconnected("ACP readiness probe timed out".into()))??;
+        });
+        let (report, ()) = tokio::join!(ready, driver.read_help_modes());
+        let report = report
+            .map_err(|_| DriverError::Disconnected("ACP readiness probe timed out".into()))??;
         driver.native_version = if provider_id == "deepseek-harness" {
             // DSH reports the ACP module version (0.0.1), not the CLI release.
             driver.native_version.take().or(report.native_version)
@@ -1032,6 +1061,9 @@ impl AcpDriver {
             && let Some(permissions) = &mut catalogs.permissions
         {
             permissions::kimi_labels(permissions);
+        }
+        if let Some(permissions) = catalogs.permissions.take() {
+            catalogs.permissions = Some(driver.follow_help(permissions).await);
         }
         *driver
             .startup_catalogs
@@ -1149,7 +1181,7 @@ impl AcpDriver {
         let antigravity = provider == "antigravity";
         let skip_mode = match provider {
             "antigravity" => {
-                driver_api::permissions::antigravity().validate(mode)?;
+                driver_api::permissions::antigravity_acp().validate(mode)?;
                 Some("dangerously-skip-permissions")
             }
             _ => None,
@@ -2750,7 +2782,7 @@ impl AgentDriver for AcpDriver {
         if self.executor.provider_id.as_str() == "kimi" {
             permissions::kimi_labels(&mut catalog);
         }
-        Ok(catalog)
+        Ok(self.follow_help(catalog).await)
     }
 
     fn executor(&self) -> &ExecutorRef {

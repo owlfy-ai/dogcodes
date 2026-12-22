@@ -1,5 +1,5 @@
 //! The Bot reply is the durable subscription. A return is a separate,
-//! tool-free turn: reports can never authorize further work.
+//! receipt for a principal's final decision, or a tool-free legacy summary.
 use super::{
     bot::{clip, fingerprint},
     runtime::OrchestratorRuntime,
@@ -34,19 +34,33 @@ impl Core {
             let w = self.workflow(&id).await?;
             if w.status != Status::Completed
                 || w.actor != ActorRef::LocalUser
-                || w.plan.supervision.is_some()
                 || w.plan.delivery.is_some()
                 || w.plan.schedule.is_some()
-                || p["response"]["wake"]["plan"] != fingerprint(&json!(w.plan))
-                || !self.coordinating.lock().await.insert(id.clone())
+                || p["response"]["wake"]["plan"]
+                    != w.desk
+                        .as_ref()
+                        .and_then(|d| d.initial_plan_hash.clone())
+                        .unwrap_or_else(|| fingerprint(&json!(w.plan)))
             {
+                continue;
+            }
+            // Publishing the final decision can wake us before the consultation
+            // has released its lease. Keep the durable receipt pending.
+            if !self.coordinating.lock().await.insert(id.clone()) {
+                self.bot_returns.store(true, Ordering::Release);
                 continue;
             }
             let core = self.clone();
             tokio::spawn(async move {
                 let owner = w.plan.bot_id.as_deref();
                 let key = format!("bot:return:{id}:{}", w.version);
-                let result = core.summarize_workers(&w, &event).await.ok();
+                let result = if let Some(desk) = &w.desk {
+                    desk.history
+                        .last()
+                        .map(|r| core.redactor.redact(&r.decision.summary).text)
+                } else {
+                    core.summarize_workers(&w, &event).await.ok()
+                };
                 // Persist an empty receipt on refusal / quota failure too.
                 // Never spin up a paid retry loop or change workflow status.
                 let payload = json!({"origin":event.sequence,"workflowId":id,"version":w.version,"text":result});

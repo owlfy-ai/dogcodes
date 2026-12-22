@@ -1,10 +1,14 @@
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
-import type { CoreClient } from "@dogcodes/protocol";
+import type { CoreClient, ExecutorRef } from "@dogcodes/protocol";
+import { executorKey } from "../agentOptions";
+import { enabledAgents, useAgentPreferences } from "../agentPreferences";
+import { AgentIcon, providerLabel } from "../agentPresentation";
 import { useI18n } from "../i18n";
 import { botCopy } from "../i18n/bot";
 import { assistantCopy } from "../i18n/workflowAssistant";
 import { FloatingPopover } from "../FloatingPopover";
+import type { Settings } from "./BotSettings";
 import type { Workflow, WorkflowRequest } from "./types";
 
 import { BotAvatar } from "./BotAvatar";
@@ -40,6 +44,18 @@ export function BotTools({ target, children }: { target?: HTMLElement | null; ch
 }
 
 type Identity = { id: string | null; name: string; avatar?: number | null };
+type BotSummary = { purpose: string; providerId: string | null; model: string | null };
+
+function summarizeProfile(profile?: Settings["profile"]): BotSummary {
+  const purpose = [profile?.persona, profile?.systemPrompt]
+    .map((part) => (typeof part === "string" ? part.trim() : ""))
+    .filter(Boolean)
+    .join(" ")
+    .replace(/\s+/g, " ");
+  const providerId = profile?.executor?.providerId ?? null;
+  const model = providerId && typeof profile?.model === "string" && profile.model.trim() ? profile.model.trim() : null;
+  return { purpose, providerId, model };
+}
 
 export function botRequest(client: CoreClient, botId?: string | null): WorkflowRequest {
   return <T,>(call: Record<string, unknown>) =>
@@ -58,6 +74,7 @@ export function BotEntry({ client, active, name, onName, selected, open, create,
 }) {
   const { resolvedLanguage } = useI18n();
   const c = botCopy(resolvedLanguage);
+  const preferences = useAgentPreferences();
   const [revision, refresh] = useState(0);
   useEffect(() => {
     const update = () => refresh(n => n + 1);
@@ -65,16 +82,50 @@ export function BotEntry({ client, active, name, onName, selected, open, create,
     return () => window.removeEventListener("dogcodes:bot-profile", update);
   }, []);
   const [bots, setBots] = useState<Identity[]>([{ id: null, name: "DogCodes" }]);
+  const [summaries, setSummaries] = useState<Record<string, BotSummary>>({});
+  const [automaticProvider, setAutomaticProvider] = useState<string | null>(null);
   useEffect(() => {
     let alive = true;
-    void client.workflow?.<Identity[]>({ type: "bots" }).then((rows) => {
-      if (!alive || !Array.isArray(rows) || !rows.length) return;
-      setBots(rows);
-      const current = rows.find((row) => row.id === selected);
-      if (current) onName(current.name);
-    }).catch(() => {});
+    void Promise.all([
+      client.workflow?.<Identity[]>({ type: "bots" }).catch(() => null),
+      client.workflow?.<{ choices?: ExecutorRef[]; automatic?: ExecutorRef | null }>({
+        type: "bot",
+        request: { action: "runtimes" },
+      }).catch(() => null),
+    ]).then(async ([rows, runtimes]) => {
+      if (!alive) return;
+      const choices = Array.isArray(runtimes?.choices) ? runtimes.choices : [];
+      const enabled = enabledAgents(choices, (item) => item.providerId, preferences);
+      const automatic = enabled.find((item) => executorKey(item) === executorKey(runtimes?.automatic)) ?? null;
+      const nextAutomatic = automatic?.providerId ?? null;
+      const list = Array.isArray(rows) && rows.length ? rows : null;
+      const targets = list ?? [{ id: null, name: "DogCodes" }];
+      const profiles = await Promise.all(
+        targets.map((bot) =>
+          botRequest(client, bot.id)<{ profile?: Settings["profile"] }>({
+            type: "bot",
+            request: { action: "profile" },
+          }).catch(() => null)
+        )
+      );
+      if (!alive) return;
+      const nextSummaries: Record<string, BotSummary> = {};
+      targets.forEach((bot, index) => {
+        const entry = profiles[index];
+        if (entry && typeof entry === "object" && entry.profile) {
+          nextSummaries[bot.id ?? "default"] = summarizeProfile(entry.profile);
+        }
+      });
+      setAutomaticProvider(nextAutomatic);
+      setSummaries(nextSummaries);
+      if (list) {
+        setBots(list);
+        const current = list.find((row) => row.id === selected);
+        if (current) onName(current.name);
+      }
+    });
     return () => { alive = false; };
-  }, [client, selected, revision, onName]);
+  }, [client, selected, revision, preferences, onName]);
   return (
     <section className="history-section bot-section" aria-label={c.bots}>
       <header className="history-section-header">
@@ -84,19 +135,22 @@ export function BotEntry({ client, active, name, onName, selected, open, create,
         </button>
       </header>
       {bots.map((bot) => <BotRow key={bot.id ?? "default"} client={client} botId={bot.id} avatar={bot.avatar ?? undefined}
+        summary={summaries[bot.id ?? "default"]} automaticProvider={automaticProvider}
         active={active && selected === bot.id} name={selected === bot.id ? name : bot.name}
         open={() => open(bot)} />)}
     </section>
   );
 }
 
-function BotRow({ client, active, botId, name, open, avatar }: {
+function BotRow({ client, active, botId, name, open, avatar, summary, automaticProvider }: {
   avatar?: number;
+  summary?: BotSummary;
+  automaticProvider?: string | null;
   client: CoreClient; active: boolean; botId: string | null; name: string; open: () => void;
 }) {
-  const { resolvedLanguage } = useI18n(),
-    c = botCopy(resolvedLanguage),
-    a = assistantCopy(resolvedLanguage);
+  const { resolvedLanguage: lang } = useI18n(),
+    c = botCopy(lang),
+    a = assistantCopy(lang);
   const [status, setStatus] = useState({ running: 0, attention: 0 });
   useEffect(() => {
     if (!client.workflow) return;
@@ -134,17 +188,20 @@ function BotRow({ client, active, botId, name, open, avatar }: {
       clearTimeout(timer);
     };
   }, [client, botId, active]);
+  const agentId = summary?.providerId ?? automaticProvider ?? null;
+  const detail = status.attention
+    ? status.attention + " " + c.needs
+    : status.running
+    ? status.running + " " + c.active
+    : summary?.purpose || (agentId ? summary?.model ?? providerLabel(agentId, lang) : a.assistant);
   return (
       <button type="button" className="bot-entry" aria-current={active ? "page" : undefined} onClick={open}>
         <BotAvatar avatar={avatar} />
         <span>
           <strong>{name}</strong>
           <small>
-            {status.attention
-              ? status.attention + " " + c.needs
-              : status.running
-              ? status.running + " " + c.active
-              : a.assistant}
+            {agentId && <AgentIcon providerId={agentId} size="small" />}
+            <span className="bot-entry-summary" data-tooltip={detail} data-tooltip-overflow="">{detail}</span>
           </small>
         </span>
         {status.attention > 0 && <i />}

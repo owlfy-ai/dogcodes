@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 // The Bot supplies model references from a tool result, never arbitrary model IDs.
 pub(super) fn validate(draft: Intent, text: &str, allow_write: bool) -> Result<Intent, CoreError> {
     let bad = || invalid("invalid workflow proposal");
-    if !(1..=8).contains(&draft.nodes.len())
+    if !(1..=super::scheduler::MAX_NODES).contains(&draft.nodes.len())
         || draft.goal.trim().is_empty()
         || draft
             .project_mention

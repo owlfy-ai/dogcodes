@@ -49,6 +49,7 @@ it("lists per-directory commands without running any and launches only the chose
   const onExit = vi.mocked(api.launch).mock.calls[0][4];
   await act(async () => onExit());
   expect(element.textContent).toContain("启动服务 · 已结束");
+  expect(element.querySelector('[aria-label="重启"]')).toBeNull();
   await click("启动服务"); expect(api.launch).toHaveBeenCalledTimes(2);
   await click("关闭输出 启动服务");
   expect(element.querySelectorAll('[data-terminal]')).toHaveLength(1);
@@ -237,6 +238,57 @@ it("guides users with no available Agent and still confirms before regenerating 
 
 const restoredRun = (status: "running" | "unknown") => ({ id: "restored", epoch: "epoch", projectId: "project", taskId: "task", commandId: "api", directoryIndex: 1, label: "启动服务", cwd: "/project/api", command: "go run ./cmd/server", status, exitCode: null, error: null, outputEnd: 0, createdAt: 1 });
 
+it("waits for stop and replaces only the restarted tab without changing a later selection", async () => {
+  const { api, stop } = fixture();
+  let finish!: () => void;
+  stop.mockImplementationOnce(() => new Promise<void>(resolve => { finish = resolve; }));
+  await act(async () => root.render(<ProjectRunPanel taskId="task" visible api={api} />));
+  await click("启动服务");
+  const oldExit = vi.mocked(api.launch).mock.calls[0][4];
+  await click("重启");
+  expect(stop).toHaveBeenCalledExactlyOnceWith({ waitForExit: true });
+  for (const label of ["重启", "停止", "关闭输出 启动服务"]) {
+    expect(element.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)?.disabled).toBe(true);
+  }
+  await click("重启");
+  await act(async () => oldExit());
+  await click("启动服务");
+  expect(stop).toHaveBeenCalledTimes(1);
+  expect(api.launch).toHaveBeenCalledTimes(1);
+  await click("运行本地调试");
+  await act(async () => finish());
+  expect(api.launch).toHaveBeenCalledTimes(3);
+  expect(api.launch).toHaveBeenLastCalledWith("task", catalog, 1, "api", expect.any(Function));
+  await act(async () => oldExit());
+  expect([...element.querySelectorAll('[role="tab"]')].map(tab => tab.textContent)).toEqual(["启动服务", "运行本地调试"]);
+  expect(element.querySelector('[aria-selected="true"]')?.textContent).toBe("运行本地调试");
+});
+
+it("keeps a restored tab on stop failure and allows restarting it again", async () => {
+  const { api, stop } = fixture();
+  vi.mocked(api.list).mockResolvedValue([restoredRun("running")]);
+  stop.mockRejectedValueOnce(new Error("offline"));
+  await act(async () => root.render(<ProjectRunPanel taskId="task" visible api={api} />));
+  await click("重启");
+  expect(api.launch).not.toHaveBeenCalled();
+  expect(element.querySelector('[role="alert"]')?.textContent).toContain("无法停止运行");
+  await click("重启");
+  expect(element.querySelector('[role="alert"]')).toBeNull();
+  expect(api.launch).toHaveBeenCalledExactlyOnceWith("task", catalog, 1, "api", expect.any(Function));
+  expect(element.querySelectorAll('[data-terminal]')).toHaveLength(1);
+  expect(element.querySelector('[data-terminal]')?.hasAttribute("hidden")).toBe(false);
+});
+
+it("does not stop a running command if the recipe is no longer available", async () => {
+  const { api, stop } = fixture();
+  vi.mocked(api.list).mockResolvedValue([restoredRun("running")]);
+  vi.mocked(api.get).mockResolvedValue({ ...catalog, directories: [catalog.directories[0]] });
+  await act(async () => root.render(<ProjectRunPanel taskId="task" visible api={api} />));
+  await click("重启");
+  expect(stop).not.toHaveBeenCalled();
+  expect(api.launch).not.toHaveBeenCalled();
+});
+
 it("asks before closing a running command, and stops it only when confirmed", async () => {
   const { api, stop } = fixture();
   vi.mocked(api.list).mockResolvedValue([restoredRun("running")]);
@@ -269,6 +321,7 @@ it("closes without asking when the process cannot be confirmed", async () => {
   const { api, stop } = fixture();
   vi.mocked(api.list).mockResolvedValue([restoredRun("unknown")]);
   await act(async () => root.render(<ProjectRunPanel taskId="task" visible api={api} />));
+  expect(element.querySelector('[aria-label="重启"]')).toBeNull();
   await click("关闭输出 启动服务");
   expect(document.querySelector("dialog[open]")).toBeNull();
   expect(stop).toHaveBeenCalledTimes(1); expect(element.querySelectorAll('[data-terminal]')).toHaveLength(0);
@@ -366,7 +419,7 @@ it("offers a command's actions on right click, and leaves its rename field to th
   const tab = element.querySelector(".project-run-output-tabs .tab-bar-tab")!;
   await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
   await rightClick(tab);
-  expect(labels()).toEqual(["复制命令", "停止运行", "关闭"]);
+  expect(labels()).toEqual(["复制命令", "重启", "停止运行", "关闭"]);
   await choose("停止运行");
   expect(stop).toHaveBeenCalledTimes(1);
 

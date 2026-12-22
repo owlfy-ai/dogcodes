@@ -50,6 +50,7 @@ pub(super) fn binding(turn: &Turn<'_>, runtime: &OrchestratorRuntime, system: &s
         runtime.thinking,
         projects,
         turn.scope,
+        turn.returns,
         turn.selected.map(|w| &w.id),
         turn.prompt["autonomy"],
         turn.prompt["referenceNotes"]
@@ -88,4 +89,50 @@ impl Slot {
             }
         });
     }
+}
+
+// A coordinator session is keyed by workflow, never by the visible chat.
+// Only a committed decision may become context for the next wake.
+#[derive(Default)]
+pub(crate) struct WorkflowSessions(
+    Mutex<std::collections::HashMap<agent_domain::WorkflowId, Slot>>,
+);
+impl WorkflowSessions {
+    pub(super) fn slot(&self, id: &agent_domain::WorkflowId) -> Slot {
+        self.0
+            .lock()
+            .expect("workflow sessions")
+            .entry(id.clone())
+            .or_default()
+            .clone()
+    }
+    pub(super) fn retain_active(&self, workflows: &[agent_protocol::workflow::Workflow]) {
+        self.0.lock().expect("workflow sessions").retain(|id, _| {
+            workflows
+                .iter()
+                .any(|w| &w.id == id && w.status == agent_protocol::workflow::Status::Active)
+        });
+    }
+}
+
+pub(super) fn lead_binding(
+    w: &agent_protocol::workflow::Workflow,
+    runtime: &OrchestratorRuntime,
+    system: &str,
+    docs: &str,
+    notes: &serde_json::Value,
+) -> String {
+    fingerprint(&json!([
+        w.id,
+        w.plan.bot_id,
+        w.plan.project_id,
+        w.plan.project_version,
+        w.plan.supervision,
+        runtime.executor,
+        runtime.model,
+        runtime.thinking,
+        system,
+        docs,
+        notes
+    ]))
 }

@@ -1062,7 +1062,9 @@ export const uiDe: UiMessages = {
     currentTooltip: "Berechtigungen: {label}",
     defaultPermission: "Standardberechtigungen",
     description: {
+      antigravityAcceptEdits: "Akzeptiert Dateiänderungen im Arbeitsbereich automatisch; andere Aktionen werden weiterhin angefragt.",
       antigravityApprovals: "Erforderliche Werkzeugfreigaben werden hier angefragt.",
+      antigravityAuto: "Führt Änderungen und sichere Befehle automatisch aus; fragt vor unumkehrbaren Aktionen.",
       antigravityPlan: "Verwendet den nativen Planmodus von Antigravity. Erforderliche Freigaben werden hier angefragt.",
       antigravitySkip: "Erlaubt Antigravity-Tool-Aktionen automatisch.",
       claudeAcceptEdits: "Erlaubt Dateibearbeitungen; andere geschützte Aktionen erfordern weiterhin eine Freigabe.",
@@ -1126,6 +1128,7 @@ export const uiDe: UiMessages = {
     settings: "Berechtigungen",
     title: "Berechtigungsrichtlinie",
     unavailable: "Berechtigungen nicht verfügbar",
+    unverified: "Nicht geprüft: Der Agent hat diesen Modus neu hinzugefügt; DogCodes kann ihn noch nicht verwenden.",
   },
   projectActions: {
     label: "Projektaktionen für {name}",
@@ -1246,6 +1249,7 @@ export const uiDe: UiMessages = {
     reloadFailed: "Die neuesten Ausführungsbefehle konnten nicht gelesen werden. Bitte erneut versuchen.",
     rename: "Umbenennen",
     renameItem: "{label} umbenennen",
+    restart: "Neu starten",
     running: "Läuft",
     runningCommands: "Laufende Befehle",
     saveFailed: "Ausführungsbefehle konnten nicht gespeichert werden. Bitte erneut versuchen.",
@@ -2247,6 +2251,7 @@ export const uiDe: UiMessages = {
     stopBeforeDelete: "Vor dem Löschen der Unterhaltung Hauptaufgabe und Review stoppen.",
     stopBeforeChangingDirectory: "Vor dem Ändern des Verzeichnisses laufende Aufgaben und Reviews dieses Projekts stoppen.",
     noReviewPermissionMode: "Der Agent bietet keinen regulären Berechtigungsmodus für Reviews an.",
+    permissionModeNotImplemented: "Diese Version des Agenten unterstützt den gewählten Berechtigungsmodus noch nicht, daher wurde der Lauf angehalten. Wählen Sie einen anderen Modus und versuchen Sie es erneut.",
     permissionPolicyUnsupported: "Der aktuelle Agent unterstützt die gewählte Berechtigungsrichtlinie nicht.",
     permissionModeUnconfirmed: "Der Agent hat den Berechtigungsmodus nicht bestätigt.",
     missingSymbol: "{name} fehlt",

@@ -513,6 +513,7 @@ impl SessionProcess {
 }
 
 pub struct ClaudeDriver {
+    help_modes: driver_api::permission_help::HelpModes,
     startup_catalogs: std::sync::Mutex<driver_api::models::StartupCatalogs>,
     executor: ExecutorRef,
     executable: TargetExecutable,
@@ -540,6 +541,7 @@ impl ClaudeDriver {
         resume_capability: SessionResumeCapability,
     ) -> Result<Self, agent_domain::DomainError> {
         Ok(Self {
+            help_modes: driver_api::permission_help::HelpModes::default(),
             startup_catalogs: std::sync::Mutex::default(),
             executor: ExecutorRef {
                 provider_id: ProviderId::parse(provider_id)?,
@@ -563,6 +565,33 @@ impl ClaudeDriver {
             ready_connection: Arc::new(tokio::sync::Mutex::new(None)),
             quota: Arc::new(ClaudeQuotaState::default()),
         })
+    }
+
+    /// The control protocol reports only the current mode, so the full list
+    /// comes from `--help`. Without a known release there is nothing to follow.
+    async fn help_modes(&self) -> Option<&[String]> {
+        self.native_version.as_ref()?;
+        self.help_modes.read(&self.executable, ENV_ALLOWLIST).await
+    }
+    async fn follow_help(
+        &self,
+        catalog: driver_api::PermissionCatalog,
+    ) -> driver_api::PermissionCatalog {
+        match self.help_modes().await {
+            Some(modes) => catalog.reconciled(
+                "claude-code",
+                &driver_api::PermissionCatalog::listed(modes.iter().map(String::as_str)),
+            ),
+            None => catalog,
+        }
+    }
+
+    async fn follow_help_at_startup(&self) {
+        let startup = self.startup_catalogs.lock().unwrap().permissions.take();
+        if let Some(permissions) = startup {
+            let permissions = self.follow_help(permissions).await;
+            self.startup_catalogs.lock().unwrap().permissions = Some(permissions);
+        }
     }
 
     async fn acquire_session(
@@ -745,8 +774,10 @@ impl ClaudeDriver {
         )
         .map_err(|_| DriverError::Protocol("invalid Claude installation".into()))?;
         driver.executor.account_id = account.map(|(id, _)| id);
-        let connection = readiness::connect(&driver).await?;
-        *driver.ready_connection.lock().await = Some(connection);
+        // Read side by side, so following the CLI's mode list adds no startup time.
+        let (connection, _) = tokio::join!(readiness::connect(&driver), driver.help_modes());
+        *driver.ready_connection.lock().await = Some(connection?);
+        driver.follow_help_at_startup().await;
         Ok(driver)
     }
 
@@ -927,12 +958,10 @@ async fn spawn_selected(
                 .arg("--system-prompt-file")
                 .arg(agent_runtime::external_path(path));
         }
-        command.args([
-            "--no-session-persistence",
-            "--disable-slash-commands",
-            "--max-turns",
-            if app_mcps.is_empty() { "1" } else { "16" },
-        ]);
+        command.args(["--no-session-persistence", "--disable-slash-commands"]);
+        if app_mcps.is_empty() {
+            command.args(["--max-turns", "1"]);
+        }
     }
     if analysis_only || tool_free {
         let mut settings = json!({"disableAllHooks":true});
@@ -1879,10 +1908,11 @@ impl AgentDriver for ClaudeDriver {
         workspace: Option<&str>,
     ) -> Result<driver_api::PermissionCatalog, DriverError> {
         let (_, auto) = models::read_with_auto(self, workspace).await?;
-        Ok(driver_api::permissions::claude_for(
+        let catalog = driver_api::permissions::claude_for(
             auto,
             bypass_permissions_available(&self.executable.target),
-        ))
+        );
+        Ok(self.follow_help(catalog).await)
     }
     fn executor(&self) -> &ExecutorRef {
         &self.executor
@@ -2899,36 +2929,62 @@ done
 
     #[cfg(unix)]
     #[tokio::test]
-    async fn planner_disables_native_tools_commands_hooks_mcp_and_persistence() {
+    async fn planner_isolated_with_turn_limit_only_for_tool_free_sessions() {
         use std::os::unix::fs::PermissionsExt;
-        let dir = tempfile::tempdir().unwrap();
-        let script = dir.path().join("claude-analysis");
-        std::fs::write(&script, "#!/bin/sh\nprintf '%s\\n' \"$@\" > argv.tmp\n/bin/mv argv.tmp argv.txt\nwhile IFS= read -r line; do :; done\n").unwrap();
-        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let driver = test_driver(script);
-        assert!(driver.supports_tool_free_session());
-        let session = driver
-            .create_tool_free_session(dir.path().to_str().unwrap(), Some("planner-test"), None)
+        for planning in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let script = dir.path().join("claude-analysis");
+            std::fs::write(&script, "#!/bin/sh\nprintf '%s\\n' \"$@\" > argv.tmp\n/bin/mv argv.tmp argv.txt\nwhile IFS= read -r line; do :; done\n").unwrap();
+            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let driver = test_driver(script);
+            assert!(driver.supports_tool_free_session());
+            let cwd = dir.path().to_str().unwrap();
+            let session = if planning {
+                let server = driver_api::AppMcp {
+                    name: "dogcodes_orchestrator".into(),
+                    command: "mock-bridge".into(),
+                    args: vec![
+                        "--orchestrator-mcp".into(),
+                        "127.0.0.1:8000".into(),
+                        "fixture".into(),
+                    ],
+                    directory: cwd.into(),
+                };
+                driver
+                    .create_planning_session(cwd, None, None, "Test", Some(&server))
+                    .await
+                    .unwrap()
+            } else {
+                driver
+                    .create_tool_free_session(cwd, Some("planner-test"), None)
+                    .await
+                    .unwrap()
+            };
+            tokio::time::timeout(std::time::Duration::from_secs(3), async {
+                while !dir.path().join("argv.txt").exists() {
+                    tokio::task::yield_now().await;
+                }
+            })
             .await
             .unwrap();
-        tokio::time::timeout(std::time::Duration::from_secs(3), async {
-            while !dir.path().join("argv.txt").exists() {
-                tokio::task::yield_now().await;
+            let args = std::fs::read_to_string(dir.path().join("argv.txt")).unwrap();
+            assert!(args.contains("--tools\n\n"));
+            assert!(args.contains("--strict-mcp-config"));
+            if planning {
+                assert!(args.contains("--allowedTools\nmcp__dogcodes_orchestrator__*"));
+                assert!(!args.contains("--max-turns"));
+            } else {
+                assert!(args.contains("--mcp-config\n{\"mcpServers\":{}}"));
+                assert!(args.contains("--model\nplanner-test\n"));
+                assert!(args.contains("--max-turns\n1\n"));
             }
-        })
-        .await
-        .unwrap();
-        let args = std::fs::read_to_string(dir.path().join("argv.txt")).unwrap();
-        assert!(args.contains("--tools\n\n"));
-        assert!(args.contains("--strict-mcp-config\n--mcp-config\n{\"mcpServers\":{}}"));
-        assert!(args.contains("--setting-sources\nuser\n"));
-        assert!(args.contains("{\"disableAllHooks\":true}"));
-        assert!(args.contains("--model\nplanner-test\n"));
-        assert!(args.contains("--max-turns\n1\n"));
-        assert!(args.contains("--disable-slash-commands"));
-        assert!(args.contains("--no-session-persistence"));
-        assert!(!args.contains("--add-dir"));
-        driver.shutdown(session).await.unwrap();
+            assert!(args.contains("--setting-sources\nuser\n"));
+            assert!(args.contains("{\"disableAllHooks\":true}"));
+            assert!(args.contains("--disable-slash-commands"));
+            assert!(args.contains("--no-session-persistence"));
+            assert!(!args.contains("--add-dir"));
+            driver.shutdown(session).await.unwrap();
+        }
     }
     #[cfg(unix)]
     #[tokio::test]

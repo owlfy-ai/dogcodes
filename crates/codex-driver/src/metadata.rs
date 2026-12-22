@@ -1,6 +1,6 @@
 //! Bounded read-only helpers and a thread-free retained readiness connection.
 use super::{CodexDriver, Connection, DriverError};
-use driver_api::ModelCatalog;
+use driver_api::{ModelCatalog, PermissionCatalog};
 use futures::{FutureExt, future::BoxFuture};
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -16,6 +16,47 @@ pub(super) async fn read(driver: &CodexDriver) -> Result<ModelCatalog, DriverErr
         |connection| Box::pin(connection.model_catalog()),
     )
     .await
+}
+
+/// The permission profiles this installation allows. `None` when the answer is
+/// not a complete list.
+pub(super) async fn read_permissions(
+    driver: &CodexDriver,
+    workspace: Option<&str>,
+) -> Result<Option<PermissionCatalog>, DriverError> {
+    let params = workspace.map_or_else(|| json!({}), |cwd| json!({"cwd":cwd}));
+    query(
+        driver,
+        driver.catalog_probe.clone(),
+        "permission profiles",
+        true,
+        move |connection| {
+            Box::pin(async move {
+                // A release without this method is still a healthy connection.
+                Ok(connection
+                    .request("permissionProfile/list", params)
+                    .await
+                    .ok()
+                    .and_then(|exchange| permission_profiles(&exchange.result)))
+            })
+        },
+    )
+    .await
+}
+
+fn permission_profiles(result: &Value) -> Option<PermissionCatalog> {
+    if result["nextCursor"].is_string() {
+        return None;
+    }
+    // Built-in profiles start with ":"; the others are the user's own.
+    Some(PermissionCatalog::listed(
+        result["data"]
+            .as_array()?
+            .iter()
+            .filter(|profile| profile["allowed"] != false)
+            .filter_map(|profile| profile["id"].as_str())
+            .filter(|id| id.starts_with(':')),
+    ))
 }
 
 pub(super) async fn read_history(driver: &CodexDriver, id: &str) -> Result<Value, DriverError> {

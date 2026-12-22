@@ -88,13 +88,16 @@ pub(super) async fn run_text_session(
     run_text_session_typed(driver, prompt, model, lifetime, purpose, None, None)
         .await
         .map_err(|e| match e {
-            TextError::Stale | TextError::Quota(_) => "backendText.m51c64e3f".into(),
+            TextError::Stale | TextError::Quota(_) | TextError::Incomplete => {
+                "backendText.m51c64e3f".into()
+            }
             TextError::Other(s) => s,
         })
 }
 
 pub(super) enum TextError {
     Stale,
+    Incomplete,
     Quota(Option<i64>),
     Other(String),
 }
@@ -148,6 +151,7 @@ pub(super) async fn run_text_session_typed(
             .map_err(|e| e.to_string())?
             .unwrap_or(driver)
     };
+    let bot = matches!(purpose, TextPurpose::Bot { .. });
     let planning = matches!(
         &purpose,
         TextPurpose::Bot {
@@ -226,7 +230,14 @@ pub(super) async fn run_text_session_typed(
     };
     let handle = session.handle().clone();
     let cwd = session.directory().to_string_lossy().into_owned();
-    let result = tokio::time::timeout(std::time::Duration::from_mins(2), async {
+    let local = std::sync::Mutex::new(SummaryText::observed());
+    let buffer = preview.unwrap_or(&local);
+    let activity = if planning {
+        buffer.lock().expect("text session").subscribe()
+    } else {
+        None
+    };
+    let result = with_idle_timeout(std::time::Duration::from_mins(2), activity, async {
         let mut request = PromptRequest {
             attachments: images,
             permission_mode: None,
@@ -250,20 +261,34 @@ pub(super) async fn run_text_session_typed(
             }
             other => other?,
         };
-        let local = std::sync::Mutex::default();
-        let buffer = preview.unwrap_or(&local);
+        buffer.lock().expect("text session").bot = bot;
+        let too_long = |reason| {
+            if planning {
+                agent_runtime::record_diagnostic("bot_stream", "text_limit");
+                TextError::Incomplete
+            } else {
+                TextError::Other(reason)
+            }
+        };
         while let Some(event) = stream.next().await {
             let mut text = buffer.lock().expect("text session");
-            let event = event?;
+            let event = match event {
+                Err(driver_api::DriverError::Disconnected(_)) if planning => {
+                    return Err(TextError::Incomplete);
+                }
+                other => other?,
+            };
             if matches!(
                 event,
-                DriverEvent::TextDelta { .. } | DriverEvent::Presentation { .. }
+                DriverEvent::TextDelta { .. }
+                    | DriverEvent::Presentation { .. }
+                    | DriverEvent::ToolStarted { .. }
             ) {
                 text.notify();
             }
             match event {
                 DriverEvent::TextDelta { text: delta, .. } => {
-                    text.push_legacy(&delta)?;
+                    text.push_legacy(&delta).map_err(too_long)?;
                 }
                 DriverEvent::Presentation { item_id, data } => {
                     if data["sessionId"]
@@ -276,7 +301,7 @@ pub(super) async fn run_text_session_typed(
                         continue;
                     }
                     match data["type"].as_str() {
-                        Some("message") => text.push_message(item_id, &data)?,
+                        Some("message") => text.push_message(item_id, &data).map_err(too_long)?,
                         Some("tool") if planning && data["name"] == "inspect_project" => {
                             text.reading_project = true;
                         }
@@ -308,10 +333,21 @@ pub(super) async fn run_text_session_typed(
                 _ => {}
             }
         }
-        Err("backendText.m71dc68c9".into())
+        if planning {
+            Err(TextError::Incomplete)
+        } else {
+            Err("backendText.m71dc68c9".into())
+        }
     })
     .await
-    .unwrap_or_else(|_| Err("backendText.m51d71498".into()));
+    .unwrap_or_else(|_| {
+        if planning {
+            agent_runtime::record_diagnostic("bot_stream", "timeout");
+            Err(TextError::Incomplete)
+        } else {
+            Err("backendText.m51d71498".into())
+        }
+    });
     if result.is_ok()
         && let Some(slot) = resident
     {
@@ -322,10 +358,30 @@ pub(super) async fn run_text_session_typed(
     result
 }
 
+// Keep the same inference alive while the provider streams or uses MCP.
+// One-shot text sessions without tools retain the original wall-clock limit.
+async fn with_idle_timeout<F: std::future::Future>(
+    idle: std::time::Duration,
+    mut activity: Option<tokio::sync::watch::Receiver<u64>>,
+    work: F,
+) -> Result<F::Output, tokio::time::error::Elapsed> {
+    tokio::pin!(work);
+    if let Some(rx) = &mut activity {
+        loop {
+            tokio::select! {
+                result = tokio::time::timeout(idle, &mut work) => return result,
+                changed = rx.changed() => if changed.is_err() { break; },
+            }
+        }
+    }
+    tokio::time::timeout(idle, work).await
+}
+
 // ACP adapters publish normalized messages rather than the legacy TextDelta stream.
 // Keep snapshots separate from deltas, and do not duplicate providers that publish both.
 #[derive(Default)]
 pub(super) struct SummaryText {
+    bot: bool,
     changes: Option<tokio::sync::watch::Sender<u64>>,
     pub(super) reading_project: bool,
     legacy: String,
@@ -380,7 +436,7 @@ impl SummaryText {
             .legacy
             .len()
             .max(self.messages.values().map(String::len).sum())
-            > 16000
+            > if self.bot { 64 * 1024 } else { 16000 }
         {
             Err("backendText.me22caa1a".into())
         } else {
@@ -435,7 +491,42 @@ fn lowest_thinking(options: &[driver_api::ThinkingOption]) -> Option<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn planning_renews_deadline_without_restarting_the_inference() {
+        use tokio::time::{Duration, sleep};
+        let idle = Duration::from_secs(120);
+        let progress = SummaryText::observed();
+        let answer = with_idle_timeout(idle, progress.subscribe(), async {
+            for _ in 0..3 {
+                sleep(Duration::from_secs(90)).await;
+                progress.notify();
+            }
+            "complete"
+        })
+        .await;
+        assert_eq!(answer.unwrap(), "complete");
+        assert!(
+            with_idle_timeout(idle, progress.subscribe(), std::future::pending::<()>())
+                .await
+                .is_err()
+        );
+    }
+
     use driver_api::ThinkingOption;
+    #[test]
+    fn long_bot_answers_do_not_relax_commit_summary_limits() {
+        let mut text = SummaryText {
+            bot: true,
+            ..Default::default()
+        };
+        let long = "界".repeat(6000);
+        text.push_legacy(&long).unwrap();
+        assert_eq!(text.finish().unwrap(), long);
+        assert!(text.push_legacy(&"x".repeat(64 * 1024)).is_err());
+        assert!(SummaryText::default().push_legacy(&long).is_err());
+    }
+
     #[test]
     fn normalized_deltas_snapshots_and_dual_events_are_not_duplicated() {
         let mut text = SummaryText::default();

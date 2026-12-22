@@ -1062,7 +1062,9 @@ export const uiPtBR: UiMessages = {
     currentTooltip: "Permissões: {label}",
     defaultPermission: "Permissões padrão",
     description: {
+      antigravityAcceptEdits: "Aceita automaticamente edições de arquivos no espaço de trabalho; as demais ações continuam pedindo aprovação.",
       antigravityApprovals: "As ações de ferramentas que precisam de aprovação aparecem aqui.",
+      antigravityAuto: "Executa automaticamente edições e comandos seguros; pergunta antes de ações irreversíveis.",
       antigravityPlan: "Usa o modo de plano nativo do Antigravity. As ações que precisam de aprovação aparecem aqui.",
       antigravitySkip: "Permite automaticamente as ações de ferramentas do Antigravity.",
       claudeAcceptEdits: "Permite edições de arquivos; outras ações protegidas ainda precisam de aprovação.",
@@ -1126,6 +1128,7 @@ export const uiPtBR: UiMessages = {
     settings: "Permissões",
     title: "Política de permissões",
     unavailable: "Permissões indisponíveis",
+    unverified: "Não verificado: o agente adicionou este modo e o DogCodes ainda não pode usá-lo.",
   },
   projectActions: {
     label: "Ações do projeto {name}",
@@ -1246,6 +1249,7 @@ export const uiPtBR: UiMessages = {
     reloadFailed: "Não foi possível ler os comandos de execução mais recentes. Tente novamente.",
     rename: "Renomear",
     renameItem: "Renomear {label}",
+    restart: "Reiniciar",
     running: "Em execução",
     runningCommands: "Comandos em execução",
     saveFailed: "Não foi possível salvar os comandos de execução. Tente novamente.",
@@ -2247,6 +2251,7 @@ export const uiPtBR: UiMessages = {
     stopBeforeDelete: "Pare a tarefa principal e a revisão antes de excluir esta conversa.",
     stopBeforeChangingDirectory: "Pare as tarefas e revisões em execução neste projeto antes de alterar o diretório.",
     noReviewPermissionMode: "O agente não oferece um modo de permissão comum que possa ser usado na revisão.",
+    permissionModeNotImplemented: "Esta versão do agente não implementa o modo de permissão escolhido, por isso a execução foi interrompida. Escolha outro modo de permissão e tente novamente.",
     permissionPolicyUnsupported: "O agente atual não oferece suporte à política de permissão selecionada.",
     permissionModeUnconfirmed: "O agente não confirmou o modo de permissão.",
     missingSymbol: "Falta {name}",

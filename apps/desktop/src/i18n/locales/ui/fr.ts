@@ -1062,7 +1062,9 @@ export const uiFr: UiMessages = {
     currentTooltip: "Autorisations : {label}",
     defaultPermission: "Autorisations par défaut",
     description: {
+      antigravityAcceptEdits: "Accepte automatiquement les modifications de fichiers de l’espace de travail ; les autres actions demandent toujours une approbation.",
       antigravityApprovals: "Les actions d’outils nécessitant une approbation s’affichent ici.",
+      antigravityAuto: "Exécute automatiquement les modifications et les commandes sûres ; demande avant les actions irréversibles.",
       antigravityPlan: "Utilise le mode plan natif d’Antigravity. Les actions nécessitant une approbation s’affichent ici.",
       antigravitySkip: "Autorise automatiquement les actions d’outils d’Antigravity.",
       claudeAcceptEdits: "Autorise les modifications de fichiers ; les autres actions protégées nécessitent toujours une approbation.",
@@ -1126,6 +1128,7 @@ export const uiFr: UiMessages = {
     settings: "Autorisations",
     title: "Politique d’autorisations",
     unavailable: "Autorisations indisponibles",
+    unverified: "Non vérifié : l’agent a ajouté ce mode, DogCodes ne peut pas encore l’utiliser.",
   },
   projectActions: {
     label: "Actions du projet {name}",
@@ -1246,6 +1249,7 @@ export const uiFr: UiMessages = {
     reloadFailed: "Impossible de lire les dernières commandes d’exécution. Réessayez.",
     rename: "Renommer",
     renameItem: "Renommer {label}",
+    restart: "Redémarrer",
     running: "En cours",
     runningCommands: "Commandes en cours",
     saveFailed: "Impossible d’enregistrer les commandes d’exécution. Réessayez.",
@@ -2247,6 +2251,7 @@ export const uiFr: UiMessages = {
     stopBeforeDelete: "Arrêtez la tâche principale et la revue avant de supprimer cette conversation.",
     stopBeforeChangingDirectory: "Arrêtez les tâches et revues en cours dans ce projet avant de changer son dossier.",
     noReviewPermissionMode: "L'agent ne propose aucun mode d'autorisation standard utilisable pour la revue.",
+    permissionModeNotImplemented: "Cette version de l’agent ne prend pas en charge le mode d’autorisation choisi ; l’exécution a été arrêtée. Choisissez un autre mode et réessayez.",
     permissionPolicyUnsupported: "L'agent actuel ne prend pas en charge la politique d'autorisation sélectionnée.",
     permissionModeUnconfirmed: "L'agent n'a pas confirmé le mode d'autorisation.",
     missingSymbol: "{name} est absent",

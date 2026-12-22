@@ -148,10 +148,14 @@ impl Core {
             ));
         }
         let catalog = self.permission_catalog(&node.executor, task).await?;
+        let mode_id = driver_api::permissions::current_mode_id(
+            node.executor.provider_id.as_str(),
+            &node.permission_mode,
+        );
         let mode = catalog
             .modes
             .iter()
-            .find(|m| m.id == node.permission_mode)
+            .find(|m| m.id == mode_id && !m.unverified)
             .ok_or_else(|| invalid("permission mode unavailable"))?;
         if mode.dangerous && (!full_access || node.access == Access::ReadOnly) {
             return Err(invalid("workflow permission mismatch"));
@@ -256,12 +260,13 @@ impl Core {
     pub async fn reconcile_workflows(self: &Arc<Self>) -> Result<usize, CoreError> {
         self.resume_bot_returns().await?;
         let workflows = self.workflows(true).await?;
+        self.lead_sessions.retain_active(&workflows);
         let mut available = usize::from(scheduler::MAX_PARALLEL)
             .saturating_sub(workflows.iter().map(Workflow::occupied).sum());
         let mut advanced = 0;
         let mut first_error = None;
         for w in workflows {
-            match self.advance_workflow(&w, available).await {
+            match Box::pin(self.advance_workflow(&w, available)).await {
                 Ok(Some(claimed)) => {
                     advanced += 1;
                     if claimed {

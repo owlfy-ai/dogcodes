@@ -781,6 +781,7 @@ svg.preferences-icon { width: calc(16px * var(--ui-scale)); height: calc(16px * 
 .project-picker-search { display: flex; align-items: center; gap: 8px; padding: 0 14px; border-bottom: 1px solid var(--line); color: var(--muted); }
 .project-picker-search svg { width: 15px; height: 15px; flex: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; }
 .project-picker-search input { flex: 1; min-width: 0; padding: 12px 0; border: 0; border-radius: 0; outline: none; background: transparent; color: var(--text, inherit); font: inherit; font-size: calc(13px * var(--ui-scale)); }
+.project-picker-search input:focus, .project-picker-search input:focus-visible { outline: none; }
 .project-picker-search input::placeholder { color: var(--muted); }
 .project-picker-group + .project-picker-group { margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--line); }
 .project-picker-group-title { display: flex; align-items: center; gap: 6px; min-width: 0; margin: 0; padding: 6px 9px 3px; color: var(--muted); font-size: calc(11px * var(--ui-scale)); font-weight: 500; }

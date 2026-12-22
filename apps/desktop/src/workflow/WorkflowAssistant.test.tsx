@@ -169,6 +169,8 @@ function homeClient(response: Record<string, unknown> = { text: "正在执行" }
     if (call.type !== "bot") return [];
     const req = call.request as { action: string; profile: typeof settings.profile; text: string; requestId: string };
     switch (req.action) {
+      case "library":
+        return {skills:["review"], limited:false};
       case "runtimes":
         return { automatic: executor, choices: [executor, { providerId: "codex", installationId: "second" }] };
       case "profile":
@@ -511,7 +513,7 @@ it("creates a named bot with defaults and a persisted portrait in one dialog", a
   await click(submit);
   expect(onClose).toHaveBeenCalledOnce();
   expect(workflow).toHaveBeenCalledWith({type:"bot", request:{action:"save",version:0,profile:{
-    ...mockProfile.profile, name:"Atlas", avatar:3,
+    ...mockProfile.profile, name:"Atlas", avatar:3, executor,
   }}});
 });
 
@@ -530,7 +532,7 @@ it("reopens an existing sheepdog portrait and saves a different breed when editi
   await click(buttonNamed("腊肠犬"));
   await click(document.querySelector("dialog button[type=submit]")!);
   expect(workflow).toHaveBeenLastCalledWith({ type: "bot", request: {
-    action: "save", version: 3, profile: { ...profile, avatar: 15 },
+    action: "save", version: 3, profile: { ...profile, avatar: 15, executor },
   }});
 });
 
@@ -605,7 +607,9 @@ it("keeps one primary model picker and does not submit a picker search", async (
   await change(takeover, "enabled");
   // Sharing with another provider is spelled out before it is saved.
   expect(document.querySelector(".bot-settings")?.textContent).toContain("会交给接手的助手");
-  expect(workflow).toHaveBeenCalledTimes(1);
+  expect(workflow).toHaveBeenCalledWith({type: "bot", request: {action: "library"}});
+  expect(workflow).toHaveBeenCalledWith({type: "bot", request: {action: "runtimes"}});
+  expect(workflow).toHaveBeenCalledTimes(2);
   await click(document.querySelector("dialog button[type=submit]")!);
   expect(workflow).toHaveBeenLastCalledWith({type: "bot", request: {
     action: "save", version: 0, profile: expect.objectContaining({ takeover: "enabled" }),
@@ -630,7 +634,7 @@ it("withdraws cross-provider consent when switching agents is turned off", async
 it("keeps a failed edit open for retry and preserves untouched settings", async () => {
   const { client, workflow } = homeClient();
   const onClose = vi.fn();
-  const profile = { ...mockProfile.profile, fullAccess: true, avatar: 5, takeover: "off" as const, recall: false };
+  const profile = { ...mockProfile.profile, executor, fullAccess: true, avatar: 5, takeover: "off" as const, recall: false };
   await act(async () => root.render(<BotSettings client={client} request={client.workflow!}
     initial={{ version: 7, profile }} onClose={onClose} />));
   await enterText("Leo", "[name=bot-name]");
@@ -650,7 +654,7 @@ it("keeps a failed edit open for retry and preserves untouched settings", async 
 it("folds a stored tone into the instructions without marking the bot as edited", async () => {
   const { client, workflow } = homeClient();
   const onClose = vi.fn();
-  const profile = { ...mockProfile.profile, persona: "简洁", systemPrompt: "审查代码" };
+  const profile = { ...mockProfile.profile, executor, persona: "简洁", systemPrompt: "审查代码" };
   await act(async () => root.render(<BotSettings client={client} request={client.workflow!}
     initial={{ version: 7, profile }} onClose={onClose} />));
   expect(document.querySelector<HTMLTextAreaElement>("[name=bot-instructions]")?.value).toBe("简洁\n审查代码");
@@ -664,7 +668,7 @@ it("folds a stored tone into the instructions without marking the bot as edited"
 
 it("keeps an older restriction until a permission is chosen", async () => {
   const { client, workflow } = homeClient();
-  const profile = { ...mockProfile.profile, autonomy: "collaborate" as const };
+  const profile = { ...mockProfile.profile, executor, autonomy: "collaborate" as const };
   await act(async () => root.render(<BotSettings client={client} request={client.workflow!}
     initial={{ version: 7, profile }} onClose={vi.fn()} />));
   const permission = document.querySelector<HTMLSelectElement>("[name=bot-execution-permission]")!;
@@ -694,7 +698,7 @@ it("keeps chat and unsaved changes intact until discard is confirmed", async () 
   expect(document.activeElement).toBe(buttonNamed("管理 Bot"));
 });
 
-it("resets the model and effort together when restoring automatic orchestration", async () => {
+it("offers native default instead of automatic routing and keeps the chosen agent", async () => {
   const { client, workflow } = homeClient();
   client.availableModels = vi.fn(async () => ({
     defaultModel: "one",
@@ -706,18 +710,24 @@ it("resets the model and effort together when restoring automatic orchestration"
   await click(buttonNamed("管理 Bot"));
   await click(buttonNamed("Bot 设置"));
   const trigger = document.querySelector<HTMLButtonElement>(".bot-settings .composer-model-trigger")!;
+  expect(trigger.textContent).toContain("Antigravity");
   await click(trigger);
+  expect(buttonNamed("自动选择")).toBeUndefined();
+  expect(buttonNamed("原生默认模型").getAttribute("aria-pressed")).toBe("true");
   await click(document.querySelector('.bot-settings .composer-model-rail [aria-label="Codex"]')!);
+  expect(buttonNamed("原生默认模型").getAttribute("aria-pressed")).toBe("false");
   await click(buttonNamed("Model One"));
   await click(document.querySelector(".bot-settings .composer-model-efforts button")!);
   expect(trigger.textContent).toContain("Model One");
   expect(trigger.textContent).toContain("低");
   await click(trigger);
-  await click(buttonNamed("自动选择"));
+  expect(buttonNamed("自动选择")).toBeUndefined();
+  await click(buttonNamed("原生默认模型"));
+  expect(trigger.textContent).toContain("Codex");
   await click(document.querySelector("dialog button[type=submit]")!);
   expect(workflow).toHaveBeenCalledWith({
     type: "bot",
-    request: { action: "save", version: 0, profile: { ...mockProfile.profile, thinking: null } },
+    request: { action: "save", version: 0, profile: { ...mockProfile.profile, executor: { providerId: "codex", installationId: "second" }, thinking: null } },
   });
 });
 
@@ -900,6 +910,8 @@ it("shows the directory before starting the exact proposal by request ID", async
 
 it.each([
   ["mcp_unavailable", "无法连接编排工具"],
+  ["stream_interrupted", "回复中途断开"],
+  ["unavailable", "这次未能获取回复"],
   ["response_format", "未能生成完整答复"],
   ["runtime_unavailable", "推理强度不可用"],
   ["project_required", "未能确定项目"],
@@ -976,6 +988,30 @@ it.each([
   expect(alert).toContain(message);
   expect(alert).toContain("未派发任务");
   expect(alert).not.toContain("补充目标");
+});
+
+it("shows the lead checking a new investigation without a delivery settings panel", async () => {
+  const { flow, add, render, step } = inlineRun(false);
+  flow.plan.nodes[0].inputs = ["n1"];
+  flow.plan.nodes.reverse();
+  flow.plan.supervision = { executor: flow.plan.nodes[0].executor } as Plan["supervision"];
+  flow.desk = {
+    turns: 2, attention: null,
+    history: [{ at: 10, wake: { ticket: 1, signal: { kind: "reports" } },
+      decision: { action: "proceed", summary: "需要核查边界条件", edits: [
+        { id: "n0", template: "n1", inputs: ["n1"], instruction: "核对边界" },
+      ] } }],
+    pending: { ticket: 2, signal: { kind: "reports" } },
+  } as unknown as Workflow["desk"];
+  add("workflow.started", { workflowId: flow.id });
+  step("n1", { state: "succeeded" });
+  step("n0", { state: "succeeded" });
+  await render();
+  const added = host.querySelector('[data-node="n0"] .br-change');
+  expect(added?.textContent).toBe("新增");
+  expect(added?.getAttribute("data-tooltip")).toBe("需要核查边界条件");
+  expect(host.querySelector(".br-gate")?.textContent).toContain("核对交付内容");
+  expect(host.textContent).not.toContain("隔离开发与集成");
 });
 
 it("shows the exhausted executor and its replacement on the task card", async () => {
@@ -1385,6 +1421,95 @@ it("keeps sidebar selections and status queries scoped to the chosen bot", async
   await click(active);
   expect(open).toHaveBeenCalledWith(bot);
   expect(workflow).toHaveBeenCalledWith({type:"as_bot",botId:bot.id,call:{type:"changes",after:0}});
+});
+
+it("shows each bot's purpose and main agent icon in the sidebar subtitle", async () => {
+  const profiles: Record<string, Record<string, unknown>> = {
+    default: {
+      name: "牧羊犬",
+      persona: "",
+      systemPrompt: "负责架构评审\n与代码质量把关",
+      executor: { providerId: "claude-code", installationId: "ins_claude" },
+      model: "claude-sonnet-4-6",
+      learn: true,
+      recall: true,
+    },
+    helper: {
+      name: "办公帮手",
+      persona: "",
+      systemPrompt: "",
+      executor: { providerId: "grok", installationId: "ins_grok" },
+      model: "grok-4.7",
+      learn: true,
+      recall: true,
+    },
+    auto: {
+      name: "自动助手",
+      persona: "",
+      systemPrompt: "",
+      executor: null,
+      model: null,
+      learn: true,
+      recall: true,
+    },
+  };
+  const workflow = vi.fn(async (call: Record<string, unknown>) => {
+    if (call.type === "bots") {
+      return [
+        { id: null, name: "牧羊犬" },
+        { id: "helper", name: "办公帮手", avatar: 2 },
+        { id: "auto", name: "自动助手", avatar: 3 },
+      ];
+    }
+    if (call.type === "bot" && (call.request as { action?: string })?.action === "runtimes") {
+      return {
+        choices: [
+          { providerId: "codex", installationId: "ins_codex" },
+          { providerId: "claude-code", installationId: "ins_claude" },
+          { providerId: "grok", installationId: "ins_grok" },
+        ],
+        automatic: { providerId: "codex", installationId: "ins_codex" },
+      };
+    }
+    if (call.type === "bot" && (call.request as { action?: string })?.action === "profile") {
+      return { version: 1, profile: profiles.default };
+    }
+    if (call.type === "as_bot") {
+      const inner = call.call as Record<string, unknown>;
+      if (inner.type === "bot" && (inner.request as { action?: string })?.action === "profile") {
+        return { version: 1, profile: profiles[String(call.botId)] };
+      }
+    }
+    return { rows: [], cursor: 0, more: false };
+  });
+  await act(async () =>
+    root.render(
+      <BotEntry
+        client={{ workflow } as unknown as CoreClient}
+        name="牧羊犬"
+        onName={vi.fn()}
+        active
+        selected={null}
+        open={vi.fn()}
+        create={vi.fn()}
+      />
+    )
+  );
+  const rows = Array.from(host.querySelectorAll<HTMLButtonElement>(".bot-entry"));
+  expect(rows).toHaveLength(3);
+  expect(rows[0].querySelector(".bot-entry-summary")?.textContent).toBe("负责架构评审 与代码质量把关");
+  expect(rows[0].querySelector("small .agent-icon.agent-claude-code")).not.toBeNull();
+  expect(rows[1].querySelector(".bot-entry-summary")?.textContent).toBe("grok-4.7");
+  expect(rows[1].querySelector("small .agent-icon.agent-grok")).not.toBeNull();
+  expect(rows[2].querySelector(".bot-entry-summary")?.textContent).toBe("Codex");
+  expect(rows[2].querySelector("small .agent-icon.agent-codex")).not.toBeNull();
+  expect(host.textContent).not.toContain("全局助手");
+
+  profiles.helper = { ...profiles.helper, systemPrompt: "整理会议纪要与周报" };
+  await act(async () => {
+    window.dispatchEvent(new Event("dogcodes:bot-profile"));
+  });
+  expect(host.querySelectorAll(".bot-entry")[1].querySelector(".bot-entry-summary")?.textContent).toBe("整理会议纪要与周报");
 });
 
 it("applies linked revisions only when checked in the confirmation dialog",async()=>{
@@ -2089,4 +2214,47 @@ it("opens a finished task on its result, and explains failures without internal 
     root.render(<WorkflowDetail workflow={{ ...flow, id: "other" }} onControl={vi.fn()} onOpenTask={vi.fn()} readReport={read} />));
   expect(host.querySelector(".wf-problems")!.textContent).toContain("连接中断");
   expect(host.querySelector(".wd-result")).toBeNull();
+});
+
+it("opens the saved Bot's home without submitting the settings form", async () => {
+  const { client, workflow } = homeClient();
+  const onClose = vi.fn();
+  await act(async () => root.render(<BotSettings client={client} request={client.workflow!}
+    initial={mockProfile} onClose={onClose} />));
+  const open = document.querySelector<HTMLButtonElement>(".be-row .app-dialog-button")!;
+  expect(open.type).toBe("button");
+  await click(open);
+  expect(workflow).toHaveBeenCalledWith({ type: "bot", request: { action: "home" } });
+  expect(onClose).not.toHaveBeenCalled();
+});
+
+it("keeps disabled skills in the profile and out of exports until saved", async () => {
+  const { client, workflow } = homeClient();
+  await act(async () => root.render(<BotSettings client={client} request={client.workflow!}
+    initial={mockProfile} onClose={vi.fn()} />));
+  const skills = document.querySelector<HTMLDetailsElement>(".be-template")!;
+  expect(skills.textContent).toContain("review");
+  await click(skills.querySelector("input")!);
+  expect(document.querySelector<HTMLButtonElement>(".be-sections .be-row:last-child button")!.disabled).toBe(true);
+  await click(document.querySelector("dialog button[type=submit]")!);
+  expect(workflow).toHaveBeenLastCalledWith({type:"bot",request: {
+    action:"save", version:0, profile:expect.objectContaining({disabledSkills:["review"]})
+  }});
+});
+
+it("previews template instructions without accepting any embedded authority", async () => {
+  const { client, workflow } = homeClient();
+  await act(async () => root.render(<BotSettings client={client} request={client.workflow!} onClose={vi.fn()} />));
+  const input = document.querySelector<HTMLInputElement>(".bot-settings input[type=file]")!;
+  const template = {format:"dogcodes.bot.v1",name:"QA",instructions:"Check tests",soul:"Use fixtures",
+    skills:{verify:"Inspect reports"}, fullAccess:true,executor:{providerId:"other"},shareProjectMemory:true};
+  Object.defineProperty(input, "files",{value:[{size:256,text:async () => JSON.stringify(template)}]});
+  await act(async () => { input.dispatchEvent(new Event("change", {bubbles:true})); });
+  expect(document.querySelector(".be-template")!.textContent).toContain("Inspect reports");
+  expect(document.querySelector(".be-template")!.textContent).toContain("Use fixtures");
+  await click(document.querySelector("dialog button[type=submit]")!);
+  const request = workflow.mock.calls.at(-1)![0].request;
+  expect(request).toMatchObject({action:"import_template", profile:{name:"QA",executor,systemPrompt:"Check tests"}});
+  expect(JSON.stringify(request)).not.toContain("fullAccess");
+  expect(JSON.stringify(request)).not.toContain("shareProjectMemory");
 });

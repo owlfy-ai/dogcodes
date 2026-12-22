@@ -84,7 +84,16 @@ pub fn validate(plan: &Plan) -> Result<(), CoreError> {
     // sinks. Mixed dependency graphs must converge on one result.
     let mut pending = vec![plan.deliverable.as_str()];
     if !plan.additional_deliverables.is_empty() {
-        if plan.additional_deliverables.len() + 1 != plan.nodes.len()
+        if plan.supervision.is_some() && plan.delivery.is_none() {
+            let mut ids = BTreeSet::from([&plan.deliverable]);
+            if plan
+                .additional_deliverables
+                .iter()
+                .any(|id| !ids.insert(id))
+            {
+                return Err(invalid("duplicate report delivery"));
+            }
+        } else if plan.additional_deliverables.len() + 1 != plan.nodes.len()
             || plan.nodes.iter().any(|node| {
                 !(matches!(node.kind, NodeKind::Research | NodeKind::Propose)
                     || (plan.delivery.is_some() && node.kind == NodeKind::Implement))
@@ -221,7 +230,12 @@ fn candidate(workflow: &Workflow, node: &Node, now: i64) -> Decision {
             !matches!(
                 workflow.current(id).map(|a| &a.phase),
                 Some(Phase::Succeeded { .. })
-            )
+            ) || workflow.plan.delivery.is_none()
+                && workflow.desk.as_ref().is_some_and(|desk| {
+                    workflow
+                        .current(id)
+                        .is_none_or(|a| !desk.seen.contains(&a.task_id))
+                })
         })
         .map(str::to_owned)
         .collect();

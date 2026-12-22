@@ -60,7 +60,7 @@ fn exchange(d: &Delivery, desk: &Desk, node: &str, a: &Attempt) -> Result<Option
 }
 
 pub(super) async fn poll(core: &Core, w: &Workflow, now: i64) -> Result<Option<Signal>> {
-    let (Some(d), Some(desk), Some(policy)) = (&w.delivery, &w.desk, &w.plan.supervision) else {
+    let (Some(desk), Some(policy)) = (&w.desk, &w.plan.supervision) else {
         return Ok(None);
     };
     for n in &w.plan.nodes {
@@ -68,7 +68,9 @@ pub(super) async fn poll(core: &Core, w: &Workflow, now: i64) -> Result<Option<S
             continue;
         };
         let Some(binding) = &a.binding else { continue };
-        if let Some(mut signal) = exchange(d, desk, &n.id, a)? {
+        if let Some(d) = &w.delivery
+            && let Some(mut signal) = exchange(d, desk, &n.id, a)?
+        {
             if let Signal::Question { text, to, .. } = &mut signal {
                 if to.as_ref().is_some_and(|peer| {
                     peer == &n.id

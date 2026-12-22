@@ -13,3 +13,5 @@
 .permission-menu-header{display:flex;align-items:center;justify-content:space-between;padding:4px 9px;color:var(--muted,#888);font-size:.8125rem}
 .permission-menu-header button{display:flex;align-items:center;justify-content:center;width:28px;height:28px;border:0;border-radius:6px;background:transparent;color:inherit;cursor:pointer;padding:6px}
 .permission-menu-header button:hover{background:#8881}.permission-menu-header button:disabled{opacity:.5;cursor:default}
+
+.permission-menu>button:disabled{opacity:.55;cursor:default}

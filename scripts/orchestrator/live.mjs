@@ -10,6 +10,8 @@ const cases = new Map([
   ['center', ['live_autonomous_goal', '--center']],
   ['conflict', ['live_conflict']],
   ['continuity', ['live_continuity']],
+  ['worker', ['live_p40', 'worker']],
+  ['lead', ['live_p40', 'lead']],
   ['concurrent', ['live_p40', 'concurrent']],
   ['development', ['live_autonomous_goal']],
   ['review', ['live_project_acceptance', '--review']],
@@ -18,7 +20,7 @@ const cases = new Map([
 const [flag, only, ...extra] = process.argv.slice(2);
 if (flag !== '--run' || extra.length || (only !== undefined && !cases.has(only))) {
   console.error(
-    'Usage: node scripts/orchestrator/live.mjs --run [routing|center|conflict|continuity|concurrent|development|review|linked]'
+    'Usage: node scripts/orchestrator/live.mjs --run [' + [...cases.keys()].join('|') + ']'
   );
   console.error(
     'Uses real Codex and Claude Code quota. The review case requires DOGCODES_TEST_CEF_PROFILES.'
@@ -38,7 +40,7 @@ mkdirSync(directory, { recursive: true });
 const output = join(directory, 'p40-' + Date.now() + '.json');
 const results = [];
 for (const [name, [example, ...args]] of cases) {
-  if (only ? only !== name : ['routing', 'center', 'conflict', 'continuity'].includes(name)) continue;
+  if (only ? only !== name : ['routing', 'center', 'conflict', 'continuity', 'worker', 'lead'].includes(name)) continue;
   console.log('Running orchestrator', name);
   const start = Date.now();
   const record = { name, passed: false, startedAt: start, evidence: null };

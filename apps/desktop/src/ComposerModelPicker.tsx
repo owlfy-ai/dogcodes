@@ -36,14 +36,14 @@ const EMPTY: ModelCatalog = { models: [], defaultModel: null };
  */
 export function ComposerModelPicker({
   options, current, currentDetail, catalog, model, thinking, loading, refreshing = false, error, disabled,
-  triggerLabel, defaultLabel, resetOption, allowEffort = true, refreshDisabled = false, modelCache, versionOf, onRetry, onOpen, onSelectAgent, onChoose, onChooseDefault, onDismiss, disableUnavailable = false,
+  triggerLabel, defaultLabel, defaultSelected, allowEffort = true, refreshDisabled = false, modelCache, versionOf, onRetry, onOpen, onSelectAgent, onChoose, onChooseDefault, onDismiss, disableUnavailable = false,
   label, placeholder, triggerTooltip: tooltip, placement, open: controlledOpen, onOpenChange, returnToComposer = true, closeOnAgentSelect = false,
   showQuotaFallback = false, loadingOptions = false,
 }: {
   options: ComposerModelOption[];
   triggerLabel?: string;
   defaultLabel?: string;
-  resetOption?: { label: string; active: boolean; select: () => void };
+  defaultSelected?: boolean;
   /** Some services accept a model but no reasoning effort. */
   allowEffort?: boolean;
   current: ExecutorRef | undefined;
@@ -226,12 +226,10 @@ export function ComposerModelPicker({
               disabled={loading || refreshing || refreshDisabled} onClick={onRetry}>
               <DropdownRefreshIcon refreshing={loading || refreshing} />
             </button>} />}
-          {!searching && resetOption && <button type="button" className="composer-model-option" aria-pressed={resetOption.active}
-            onClick={() => { resetOption.select(); close(); }}>{resetOption.label}
-            {resetOption.active && <PickerCheck />}
+          {!searching && current && onChooseDefault && <button type="button" className="composer-model-option" aria-pressed={!!defaultSelected}
+            onClick={() => { onChooseDefault(current); close(); }}>{defaultLabel ?? t("modelPicker.default")}
+            {defaultSelected && <PickerCheck />}
           </button>}
-          {!searching && current && onChooseDefault && <button type="button" className="composer-model-option" aria-pressed={!model && !resetOption?.active}
-            onClick={() => { onChooseDefault(current); close(); }}>{defaultLabel ?? t("modelPicker.default")}</button>}
           {!searching && error && <p className="model-message" role="status">{t(catalog.models.length ? "modelPicker.refreshFailed" : "modelPicker.loadFailed")}</p>}
           {!searching && missingModel && !error && <p className="model-message" role="status">{t("modelPicker.modelMissing")}</p>}
           {rows.map(({ option, model: entry }) => {

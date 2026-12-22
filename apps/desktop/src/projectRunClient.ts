@@ -13,7 +13,7 @@ export interface ProjectRunCommand { id: string; label: string; command: string;
 export interface ProjectRunDirectory { path: string; status: "analyzing" | "ready" | "error"; commands: ProjectRunCommand[]; error: string | null; userModified?: boolean }
 export type ProjectRunEdit = { action: "rename"; label: string } | { action: "delete" } | { action: "pin"; pinned: boolean };
 export interface ProjectRunCatalog { projectId: string; platform: string; shell: string; generation: string; executor: ExecutorRef | null; model?: string | null; thinking?: string | null; directories: ProjectRunDirectory[] }
-export interface RunProcess { id: string; api: TerminalApi; stop: () => Promise<void> }
+export interface RunProcess { id: string; api: TerminalApi; stop: (options?: { waitForExit?: boolean }) => Promise<void> }
 function process(id: string, onExit: (info?: TerminalInfo) => void, start?: (cols: number, rows: number) => Promise<TerminalInfo>, restored?: TerminalInfo, terminal = terminalClient): RunProcess {
   let stopping = false, attempted = false, canceledBeforeStart = false;
   let opening: Promise<TerminalInfo> | undefined, closing: Promise<void> | undefined;
@@ -55,7 +55,7 @@ function process(id: string, onExit: (info?: TerminalInfo) => void, start?: (col
         receive(event); if (event.kind === "state" && terminalEnded(event.info)) onExit(event.info);
       }),
     },
-    stop: async () => {
+    stop: async ({ waitForExit = false } = {}) => {
       stopping = true;
       if (!target && opening) {
         try { await opening; } catch {
@@ -63,9 +63,21 @@ function process(id: string, onExit: (info?: TerminalInfo) => void, start?: (col
           throw new Error(t("runClient.startUnconfirmed"));
         }
       }
-      if (target) await closeTarget();
-      else if (attempted && !canceledBeforeStart) throw new Error(t("runClient.startUnconfirmed"));
-      else if (!canceledBeforeStart) onExit();
+      if (!target) {
+        if (attempted && !canceledBeforeStart) throw new Error(t("runClient.startUnconfirmed"));
+        if (!canceledBeforeStart) onExit();
+        return;
+      }
+      await closeTarget();
+      if (!waitForExit) return;
+      // Close can acknowledge "stopping" before the host reaps the process.
+      const deadline = Date.now() + 10000;
+      while (true) {
+        const info = bind(await terminal.get(id));
+        if (terminalEnded(info)) return;
+        if (info.status === "unknown" || Date.now() >= deadline) throw new Error(t("projectRun.stopFailed"));
+        await new Promise(resolve => setTimeout(resolve, 100));
+      }
     },
   };
 }

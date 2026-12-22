@@ -790,7 +790,9 @@ export interface ModelOption {
 }
 export interface ModelCatalog { models: ModelOption[]; defaultModel: string | null }
 
-export interface PermissionMode { id: string; label: string; description: string; dangerous: boolean; }
+export interface PermissionMode { id: string; label: string; description: string; dangerous: boolean;
+  /** Offered by the installed agent but not understood yet: shown, never selectable. */
+  unverified?: boolean; }
 export interface PermissionCatalog { modes: PermissionMode[]; defaultModeId: string | null; }
 
 export interface HistoryQuery { taskId: TaskId; afterSequence: number; throughSequence?: number | null; limit: number; kind: "turns" | "search" | "decisions" | "changes"; text: string }

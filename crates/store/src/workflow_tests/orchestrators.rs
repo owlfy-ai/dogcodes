@@ -18,6 +18,7 @@ def ping(argv,name='list_agents',params=None):
  host,port=argv[1].split(':')
  assert host=='127.0.0.1'
  with socket.create_connection((host,int(port)),timeout=3) as s:
+  s.settimeout(90) # match the desktop MCP bridge for tools/call
   query=dict(method='tools/call',id=1,params=dict(name=name,arguments=params or {}))
   s.sendall((json.dumps(dict(token=argv[2],query=query))+'\n').encode())
   result=json.loads(s.makefile().readline())['result']['result']
@@ -123,6 +124,14 @@ def answer(text):
  assert 'chosen' in [m['id'] for m in models[key]]
  return 'RESULT-251'
 if agent=='grok' and '-p' in args:
+ raw=sys.stdin.read()
+ data=json.loads(raw)
+ if '--deny' in args and data['user']=='interrupted':
+  assert arg('--deny')=='*' and '--allow' not in args and '--resume' not in args
+  assert data['toolResults'][-1]['result']['snippets']['README.md']=='MOBILE-483'
+  out(dict(type='text',data='MOBILE-483'))
+  out(dict(type='end',stopReason='end_turn'))
+  sys.exit(0)
  if probe:
   assert arg('--tools')=='' and arg('--permission-mode')=='dontAsk' and arg('--allow')=='mcp__dogcodes_orchestrator__*'
   home=Path(os.environ['GROK_HOME'])
@@ -130,10 +139,34 @@ if agent=='grok' and '-p' in args:
   assert '--trust' not in args and not Path('.grok/config.toml').exists()
   cfg=(home/'config.toml').read_text()
   ping(json.loads(cfg.split('args = ')[1].splitlines()[0]))
+  assert '--max-turns' not in args
+  if data['user'] in ['interrupted','draft-break','user-stop','deep-read','deep-action']:
+   key=data['projects'][0]['key']
+   first=ping(endpoint,'inspect_project',dict(projectKey=key,paths=[]))
+   second=ping(endpoint,'inspect_project',dict(projectKey=key,paths=['README.md']))
+   assert 'README.md' in first['files'] and 'files' not in second
+   if data['user'].startswith('deep-'):
+    assert 'remainingReads' not in second
+    assert ping(endpoint,'inspect_project',dict(projectKey=key,paths=['README.md']))==second
+    paths=['sample'+str(i)+'.md' for i in range(36)]
+    assert ping(endpoint,'inspect_project',dict(projectKey=key,paths=paths))['error']=='batch_too_large'
+    for idx in range(50 if data['user']=='deep-read' else 12):
+     batch=[paths[(idx+j)%36] for j in range(6 if idx<12 else 2)]
+     result=ping(endpoint,'inspect_project',dict(projectKey=key,paths=batch))
+     assert all(result['snippets'][file].startswith(file) for file in batch)
+    if data['user']=='deep-action':
+     assert ping(endpoint,'worker_start',dict(projectKey=key,agent='auto',instruction='check'))['accepted']
+    out(dict(type='text',data=second['snippets']['README.md']))
+    out(dict(type='end',stopReason='end_turn'))
+    sys.exit(0)
+   if data['user']=='draft-break':ping(endpoint,'create_plan',dict(projectKey=key,goal='check'))
+   out(dict(type='text',data='partial only'))
+   if data['user']=='user-stop':out(dict(type='end',stopReason='cancelled'))
+   sys.exit(0)
  else:assert arg('--tools')=='' and arg('--deny')=='*' and arg('--max-turns')=='1'
  assert arg('--model')=='chosen' and arg('--reasoning-effort')=='low'
  assert arg('--output-format')=='streaming-json'
- text=answer(sys.stdin.read())
+ text=answer(raw)
  out(dict(type='thought',data='PRIVATE'))
  out(dict(type='text',data=text[:3]))
  if text=='RESULT-251':
@@ -294,6 +327,49 @@ async fn bot_drivers_use_private_sessions_and_complete_the_core_tool_loop() {
                 assert_eq!(reply["reusedSession"], text == "follow");
                 assert_eq!(reply["inferences"], 1);
             }
+            let project = tempfile::tempdir().unwrap();
+            std::fs::write(project.path().join("README.md"), "MOBILE-483").unwrap();
+            for i in 0..36 {
+                let path = format!("sample{i}.md");
+                std::fs::write(
+                    project.path().join(&path),
+                    format!("{path} {}", "sample text ".repeat(360)),
+                )
+                .unwrap();
+            }
+            test_plan(&core, project.path().to_str().unwrap()).await;
+            for text in [
+                "interrupted",
+                "user-stop",
+                "draft-break",
+                "deep-read",
+                "deep-action",
+            ] {
+                let send = json!({"action":"send","requestId":agent_domain::CommandId::new(),"version":1,"text":text});
+                bot(&core, send.clone()).await.unwrap();
+                let page = wait_bot(&core).await;
+                let reply = &page["items"][0]["data"]["response"];
+                if text == "deep-action" {
+                    assert!(reply["dispatch"]["plan"].is_object(), "{reply}");
+                    continue;
+                }
+                assert!(reply.get("dispatch").is_none());
+                assert!(!reply.to_string().contains("partial only"));
+                if text == "interrupted" {
+                    assert_eq!(reply["text"], "MOBILE-483", "{reply}");
+                    assert_eq!(reply["inferences"], 2);
+                    assert_eq!(reply["recovered"], true);
+                    bot(&core, send).await.unwrap();
+                } else if text == "deep-read" {
+                    assert_eq!(reply["text"], "MOBILE-483", "{reply}");
+                    assert_eq!(reply["inferences"], 1);
+                    assert!(reply["tools"].as_array().unwrap().len() > 48);
+                } else {
+                    assert_eq!(reply["inferences"], 1, "{reply}");
+                    assert!(reply["error"].is_string());
+                }
+            }
+            assert!(core.bootstrap().await.unwrap().tasks.is_empty());
         }
         if provider == "muse" {
             let project = tempfile::tempdir().unwrap();

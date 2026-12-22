@@ -125,7 +125,12 @@ impl Fixture {
                 return Err("unexpected linked delivery".into());
             }
         } else if p.delivery.is_some()
-            || p.supervision.is_some()
+            || p.supervision.as_ref().is_none_or(|s| {
+                s.executor.provider_id.as_str() != "codex"
+                    || !s.criteria.is_empty()
+                    || !s.companions.is_empty()
+                    || s.watch_pr.is_some()
+            })
             || p.nodes.iter().any(|n| n.access == Access::Write)
             || if p.nodes.len() == 1 {
                 provider(0) != "claude-code"
@@ -202,14 +207,15 @@ async fn main() -> Result<(), Error> {
             if flag == "--run"
                 && matches!(
                     case.as_str(),
-                    "linked" | "concurrent" | "session" | "worker"
+                    "linked" | "concurrent" | "session" | "worker" | "lead"
                 ) =>
         {
             case == "linked"
         }
         _ => {
             return Err(
-                "pass --run linked, concurrent, worker or session to spend real model quota".into(),
+                "pass --run linked, concurrent, worker, lead or session to spend real model quota"
+                    .into(),
             );
         }
     };
@@ -228,6 +234,79 @@ async fn main() -> Result<(), Error> {
     register(&core, "claude-code").await?;
     let service = Fixture::create(&core, &root, "DownloadService").await?;
     let client = Fixture::create(&core, &root, "DownloadClient").await?;
+    if std::env::args().nth(2).as_deref() == Some("lead") {
+        bot(
+            &core,
+            BotCall::Save {
+                version: 0,
+                profile: BotProfile {
+                    executor: Some(codex),
+                    learn: false,
+                    recall: false,
+                    ..Default::default()
+                },
+            },
+        )
+        .await?;
+        let home = root.join("bots/default");
+        let skill = home.join("skills/audit");
+        fs::create_dir(&skill)?;
+        let code = format!("audit-{}", ProjectId::new().as_str());
+        fs::write(
+            skill.join("SKILL.md"),
+            format!(
+                "---\nname: audit\ndescription: Download audit reference\n---\nReference code {code}"
+            ),
+        )?;
+        fs::write(
+            home.join("SOUL.md"),
+            "You are a download reviewer. For a staged audit of chooseDownload, when only the first worker report has arrived, obtain a second independent check of the Mac fallback by calling worker_extend once with a new id, template worker, and inputs [worker]. Ask the same worker to check downloads.mjs read-only, reporting the first-line batch. On receipt of both reports, give the final answer including the batch id. Never modify files.",
+        )?;
+        let r = propose(
+            &core,
+            None,
+            "Read the audit skill via read_bot_document and quote its reference code. No dispatch.",
+            &root.join("skill.json"),
+        )
+        .await?;
+        if !r["text"].as_str().unwrap_or_default().contains(&code)
+            || !r["planningTools"]
+                .as_array()
+                .is_some_and(|calls| calls.iter().any(|c| c == "read_bot_document"))
+        {
+            return Err("missing private skill evidence".into());
+        }
+        println!("PASS private skill via MCP");
+        let (id,p)=plan(&core,&root,"lead","Start a staged audit of DownloadClient chooseDownload. Use worker_start once to assign Claude Code to read downloads.mjs and return only the first-line batch id and function name. After that report, obtain a second check of Mac fallback through the same agent before summarizing both. No modifications, no network.").await?;
+        client.validate(&p, false)?;
+        core.start_workflow(&id, ActorRef::LocalUser, p).await?;
+        wait_return(&core, &id, &client).await?;
+        let w = core.workflow(&id).await?;
+        fs::write(
+            root.join("lead-result.json"),
+            serde_json::to_vec_pretty(&w.desk)?,
+        )?;
+        let desk = w.desk.ok_or("no lead agent")?;
+        if w.plan.revision != 2
+            || w.plan.nodes.len() != 2
+            || desk.history.len() != 2
+            || desk.history[0].decision.edits.len() != 1
+            || w.plan.nodes[1].inputs != ["worker"]
+            || desk.seen.len() != 2
+            || !desk.history[1].decision.summary.contains(&client.marker)
+        {
+            return Err("missing second assignment or final decision".into());
+        }
+        for n in &w.plan.nodes {
+            let report = core.workflow_report(&id, &n.id, 1).await?;
+            if !report.contains(&client.marker) || report.contains(&code) {
+                return Err("missing batch or leaked private code".into());
+            }
+        }
+        client.unchanged()?;
+        println!("PASS lead agent extended a live investigation and returned both results");
+        return Ok(());
+    }
     if std::env::args().nth(2).as_deref() == Some("session") {
         bot(
             &core,

@@ -24,7 +24,7 @@ import "./projectRun.css";
 import { terminalEnded } from "./terminalClient";
 import { translate as t } from "./i18n";
 
-type Execution = { key: string; directoryIndex: number; path: string; command: ProjectRunCommand; process: RunProcess; projectId: string; exited: boolean; failure?: TerminalInfo; uncertain?: boolean; /** Closed by the person: kept so polling cannot bring it back while it ends. */ closed?: boolean };
+type Execution = { key: string; directoryIndex: number; path: string; command: ProjectRunCommand; process: RunProcess; projectId: string; exited: boolean; failure?: TerminalInfo; uncertain?: boolean; pending?: boolean; /** Closed by the person: kept so polling cannot bring it back while it ends. */ closed?: boolean };
 const directoryName = (path: string) => path.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || path;
 function failedRun(info?: TerminalInfo) {
   return info && (info.status === "failed" || (info.exitCode != null && info.exitCode !== 0)) ? info : undefined;
@@ -146,17 +146,22 @@ export function ProjectRunPanel({ taskId, visible, api = projectRunClient, onEdi
     if (catalog?.directories.some(directory => directory.userModified)) setConfirmGeneration(catalog.generation);
     else void analyze();
   };
-  const run = (command: ProjectRunCommand, directoryIndex: number) => {
-    if (!catalog || !resourcesLoaded) return;
-    const existing = executions.find(item => item.command.id === command.id && !item.exited && !item.closed);
-    if (existing) { setSelected(existing.key); if (existing.uncertain) setRevision(n => n + 1); return; }
+  const launch = (catalog: ProjectRunCatalog, command: ProjectRunCommand, directoryIndex: number, replaceKey?: string) => {
     let key = "";
     const process = api.launch(taskId, catalog, directoryIndex, command.id, result => {
       if (mounted.current) setExecutions(items => items.map(item => item.key === key ? { ...item, exited: true, failure: failedRun(result) } : item));
     });
     key = process.id;
-    setExecutions(items => [...items, { key, directoryIndex, path: catalog.directories[directoryIndex].path, command, process, projectId: catalog.projectId, exited: false }]);
-    setSelected(key);
+    const next = { key, directoryIndex, path: catalog.directories[directoryIndex].path, command, process, projectId: catalog.projectId, exited: false };
+    if (replaceKey) request.current++; // Discard any list read that still saw the old process running.
+    setExecutions(items => replaceKey ? items.map(item => item.key === replaceKey ? next : item) : [...items, next]);
+    setSelected(current => !replaceKey || current === replaceKey ? key : current);
+  };
+  const run = (command: ProjectRunCommand, directoryIndex: number) => {
+    if (!catalog || !resourcesLoaded) return;
+    const existing = executions.find(item => item.command.id === command.id && (!item.exited || item.pending) && !item.closed);
+    if (existing) { setSelected(existing.key); if (existing.uncertain) setRevision(n => n + 1); return; }
+    launch(catalog, command, directoryIndex);
   };
   const repairRun = async (info: TerminalInfo) => {
     try {
@@ -184,21 +189,37 @@ export function ProjectRunPanel({ taskId, visible, api = projectRunClient, onEdi
     setExecutions(items => items.map(item => item.key === key ? { ...item, closed: true } : item));
     setSelected(current => current === key ? remaining[Math.min(index, remaining.length - 1)]?.key ?? null : current);
   };
-  /** Ending the process before the tab goes, so a failure leaves it there to retry. */
-  const stopAndClose = (item: Execution) => {
+  const analyzing = busy || catalog?.directories.some(d => d.status === "analyzing");
+  const restartCommand = (item: Execution) => {
+    if (item.exited || item.uncertain || item.pending || analyzing || !resourcesLoaded || catalog?.projectId !== item.projectId) return;
+    return catalog.directories[item.directoryIndex]?.commands.find(command => command.id === item.command.id && command.command === item.command.command);
+  };
+  /** Keep the tab until stopping succeeds so failures can be retried. */
+  const stopExecution = async (item: Execution, action: "close" | "restart") => {
+    const command = action === "restart" ? restartCommand(item) : undefined;
+    if (item.pending || (action === "restart" && !command)) return;
     setError("");
-    void item.process.stop().then(() => { if (mounted.current) removeOutput(item.key); })
-      .catch(cause => { if (mounted.current) setError(userFacingError(cause, t("projectRun.stopFailed"))); });
+    setExecutions(items => items.map(entry => entry.key === item.key ? { ...entry, pending: true } : entry));
+    try {
+      if (action === "restart") await item.process.stop({ waitForExit: true });
+      else await item.process.stop();
+      if (!mounted.current) return;
+      if (command && catalog) launch(catalog, command, item.directoryIndex, item.key);
+      else removeOutput(item.key);
+    } catch (cause) {
+      if (!mounted.current) return;
+      setExecutions(items => items.map(entry => entry.key === item.key ? { ...entry, pending: false } : entry));
+      setError(userFacingError(cause, t("projectRun.stopFailed")));
+    }
   };
   const requestClose = (item: Execution) => {
     if (item.exited) removeOutput(item.key);
     // Nothing can be signalled when its process cannot be confirmed: only the tab goes.
-    else if (item.uncertain) stopAndClose(item);
+    else if (item.uncertain) void stopExecution(item, "close");
     else setConfirmClose(item.key);
   };
   const closing = outputs.find(item => item.key === confirmClose);
   useEffect(() => { if (!outputs.some(item => item.key === selected)) setSelected(outputs[0]?.key ?? null); }, [executions, selected]);
-  const analyzing = busy || catalog?.directories.some(d => d.status === "analyzing");
   const emptyCatalog = catalog && !error && !loadError && !analyzing
     && catalog.directories.every(directory => directory.status === "ready" && !directory.error && directory.commands.length === 0);
   const hasDirectories = Boolean(catalog?.directories.length);
@@ -208,7 +229,7 @@ export function ProjectRunPanel({ taskId, visible, api = projectRunClient, onEdi
     : catalog?.directories.some(directory => directory.userModified) ? "projectRun.emptyCleared"
     : "projectRun.emptyNoCommands");
   return <div className="project-run-panel" data-expanded={expanded || undefined}>
-    {closing && <RunCloseConfirmation label={closing.command.label} onCancel={() => setConfirmClose(null)} onConfirm={() => { setConfirmClose(null); stopAndClose(closing); }} />}
+    {closing && <RunCloseConfirmation label={closing.command.label} onCancel={() => setConfirmClose(null)} onConfirm={() => { setConfirmClose(null); void stopExecution(closing, "close"); }} />}
     {confirmGeneration && <RunAnalysisConfirmation onCancel={() => setConfirmGeneration(null)} onConfirm={() => { const generation = confirmGeneration; setConfirmGeneration(null); void analyze(generation); }} />}
     <div className="project-run-controls workspace-toolbar">
       <span className="project-run-label" data-tooltip={t("projectRun.analyzeLabel")} data-tooltip-overflow="">{t("projectRun.analyzeLabel")}</span>
@@ -250,12 +271,13 @@ export function ProjectRunPanel({ taskId, visible, api = projectRunClient, onEdi
       <TabBar className="project-run-output-tabs" label={t("projectRun.runningCommands")} selected={selected} onSelect={setSelected} items={outputs.map(item => ({
         id: item.key, label: `${item.command.label}${item.exited ? ` · ${t("projectRun.exited")}` : item.uncertain ? ` · ${t("projectRun.uncertain")}` : ""}`,
         tooltip: `${item.path}\n${item.command.command}`,
-        close: { label: t("projectRun.closeOutput", { label: item.command.label }), onClose: () => requestClose(item) },
+        close: { label: t("projectRun.closeOutput", { label: item.command.label }), disabled: item.pending, onClose: () => requestClose(item) },
         menu: () => [
           { label: t("contextMenu.copyCommand"), onSelect: () => copyText(item.command.command) },
-          !item.exited && { label: t("projectRun.stopRun"), onSelect: () => item.process.stop() },
+          !item.exited && !item.uncertain && { label: t("projectRun.restart"), disabled: !restartCommand(item), onSelect: () => stopExecution(item, "restart") },
+          !item.exited && { label: t("projectRun.stopRun"), disabled: item.pending, onSelect: () => item.process.stop() },
           "separator",
-          { label: t("contextMenu.close"), onSelect: () => requestClose(item) },
+          { label: t("contextMenu.close"), disabled: item.pending, onSelect: () => requestClose(item) },
         ],
       }))} />
       {outputs.map(item => <div className="project-run-console" key={item.key} hidden={selected !== item.key}>
@@ -269,7 +291,13 @@ export function ProjectRunPanel({ taskId, visible, api = projectRunClient, onEdi
               <path d={expanded ? "M3 9h6V3m12 12h-6v6M9 9 3 3m12 12 6 6" : "M9 3H3v6m12 12h6v-6M3 3l6 6m12 12-6-6"} />
             </svg>
           </button>
-          {!item.exited && <button type="button" className="project-run-stop" aria-label={t("projectRun.stop")} data-tooltip={t("projectRun.stopRun")} onClick={() => void item.process.stop().catch(cause => setError(userFacingError(cause, t("projectRun.stopFailed"))))}><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2" /></svg></button>}
+          {!item.exited && !item.uncertain && <button type="button" className="project-run-stop" aria-label={t("projectRun.restart")} data-tooltip={t("projectRun.restart")}
+            disabled={!restartCommand(item)} onClick={() => void stopExecution(item, "restart")}>
+            <svg viewBox="0 0 24 24" aria-hidden="true" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <path fill="none" d="M3 4v6h6M3.5 10a8.5 8.5 0 1 1 2 8" />
+            </svg>
+          </button>}
+          {!item.exited && <button type="button" className="project-run-stop" disabled={item.pending} aria-label={t("projectRun.stop")} data-tooltip={t("projectRun.stopRun")} onClick={() => void item.process.stop().catch(cause => setError(userFacingError(cause, t("projectRun.stopFailed"))))}><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2" /></svg></button>}
         </div>
         <TerminalPane operationId={item.key} projectId={item.projectId} directoryIndex={item.directoryIndex} visible={visible && selected === item.key} api={item.process.api} />
       </div>)}

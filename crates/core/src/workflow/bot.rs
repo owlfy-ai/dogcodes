@@ -33,6 +33,13 @@ pub(super) struct ReplyPreview {
 }
 
 impl ReplyPreview {
+    pub(super) fn observed() -> Self {
+        Self {
+            text: std::sync::Mutex::new(crate::commit_summary::SummaryText::observed()),
+            ..Default::default()
+        }
+    }
+
     pub(super) fn progress(&self, name: &str) {
         *self.tool.lock().expect("tool") = Some(name.to_owned());
         self.text.lock().expect("preview").notify();
@@ -49,7 +56,6 @@ impl Core {
         let preview = Arc::new(ReplyPreview {
             request_id: id.to_string(),
             provider: provider.to_owned(),
-            text: std::sync::Mutex::new(crate::commit_summary::SummaryText::observed()),
             tool: std::sync::Mutex::new(
                 context["toolResults"]
                     .as_array()
@@ -57,7 +63,7 @@ impl Core {
                     .and_then(|call| call["call"]["tool"].as_str())
                     .map(str::to_owned),
             ),
-            ..Default::default()
+            ..ReplyPreview::observed()
         });
         if let Some(turn) = self
             .bot_turn
@@ -119,6 +125,8 @@ pub struct BotProfile {
     /// Share bounded project notes, never personal or directory memories.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub share_project_memory: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub disabled_skills: Vec<String>,
     pub learn: bool,
     pub recall: bool,
 }
@@ -138,6 +146,7 @@ impl Default for BotProfile {
             thinking: None,
             autonomy: Autonomy::default(),
             share_project_memory: false,
+            disabled_skills: vec![],
             learn: true,
             recall: true,
         }
@@ -158,6 +167,14 @@ pub enum BotCall {
     VoiceVocabulary {},
     Runtimes {},
     Profile {},
+    Home {},
+    Library {},
+    ExportTemplate {},
+    ImportTemplate {
+        profile: BotProfile,
+        soul: String,
+        skills: std::collections::BTreeMap<String, String>,
+    },
     Save {
         version: u64,
         profile: BotProfile,
@@ -695,7 +712,38 @@ impl Core {
             .or_default()
             .clone();
         let turn = state.gate;
+        let mut template = None;
+        let request = match request {
+            BotCall::ImportTemplate {
+                profile,
+                soul,
+                skills,
+            } => {
+                if owner.is_none() || profile.full_access || profile.share_project_memory {
+                    return Err(invalid("new local Bot required"));
+                }
+                template = Some((soul, skills));
+                BotCall::Save {
+                    version: 0,
+                    profile,
+                }
+            }
+            other => other,
+        };
         match request {
+            BotCall::ImportTemplate { .. } => unreachable!(),
+            BotCall::ExportTemplate {} | BotCall::Library {} => {
+                let _guard = turn.try_lock().map_err(|_| invalid("bot busy"))?;
+                let (_, profile) = self.bot_profile(owner).await?;
+                let home = self.bot_home(&profile).await?;
+                if matches!(request, BotCall::Library {}) {
+                    return Ok(json!({"skills":home.skills,"limited":home.limited}));
+                }
+                if home.limited {
+                    return Err(invalid("Bot document capacity exceeded"));
+                }
+                Ok(home.template(&profile))
+            }
             BotCall::StartDirectory { request_id } => {
                 let _guard = turn.try_lock().map_err(|_| invalid("bot busy"))?;
                 Box::pin(self.start_directory(owner, origin.actor, request_id)).await
@@ -705,6 +753,12 @@ impl Core {
                 Ok(json!({"automatic":super::runtime::automatic(&choices),"choices":choices}))
             }
             BotCall::VoiceVocabulary {} => Ok(json!(self.voice_vocabulary(owner).await)),
+            BotCall::Home {} => {
+                let _guard = turn.try_lock().map_err(|_| invalid("bot busy"))?;
+                let (_, profile) = self.bot_profile(owner).await?;
+                let home = self.bot_home(&profile).await?;
+                Ok(json!({"folder":home.folder,"documents":home.docs.keys().collect::<Vec<_>>()}))
+            }
             BotCall::Profile {} => {
                 let (version, profile) = self.bot_profile(owner).await?;
                 Ok(json!({"version":version,"profile":profile}))
@@ -717,6 +771,10 @@ impl Core {
                 let _guard = turn.try_lock().map_err(|_| invalid("bot busy"))?;
                 state.resident.clear();
                 if profile.avatar.is_some_and(|id| id > LAST_BOT_AVATAR)
+                    || profile.disabled_skills.len() > 256
+                    || profile.disabled_skills.iter().any(|n| {
+                        !super::home::valid_skill(n) || self.redactor.redact(n).finding_count() > 0
+                    })
                     || profile.name.trim().is_empty()
                     || profile.name.len() > 120
                     || profile.persona.len() > 2048
@@ -740,6 +798,17 @@ impl Core {
                 if profile.executor.is_some() {
                     super::runtime::OrchestratorRuntime::resolve(self, &profile).await?;
                 }
+                if let Some((soul, skills)) = template {
+                    if self.bot_profile(owner).await?.0 != 0 {
+                        return Err(invalid("existing Bot"));
+                    }
+                    self.install_bot_template(
+                        owner.ok_or_else(|| invalid("new Bot required"))?.into(),
+                        soul,
+                        skills,
+                    )
+                    .await?;
+                }
                 let payload = json!(profile);
                 self.append_bot(
                     owner,
@@ -750,6 +819,9 @@ impl Core {
                 )
                 .await?;
                 let (version, profile) = self.bot_profile(owner).await?;
+                // The DB revision is already committed. A transient disk error
+                // must not cause the client to repeat the save.
+                let _ = self.bot_home(&profile).await;
                 Ok(json!({"version":version,"profile":profile}))
             }
             BotCall::WaitReply {
@@ -1176,11 +1248,60 @@ impl Core {
         };
         let mut references = super::memory::references(&selected);
         let memory = super::memory::indexed_context(&selected, 0);
-        let events = if origin.lan {
+        let home = if local && !origin.lan {
+            self.bot_home(profile).await?
+        } else {
+            super::home::Home::default()
+        };
+        let mut events = if origin.lan {
             vec![]
         } else {
             self.chat_context(profile.bot_id.as_deref()).await?
         };
+        let revision = home.revision();
+        let mut returns = Vec::new();
+        // Resolve by the initiating reply in this conversation, not by the
+        // time the asynchronous summary landed (possibly after a reset).
+        for event in events.iter_mut().filter(|e| e.event_type == "bot.reply") {
+            let p = &mut event.payload;
+            if let Some(previous) = p["response"]["homeRevision"].as_str()
+                && (!local || previous != revision)
+            {
+                p["response"]["text"] = Value::Null;
+                continue;
+            }
+            if !local || returns.len() >= 12 || p["projectId"] != json!(scope) {
+                continue;
+            }
+            let Some(id) = p["response"]["wake"]["id"]
+                .as_str()
+                .and_then(|s| WorkflowId::parse(s).ok())
+            else {
+                continue;
+            };
+            let Some(w) = self.repository.workflow(&id).await? else {
+                continue;
+            };
+            let Some(desk) = w.desk.as_ref() else {
+                continue;
+            };
+            if w.actor != ActorRef::LocalUser
+                || w.status != Status::Completed
+                || w.plan.bot_id != profile.bot_id
+                || w.plan.delivery.is_some()
+                || scope.is_some_and(|project| project != &w.plan.project_id)
+                || !desk
+                    .initial_plan_hash
+                    .as_ref()
+                    .is_some_and(|hash| p["response"]["wake"]["plan"] == *hash)
+            {
+                continue;
+            }
+            if let Some(last) = desk.history.last() {
+                p["response"]["text"] = json!(self.redactor.redact(&last.decision.summary).text);
+                returns.push((event.sequence, w.version));
+            }
+        }
         let history = conversation(&events, scope, if profile.recall { &notes } else { &[] });
         let context = workflow.map(|w| super::tools::summary(w, "selected"));
         // A previous folder can only be named for a confirmation card.
@@ -1253,6 +1374,7 @@ impl Core {
             super::mcp::PLAN
         );
         let turn = super::tools::Turn {
+            returns,
             paired: actor != &ActorRef::LocalUser,
             previous_folder,
             request,
@@ -1266,10 +1388,14 @@ impl Core {
             prompt,
             system,
         };
-        let mut answer = self
-            .run_bot_tools(profile, turn)
+        let private_files =
+            !home.memory.is_empty() || !home.docs.is_empty() || !home.soul.is_empty();
+        let mut answer = Box::pin(self.run_bot_tools(profile, turn, home))
             .await
             .unwrap_or_else(|_| json!({"error":"unavailable"}));
+        if private_files {
+            answer["homeRevision"] = json!(revision);
+        }
         if let Some(other) = answer["recalled"].as_array() {
             for item in other {
                 if !references.contains(item) {

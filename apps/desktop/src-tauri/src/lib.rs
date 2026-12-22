@@ -343,22 +343,32 @@ async fn core_reveal_local_project(
     if !target.is_dir() {
         return Err("backendText.m167102a9".into());
     }
+    show_local_directory(&target, true).await
+}
+
+async fn show_local_directory(target: &std::path::Path, _reveal: bool) -> Result<(), String> {
+    if !target.is_absolute() || !target.is_dir() {
+        return Err("backendText.m167102a9".into());
+    }
     #[cfg(target_os = "macos")]
     let mut command = {
         let mut command = tokio::process::Command::new("/usr/bin/open");
-        command.arg("-R").arg(&target);
+        if _reveal {
+            command.arg("-R");
+        }
+        command.arg(target);
         command
     };
     #[cfg(target_os = "windows")]
     let mut command = {
         let mut command = tokio::process::Command::new("explorer.exe");
-        command.arg(&target);
+        command.arg(target);
         command
     };
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     let mut command = {
         let mut command = tokio::process::Command::new("xdg-open");
-        command.arg(&target);
+        command.arg(target);
         command
     };
     let status = command
@@ -923,9 +933,72 @@ async fn core_refresh_agent_accounts(
 
 #[tauri::command]
 async fn core_workflow(
+    window: tauri::WebviewWindow,
     state: tauri::State<'_, DesktopState>,
     call: agent_core::workflow::WorkflowCall,
 ) -> Result<serde_json::Value, String> {
+    use agent_core::workflow::{BotCall, WorkflowCall};
+    let inner = match &call {
+        WorkflowCall::AsBot { call, .. } => call.as_ref(),
+        other => other,
+    };
+    if matches!(
+        inner,
+        WorkflowCall::Bot {
+            request: BotCall::ExportTemplate {}
+                | BotCall::Library {}
+                | BotCall::ImportTemplate { .. }
+        }
+    ) {
+        require_main_artifact_window(window.label())?;
+    }
+    if matches!(
+        inner,
+        WorkflowCall::Bot {
+            request: BotCall::ExportTemplate {}
+        }
+    ) {
+        let _guard = state
+            .export_gate
+            .try_lock()
+            .map_err(|_| "backendText.mfa6c91d8")?;
+        let template = state.core.workflow(call).await?;
+        let content = serde_json::to_vec_pretty(&template).map_err(|_| "backendText.ma1ef9099")?;
+        let (sender, receiver) = oneshot::channel();
+        window
+            .app_handle()
+            .dialog()
+            .file()
+            .set_parent(&window)
+            .set_file_name("dogcodes-bot.json")
+            .save_file(move |path| {
+                let _ = sender.send(path);
+            });
+        let Some(path) = receiver.await.map_err(|_| "backendText.m2d1b9ea9")? else {
+            return Ok(serde_json::Value::Null);
+        };
+        let path = path.into_path().map_err(|_| "backendText.mf66f180b")?;
+        tauri::async_runtime::spawn_blocking(move || {
+            artifact_export::save_new_artifact(&path, &content)
+        })
+        .await
+        .map_err(|_| "backendText.m6e4445df")??;
+        return Ok(serde_json::json!({"saved":true}));
+    }
+    if matches!(
+        inner,
+        WorkflowCall::Bot {
+            request: BotCall::Home {}
+        }
+    ) {
+        require_main_artifact_window(window.label())?;
+        // Only open the directory resolved by Core for this Bot. The UI
+        // cannot supply paths or shell arguments.
+        let home = state.core.workflow(call).await?;
+        let path = home["folder"].as_str().ok_or("backendText.m167102a9")?;
+        show_local_directory(std::path::Path::new(path), false).await?;
+        return Ok(serde_json::Value::Null);
+    }
     state.core.workflow(call).await
 }
 

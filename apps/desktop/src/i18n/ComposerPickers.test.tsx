@@ -50,11 +50,11 @@ const agentCatalogs: Record<string, PermissionCatalog["modes"]> = {
   "claude-code": ["plan", "default", "acceptEdits", "auto", "dontAsk"].map(id => mode(id)).concat(mode("bypassPermissions", true)),
   codebuddy: ["default", "acceptEdits", "plan", "auto", "dontAsk"].map(id => mode(id)).concat(mode("bypassPermissions", true), mode("fullAccess", true)),
   grok: [mode("ask"), mode("auto"), mode("always-approve", true)],
-  zcode: ["build", "edit", "plan", "auto"].map(id => mode(id)).concat(mode("yolo", true)),
+  zcode: ["build", "edit", "plan", "guarded"].map(id => mode(id)).concat(mode("yolo", true)),
   kimi: [mode("default"), mode("yolo"), mode("plan"), mode("auto", true)],
   kiro: [mode("on", true), mode("off")],
   opencode: [mode("build"), mode("plan")],
-  antigravity: [mode("desktop-approvals"), mode("plan"), mode("dangerously-skip-permissions", true)],
+  antigravity: [mode("desktop-approvals"), mode("accept-edits"), mode("plan"), mode("auto"), mode("dangerously-skip-permissions", true)],
   pi: [mode("native", true)],
   "deepseek-harness": [mode("configured")],
 };

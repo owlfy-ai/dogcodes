@@ -1062,7 +1062,9 @@ export const uiIt: UiMessages = {
     currentTooltip: "Permessi: {label}",
     defaultPermission: "Permessi predefiniti",
     description: {
+      antigravityAcceptEdits: "Accetta automaticamente le modifiche ai file nell’area di lavoro; le altre azioni richiedono ancora approvazione.",
       antigravityApprovals: "Le azioni degli strumenti che richiedono approvazione vengono mostrate qui.",
+      antigravityAuto: "Esegue automaticamente modifiche e comandi sicuri; chiede prima delle azioni irreversibili.",
       antigravityPlan: "Usa la modalità piano nativa di Antigravity. Le azioni che richiedono approvazione vengono mostrate qui.",
       antigravitySkip: "Consente automaticamente le azioni degli strumenti di Antigravity.",
       claudeAcceptEdits: "Consente le modifiche ai file; le altre azioni protette richiedono comunque approvazione.",
@@ -1126,6 +1128,7 @@ export const uiIt: UiMessages = {
     settings: "Permessi",
     title: "Criterio dei permessi",
     unavailable: "Permessi non disponibili",
+    unverified: "Non verificata: l’agente ha aggiunto questa modalità e DogCodes non può ancora usarla.",
   },
   projectActions: {
     label: "Azioni del progetto {name}",
@@ -1246,6 +1249,7 @@ export const uiIt: UiMessages = {
     reloadFailed: "Impossibile leggere gli ultimi comandi di esecuzione. Riprova.",
     rename: "Rinomina",
     renameItem: "Rinomina {label}",
+    restart: "Riavvia",
     running: "In esecuzione",
     runningCommands: "Comandi in esecuzione",
     saveFailed: "Impossibile salvare i comandi di esecuzione. Riprova.",
@@ -2247,6 +2251,7 @@ export const uiIt: UiMessages = {
     stopBeforeDelete: "Interrompi l'attività principale e la revisione prima di eliminare questa conversazione.",
     stopBeforeChangingDirectory: "Interrompi le attività e le revisioni in corso in questo progetto prima di cambiare la cartella.",
     noReviewPermissionMode: "L'agente non offre una modalità di autorizzazione normale utilizzabile per la revisione.",
+    permissionModeNotImplemented: "Questa versione dell’agente non implementa la modalità di autorizzazione scelta, quindi l’esecuzione è stata interrotta. Scegli un’altra modalità e riprova.",
     permissionPolicyUnsupported: "L'agente attuale non supporta il criterio di autorizzazione selezionato.",
     permissionModeUnconfirmed: "L'agente non ha confermato la modalità di autorizzazione.",
     missingSymbol: "Manca {name}",

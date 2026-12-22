@@ -21,6 +21,17 @@ pub const DANGEROUS_MODE_IDS: &[&str] = &[
 pub fn is_dangerous_mode_id(id: &str) -> bool {
     DANGEROUS_MODE_IDS.contains(&id)
 }
+
+/// The ID to use for a mode saved before its agent renamed it, so stored
+/// plans and queued turns keep working.
+#[must_use]
+pub fn current_mode_id<'a>(provider: &str, id: &'a str) -> &'a str {
+    match (provider, id) {
+        // ZCode accepts "auto" but then denies every tool call.
+        ("zcode", "auto") => "guarded",
+        _ => id,
+    }
+}
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PermissionCatalog {
@@ -34,12 +45,139 @@ pub struct PermissionMode {
     pub label: String,
     pub description: String,
     pub dangerous: bool,
+    /// The installed agent offers this mode, but `DogCodes` does not know yet
+    /// what it allows. It is shown, never selected and never sent.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unverified: bool,
 }
+
+/// A vendor's own names for the modes of a fixed catalog: `(our ID, their IDs)`,
+/// then modes they list that are understood but not offered here.
+type NativeNames = (
+    &'static [(&'static str, &'static [&'static str])],
+    &'static [&'static str],
+);
+fn native_names(provider: &str) -> Option<NativeNames> {
+    Some(match provider {
+        "codex" => (
+            &[
+                ("read-only", &[":read-only"]),
+                ("default", &[":workspace"]),
+                ("full-access", &[":danger-full-access"]),
+            ],
+            &[],
+        ),
+        "claude-code" => (
+            &[
+                ("plan", &["plan"]),
+                // Renamed to "manual"; the CLI still accepts "default".
+                ("default", &["default", "manual"]),
+                ("acceptEdits", &["acceptEdits"]),
+                ("auto", &["auto"]),
+                ("dontAsk", &["dontAsk"]),
+                ("bypassPermissions", &["bypassPermissions"]),
+            ],
+            &[],
+        ),
+        // Sent as session flags, which cover only these three.
+        "grok" => (
+            &[
+                ("ask", &["default", "ask"]),
+                ("auto", &["auto"]),
+                ("always-approve", &["bypassPermissions", "always-approve"]),
+            ],
+            &["acceptEdits", "dontAsk", "plan"],
+        ),
+        // Skipping approvals is a launch flag, which agy does not list as a mode.
+        "antigravity" => (
+            &[
+                ("desktop-approvals", &["default"]),
+                ("accept-edits", &["accept-edits"]),
+                ("plan", &["plan"]),
+                ("auto", &["auto"]),
+            ],
+            &[],
+        ),
+        _ => return None,
+    })
+}
+
 impl PermissionCatalog {
+    /// Follows the modes the installed agent reports: hides the ones it no
+    /// longer has, and shows new ones as unverified. A report without a single
+    /// known mode was not understood, and changes nothing.
+    #[must_use]
+    pub fn reconciled(mut self, provider: &str, reported: &PermissionCatalog) -> Self {
+        let Some((known, ignored)) = native_names(provider) else {
+            return self;
+        };
+        let offered = |names: &[&str]| {
+            reported
+                .modes
+                .iter()
+                .any(|mode| names.contains(&mode.id.as_str()))
+        };
+        if !known.iter().any(|(_, names)| offered(names)) {
+            return self;
+        }
+        self.modes.retain(|mode| {
+            known
+                .iter()
+                .find(|(id, _)| *id == mode.id)
+                .is_none_or(|(_, names)| offered(names))
+        });
+        for mode in reported.modes.iter().take(32) {
+            let id = mode.id.as_str();
+            if ignored.contains(&id)
+                || known.iter().any(|(_, names)| names.contains(&id))
+                || self.modes.iter().any(|shown| shown.id == id)
+            {
+                continue;
+            }
+            self.modes.push(PermissionMode {
+                dangerous: is_dangerous_mode_id(id),
+                unverified: true,
+                ..mode.clone()
+            });
+        }
+        if !self
+            .modes
+            .iter()
+            .any(|mode| Some(&mode.id) == self.default_mode_id.as_ref())
+        {
+            self.default_mode_id = self
+                .modes
+                .iter()
+                .find(|mode| !mode.dangerous && !mode.unverified)
+                .map(|mode| mode.id.clone());
+        }
+        self
+    }
+    /// Modes an agent lists by ID only.
+    #[must_use]
+    pub fn listed<'a>(ids: impl IntoIterator<Item = &'a str>) -> Self {
+        Self {
+            default_mode_id: None,
+            modes: ids
+                .into_iter()
+                .map(|id| PermissionMode {
+                    id: id.into(),
+                    label: id.trim_start_matches(':').into(),
+                    description: String::new(),
+                    dangerous: is_dangerous_mode_id(id),
+                    unverified: false,
+                })
+                .collect(),
+        }
+    }
     /// Reuse only modes advertised by this installation; never invent a mode
     /// or inherit a known bypass setting for a historical analysis session.
     pub fn analysis_mode(&self) -> Result<Option<String>, DriverError> {
-        let safe = |id: &str| self.modes.iter().find(|m| m.id == id && !m.dangerous);
+        let safe = |id: &str| {
+            self.modes
+                .iter()
+                .find(|m| m.id == id && !m.dangerous && !m.unverified)
+        };
         for id in [
             "read-only",
             "plan",
@@ -60,7 +198,7 @@ impl PermissionCatalog {
         self.default_mode_id
             .as_deref()
             .and_then(safe)
-            .or_else(|| self.modes.iter().find(|m| !m.dangerous))
+            .or_else(|| self.modes.iter().find(|m| !m.dangerous && !m.unverified))
             .map(|m| Some(m.id.clone()))
             .ok_or_else(|| {
                 DriverError::CapabilityUnavailable("backendText.noReviewPermissionMode".into())
@@ -89,9 +227,13 @@ impl PermissionCatalog {
             .find_map(|id| {
                 self.modes
                     .iter()
-                    .find(|mode| mode.id == *id && mode.dangerous)
+                    .find(|mode| mode.id == *id && mode.dangerous && !mode.unverified)
             })
-            .or_else(|| self.modes.iter().find(|mode| mode.dangerous))
+            .or_else(|| {
+                self.modes
+                    .iter()
+                    .find(|mode| mode.dangerous && !mode.unverified)
+            })
             .map(|mode| mode.id.clone())
     }
     /// New sessions default to the most permissive mode the catalog offers;
@@ -135,12 +277,13 @@ impl PermissionCatalog {
                     label: (*label).into(),
                     description: (*description).into(),
                     dangerous: *dangerous,
+                    unverified: false,
                 })
                 .collect(),
         }
     }
     pub fn validate(&self, id: Option<&str>) -> Result<(), DriverError> {
-        if id.is_some_and(|id| !self.modes.iter().any(|m| m.id == id)) {
+        if id.is_some_and(|id| !self.modes.iter().any(|m| m.id == id && !m.unverified)) {
             return Err(DriverError::CapabilityUnavailable(
                 "backendText.permissionPolicyUnsupported".into(),
             ));
@@ -238,6 +381,46 @@ pub fn antigravity() -> PermissionCatalog {
         ],
     )
 }
+/// Every mode newer agy releases may offer. `accept-edits` and `auto` exist only
+/// in its ACP session modes, so show them through [`antigravity_for`].
+#[must_use]
+pub fn antigravity_acp() -> PermissionCatalog {
+    let mut catalog = antigravity();
+    let mode = |id: &str, label: &str, description: &str| PermissionMode {
+        id: id.into(),
+        label: label.into(),
+        description: description.into(),
+        dangerous: false,
+        unverified: false,
+    };
+    catalog.modes.insert(
+        1,
+        mode(
+            "accept-edits",
+            "permissionPicker.mode.edit",
+            "permissionPicker.description.antigravityAcceptEdits",
+        ),
+    );
+    catalog.modes.insert(
+        3,
+        mode(
+            "auto",
+            "permissionPicker.mode.auto",
+            "permissionPicker.description.antigravityAuto",
+        ),
+    );
+    catalog
+}
+/// Offers the ACP-only modes this installation actually reports.
+#[must_use]
+pub fn antigravity_for(native: &PermissionCatalog) -> PermissionCatalog {
+    let mut catalog = antigravity_acp();
+    catalog.modes.retain(|mode| {
+        !matches!(mode.id.as_str(), "accept-edits" | "auto")
+            || native.modes.iter().any(|reported| reported.id == mode.id)
+    });
+    catalog.reconciled("antigravity", native)
+}
 pub fn acp(state: &serde_json::Value) -> PermissionCatalog {
     let modes = &state["modes"];
     let mut catalog = PermissionCatalog {
@@ -252,6 +435,7 @@ pub fn acp(state: &serde_json::Value) -> PermissionCatalog {
                     label: row["name"].as_str().unwrap_or(id).into(),
                     description: row["description"].as_str().unwrap_or_default().into(),
                     dangerous: is_dangerous_mode_id(id),
+                    unverified: false,
                 });
             }
         }
@@ -308,7 +492,7 @@ pub fn zcode() -> PermissionCatalog {
                 false,
             ),
             (
-                "auto",
+                "guarded",
                 "permissionPicker.mode.auto",
                 "permissionPicker.description.zcodeAuto",
                 false,
@@ -344,6 +528,7 @@ pub fn claude_for(auto: bool, bypass: bool) -> PermissionCatalog {
                 label: "permissionPicker.mode.auto".into(),
                 description: "permissionPicker.description.claudeAuto".into(),
                 dangerous: false,
+                unverified: false,
             },
         );
     }
@@ -440,8 +625,102 @@ mod tests {
         );
     }
     #[test]
+    fn reported_modes_hide_removed_ones_and_only_show_new_ones() {
+        let ids = |catalog: &PermissionCatalog| -> Vec<String> {
+            catalog.modes.iter().map(|mode| mode.id.clone()).collect()
+        };
+        let all = [
+            "acceptEdits",
+            "auto",
+            "bypassPermissions",
+            "manual",
+            "dontAsk",
+            "plan",
+        ];
+        // What 2.1.354 lists changes nothing, and never re-adds what this host lacks.
+        for catalog in [claude_for(true, true), claude_for(false, false)] {
+            assert_eq!(
+                ids(&catalog
+                    .clone()
+                    .reconciled("claude-code", &PermissionCatalog::listed(all))),
+                ids(&catalog)
+            );
+        }
+        let changed = claude_for(true, true).reconciled(
+            "claude-code",
+            &PermissionCatalog::listed(["plan", "manual", "turbo", "yolo"]),
+        );
+        assert_eq!(ids(&changed), ["plan", "default", "turbo", "yolo"]);
+        assert!(changed.validate(Some("auto")).is_err());
+        assert!(changed.validate(Some("turbo")).is_err());
+        assert!(changed.validate(Some("default")).is_ok());
+        // Unknown modes are never chosen, not even one with a familiar name.
+        assert_eq!(changed.most_permissive_mode(), None);
+        assert_eq!(changed.review_mode().as_deref(), Some("default"));
+        assert_eq!(
+            changed
+                .preferring_most_permissive()
+                .default_mode_id
+                .as_deref(),
+            Some("default")
+        );
+        // An unreadable list keeps the known modes.
+        for reported in [
+            PermissionCatalog::default(),
+            PermissionCatalog::listed(["x"]),
+        ] {
+            assert_eq!(
+                ids(&grok().reconciled("grok", &reported)),
+                ["ask", "auto", "always-approve"]
+            );
+        }
+        let codex = codex().reconciled(
+            "codex",
+            &PermissionCatalog::listed([":read-only", ":danger-full-access"]),
+        );
+        assert_eq!(ids(&codex), ["read-only", "full-access"]);
+        assert_eq!(codex.default_mode_id.as_deref(), Some("read-only"));
+        // Existing clients see no new field on ordinary modes.
+        let json = serde_json::to_value(&codex).unwrap();
+        assert!(json["modes"][0].get("unverified").is_none());
+    }
+    #[test]
+    fn antigravity_offers_only_the_new_modes_agy_reports() {
+        let ids = |catalog: PermissionCatalog| -> Vec<String> {
+            catalog.modes.into_iter().map(|mode| mode.id).collect()
+        };
+        let native = |rows: &[&str]| {
+            let rows: Vec<_> = rows.iter().map(|id| (*id, "", "", false)).collect();
+            PermissionCatalog::new("default", &rows)
+        };
+        assert_eq!(
+            ids(antigravity_for(&native(&[
+                "default",
+                "accept-edits",
+                "auto",
+                "plan"
+            ]))),
+            [
+                "desktop-approvals",
+                "accept-edits",
+                "plan",
+                "auto",
+                "dangerously-skip-permissions"
+            ]
+        );
+        assert_eq!(
+            ids(antigravity_for(&native(&["default", "plan"]))),
+            ids(antigravity())
+        );
+        // The older headless CLI path never accepts them.
+        assert!(antigravity().validate(Some("auto")).is_err());
+    }
+    #[test]
     fn native_modes_added_to_static_catalogs_stay_safe() {
-        assert!(zcode().validate(Some("auto")).is_ok());
+        assert!(zcode().validate(Some("guarded")).is_ok());
+        assert!(zcode().validate(Some("auto")).is_err());
+        assert_eq!(current_mode_id("zcode", "auto"), "guarded");
+        assert_eq!(current_mode_id("claude-code", "auto"), "auto");
         assert!(antigravity().validate(Some("plan")).is_ok());
         for catalog in [zcode(), antigravity(), claude()] {
             assert!(

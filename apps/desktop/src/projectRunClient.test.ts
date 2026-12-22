@@ -82,6 +82,38 @@ it("a restored stop keeps the originally observed epoch without looking up a new
   await run.stop();
   expect(invoke).toHaveBeenCalledExactlyOnceWith("core_terminal_close", { id: "old", expectedEpoch: "epoch" });
 });
+it("waits for the host to confirm exit after acknowledging a restart stop", async () => {
+  vi.useFakeTimers();
+  try {
+    const run = projectRunClient.restore(info("old"), vi.fn());
+    vi.mocked(invoke).mockResolvedValueOnce(undefined)
+      .mockResolvedValueOnce({ ...info("old"), status: "stopping" })
+      .mockResolvedValueOnce({ ...info("old"), status: "exited" });
+    const ready = vi.fn();
+    const stopping = run.stop({ waitForExit: true }).then(ready);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(ready).not.toHaveBeenCalled();
+    expect(invoke).toHaveBeenLastCalledWith("core_terminal_get", { id: "old" });
+    await vi.advanceTimersByTimeAsync(100);
+    await stopping;
+    expect(ready).toHaveBeenCalledTimes(1);
+  } finally { vi.useRealTimers(); }
+});
+it.each([{ status: "unknown" }, { status: "exited", epoch: "other" }])("rejects an unconfirmed restart stop with %o", async state => {
+  const run = projectRunClient.restore(info("old"), vi.fn());
+  vi.mocked(invoke).mockResolvedValueOnce(undefined).mockResolvedValueOnce({ ...info("old"), ...state });
+  await expect(run.stop({ waitForExit: true })).rejects.toThrow();
+});
+it("abandons the restart if the host keeps reporting a stopping process", async () => {
+  vi.useFakeTimers();
+  try {
+    const run = projectRunClient.restore(info("old"), vi.fn());
+    vi.mocked(invoke).mockResolvedValueOnce(undefined).mockResolvedValue({ ...info("old"), status: "stopping" });
+    const stopped = expect(run.stop({ waitForExit: true })).rejects.toThrow("无法停止运行");
+    await vi.advanceTimersByTimeAsync(10000);
+    await stopped;
+  } finally { vi.useRealTimers(); }
+});
 it("a restored process never adopts another epoch on reconnect", async () => {
   const run = projectRunClient.restore(info("old"), vi.fn());
   vi.mocked(invoke).mockResolvedValue({ ...info("old"), epoch: "new-core" });

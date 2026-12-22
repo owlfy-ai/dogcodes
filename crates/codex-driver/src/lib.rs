@@ -790,9 +790,14 @@ impl AgentDriver for CodexDriver {
 
     async fn permission_catalog(
         &self,
-        _workspace: Option<&str>,
+        workspace: Option<&str>,
     ) -> Result<driver_api::PermissionCatalog, DriverError> {
-        Ok(driver_api::permissions::codex())
+        let catalog = driver_api::permissions::codex();
+        // Releases without the listing keep the fixed modes.
+        Ok(match metadata::read_permissions(self, workspace).await {
+            Ok(Some(reported)) => catalog.reconciled("codex", &reported),
+            Ok(None) | Err(_) => catalog,
+        })
     }
     fn executor(&self) -> &ExecutorRef {
         &self.executor

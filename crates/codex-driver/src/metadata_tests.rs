@@ -323,3 +323,22 @@ async fn a_cancelled_queued_history_never_launches_or_blocks_catalogs() {
         assert!(pids(&row).iter().all(|pid| !present(*pid)));
     }
 }
+#[tokio::test]
+async fn permission_modes_follow_the_profiles_codex_allows() {
+    let (_root, driver) = fixture(&["normal"]);
+    let catalog = driver.permission_catalog(None).await.unwrap();
+    let modes: Vec<_> = catalog
+        .modes
+        .iter()
+        .map(|mode| (mode.id.as_str(), mode.unverified))
+        .collect();
+    assert_eq!(
+        modes,
+        [("read-only", false), ("default", false), (":guarded", true)]
+    );
+    let (_root, driver) = fixture(&["no-profiles"]);
+    assert_eq!(
+        driver.permission_catalog(None).await.unwrap().modes.len(),
+        3
+    );
+}

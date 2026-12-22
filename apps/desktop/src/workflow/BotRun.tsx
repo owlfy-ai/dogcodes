@@ -17,6 +17,7 @@ import { analyzeWorkflow, pendingAction, type NodeInfo } from "./workflowGraph";
 import { latestRework, ReworkLinks } from "./ReworkLinks";
 import { RunLinks, routeWorkflow } from "./RunLinks";
 import { RunHistorySummary } from "./RunHistorySummary";
+import { TeamPanel } from "./TeamPanel";
 import { DeliveryPanel } from "./DeliveryPanel";
 import { deliveryIssue, deliveryLabel } from "../i18n/delivery";
 import "./BotRun.css";
@@ -455,7 +456,7 @@ export function BotRun({
       ? previous.executor?.providerId
       : undefined;
     const change = desk?.history.slice().reverse().find(h => h.decision.edits?.some(e => e.id === node.id));
-    const added = change?.decision.edits.some(e => e.id === node.id && e.before);
+    const added = change?.decision.edits.some(e => e.id === node.id && (e.before || (!plan.delivery && plan.additionalDeliverables?.includes(e.id) && e.template !== e.id)));
     const intermediate = state === "succeeded" && !output.includes(info);
     return (
       <div
@@ -656,6 +657,9 @@ export function BotRun({
         </div>
       </div>
       {plan.delivery && <DeliveryPanel projects={projects} workflows={workflows} onOpen={openProjectRun} plan={plan} flow={flow} request={request} />}
+      {!plan.delivery && plan.supervision && flow && (
+        <TeamPanel plan={plan} flow={flow} request={request} />
+      )}
       {synthesis && <div className="br-synthesis"><MarkdownMessage text={synthesis} /></div>}
       {!!deliveries.length && (
         <div className="br-reports">{deliveries.map(({ info, excerpt }) => report(info, excerpt))}</div>

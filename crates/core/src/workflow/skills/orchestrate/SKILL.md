@@ -6,6 +6,8 @@ description: Plan multi-worker coding, delivery, verification and handoff in Dog
 Use the current request's project and agent keys. Clarify ambiguity. Explicit names, aliases or supplied folders take precedence. For a paired computer use list_computers, computer_agents and propose_remote_task. Check availability and quota. Never substitute local work.
 
 ## Assign work
+- Use read_bot_document for relevant Bot skills. Keep private notes and skill text with the lead. Pass workers only task-specific instructions.
+- During coordination, check the original goal against current reports. Page through missing evidence with read_worker_report. Use worker_extend for an additional investigation within the approved team and scope. Finish with a supported answer when the evidence is sufficient.
 - Answer a question directly from evidence. For a single investigation use worker_start. For a follow-up locate the exact workflow and node with get_workflow or list_workflows, then use worker_follow_up. Read reports with read_report. Never resume cancelled work.
 - Preserve the user's agents, models, order and concurrency. Use auto for unspecified roles. Only use model keys from this turn's list_models. Keep private context out of assignments. Workers receive the attached files.
 - For a graph use create_plan, add_tasks and submit_plan. Give each node a unique short ASCII id. Independent workers have empty inputs. List only earlier direct input IDs. Join when requested or required for delivery. Never invent an extra synthesis worker for separate reports. Validate and update an existing draft instead of resubmitting it.

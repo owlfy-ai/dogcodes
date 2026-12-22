@@ -1062,7 +1062,9 @@ export const uiJa: UiMessages = {
     currentTooltip: "権限：{label}",
     defaultPermission: "既定の権限",
     description: {
+      antigravityAcceptEdits: "ワークスペース内のファイル編集を自動で受け入れます。その他の操作は引き続き確認します。",
       antigravityApprovals: "承認が必要なツール操作はここに表示されます。",
+      antigravityAuto: "編集と安全なコマンドを自動で実行し、元に戻せない操作の前に確認します。",
       antigravityPlan: "Antigravity のプランモードを使います。承認が必要な操作はここに表示されます。",
       antigravitySkip: "Antigravity のツール操作を自動的に許可します。",
       claudeAcceptEdits: "ファイルの編集を許可します。その他の保護された操作は引き続き承認が必要です。",
@@ -1126,6 +1128,7 @@ export const uiJa: UiMessages = {
     settings: "権限",
     title: "権限ポリシー",
     unavailable: "権限は利用できません",
+    unverified: "未確認：エージェントが追加したモードで、DogCodes ではまだ使用できません。",
   },
   projectActions: {
     label: "{name} のプロジェクト操作",
@@ -1246,6 +1249,7 @@ export const uiJa: UiMessages = {
     reloadFailed: "最新の実行コマンドを読み取れませんでした。再試行してください。",
     rename: "名前を変更",
     renameItem: "{label} の名前を変更",
+    restart: "再起動",
     running: "実行中",
     runningCommands: "実行中のコマンド",
     saveFailed: "実行コマンドを保存できませんでした。再試行してください。",
@@ -2247,6 +2251,7 @@ export const uiJa: UiMessages = {
     stopBeforeDelete: "会話を削除する前に、メインタスクとレビューを停止してください。",
     stopBeforeChangingDirectory: "ディレクトリを変更する前に、プロジェクトで実行中のタスクとレビューを停止してください。",
     noReviewPermissionMode: "Agent にはレビューに使える通常の権限モードがありません。",
+    permissionModeNotImplemented: "このバージョンのエージェントは選択した権限モードを実装していないため、実行を停止しました。別の権限モードを選んで再試行してください。",
     permissionPolicyUnsupported: "現在の Agent は選択した権限ポリシーに対応していません。",
     permissionModeUnconfirmed: "エージェントが権限モードを確認しませんでした。",
     missingSymbol: "{name} がありません",

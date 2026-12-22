@@ -4,6 +4,28 @@ use super::{bot::clip, delivery::snapshot::Snapshot, project::BotProject};
 use serde_json::{Value, json};
 use std::path::Path;
 
+pub(super) const MAX_RESULT_BYTES: usize = 128 * 1024;
+const FILES_PER_PAGE: usize = 400;
+const HITS_PER_PAGE: usize = 10;
+const CHARS_PER_PAGE: usize = 5000;
+
+fn excerpt(raw: &str, page: usize, more: &mut bool) -> String {
+    let mut chars = raw.chars().skip(page.saturating_mul(CHARS_PER_PAGE));
+    let mut part: String = chars.by_ref().take(CHARS_PER_PAGE).collect();
+    if chars.next().is_some() {
+        part.push('…');
+        *more = true;
+    }
+    part
+}
+
+fn paged(mut data: Value, page: usize, more: bool) -> Value {
+    if more {
+        data["nextPage"] = json!(page.saturating_add(1));
+    }
+    data
+}
+
 fn source(path: &str) -> bool {
     let lower = path.to_ascii_lowercase();
     path.len() <= 220
@@ -62,8 +84,9 @@ impl crate::Core {
         paths: &[String],
         pinned: Option<&str>,
         query: Option<&str>,
+        page: usize,
     ) -> Result<Value, &'static str> {
-        if paths.len() > 4 || paths.iter().any(|p| !source(p)) {
+        if paths.iter().any(|p| !source(p)) {
             return Err("unsupported_path");
         }
         if query.is_some_and(|q| {
@@ -78,8 +101,9 @@ impl crate::Core {
             let root = project.root.clone();
             let paths = paths.to_vec();
             let query = query.map(str::to_owned);
+            let redactor = self.redactor.clone();
             let mut data = tokio::task::spawn_blocking(move || {
-                inspect_folder(&root, &paths, query.as_deref())
+                inspect_folder(&root, &paths, query.as_deref(), page, redactor.as_ref())
             })
             .await
             .map_err(|_| "unavailable")??;
@@ -126,12 +150,24 @@ impl crate::Core {
             })
             .collect::<std::collections::BTreeMap<_, _>>();
         let mut snippets = json!({});
+        let mut bytes = 0;
+        let index = paths.is_empty() && query.is_none();
+        let start = if index {
+            page.saturating_mul(FILES_PER_PAGE)
+        } else {
+            0
+        };
+        let mut more = index && files.len() > start.saturating_add(FILES_PER_PAGE);
         for path in paths {
             let blob = files.get(path.as_str()).ok_or("unsupported_path")?;
             let raw = snapshot.read(&["cat-file", "blob", blob]).await?;
-            let excerpt = clip(&raw, 5000);
-            let redacted = self.redactor.redact(&excerpt);
-            if redacted.finding_count() == 0 {
+            // Screen the full source before slicing so page boundaries cannot split a secret.
+            if self.redactor.redact(&raw).finding_count() == 0 {
+                let excerpt = excerpt(&raw, page, &mut more);
+                bytes += excerpt.len();
+                if bytes > MAX_RESULT_BYTES {
+                    return Err("batch_too_large");
+                }
                 snippets[path] = json!(excerpt);
             }
         }
@@ -156,28 +192,31 @@ impl crate::Core {
                 Err("git_failed") => String::new(),
                 Err(e) => return Err(e),
             };
-            for (file, blob) in hits
+            let mut matched = hits
                 .split_terminator('\0')
                 .filter_map(|s| s.split_once(':').and_then(|(_, f)| files.get_key_value(f)))
-                .take(10)
-            {
+                .skip(page.saturating_mul(HITS_PER_PAGE));
+            for (file, blob) in matched.by_ref().take(HITS_PER_PAGE) {
                 let raw = snapshot.read(&["cat-file", "blob", blob]).await?;
                 let excerpt = matches_in(&raw, q);
                 if !excerpt.is_empty() && self.redactor.redact(&excerpt).finding_count() == 0 {
                     snippets[*file] = json!(excerpt);
                 }
             }
+            more = matched.next().is_some();
         }
         let roots = files
             .keys()
             .filter_map(|p| p.split('/').next())
             .collect::<std::collections::BTreeSet<_>>();
         let dirty = snapshot.source_head.is_some();
-        Ok(
+        Ok(paged(
             json!({"head":head,"dirty":dirty,"shadow":snapshot.shadow,"trackedSourceCount":files.len(),
-            "roots":roots.iter().take(100).collect::<Vec<_>>(),"files":files.keys().take(400).collect::<Vec<_>>(),
+            "roots":roots.iter().take(100).collect::<Vec<_>>(),"files":files.keys().skip(start).take(FILES_PER_PAGE).collect::<Vec<_>>(),
             "snippets":snippets,"projectChecks":super::delivery::profile_checks(root, snapshot.shadow.is_some())}),
-        )
+            page,
+            more,
+        ))
     }
 }
 
@@ -199,6 +238,8 @@ fn inspect_folder(
     root: &Path,
     paths: &[String],
     query: Option<&str>,
+    page: usize,
+    redactor: &dyn redaction::SecretRedactor,
 ) -> Result<Value, &'static str> {
     use sha2::{Digest, Sha256};
     use std::io::Read;
@@ -211,6 +252,9 @@ fn inspect_folder(
     let mut bytes = 0;
     let mut partial = false;
     let mut hits = 0;
+    let mut more = false;
+    let skip = page.saturating_mul(HITS_PER_PAGE);
+    let mut snippet_bytes = 0;
     let walker = ignore::WalkBuilder::new(root)
         .require_git(false)
         .git_global(false)
@@ -272,13 +316,25 @@ fn inspect_folder(
         hash.update(Sha256::digest(&buf));
         files.push(file.to_owned());
         if paths.iter().any(|p| p == file) {
-            snippets[file] = json!(clip(raw, 5000));
+            if redactor.redact(raw).finding_count() != 0 {
+                return Err("unsupported_path");
+            }
+            let excerpt = excerpt(raw, page, &mut more);
+            snippet_bytes += excerpt.len();
+            if snippet_bytes > MAX_RESULT_BYTES {
+                return Err("batch_too_large");
+            }
+            snippets[file] = json!(excerpt);
         } else if let Some(q) = query
-            && hits < 10
+            && !more
         {
             let lines = matches_in(raw, q);
             if !lines.is_empty() {
-                snippets[file] = json!(lines);
+                if hits >= skip.saturating_add(HITS_PER_PAGE) {
+                    more = true;
+                } else if hits >= skip {
+                    snippets[file] = json!(lines);
+                }
                 hits += 1;
             }
         }
@@ -287,10 +343,23 @@ fn inspect_folder(
         return Err("unsupported_path");
     }
     let count = files.len();
-    files.truncate(400);
-    Ok(
+    let index = paths.is_empty() && query.is_none();
+    let start = if index {
+        page.saturating_mul(FILES_PER_PAGE)
+    } else {
+        0
+    };
+    more |= index && count > start.saturating_add(FILES_PER_PAGE);
+    let files = files
+        .into_iter()
+        .skip(start)
+        .take(FILES_PER_PAGE)
+        .collect::<Vec<_>>();
+    Ok(paged(
         json!({"head":hex::encode(hash.finalize()),"files":files,"trackedSourceCount":count,"snippets":snippets,"partial":partial}),
-    )
+        page,
+        more,
+    ))
 }
 
 #[cfg(test)]
@@ -314,6 +383,37 @@ mod tests {
     }
 
     #[test]
+    fn pages_cover_index_search_and_unicode_file_contents() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap().join("project");
+        std::fs::create_dir(&root).unwrap();
+        for i in 0..=super::FILES_PER_PAGE {
+            std::fs::write(root.join(format!("file-{i:03}.md")), "needle").unwrap();
+        }
+        std::fs::write(
+            root.join("file-000.md"),
+            format!("{}end", "测".repeat(super::CHARS_PER_PAGE)),
+        )
+        .unwrap();
+        let scan = |paths: &[String], query: Option<&str>, page| {
+            super::inspect_folder(&root, paths, query, page, &redaction::PassthroughRedactor)
+                .unwrap()
+        };
+        let index = scan(&[], None, 0);
+        assert_eq!(index["nextPage"], 1);
+        let next = scan(&[], None, 1);
+        assert_eq!(next["files"], serde_json::json!(["file-400.md"]));
+        assert_eq!(index["head"], next["head"]);
+        assert!(next["nextPage"].is_null());
+        let search = scan(&[], Some("needle"), 1);
+        assert_eq!(search["nextPage"], 2);
+        assert_eq!(search["snippets"]["file-011.md"], "1: needle");
+        let path = ["file-000.md".into()];
+        assert_eq!(scan(&path, None, 0)["nextPage"], 1);
+        assert_eq!(scan(&path, None, 1)["snippets"]["file-000.md"], "end");
+    }
+
+    #[test]
     fn temporary_scan_is_scoped_filtered_and_pinned() {
         use std::fs;
         let dir = tempfile::tempdir().unwrap();
@@ -332,12 +432,29 @@ mod tests {
             );
         }
         fs::write(root.join("main.go"), "package server\nfunc Charge() {}").unwrap();
-        let first = super::inspect_folder(&root, &[], Some("charge")).unwrap();
+        let first = super::inspect_folder(
+            &root,
+            &[],
+            Some("charge"),
+            0,
+            &redaction::PassthroughRedactor,
+        )
+        .unwrap();
         assert_eq!(first["files"], serde_json::json!(["main.go"]));
         assert_eq!(first["snippets"]["main.go"], "2: func Charge() {}");
-        assert!(super::inspect_folder(&root, &["../outside.go".into()], None).is_err());
+        assert!(
+            super::inspect_folder(
+                &root,
+                &["../outside.go".into()],
+                None,
+                0,
+                &redaction::PassthroughRedactor
+            )
+            .is_err()
+        );
         fs::write(root.join("main.go"), "package updated").unwrap();
-        let after = super::inspect_folder(&root, &[], None).unwrap();
+        let after =
+            super::inspect_folder(&root, &[], None, 0, &redaction::PassthroughRedactor).unwrap();
         assert_ne!(first["head"], after["head"]);
     }
 }

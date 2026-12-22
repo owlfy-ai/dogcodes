@@ -25,13 +25,14 @@ const providerModes: Record<string, Record<string, Known>> = {
   grok: { ask: ["ask", "grokAsk"], auto: ["auto", "grokAuto"], "always-approve": ["bypass", "grokAlwaysApprove"] },
   zcode: {
     build: ["ask", "zcodeBuild"], edit: ["edit", "zcodeEdit"], plan: ["plan", "zcodePlan"],
-    auto: ["auto", "zcodeAuto"], yolo: ["bypass", "zcodeYolo"],
+    guarded: ["auto", "zcodeAuto"], yolo: ["bypass", "zcodeYolo"],
   },
   kimi: { default: ["ask", "kimiDefault"], yolo: ["onRequest", "kimiYolo"], plan: ["plan", "kimiPlan"], auto: ["bypass", "kimiAuto"] },
   kiro: { off: ["ask", "kiroOff"], on: ["bypass", "kiroOn"] },
   opencode: { build: ["configured", "opencodeBuild"], plan: ["plan", "opencodePlan"] },
   antigravity: {
-    "desktop-approvals": ["ask", "antigravityApprovals"], plan: ["plan", "antigravityPlan"],
+    "desktop-approvals": ["ask", "antigravityApprovals"], "accept-edits": ["edit", "antigravityAcceptEdits"],
+    plan: ["plan", "antigravityPlan"], auto: ["auto", "antigravityAuto"],
     "dangerously-skip-permissions": ["bypass", "antigravitySkip"],
   },
   pi: { native: ["full", "piNative"], inspect: ["read", "piInspect"] },
@@ -52,21 +53,40 @@ const nativeKinds: Record<string, PermissionKind> = {
   "dangerously-skip-permissions": "bypass", yolo: "bypass", "full-access": "full", fullAccess: "full", "danger-full-access": "full",
 };
 
+// The ID to use for a mode saved before its agent renamed it. Without this a
+// saved choice falls back to the catalog default, which may skip approvals.
+export function currentModeId(providerId: string, id: string | null): string | null {
+  return providerId === "zcode" && id === "auto" ? "guarded" : id;
+}
+
+// The mode to select for a saved choice. One the agent no longer offers must not
+// turn into a default that skips approvals, so it falls back to asking.
+export function selectedModeId(providerId: string, catalog: PermissionCatalog, stored: string | null): string | null {
+  const usable = catalog.modes.filter(mode => !mode.unverified);
+  const id = currentModeId(providerId, stored);
+  if (!id) return catalog.defaultModeId;
+  if (usable.some(mode => mode.id === id)) return id;
+  const supervised = usable.filter(mode => !mode.dangerous);
+  const kind = (wanted: PermissionKind) => supervised.find(mode => permissionKind(providerId, mode) === wanted);
+  return (supervised.find(mode => mode.id === catalog.defaultModeId) ?? kind("ask") ?? kind("onRequest") ?? supervised[0])?.id ?? catalog.defaultModeId;
+}
+
 function known(providerId: string, mode?: Mode): Known | undefined {
   const provider = providerId === "claude" ? "claude-code" : providerId;
   if (!mode) return undefined;
   if (mode.id === "configured") return ["configured", "configured"];
-  return providerModes[provider]?.[mode.id];
+  return providerModes[provider]?.[currentModeId(provider, mode.id) ?? mode.id];
 }
 
 export function permissionKind(providerId: string, mode?: Mode): PermissionKind {
-  if (!mode) return "configured";
+  if (!mode || mode.unverified) return "configured";
   return known(providerId, mode)?.[0] ?? nativeKinds[mode.id] ?? (mode.dangerous ? "bypass" : "configured");
 }
 
 // Known modes are translated by id. A mode an agent reports itself keeps that
 // agent's own text.
 export function permissionPresentation(providerId: string, mode: Mode): Mode {
+  if (mode.unverified) return { ...mode, description: [translate("permissionPicker.unverified"), mode.description].filter(Boolean).join("\n") };
   const entry = known(providerId, mode);
   if (!entry) return mode;
   const [kind, description] = entry;

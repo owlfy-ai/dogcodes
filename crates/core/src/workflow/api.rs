@@ -204,7 +204,9 @@ impl Core {
                 if !matches!(
                     &*call,
                     WorkflowCall::Bot {
-                        request: super::BotCall::Save { .. } | super::BotCall::Runtimes {}
+                        request: super::BotCall::Save { .. }
+                            | super::BotCall::ImportTemplate { .. }
+                            | super::BotCall::Runtimes {}
                     }
                 ) && self.bot_profile(Some(&bot_id)).await?.0 == 0
                 {
@@ -490,7 +492,7 @@ impl Core {
                 if actor != ActorRef::LocalUser {
                     return Err(invalid("desktop bot access required"));
                 }
-                self.bot_call(bot_id, request, actor).await?
+                Box::pin(self.bot_call(bot_id, request, actor)).await?
             }
             WorkflowCall::Memories { project_id } => json!(
                 self.repository

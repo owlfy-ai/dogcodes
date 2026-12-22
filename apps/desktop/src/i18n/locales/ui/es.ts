@@ -1062,7 +1062,9 @@ export const uiEs: UiMessages = {
     currentTooltip: "Permisos: {label}",
     defaultPermission: "Permisos predeterminados",
     description: {
+      antigravityAcceptEdits: "Acepta automáticamente las ediciones de archivos del espacio de trabajo; las demás acciones siguen pidiendo aprobación.",
       antigravityApprovals: "Las acciones de herramientas que requieren aprobación se muestran aquí.",
+      antigravityAuto: "Ejecuta automáticamente ediciones y comandos seguros; pregunta antes de acciones irreversibles.",
       antigravityPlan: "Usa el modo de plan nativo de Antigravity. Las acciones que requieren aprobación se muestran aquí.",
       antigravitySkip: "Permite automáticamente las acciones de herramientas de Antigravity.",
       claudeAcceptEdits: "Permite editar archivos; las demás acciones protegidas siguen requiriendo aprobación.",
@@ -1126,6 +1128,7 @@ export const uiEs: UiMessages = {
     settings: "Permisos",
     title: "Política de permisos",
     unavailable: "Permisos no disponibles",
+    unverified: "Sin verificar: el agente añadió este modo y DogCodes aún no puede usarlo.",
   },
   projectActions: {
     label: "Acciones del proyecto {name}",
@@ -1246,6 +1249,7 @@ export const uiEs: UiMessages = {
     reloadFailed: "No se pudieron leer los últimos comandos de ejecución. Inténtalo de nuevo.",
     rename: "Renombrar",
     renameItem: "Renombrar {label}",
+    restart: "Reiniciar",
     running: "En ejecución",
     runningCommands: "Comandos en ejecución",
     saveFailed: "No se pudieron guardar los comandos de ejecución. Inténtalo de nuevo.",
@@ -2247,6 +2251,7 @@ export const uiEs: UiMessages = {
     stopBeforeDelete: "Detén la tarea principal y la revisión antes de eliminar esta conversación.",
     stopBeforeChangingDirectory: "Detén las tareas y revisiones en curso de este proyecto antes de cambiar su directorio.",
     noReviewPermissionMode: "El agente no ofrece un modo de permisos normal utilizable para la revisión.",
+    permissionModeNotImplemented: "Esta versión del agente no implementa el modo de permisos elegido, así que se detuvo la ejecución. Elige otro modo de permisos e inténtalo de nuevo.",
     permissionPolicyUnsupported: "El agente actual no admite la política de permisos seleccionada.",
     permissionModeUnconfirmed: "El agente no confirmó el modo de permisos.",
     missingSymbol: "Falta {name}",

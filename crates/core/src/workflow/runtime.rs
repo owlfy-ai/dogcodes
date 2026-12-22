@@ -319,6 +319,9 @@ impl OrchestratorRuntime {
             TextError::Stale => CoreError::Driver(driver_api::DriverError::SessionMissing(
                 "expired Bot session".into(),
             )),
+            TextError::Incomplete => CoreError::Driver(driver_api::DriverError::Disconnected(
+                "incomplete Bot stream".into(),
+            )),
             TextError::Other(s) => CoreError::CapabilityUnavailable(s),
         })
     }

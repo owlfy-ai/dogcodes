@@ -1062,7 +1062,9 @@ export const uiZhTW: UiMessages = {
     currentTooltip: "權限策略：{label}",
     defaultPermission: "預設權限",
     description: {
+      antigravityAcceptEdits: "自動接受工作區內的檔案編輯，其他操作仍需審批。",
       antigravityApprovals: "需要審批的工具操作會在此顯示。",
+      antigravityAuto: "自動執行編輯和安全命令，不可逆操作前會詢問。",
       antigravityPlan: "使用 Antigravity 原生計畫模式。需要審批的操作會在此顯示。",
       antigravitySkip: "自動允許 Antigravity 工具操作。",
       claudeAcceptEdits: "允許檔案編輯；其他受保護操作仍需審批。",
@@ -1126,6 +1128,7 @@ export const uiZhTW: UiMessages = {
     settings: "權限設定",
     title: "權限策略",
     unavailable: "權限策略不可用",
+    unverified: "未確認：Agent 新增的模式，DogCodes 暫時無法使用。",
   },
   projectActions: {
     label: "{name} 專案操作",
@@ -1246,6 +1249,7 @@ export const uiZhTW: UiMessages = {
     reloadFailed: "無法讀取最新的執行命令，請重試。",
     rename: "重新命名",
     renameItem: "重新命名 {label}",
+    restart: "重新啟動",
     running: "執行中",
     runningCommands: "執行中的命令",
     saveFailed: "儲存執行命令失敗，請重試。",
@@ -2247,6 +2251,7 @@ export const uiZhTW: UiMessages = {
     stopBeforeDelete: "請先停止主任務與審查，再刪除對話",
     stopBeforeChangingDirectory: "請先停止專案中正在執行的任務與審查，再修改目錄",
     noReviewPermissionMode: "Agent 未提供可用於審查的一般權限模式",
+    permissionModeNotImplemented: "Agent 目前版本尚未實作所選的權限模式，本次執行已停止。請換一個權限模式後重試。",
     permissionPolicyUnsupported: "目前 Agent 不支援所選權限策略",
     permissionModeUnconfirmed: "Agent 未確認權限模式",
     missingSymbol: "缺少 {name}",

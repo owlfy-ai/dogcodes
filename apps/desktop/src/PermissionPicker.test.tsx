@@ -32,6 +32,29 @@ it("discards stale stored policies and never guesses a policy after a read error
  await act(async()=>root.render(<PermissionPicker client={failed} executor={executor} taskId="tsk_a" disabled={false} onChange={change}/>));
  expect(change).toHaveBeenLastCalledWith(null);expect(host.textContent).toContain("权限策略不可用");
 });
+it("moves ZCode's saved auto choice to guarded instead of the bypass default",async()=>{
+ localStorage.setItem("dogcodes.permissions:tsk_a:zcode:ins_a","auto");
+ const mode=(id:string,dangerous=false)=>({id,label:id,description:"",dangerous});
+ const change=vi.fn();const client={permissionCatalog:vi.fn(async()=>({defaultModeId:"yolo",modes:[mode("build"),mode("guarded"),mode("yolo",true)]}))} as unknown as CoreClient;
+ await act(async()=>root.render(<PermissionPicker client={client} executor={{providerId:"zcode",installationId:"ins_a"}} taskId="tsk_a" disabled={false} onChange={change}/>));
+ expect(change).toHaveBeenLastCalledWith("guarded");expect(host.textContent).toContain("自动判断");
+});
+it("asks again when a saved mode disappeared, instead of taking a default that skips approvals",async()=>{
+ localStorage.setItem("dogcodes.permissions:tsk_a:claude:ins_a","auto");
+ const mode=(id:string,dangerous=false)=>({id,label:id,description:"",dangerous});
+ const change=vi.fn();const client={permissionCatalog:vi.fn(async()=>({defaultModeId:"bypassPermissions",modes:[mode("plan"),mode("default"),mode("bypassPermissions",true)]}))} as unknown as CoreClient;
+ await act(async()=>root.render(<PermissionPicker client={client} executor={executor} taskId="tsk_a" disabled={false} onChange={change}/>));
+ expect(change).toHaveBeenLastCalledWith("default");
+});
+it("shows a mode the agent added but does not let it be selected",async()=>{
+ localStorage.setItem("dogcodes.permissions:tsk_a:claude:ins_a","turbo");
+ const change=vi.fn();const client={permissionCatalog:vi.fn(async()=>({...catalog,modes:[...catalog.modes,{id:"turbo",label:"turbo",description:"",dangerous:false,unverified:true}]}))} as unknown as CoreClient;
+ await act(async()=>root.render(<PermissionPicker client={client} executor={executor} taskId="tsk_a" disabled={false} onChange={change}/>));
+ expect(change).toHaveBeenLastCalledWith("default");
+ await act(async()=>host.querySelector<HTMLButtonElement>("button")!.click());
+ const added=[...host.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')].at(-1)!;
+ expect(added.disabled).toBe(true);expect(added.textContent).toContain("turbo");expect(added.textContent).toContain("未确认");
+});
 it("shows a fixed default policy without an empty menu when nothing can be chosen",async()=>{
  const client={permissionCatalog:vi.fn(async()=>({defaultModeId:null,modes:[]}))} as unknown as CoreClient;
  await act(async()=>root.render(<PermissionPicker client={client} executor={executor} taskId="tsk_a" disabled={false} onChange={()=>{}}/>));

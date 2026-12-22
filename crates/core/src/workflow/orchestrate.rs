@@ -23,16 +23,20 @@ pub(super) fn worker_mode(
         return Some(mode);
     }
     let safe = |id: &str| {
-        catalog
-            .modes
-            .iter()
-            .any(|m| m.id == id && !m.dangerous && !scheduler::requires_full_access(provider, id))
+        catalog.modes.iter().any(|m| {
+            m.id == id
+                && !m.dangerous
+                && !m.unverified
+                && !scheduler::requires_full_access(provider, id)
+        })
     };
     if workspace_write {
         // UI probes may build and launch the app in their disposable copy.
         for id in [
             "auto",
+            "guarded",
             "acceptEdits",
+            "accept-edits",
             "edit",
             "onRequest",
             "yolo",
@@ -349,7 +353,7 @@ impl Core {
 #[cfg(test)]
 mod tests {
     use super::worker_mode;
-    use driver_api::permissions::{claude_for, codex, grok};
+    use driver_api::permissions::{antigravity_acp, claude_for, codex, grok, zcode};
     #[test]
     fn execution_policy_is_native_and_opt_in() {
         for (provider, catalog, auto, full) in [
@@ -367,6 +371,13 @@ mod tests {
                 "bypassPermissions",
             ),
             ("grok", grok(), "auto", "always-approve"),
+            ("zcode", zcode(), "guarded", "yolo"),
+            (
+                "antigravity",
+                antigravity_acp(),
+                "auto",
+                "dangerously-skip-permissions",
+            ),
             (
                 "kimi",
                 driver_api::PermissionCatalog::new(

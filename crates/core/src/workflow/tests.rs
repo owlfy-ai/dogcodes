@@ -1537,3 +1537,165 @@ fn recurring_inspection_coalesces_offline_slots_and_replays_without_duplicate_cl
     p.full_access = true;
     assert!(scheduler::validate(&p).is_err());
 }
+
+#[test]
+fn lead_agent_consumes_reports_extends_research_and_signs_off_once() {
+    use agent_protocol::workflow::{Directive, Signal};
+    use coordinator::Event;
+    let mut p = plan();
+    p.supervision = supervised().supervision;
+    p.supervision.as_mut().unwrap().max_starts = 6;
+    let mut w = start(p);
+    let initial = w.desk.as_ref().unwrap().initial_plan_hash.clone().unwrap();
+    let wake = |w: &mut Workflow, ids: &[&str]| {
+        let tasks = ids
+            .iter()
+            .map(|id| (id.to_string(), w.current(id).unwrap().task_id.clone()))
+            .collect();
+        step(
+            w,
+            Change::Coordination {
+                event: Event::Wake {
+                    signal: Signal::Reports { tasks },
+                },
+            },
+        );
+        let ticket = w.version;
+        step(
+            w,
+            Change::Coordination {
+                event: Event::Lease,
+            },
+        );
+        ticket
+    };
+    let reply = |ticket, edits: serde_json::Value| {
+        let decision: Directive = serde_json::from_value(
+            serde_json::json!({"action":"proceed","summary":"Evidence reviewed","edits":edits}),
+        )
+        .unwrap();
+        Change::Coordination {
+            event: Event::Decide {
+                ticket,
+                decision,
+                message_ids: Default::default(),
+            },
+        }
+    };
+    for id in ["a", "b", "c"] {
+        launch(&mut w, id);
+    }
+    for id in ["c", "a", "b"] {
+        let done = success(&w, id);
+        step(&mut w, done);
+    }
+    assert_ne!(decide(&w, 1, 1)["judge"], Decision::Claim);
+    let first = wake(&mut w, &["a", "b", "c"]);
+    let release = reply(first, serde_json::json!([]));
+    step(&mut w, release.clone());
+    assert!(apply(Some(w.clone()), w.id.clone(), release, 2).is_err());
+    launch(&mut w, "judge");
+    let done = success(&w, "judge");
+    step(&mut w, done);
+    assert_eq!(w.status, Status::Active);
+    let second = wake(&mut w, &["judge"]);
+    let extra = |source| {
+        reply(
+            second,
+            serde_json::json!([{"id":"verify","template":"a","instruction":"Verify the conflicting claims","inputs":[source]}]),
+        )
+    };
+    assert!(apply(Some(w.clone()), w.id.clone(), extra("unknown"), 2).is_err());
+    for stop in [Change::Paused, Change::CancelRequested] {
+        let mut stopped = w.clone();
+        step(&mut stopped, stop);
+        assert!(apply(Some(stopped.clone()), stopped.id.clone(), extra("judge"), 2).is_err());
+    }
+    step(&mut w, extra("judge"));
+    assert_eq!(w.plan.nodes[4].executor, w.plan.nodes[0].executor);
+    assert_eq!(w.plan.nodes[4].access, Access::ReadOnly);
+    assert_eq!(w.plan.revision, 2);
+    launch(&mut w, "verify");
+    let done = success(&w, "verify");
+    step(&mut w, done);
+    let last = wake(&mut w, &["verify"]);
+    let mut restored: Workflow = serde_json::from_value(serde_json::to_value(&w).unwrap()).unwrap();
+    step(&mut restored, reply(last, serde_json::json!([])));
+    assert_eq!(restored.status, Status::Completed);
+    let desk = restored.desk.unwrap();
+    assert_eq!(desk.history.len(), 3);
+    assert_eq!(desk.seen.len(), 5);
+    assert_eq!(desk.initial_plan_hash, Some(initial));
+}
+
+#[test]
+fn research_quota_switch_requires_authorized_peer_and_keeps_prior_attempt() {
+    use agent_protocol::workflow::Signal;
+    use coordinator::Event;
+    let mut p = plan();
+    p.supervision = supervised().supervision;
+    p.supervision.as_mut().unwrap().max_starts = 6;
+    let mut w = start(p);
+    launch(&mut w, "a");
+    let task = w.current("a").unwrap().task_id.clone();
+    step(
+        &mut w,
+        Change::Settled {
+            node: "a".into(),
+            number: 1,
+            source_sequence: Some(1000),
+            outcome: Outcome::Quota {
+                resets_at_unix: None,
+            },
+        },
+    );
+    step(
+        &mut w,
+        Change::Coordination {
+            event: Event::Wake {
+                signal: Signal::Failed {
+                    node: "a".into(),
+                    task,
+                    reason: "quota_exhausted".into(),
+                },
+            },
+        },
+    );
+    let ticket = w.version;
+    step(
+        &mut w,
+        Change::Coordination {
+            event: Event::Lease,
+        },
+    );
+    let replace = |template| Change::Coordination {
+        event: Event::Decide {
+            ticket,
+            decision: serde_json::from_value(serde_json::json!({
+                "action":"retry","summary":"use alternate",
+                "edits":[{"id":"a","template":template,"inputs":[],"instruction":"独立提案"}]
+            }))
+            .unwrap(),
+            message_ids: Default::default(),
+        },
+    };
+    assert!(apply(Some(w.clone()), w.id.clone(), replace("judge"), 2).is_err());
+    let mut fixed = w.clone();
+    fixed.plan.nodes[0].pinned = true;
+    assert!(apply(Some(fixed.clone()), fixed.id.clone(), replace("b"), 2).is_err());
+    step(&mut w, replace("b"));
+    assert_eq!(w.plan.nodes[0].executor.provider_id.as_str(), "codex");
+    assert_eq!(
+        w.current("a")
+            .unwrap()
+            .executor
+            .as_ref()
+            .unwrap()
+            .provider_id
+            .as_str(),
+        "claude"
+    );
+    assert_eq!(decide(&w, 3, 3)["a"], Decision::Claim);
+    launch(&mut w, "a");
+    assert_eq!(w.current("a").unwrap().number, 2);
+}

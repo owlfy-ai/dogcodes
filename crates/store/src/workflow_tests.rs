@@ -702,7 +702,11 @@ async fn bot(
     .await
 }
 async fn wait_bot(core: &Arc<Core>) -> serde_json::Value {
-    tokio::time::timeout(std::time::Duration::from_secs(110), async {
+    wait_bot_for(core, 110).await
+}
+
+async fn wait_bot_for(core: &Arc<Core>, seconds: u64) -> serde_json::Value {
+    tokio::time::timeout(std::time::Duration::from_secs(seconds), async {
         loop {
             let inbox = bot(core, serde_json::json!({"action":"inbox"}))
                 .await
@@ -1116,6 +1120,63 @@ async fn bot_chat_boundaries_survive_resume_and_reject_invalid_threads() {
     assert_eq!(resumed["more"], true);
     bot(&core, resume(0)).await.unwrap();
     assert_eq!(wait_bot(&core).await["items"][0]["thread"], 0);
+}
+
+#[tokio::test]
+async fn workflow_bot_templates_are_local_and_scoped_to_new_identities() {
+    use serde_json::json;
+    let root = tempfile::tempdir().unwrap();
+    let core = Arc::new(
+        Core::new(Arc::new(SqliteStore::open_in_memory().unwrap()))
+            .with_conversation_drafts(root.path().join("scratch")),
+    );
+    let id = "bb42a522-c37f-46ec-a061-d4ad4352cd23";
+    let call = |request: serde_json::Value| {
+        serde_json::from_value::<WorkflowCall>(
+            json!({"type":"as_bot","botId":id,"call":{"type":"bot","request":request}}),
+        )
+        .unwrap()
+    };
+    let local = ActorRef::LocalUser;
+    let phone = ActorRef::PairedDevice(agent_domain::DeviceId::new());
+    let profile = bot(&core, json!({"action":"profile"})).await.unwrap()["profile"].clone();
+    let import = json!({"action":"import_template","profile":profile,"soul":"Review carefully","skills":{"quality":"Verify changes"}});
+    assert!(
+        core.workflow_call(phone.clone(), call(import.clone()))
+            .await
+            .is_err()
+    );
+    core.workflow_call(local.clone(), call(import.clone()))
+        .await
+        .unwrap();
+    assert!(
+        core.workflow_call(local.clone(), call(import))
+            .await
+            .is_err()
+    );
+    let folder = root.path().join("bots").join(id);
+    std::fs::write(folder.join("MEMORY.md"), "private notes").unwrap();
+    for action in ["home", "library", "export_template"] {
+        assert!(
+            core.workflow_call(phone.clone(), call(json!({"action":action})))
+                .await
+                .is_err()
+        );
+    }
+    let library = core
+        .workflow_call(local.clone(), call(json!({"action":"library"})))
+        .await
+        .unwrap();
+    assert_eq!(library["skills"], json!(["quality"]));
+    let export = json!({"action":"export_template"});
+    let data = core
+        .workflow_call(local, call(export.clone()))
+        .await
+        .unwrap();
+    assert_eq!(data["soul"], "Review carefully");
+    assert_eq!(data["skills"]["quality"], "Verify changes");
+    assert!(!data.to_string().contains("private notes"));
+    assert_eq!(bot(&core, export).await.unwrap()["skills"], json!({}));
 }
 
 #[tokio::test]
@@ -2020,6 +2081,7 @@ async fn bot_live_selects_registered_product_from_speech_without_dispatching() {
 
 #[tokio::test]
 async fn bot_message_routes_through_one_model_turn_to_two_real_scheduler_claims() {
+    use agent_core::CoreRepository;
     use driver_api::{
         AgentDriver, DriverError, DriverEvent, DriverEventStream, PromptRequest, SessionHandle,
         SessionRequest,
@@ -2065,6 +2127,37 @@ async fn bot_message_routes_through_one_model_turn_to_two_real_scheduler_claims(
             request: PromptRequest,
         ) -> Result<DriverEventStream, DriverError> {
             let input: serde_json::Value = serde_json::from_str(&request.prompt).unwrap();
+            if input["decisionRequired"].is_string() {
+                assert!(input["originalRequest"].is_string(), "{input}");
+                let reports = input["reports"].as_array().unwrap();
+                assert!(!reports.is_empty());
+                let result = peer_call(
+                    h,
+                    "read_worker_report",
+                    json!({
+                        "nodeId":reports[0]["id"], "offset":0
+                    }),
+                )
+                .await;
+                assert_ne!(result["isError"], true, "{result}");
+                let decision = peer_call(
+                    h,
+                    "coordinate",
+                    json!({
+                        "action":"proceed","summary":"已汇总核查结果"
+                    }),
+                )
+                .await;
+                assert_ne!(decision["isError"], true, "{decision}");
+                return Ok(Box::pin(futures::stream::iter(vec![
+                    Ok(DriverEvent::TurnStarted {
+                        native_turn_id: None,
+                    }),
+                    Ok(DriverEvent::TurnCompleted {
+                        summary: "ok".into(),
+                    }),
+                ])));
+            }
             let projects = input["projects"].as_array().unwrap();
             assert_eq!(projects.len(), 3);
             assert!(!request.prompt.contains("private-file-contents"));
@@ -2113,7 +2206,19 @@ async fn bot_message_routes_through_one_model_turn_to_two_real_scheduler_claims(
                     nodes.push(json!({"id":"b","agent":agent("kimi"),"kind":"research","instruction":"核查退款流程","inputs":[]}));
                 }
                 json!({"tool":"dispatch","arguments":{"projectKey":key,"goal":"检查功能缺口和退款流程","nodes":nodes}}).to_string()
+            } else if input["user"] == "独立对话" {
+                assert_eq!(input["conversation"], json!([]));
+                json!({"answer":"新对话"}).to_string()
             } else if input["user"] == "刚才检查出来了什么" {
+                assert!(
+                    input["conversation"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|pair| pair["assistant"] == "已汇总核查结果"
+                            && pair["user"]
+                                == "钵钵虾的功能还有什么不完善的，claude和kimi都看一下")
+                );
                 match results.len() {
                     0 => {
                         json!({"tool":"list_workflows","arguments":{"projectKey":key}}).to_string()
@@ -2281,7 +2386,28 @@ async fn bot_message_routes_through_one_model_turn_to_two_real_scheduler_claims(
     assert!(response["started"].is_string(), "{response}");
     let id = WorkflowId::parse(response["started"].as_str().unwrap()).unwrap();
     bot(&core, payload).await.unwrap();
-    assert_eq!(finish(&core, &id).await.status, Status::Completed);
+    let completed = finish(&core, &id).await;
+    assert_eq!(completed.status, Status::Completed);
+    let desk = completed.desk.as_ref().unwrap();
+    assert_eq!(desk.seen.len(), 2);
+    assert_eq!(
+        desk.history.last().unwrap().decision.summary,
+        "已汇总核查结果"
+    );
+    assert!(
+        store
+            .bot_workflow_origin(Some("unrelated"), &id, None)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        store
+            .bot_workflow_origin(None, &id, Some("stale"))
+            .await
+            .unwrap()
+            .is_none()
+    );
     assert_eq!(core.workflows(false).await.unwrap().len(), 1);
     assert_eq!(claude.received_requests().await.len(), 1);
     assert_eq!(kimi.received_requests().await.len(), 1);
@@ -2326,6 +2452,23 @@ async fn bot_message_routes_through_one_model_turn_to_two_real_scheduler_claims(
         assert_eq!(decision["control"]["action"], action);
         assert_eq!(core.workflow(&pending_id).await.unwrap(), pending);
     }
+    bot(
+        &core,
+        json!({"action":"reset","requestId":agent_domain::CommandId::new()}),
+    )
+    .await
+    .unwrap();
+    bot(
+        &core,
+        json!({"action":"send","requestId":agent_domain::CommandId::new(),"version":0,
+        "projectId":shop,"text":"独立对话"}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        wait_bot(&core).await["items"][0]["data"]["response"]["text"],
+        "新对话"
+    );
     // Compare the same two required observations with fresh history for each strategy.
     for strategy in ["single", "fixed", "auto"] {
         let dir = tempfile::tempdir().unwrap();
@@ -2493,7 +2636,12 @@ async fn bot_live_selected_runtime() {
         .expect("missing provider model catalog");
     let model = catalog.models.iter().find(|m| m.id == id).unwrap();
     let stream_test = std::env::var_os("DOGCODES_BOT_TEST_STREAM").is_some();
-    let preferred_effort = if stream_test { "high" } else { "low" };
+    let coverage_test = std::env::var("DOGCODES_BOT_TEST_COVERAGE").ok();
+    let preferred_effort = if stream_test || coverage_test.is_some() {
+        "high"
+    } else {
+        "low"
+    };
     let effort = model
         .thinking_options
         .iter()
@@ -2522,6 +2670,103 @@ async fn bot_live_selected_runtime() {
             .await
             .unwrap();
         isolated.shutdown(handle).await.unwrap();
+        return;
+    }
+    if let Some(case) = coverage_test {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("DogCodes");
+        std::fs::create_dir(&root).unwrap();
+        let readme = std::process::Command::new("git")
+            .args(["show", "45f8836c:README.md"])
+            .output()
+            .unwrap();
+        assert!(readme.status.success());
+        std::fs::write(root.join("README.md"), readme.stdout).unwrap();
+        for platform in ["desktop", "mobile"] {
+            let src = root.join(format!("apps/{platform}/src/features"));
+            std::fs::create_dir_all(&src).unwrap();
+            for i in 0..220 {
+                std::fs::write(src.join(format!("conversation_history_view_{i}.ts")), "").unwrap();
+            }
+            std::fs::write(
+                root.join(format!("apps/{platform}/README.md")),
+                if platform == "mobile" {
+                    "Mobile supports chat and approval. Coverage label OAK-735. No terminal."
+                } else {
+                    "Desktop supports chat, approval and terminal."
+                },
+            )
+            .unwrap();
+        }
+        let mut markers = vec![];
+        if case == "deep" {
+            for i in 1..=12 {
+                let id = ProjectId::new();
+                let marker = format!("batch-{}", &id.as_str()[id.as_str().len() - 7..]);
+                std::fs::write(root.join(format!("check-{i}.md")), &marker).unwrap();
+                markers.push(marker);
+            }
+        }
+        core.execute(CommandEnvelope::local(CoreCommand::RegisterProject(
+            RegisterProject {
+                target_id: None,
+                additional_directories: vec![],
+                project_id: ProjectId::new(),
+                display_name: "DogCodes".into(),
+                path: root.to_str().unwrap().into(),
+            },
+        )))
+        .await
+        .unwrap();
+        let natural = case == "natural";
+        let question = if case == "deep" {
+            "请在 DogCodes 项目按顺序逐个读取 check-1.md 到 check-12.md，每个文件单独调用一次 inspect_project。只按顺序列出文件中的 12 个批次号，不派发任务。"
+        } else if natural {
+            "手机端的功能现在涵盖了pc端的哪些"
+        } else {
+            "手机端的功能现在涵盖了pc端的哪些？请用 inspect_project 读取 DogCodes 的根目录以及 apps/mobile/README.md 和 apps/desktop/README.md，注明手机端的覆盖代号。"
+        };
+        bot(&core, json!({"action":"send","version":1,"requestId":agent_domain::CommandId::new(),"text":question})).await.unwrap();
+        let page = wait_bot_for(&core, 300).await;
+        let reply = &page["items"][0]["data"]["response"];
+        eprintln!(
+            "tools={} error={} recovered={}",
+            reply["planningTools"], reply["error"], reply["recovered"]
+        );
+        let text = reply["text"].as_str().unwrap_or_else(|| panic!("{reply}"));
+        if case == "deep" {
+            let reads = reply["planningTools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|name| **name == "inspect_project")
+                .count();
+            assert!(reads >= markers.len(), "{reply}");
+            let mut rest = text;
+            for marker in &markers {
+                rest = rest
+                    .split_once(marker)
+                    .unwrap_or_else(|| panic!("{reply}"))
+                    .1;
+            }
+            eprintln!(
+                "Verified {} distinct markers in order across {reads} calls.",
+                markers.len()
+            );
+        } else if natural {
+            eprintln!("Answer: {}", text.chars().take(240).collect::<String>());
+            assert!(
+                text.contains("审批") || text.contains("批准") || text.contains("权限"),
+                "{reply}"
+            );
+        } else {
+            assert!(text.contains("OAK-735"), "{reply}");
+        }
+        if case == "interrupted" {
+            assert_eq!(reply["recovered"], true);
+            assert_eq!(reply["inferences"], 2);
+        }
+        assert!(core.bootstrap().await.unwrap().tasks.is_empty());
         return;
     }
     if stream_test {

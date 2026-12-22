@@ -104,7 +104,7 @@
 }
 .bot-settings textarea { resize: vertical; min-height: 4.5em; max-height: 35vh; }
 .bot-settings :is(textarea,input)::placeholder { color: var(--muted); }
-.bot-settings :is(textarea, input[name="bot-name"], select, button):focus-visible,
+.bot-settings :is(textarea, input[name="bot-name"], select, button):not(:where(.composer-model-menu *)):focus-visible,
 .bot-settings input[name="bot-name"]:focus {
   outline: none;
   border-color: color-mix(in srgb, var(--green) 78%, currentColor);
@@ -168,4 +168,19 @@
   .be-identity { gap: 12px; }
   .bot-settings .be-row { gap: 10px; padding: 10px; }
   .be-error { flex-basis: 100%; }
+}
+.bot-settings .be-template {
+  padding: 10px 14px;
+  font-size: .93em;
+  border-block: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.be-template summary { cursor: pointer; }
+.be-template details { padding-block: 4px; }
+.be-template pre {
+  max-height: 11em;
+  white-space: pre-wrap;
+  overflow: auto;
+  user-select: text;
+  color: var(--muted);
 }

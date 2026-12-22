@@ -14,6 +14,7 @@ mod engine;
 pub(crate) mod exploration;
 mod folders;
 mod handoff;
+mod home;
 pub mod intent;
 pub(crate) mod journey;
 pub(crate) mod mcp;
@@ -28,6 +29,7 @@ mod publish;
 mod review;
 pub use review::ReviewNote;
 mod resident;
+pub(crate) use resident::WorkflowSessions;
 mod returns;
 mod routing;
 mod runtime;
@@ -206,10 +208,13 @@ pub fn apply(
         return Ok(Workflow {
             clock: schedule::initial(&plan)?,
             messages: vec![],
-            desk: plan
-                .supervision
-                .as_ref()
-                .map(|s| coordinator::create(s, at)),
+            desk: plan.supervision.as_ref().map(|s| {
+                let mut desk = coordinator::create(s, at);
+                if plan.delivery.is_none() {
+                    desk.initial_plan_hash = Some(bot::fingerprint(&serde_json::json!(plan)));
+                }
+                desk
+            }),
             delivery: None,
             id,
             version: 1,
@@ -562,7 +567,18 @@ fn refresh(w: &mut Workflow) {
         }
         return;
     }
+    // Research is complete only after the principal has consumed each
+    // current report and either requested more evidence or signed off.
     if (w.plan.delivery.is_none() || w.delivery.as_ref().is_some_and(|d| d.ready))
+        && (w.plan.delivery.is_some()
+            || w.desk.as_ref().is_none_or(|desk| {
+                desk.pending.is_none()
+                    && desk.attention.is_none()
+                    && w.plan.nodes.iter().all(|n| {
+                        w.current(&n.id)
+                            .is_some_and(|a| desk.seen.contains(&a.task_id))
+                    })
+            }))
         && std::iter::once(&w.plan.deliverable)
             .chain(&w.plan.additional_deliverables)
             .all(|id| {

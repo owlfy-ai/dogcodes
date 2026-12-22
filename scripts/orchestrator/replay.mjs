@@ -47,6 +47,10 @@ const required = [
   'recurring_inspection_coalesces_offline_slots_and_replays_without_duplicate_claims',
   'archive_is_reversible_bounded_and_tamper_evident',
   'scoped_bot_isolates_profiles_history_tasks_and_memory_writes',
+  'homes_follow_identity_and_preserve_user_files',
+  'workflow_bot_templates_are_local_and_scoped_to_new_identities',
+  'lead_agent_consumes_reports_extends_research_and_signs_off_once',
+  'research_quota_switch_requires_authorized_peer_and_keeps_prior_attempt',
 ];
 for (const name of required) assert.ok(tests.includes('::' + name + ' ... ok'), 'missing test ' + name);
 const rows = Array.from(tests.matchAll(/ORCHESTRATOR_REPLAY (\{.+\})/g), m => JSON.parse(m[1]));

@@ -1062,7 +1062,9 @@ export const uiEn = {
     currentTooltip: "Permissions: {label}",
     defaultPermission: "Default permissions",
     description: {
+      antigravityAcceptEdits: "Accepts file edits in the workspace automatically; other actions still ask.",
       antigravityApprovals: "Tool actions that need approval are shown here.",
+      antigravityAuto: "Runs edits and safe commands automatically; asks before irreversible actions.",
       antigravityPlan: "Uses Antigravity’s native plan mode. Tool actions that need approval are shown here.",
       antigravitySkip: "Automatically allows Antigravity tool actions.",
       claudeAcceptEdits: "Allows file edits; other protected actions still need approval.",
@@ -1126,6 +1128,7 @@ export const uiEn = {
     settings: "Permissions",
     title: "Permission policy",
     unavailable: "Permissions unavailable",
+    unverified: "Unverified: the agent added this mode, and DogCodes can’t use it yet.",
   },
   projectActions: {
     label: "{name} project actions",
@@ -1246,6 +1249,7 @@ export const uiEn = {
     reloadFailed: "Couldn't read the latest run commands. Please retry.",
     rename: "Rename",
     renameItem: "Rename {label}",
+    restart: "Restart",
     running: "Running",
     runningCommands: "Running commands",
     saveFailed: "Couldn't save run commands. Please retry.",
@@ -2247,6 +2251,7 @@ export const uiEn = {
     stopBeforeDelete: "Stop the main task and any review before deleting this conversation.",
     stopBeforeChangingDirectory: "Stop the running tasks and reviews in this project before changing its directory.",
     noReviewPermissionMode: "The agent offers no regular permission mode that can be used for review.",
+    permissionModeNotImplemented: "This version of the agent doesn’t implement the selected permission mode, so the run was stopped. Choose another permission mode and try again.",
     permissionPolicyUnsupported: "The current agent does not support the selected permission policy.",
     permissionModeUnconfirmed: "The agent did not confirm the permission mode.",
     missingSymbol: "Missing {name}",

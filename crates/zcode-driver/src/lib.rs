@@ -694,6 +694,8 @@ impl Connection {
         let mut current_turn_started = false;
         let mut native_turn: Option<String> = None;
         let mut agent_calls = HashSet::new();
+        // ZCode accepted the mode but refuses to run tools in it.
+        let mut mode_refused = false;
 
         loop {
             tokio::select! {
@@ -868,6 +870,25 @@ impl Connection {
                                         _ => {}
                                     }
                                 }
+                                // Every further tool call would fail the same way.
+                                if !mode_refused && refuses_mode(tool) {
+                                    mode_refused = true;
+                                    if stop_id.is_none() {
+                                        stop_id = Some(self.start_request(
+                                            "session/stop",
+                                            json!({ "sessionId": session_id }),
+                                        ).await?);
+                                        stop_deadline = Some(tokio::time::Instant::now() + control_timeout);
+                                    }
+                                }
+                            }
+                            if mode_refused && current_turn_started
+                                && matches!(event_method, "turn.completed" | "turn.failed") {
+                                return Ok(TurnResult {
+                                    terminal: DriverEvent::TurnFailed {
+                                        reason: "backendText.permissionModeNotImplemented".into(),
+                                    },
+                                });
                             }
                             match event_method {
                                 "turn.completed" => {
@@ -920,6 +941,25 @@ impl Connection {
             }
         }
     }
+}
+
+/// Whether a tool failed because `ZCode` has not implemented the session's
+/// permission mode, for example "Auto mode is reserved but not implemented yet".
+fn refuses_mode(tool: &Value) -> bool {
+    [&tool["error"], &tool["result"]["error"]]
+        .into_iter()
+        .any(|error| {
+            let denied = ["type", "code"].iter().any(|key| {
+                error[*key]
+                    .as_str()
+                    .is_some_and(|kind| kind.eq_ignore_ascii_case("permission_denied"))
+            });
+            denied
+                && error["message"].as_str().is_some_and(|message| {
+                    let message = message.to_ascii_lowercase();
+                    message.contains(" mode ") && message.contains("not implemented")
+                })
+        })
 }
 
 fn native_label<'a>(params: &'a Value, key: &str) -> Option<&'a str> {
@@ -1513,7 +1553,12 @@ impl AgentDriver for ZcodeDriver {
         handle: &SessionHandle,
         request: HubPromptRequest,
     ) -> Result<DriverEventStream, DriverError> {
-        driver_api::permissions::zcode().validate(request.permission_mode.as_deref())?;
+        let mode = driver_api::permissions::current_mode_id(
+            "zcode",
+            request.permission_mode.as_deref().unwrap_or("build"),
+        )
+        .to_owned();
+        driver_api::permissions::zcode().validate(Some(&mode))?;
         let attachment_blocks = driver_api::attachments::zcode(&request.attachments).await?;
         let state = self
             .sessions
@@ -1573,11 +1618,6 @@ impl AgentDriver for ZcodeDriver {
         // the channel meanwhile, and the terminal is appended after.
         let self_connection = Arc::clone(&self.connection);
         let sessions = self.sessions.clone();
-        let mode = request
-            .permission_mode
-            .as_deref()
-            .unwrap_or("build")
-            .to_owned();
         let session_id = handle.native_session_id.clone();
         let original_handle = handle.clone();
         let retired = self.retired.clone();

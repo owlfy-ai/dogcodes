@@ -244,6 +244,7 @@ export function BotHome({
   const activeProvider = live?.orchestrator ?? profile?.executor?.providerId;
   const toolNames: Record<string, string> = {
     inspect_project: c.projectRead,
+    summarize_project: c.projectSummary,
     list_models: c.modelsRead,
     list_workflows: c.flowsRead,
     read_report: c.reportRead,
@@ -412,6 +413,7 @@ export function BotHome({
           request: { action: "save", version: settings.version, profile: next },
         })
       );
+      window.dispatchEvent(new Event("dogcodes:bot-profile"));
     } catch {
       setError(c.runtimeUnavailable);
     } finally {
@@ -748,6 +750,7 @@ export function BotHome({
                 ? c.notSaved
                 : reply.error === "computer_unavailable" ? c.remoteUnavailable
                 : reply.error === "quota_exhausted" ? c.quotaExhausted
+                : reply.error === "stream_interrupted" ? c.streamInterrupted
                 : reply.error === "mcp_unavailable" ? c.mcpUnavailable
                 : reply.error === "runtime_unavailable"
                 ? c.runtimeUnavailable

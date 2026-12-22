@@ -91,17 +91,16 @@ export function BotModelPicker({
         {loading ? c.settings : enabled.length ? c.chooseAccount : c.noAgentShort}
       </button>
     );
-  const placeholder = !match ? c.chooseAccount : !profile.executor ? c.auto : undefined;
-  const save = (executor: ExecutorRef | null, model: string | null, thinking: string | null) =>
+  const save = (executor: ExecutorRef, model: string | null, thinking: string | null) =>
     choose({ ...profile, executor, model, thinking });
   return (
     <ComposerModelPicker
       options={options}
       current={current}
       currentDetail={option?.detail}
-      triggerLabel={!edit && !browse ? placeholder : undefined}
+      triggerLabel={!edit && !browse && !match ? c.chooseAccount : undefined}
       defaultLabel={assistantCopy(resolvedLanguage).defaultModel}
-      resetOption={!edit && automatic ? { label: c.auto, active: !profile.executor, select: () => save(null, null, null) } : undefined}
+      defaultSelected={same && !model}
       catalog={catalog.catalog}
       model={model}
       thinking={same ? profile.thinking ?? null : null}

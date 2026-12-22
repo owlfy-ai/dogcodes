@@ -114,6 +114,9 @@ pub struct WorkerReturn {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Desk {
+    /// Original Bot subscription, retained across autonomous plan edits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub initial_plan_hash: Option<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub worker_returns: BTreeMap<String, WorkerReturn>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

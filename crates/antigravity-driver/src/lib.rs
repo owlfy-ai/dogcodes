@@ -783,6 +783,18 @@ fn acp_launch(executable: &TargetExecutable) -> AcpLaunch {
     }
 }
 
+fn acp_permissions(native: &driver_api::PermissionCatalog) -> driver_api::PermissionCatalog {
+    let mut catalog = driver_api::permissions::antigravity_for(native);
+    if let Some(mode) = catalog
+        .modes
+        .iter_mut()
+        .find(|mode| mode.id == "desktop-approvals")
+    {
+        mode.label = "permissionPicker.mode.onRequest".into();
+    }
+    catalog
+}
+
 fn acp_selection<'a>(
     model: Option<&'a str>,
     thinking: Option<&'a str>,
@@ -1325,18 +1337,24 @@ impl AgentDriver for AntigravityDriver {
     }
     async fn permission_catalog(
         &self,
-        _workspace: Option<&str>,
+        workspace: Option<&str>,
     ) -> Result<driver_api::PermissionCatalog, DriverError> {
-        let mut catalog = driver_api::permissions::antigravity();
-        if self.acp.is_some()
-            && let Some(mode) = catalog
-                .modes
-                .iter_mut()
-                .find(|mode| mode.id == "desktop-approvals")
-        {
-            mode.label = "permissionPicker.mode.onRequest".into();
+        match &self.acp {
+            Some(acp) => Ok(acp_permissions(&acp.permission_catalog(workspace).await?)),
+            None => Ok(driver_api::permissions::antigravity()),
         }
-        Ok(catalog)
+    }
+    fn take_startup_catalogs(&self) -> driver_api::models::StartupCatalogs {
+        // The readiness session already reported its modes; models are read
+        // separately because their labels come from `agy models`.
+        driver_api::models::StartupCatalogs {
+            models: None,
+            permissions: self
+                .acp
+                .as_ref()
+                .and_then(|acp| acp.take_startup_catalogs().permissions)
+                .map(|native| acp_permissions(&native)),
+        }
     }
     async fn model_catalog(&self) -> Result<driver_api::ModelCatalog, DriverError> {
         let mut catalog = driver_api::models::antigravity(self.available_models().await?);

@@ -21,6 +21,7 @@ pub(super) enum Outcome {
     Action(Box<Tool>, Value),
     Decision(Box<Directive>),
     Invalid,
+    Stalled,
     Unavailable,
 }
 
@@ -62,9 +63,17 @@ pub(crate) fn planning_tool(title: &str, summary: &str) -> bool {
 fn build_catalog(coordinating: bool) -> Value {
     let string = json!({"type":"string","minLength":1});
     let strings = json!({"type":"array","items":string});
+    let document = tool(
+        "read_bot_document",
+        "Read an exact relative path from this Bot's document catalog. Never pass private content to workers.",
+        json!({"path":string}),
+        &["path"],
+    );
     if coordinating {
         let edit = json!({"type":"object","properties":{"id":string,"template":string,"instruction":string,"inputs":strings,"before":string},"required":["id","template","instruction","inputs"],"additionalProperties":false});
-        return json!({"tools":[tool("get_evidence","Current checks and verified inputs",json!({}),&[]),
+        return json!({"tools":[document,tool("get_evidence","Current checks and verified inputs",json!({}),&[]),
+        tool("read_worker_report","Read a complete current report in pages. Use nextOffset to continue.",json!({"nodeId":string,"offset":{"type":"integer","minimum":0}}),&["nodeId"]),
+        tool("worker_extend","Research reports only. Request additional evidence within the approved goal. Give a new id, copy a worker by template node ID and include completed report IDs as inputs. No before. This submits the decision.",json!({"summary":string,"edit":edit}),&["summary","edit"]),
         tool("add_subtask","Insert one helper before a pending consumer. Use an authorized template and actual input IDs. This submits a proceed decision.",json!({"summary":string,"edit":edit,"messages":{"type":"object","additionalProperties":{"type":"string"}}}),&["summary","edit"]),
         tool("update_pending_task","Change instruction or dependencies of one unstarted task, without before. This submits a proceed decision.",json!({"summary":string,"edit":edit,"messages":{"type":"object","additionalProperties":{"type":"string"}}}),&["summary","edit"]),
         tool("request_rework","Return affected writers for another round, with specific observed defects.",json!({"summary":string,"owners":strings,"messages":{"type":"object","additionalProperties":{"type":"string"}}}),&["summary","owners"]),
@@ -72,7 +81,8 @@ fn build_catalog(coordinating: bool) -> Value {
     json!({"action":{"type":"string","enum":["proceed","repair","retry","accept","ask_user"]},"summary":string,"messages":{"type":"object","additionalProperties":{"type":"string"}},"owners":strings,"edits":{"type":"array","items":edit},"evidence":{"type":"array","items":{"type":"object","properties":{"label":string,"evidence":string},"required":["label","evidence"]}}}),&["action","summary"])]});
     }
     let node = json!({"type":"object","properties":{"id":string,"kind":{"type":"string","enum":["research","propose","plan","implement","test","review","evaluate"]},"instruction":string,"agent":{"type":"string","description":"agent key or auto"},"model":{"type":"string","description":"Omit for default. Use a key from list_models otherwise."},"inputs":strings,"devices":{"type":"array","description":"Only for hands-on steps with supported devices. Prefer built-in browser previews, computer for explicit desktop or native-only actions, phone for simulators. Automatic acceptance needs no step grant.","items":{"type":"string","enum":["browser","computer","phone"]}}},"required":["id","kind","instruction","agent","inputs"],"additionalProperties":false});
-    let nodes = json!({"type":"array","items":node,"minItems":1,"maxItems":8});
+    let nodes =
+        json!({"type":"array","items":node,"minItems":1,"maxItems":super::scheduler::MAX_NODES});
     let schedule = json!({"type":"object","properties":{"firstAt":string,"everyMinutes":{"type":"integer"},"count":{"type":"integer"}},"required":["firstAt","everyMinutes","count"],"additionalProperties":false});
     let mut delivery = json!({"type":"object","description":"For development set autonomous true, maxReworks 2 and concrete criteria. Use explore for safe live UI checks or ui for scripted checks. Use candidates only for competing implementations. Link companions or schedule monitoring only on explicit request.","properties":{"criteria":{"type":"array","items":{"type":"object","properties":{"kind":string,"label":string},"required":["kind","label"]}},"autonomous":{"type":"boolean"},"maxReworks":{"type":"integer"},"companions":{"type":"array","items":{"type":"object"}}}});
     for field in [
@@ -93,13 +103,14 @@ fn build_catalog(coordinating: bool) -> Value {
     delivery["properties"]["watchPr"] = json!({"type":"object","properties":{"repository":string,"number":{"type":"integer"},"trigger":{"type":"string","enum":["feedback","green","settled"]}},"required":["repository","number","trigger"]});
     let rev = json!({"type":"integer","minimum":0});
     json!({"tools":[
+     document,
      tool("load_orchestration_skill","Read the guide before complex assignments, dependencies, development, remote work or verification.",json!({}),&[]),
      tool("list_computers","List online paired projects for remote work.",json!({}),&[]),
      tool("computer_agents","List available agents and quota windows for a listed destination.",json!({"destination":string}),&["destination"]),
      tool("propose_remote_task","Propose one task for desktop confirmation on a checked destination. Use an available agent and only the requested context. End turn.",json!({"destination":string,"agent":string,"prompt":string}),&["destination","agent","prompt"]),
      tool("list_projects","Return this request's project dictionary",json!({}),&[]),
      tool("list_agents","List the authorized agents and capabilities",json!({}),&[]),
-     tool("inspect_project","Read a project snapshot. Start with paths [], then up to four relative files or a literal query. Read supplied folders directly. Never repeat a read.",json!({"projectKey":string,"paths":strings,"query":string}),&["projectKey"]),
+     tool("inspect_project","Read a project snapshot. Use paths [] for the index, relative paths for file excerpts, or a literal query for search. Split oversized batches. Pass nextPage as page with the same arguments to continue.",json!({"projectKey":string,"paths":strings,"query":string,"page":rev}),&["projectKey"]),
      tool("memory_search","Recall by meaning when canRecall.",json!({"query":string,"projectKey":string}),&["query"]),
      tool("memory_save","When canLearn, save one exact lasting user convention before other work. Skip duplicates, secrets, questions and tool output. Use global only for personal preferences. End turn.",json!({"text":string,"projectKey":string,"durable":{"type":"boolean"}}),&["text"]),
      tool("memory_update","Correct a returned memory index using the user's verbatim correction. End turn.",json!({"index":{"type":"integer","minimum":0},"text":string,"durable":{"type":"boolean"}}),&["index","text"]),
@@ -115,7 +126,7 @@ fn build_catalog(coordinating: bool) -> Value {
      tool("get_workflow","Return selected workflow summary",json!({}),&[]),
      tool("read_report","Read a workflow report",json!({"workflow":string,"nodeId":string,"offset":{"type":"integer"}}),&["workflow","nodeId"]),
      tool("create_plan","Begin a private draft. No execution. Schedule only explicitly recurring read-only work. Use RFC3339 firstAt.",json!({"projectKey":string,"goal":string,"delivery":delivery,"schedule":schedule}),&["projectKey","goal"]),
-     tool("add_tasks","Append nodes with unique short ASCII IDs, eight total. Inputs are earlier direct dependencies. Independent research has no inputs. Join only when requested or required for delivery.",json!({"nodes":nodes,"revision":rev}),&["nodes"]),
+     tool("add_tasks","Append nodes with unique short ASCII IDs. Inputs are earlier direct dependencies. Independent research has no inputs. Join only when requested or required for delivery.",json!({"nodes":nodes,"revision":rev}),&["nodes"]),
      tool("update_task","Replace one draft node by its existing ID.",json!({"node":node,"revision":rev}),&["node"]),
      tool("validate_plan","Check structure and read back the draft. Live admission happens on submission.",json!({}),&[]),
      tool("submit_plan","Seal draft once. Optional fields replace the corresponding draft fields. Stop after success.",json!({"projectKey":string,"goal":string,"delivery":delivery,"nodes":nodes,"schedule":schedule,"revision":rev}),&[])
@@ -124,15 +135,54 @@ fn build_catalog(coordinating: bool) -> Value {
 
 #[derive(Default)]
 pub(super) struct Draft<'w> {
+    pub home: super::home::Home,
     workflow: Option<&'w agent_protocol::workflow::Workflow>,
     fingerprint: String,
     value: Value,
     revision: u32,
     pub calls: Vec<String>,
+    progress: ToolProgress,
     pub rejected: bool,
     pub inferences: u32,
     pub reused: bool,
 }
+// Bound loops by lack of new evidence, never by the number of useful calls.
+// Ignore transport IDs. A changed result or a changed draft is progress.
+#[derive(Default)]
+struct ToolProgress {
+    recent: std::collections::VecDeque<[u8; 32]>,
+}
+
+impl ToolProgress {
+    fn stalled(&mut self, params: &Value, result: &Value, revision: u32) -> bool {
+        use sha2::{Digest, Sha256};
+        let key = Sha256::new()
+            .chain_update(params["name"].to_string())
+            .chain_update(params["arguments"].to_string())
+            .chain_update(result.to_string())
+            .chain_update(revision.to_le_bytes())
+            .finalize()
+            .into();
+        // Re-checking a whole set of files once is legitimate. Require the
+        // same sequence at least three times and eight redundant calls.
+        const MAX_PERIOD: usize = 16;
+        self.recent.push_back(key);
+        if self.recent.len() > MAX_PERIOD * 3 {
+            self.recent.pop_front();
+        }
+        (1..=MAX_PERIOD).any(|period| {
+            let repeats = (period * 2).max(8);
+            self.recent.len() >= period + repeats
+                && self.recent.iter().rev().take(repeats).eq(self
+                    .recent
+                    .iter()
+                    .rev()
+                    .skip(period)
+                    .take(repeats))
+        })
+    }
+}
+
 type Check<T> = Result<T, &'static str>;
 fn check(d: &Value, ctx: &Value, complete: bool) -> Check<()> {
     let key = d["projectKey"].as_str().ok_or("projectKey required")?;
@@ -147,8 +197,8 @@ fn check(d: &Value, ctx: &Value, complete: bool) -> Check<()> {
     }
     let nodes: Vec<IntentNode> = serde_json::from_value(d["nodes"].clone())
         .map_err(|_| "Invalid task fields. Use id, kind, agent, inputs and instruction.")?;
-    if nodes.len() > 8 {
-        return Err("Maximum 8 tasks");
+    if nodes.len() > super::scheduler::MAX_NODES {
+        return Err("Plan exceeds the scheduler capacity. Check nodes.maxItems.");
     }
     let mut ids = std::collections::BTreeSet::new();
     for n in &nodes {
@@ -223,9 +273,6 @@ impl Exchange<'_, '_> {
         if !args.is_object() {
             return Err("Expected object arguments");
         }
-        if self.draft.calls.len() >= 48 {
-            return Err("Planning tool budget exhausted");
-        }
         let Some(spec) = catalog(self.coordinating)["tools"]
             .as_array()
             .unwrap()
@@ -249,13 +296,42 @@ impl Exchange<'_, '_> {
             return Err("Missing or unknown tool argument");
         }
         self.draft.calls.push(name.to_owned());
+        if name == "read_bot_document" {
+            let path = args["path"].as_str().ok_or("Use a listed document")?;
+            return self
+                .draft
+                .home
+                .docs
+                .get(path)
+                .map(|text| json!(text))
+                .ok_or("Unknown Bot document");
+        }
         if self.coordinating {
+            if name == "read_worker_report" {
+                let node = args["nodeId"].as_str().ok_or("Missing node ID")?;
+                let offset = args
+                    .get("offset")
+                    .map_or(Some(0), Value::as_u64)
+                    .ok_or("Invalid offset")?;
+                let w = self.draft.workflow.ok_or("No current workflow")?;
+                if offset > 1_048_576
+                    || !w.current(node).is_some_and(|a| {
+                        matches!(a.phase, agent_protocol::workflow::Phase::Succeeded { .. })
+                    })
+                {
+                    return Err("No such completed report");
+                }
+                return Ok(json!({"nodeId":node,"offset":offset}));
+            }
             if name == "get_evidence" {
                 return Ok(
                     json!({"checks":self.context["checks"],"imports":self.context["verifiedProjects"],"criteria":self.context["criteria"]}),
                 );
             }
-            if matches!(name, "add_subtask" | "update_pending_task") {
+            if matches!(
+                name,
+                "add_subtask" | "update_pending_task" | "worker_extend"
+            ) {
                 let edit = args
                     .as_object_mut()
                     .unwrap()
@@ -263,6 +339,13 @@ impl Exchange<'_, '_> {
                     .ok_or("Missing edit")?;
                 if edit["before"].is_string() != (name == "add_subtask") {
                     return Err("Use before only when inserting a helper");
+                }
+                if name == "worker_extend"
+                    && self.draft.workflow.is_none_or(|w| {
+                        w.plan.delivery.is_some() || w.plan.nodes.iter().any(|n| edit["id"] == n.id)
+                    })
+                {
+                    return Err("Use a new id during a research report decision");
                 }
                 args["edits"] = json!([edit]);
                 args["action"] = json!("proceed");
@@ -437,7 +520,7 @@ impl Exchange<'_, '_> {
             }
             _ => return Err("Unsupported tool"),
         }
-        if next.to_string().len() > 49152 {
+        if next.to_string().len() > 256 * 1024 {
             return Err("Draft too large");
         }
         check(&next, self.context, name == "submit_plan")?;
@@ -518,6 +601,26 @@ impl Exchange<'_, '_> {
                 } else {
                     self.call(name, args)
                 };
+                if name == "read_worker_report"
+                    && let (Some(w), Ok(spec)) = (self.draft.workflow, &outcome)
+                {
+                    let node = spec["nodeId"].as_str().unwrap_or_default();
+                    let offset = spec["offset"].as_u64().unwrap_or(0) as usize;
+                    if let Some(a) = w.current(node) {
+                        outcome = core
+                            .workflow_report(&w.id, node, a.number)
+                            .await
+                            .map(|body| {
+                                let safe = core.redactor.redact(&body).text;
+                                let mut chars = safe.chars().skip(offset);
+                                let page: String = chars.by_ref().take(12000).collect();
+                                json!({"text":page,"nextOffset":chars.next().map(|_|offset+12000)})
+                            })
+                            .map_err(|_| "Report unavailable");
+                    } else {
+                        outcome = Err("Report unavailable");
+                    }
+                }
                 if outcome.is_ok()
                     && matches!(
                         name,
@@ -590,8 +693,16 @@ impl<'w> Draft<'w> {
     }
     // A fresh user send can pick up only the immediately preceding interrupted
     // local turn. Neither grants nor previous dispatches are restored.
-    pub(super) async fn resume(core: &Core, owner: Option<&str>, turn: &Turn<'_>) -> Self {
-        let mut d = Self::default();
+    pub(super) async fn resume(
+        core: &Core,
+        owner: Option<&str>,
+        turn: &Turn<'_>,
+        home: super::home::Home,
+    ) -> Self {
+        let mut d = Self {
+            home,
+            ..Self::default()
+        };
         if turn.paired || core.history_query_program.is_none() {
             return d;
         }
@@ -615,6 +726,7 @@ impl<'w> Draft<'w> {
         request["requestId"] = Value::Null;
         d.fingerprint = super::bot::fingerprint(&json!([
             request,
+            d.home.revision(),
             turn.selected.map(|w| (&w.id, w.version)),
             turn.projects
                 .iter()
@@ -663,6 +775,7 @@ impl<'w> Draft<'w> {
         scope: Option<(Option<&str>, &agent_domain::CommandId)>,
         mut queries: Option<QueryContext<'_, '_>>,
     ) -> Result<Outcome, CoreError> {
+        let system = system + &self.home.context();
         let mut cold_retry = true;
         let mut input = std::borrow::Cow::Borrowed(context);
         loop {
@@ -679,7 +792,7 @@ impl<'w> Draft<'w> {
             {
                 // Only a refused prompt can be replayed. Stream failures may already have effects.
                 Err(CoreError::Driver(driver_api::DriverError::SessionMissing(_)))
-                    if cold_retry && scope.is_some() =>
+                    if cold_retry && (scope.is_some() || self.reused) =>
                 {
                     cold_retry = false;
                 }
@@ -730,17 +843,42 @@ impl<'w> Draft<'w> {
             (Some((owner, _)), Some(q))
                 if !q.turn.paired && runtime.driver.reusable_planning_session() =>
             {
-                let binding = super::resident::binding(q.turn, runtime, &system);
+                let binding =
+                    super::resident::binding(q.turn, runtime, &system) + &self.home.revision();
                 core.bot_turn
                     .lock()
                     .await
                     .get(&owner.map(str::to_owned))
                     .map(|s| (s.resident.clone(), binding))
             }
+            (None, None) if runtime.driver.reusable_planning_session() => self
+                .workflow
+                .filter(|w| w.actor == agent_protocol::ActorRef::LocalUser)
+                .map(|w| {
+                    let key = super::resident::lead_binding(
+                        w,
+                        runtime,
+                        &system,
+                        &self.home.revision(),
+                        &context["memory"],
+                    );
+                    (core.lead_sessions.slot(&w.id), key)
+                }),
             _ => None,
         };
         let prior = match &cache {
-            Some((slot, key)) => slot.take(key, runtime).await,
+            Some((slot, key)) => {
+                let mut expected = key.clone();
+                if let Some(w) = self.workflow
+                    && let Some(last) = w.desk.as_ref().and_then(|d| d.history.last())
+                {
+                    expected.push_str(&super::bot::fingerprint(&json!([
+                        last.wake.ticket,
+                        last.decision
+                    ])));
+                }
+                slot.take(&expected, runtime).await
+            }
             None => None,
         };
         self.inferences += 1;
@@ -805,33 +943,39 @@ impl<'w> Draft<'w> {
                 }
                 _ => None,
             };
+            // Non-visible planning and coordination also renew the idle timeout.
+            let activity = preview
+                .unwrap_or_else(|| std::sync::Arc::new(super::bot::ReplyPreview::observed()));
             let inference = runtime.invoke(
                 core,
                 prompt,
                 system,
-                preview.as_deref(),
+                Some(&activity),
                 cache.as_ref().map(|_| &mut live.session),
             );
             tokio::pin!(inference);
             loop {
                 tokio::select! {
-                    result=&mut inference=>break result,
+                    result=&mut inference=>break Some(result),
                     Ok((stream,_))=listener.accept()=>{
                         let mut reader=BufReader::new(stream.take(70000));
                         let mut line=String::new();
                         if !matches!(tokio::time::timeout(Duration::from_millis(750),reader.read_line(&mut line)).await,Ok(Ok(_))) {continue}
                         let Ok(v)=serde_json::from_str::<Value>(&line) else{continue};
                         if v["token"]!=*token{continue}
-                        if let Some(p)=&preview && v["query"]["method"]=="tools/call"
+                        if v["query"]["method"]=="tools/call"
                             && let Some(name)=v["query"]["params"]["name"].as_str()
-                            && catalog(false)["tools"].as_array().is_some_and(|tools|tools.iter().any(|t|t["name"]==name)) {
-                            p.progress(name);
+                            && catalog(coordinating)["tools"].as_array().is_some_and(|tools|tools.iter().any(|t|t["name"]==name)) {
+                            activity.progress(name);
                         }
                         let response=Box::pin(exchange.respond(core,&v["query"],scope,queries.as_deref_mut())).await;
-                        if let Some(preview) = &preview
-                            && (exchange.submitted.is_some() || exchange.rejected_this_turn || !exchange.draft.value.is_null())
-                        {
-                            let _ = preview.handoff.set(exchange.draft.calls.last().cloned().unwrap_or_default());
+                        if v["query"]["method"] == "tools/call" && exchange.draft.progress.stalled(
+                            &v["query"]["params"], &response["result"], exchange.draft.revision
+                        ) {
+                            break None;
+                        }
+                        if exchange.submitted.is_some() || exchange.rejected_this_turn || !exchange.draft.value.is_null() {
+                            let _ = activity.handoff.set(exchange.draft.calls.last().cloned().unwrap_or_default());
                         }
                         let bytes=format!("{}\n",json!({"result":response}));
                         let _=tokio::time::timeout(Duration::from_secs(1),reader.get_mut().get_mut().write_all(bytes.as_bytes())).await;
@@ -840,6 +984,9 @@ impl<'w> Draft<'w> {
             }
         };
         runtime.server = None;
+        let Some(reply) = reply else {
+            return Ok(Outcome::Stalled);
+        };
         let reply = reply?;
         // agy can deliver a startup error as an ordinary assistant chunk
         // followed by a successful end_turn.
@@ -851,7 +998,17 @@ impl<'w> Draft<'w> {
             return Ok(Outcome::Unavailable);
         }
         let outcome = exchange.finish(reply)?;
-        if let Some((slot, _)) = cache
+        if let (Some((slot, base)), Outcome::Decision(decision), Some(w)) =
+            (&cache, &outcome, self.workflow)
+            && let Some(wake) = w.desk.as_ref().and_then(|d| d.pending.as_ref())
+            && !self.rejected
+        {
+            // Replace the previous receipt even on the third and later wakes.
+            live.binding.clone_from(base);
+            live.binding
+                .push_str(&super::bot::fingerprint(&json!([wake.ticket, decision])));
+            slot.park(live);
+        } else if let Some((slot, _)) = cache
             && matches!(&outcome, Outcome::Chat(text) if !text.trim().is_empty())
             && queries.as_ref().is_some_and(|q| q.can_retain())
             && !self.rejected
@@ -868,6 +1025,64 @@ mod tests {
     fn node(id: &str, inputs: &[&str]) -> Value {
         json!({"id":id,"agent":"a1","instruction":"investigate","kind":"research","inputs":inputs})
     }
+    #[test]
+    fn progress_distinguishes_retries_from_repeated_cycles() {
+        let mut progress = ToolProgress::default();
+        for i in 0..100 {
+            assert!(!progress.stalled(&json!({"name":"list_agents"}), &json!(i), 0));
+        }
+        for i in 0..24 {
+            assert!(!progress.stalled(
+                &json!({"name":"inspect_project","arguments":{"page":i%12}}),
+                &Value::Null,
+                0
+            ));
+        }
+        for i in 0..9 {
+            assert!(!progress.stalled(
+                &json!({"name":"inspect_project","arguments":{"query":i%2}}),
+                &Value::Null,
+                0
+            ));
+        }
+        assert!(progress.stalled(
+            &json!({"name":"inspect_project","arguments":{"query":1}}),
+            &Value::Null,
+            0
+        ));
+        assert!(!progress.stalled(
+            &json!({"name":"inspect_project","arguments":{"query":1}}),
+            &Value::Null,
+            1
+        ));
+    }
+
+    #[test]
+    fn incremental_plan_uses_scheduler_capacity() {
+        let ctx = json!({"projects":[{"key":"p1"}],"agents":[{"key":"a1","projects":["p1"]}]});
+        let mut draft = Draft::default();
+        let mut x = Exchange {
+            draft: &mut draft,
+            context: &ctx,
+            coordinating: false,
+            submitted: None,
+            rejected_this_turn: false,
+        };
+        x.call("create_plan", json!({"projectKey":"p1","goal":"research"}))
+            .unwrap();
+        for i in 0..super::super::scheduler::MAX_NODES {
+            x.call("add_tasks", json!({"nodes":[node(&format!("n{i}"),&[])]}))
+                .unwrap();
+            x.call("validate_plan", json!({})).unwrap();
+        }
+        assert!(
+            x.call("add_tasks", json!({"nodes":[node("overflow",&[])]}))
+                .is_err()
+        );
+        x.call("submit_plan", json!({})).unwrap();
+        assert!(x.draft.calls.len() > 48);
+    }
+
     #[test]
     fn guide_is_lazy_and_worker_shortcut_uses_the_regular_seal() {
         let ctx = json!({"projects":[{"key":"p1"}],"agents":[{"key":"a1","projects":["p1"]}]});

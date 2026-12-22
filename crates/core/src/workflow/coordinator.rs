@@ -96,6 +96,7 @@ impl Event {
 pub(super) fn create(s: &Supervision, at: i64) -> Desk {
     let start_at = at.saturating_add(i64::from(s.delay_minutes) * 60_000);
     Desk {
+        initial_plan_hash: None,
         publication: None,
         start_at,
         imports: vec![],
@@ -134,7 +135,19 @@ pub(super) fn validate(p: &Plan) -> Result<()> {
     let Some(s) = &p.supervision else {
         return Ok(());
     };
-    if p.delivery.as_ref().is_none_or(|d| d.candidates)
+    let invalid_investigation = p.delivery.is_none()
+        && (p.schedule.is_some()
+            || p.requires_devices()
+            || p.target_id.is_some()
+            || p.nodes.iter().any(|n| n.access == Access::Write)
+            || !s.criteria.is_empty()
+            || s.delay_minutes != 0
+            || s.patrol_count != 0
+            || s.parent.is_some()
+            || !s.companions.is_empty()
+            || s.watch_pr.is_some());
+    if invalid_investigation
+        || p.delivery.as_ref().is_some_and(|d| d.candidates)
         || s.delay_minutes > 10080
         || (s.patrol_count == 0) != (s.patrol_minutes == 0)
         || s.patrol_count > 2
@@ -290,7 +303,7 @@ pub(super) fn restore_workers(w: &mut Workflow, at: i64) {
     }
 }
 
-fn edit(w: &mut Workflow, edits: &[Edit]) -> Result<()> {
+fn edit(w: &mut Workflow, edits: &[Edit], follow_up: bool) -> Result<()> {
     if edits.is_empty() {
         return Ok(());
     }
@@ -303,7 +316,7 @@ fn edit(w: &mut Workflow, edits: &[Edit]) -> Result<()> {
         && w.attempts.get(&e.id).and_then(|a|a.last()).is_some_and(|a|
             matches!(&a.phase,Phase::Failed{reason,..} if reason == "quota_exhausted")));
     if (w.occupied() != 0
-        && (!edits.iter().all(|e| e.before.is_some())
+        && ((!follow_up && !edits.iter().all(|e| e.before.is_some()))
             || w.attempts
                 .values()
                 .filter_map(|h| h.last())
@@ -356,6 +369,21 @@ fn edit(w: &mut Workflow, edits: &[Edit]) -> Result<()> {
             n.routing = None;
             w.plan.nodes[index].inputs.push(n.id.clone());
             w.plan.nodes.insert(index, n);
+        } else if follow_up && !original.iter().any(|old| old.id == e.id) {
+            // Only extend an investigation from actual reports. No new
+            // executor, permission, device or project may enter the graph.
+            if n.access == Access::Write
+                || n.inputs.is_empty()
+                || !n.inputs.iter().all(|id| {
+                    w.current(id)
+                        .is_some_and(|a| matches!(a.phase, Phase::Succeeded { .. }))
+                })
+            {
+                return Err(invalid("follow-up needs completed reports"));
+            }
+            n.routing = None;
+            w.plan.additional_deliverables.push(n.id.clone());
+            w.plan.nodes.push(n);
         } else {
             let old = w
                 .plan
@@ -426,6 +454,16 @@ fn decide(w: &mut Workflow, wake: &Wake, decision: &Directive) -> Result<()> {
         }
         (_, Action::AskUser) if decision.messages.is_empty() => return Ok(()),
         (Signal::Reports { tasks }, Action::Proceed) => {
+            if w.plan.delivery.is_none()
+                && (tasks.is_empty()
+                    || tasks.iter().any(|(id, task)| {
+                        w.current(id).is_none_or(|a| {
+                            &a.task_id != task || !matches!(a.phase, Phase::Succeeded { .. })
+                        })
+                    }))
+            {
+                return Err(bad());
+            }
             w.desk
                 .as_mut()
                 .ok_or_else(bad)?
@@ -476,8 +514,43 @@ fn decide(w: &mut Workflow, wake: &Wake, decision: &Directive) -> Result<()> {
                         && a.number < w.plan.max_attempts
                 })
                 .ok_or_else(bad)?;
-            let d = w.delivery.as_mut().ok_or_else(bad)?;
-            d.pending.insert(node.clone());
+            if w.plan.delivery.is_none() {
+                if !decision.messages.is_empty() {
+                    return Err(bad());
+                }
+                if let [replacement] = decision.edits.as_slice() {
+                    let old = w.plan.nodes.iter().find(|n| n.id == *node).ok_or_else(bad)?;
+                    if !w.current(node).is_some_and(|a| matches!(&a.phase, Phase::Failed {reason,..} if reason=="quota_exhausted"))
+                        || replacement.id != *node || replacement.before.is_some()
+                        || replacement.instruction != old.instruction || replacement.inputs != old.inputs
+                        || w.plan.revision >= 32
+                        || !quota_alternates(w, old).contains(&replacement.template.as_str()) {
+                        return Err(bad());
+                    }
+                    let role = w.plan.nodes.iter().find(|n| n.id == replacement.template).cloned().ok_or_else(bad)?;
+                    let target = w.plan.nodes.iter_mut().find(|n| n.id == *node).ok_or_else(bad)?;
+                    target.executor = role.executor;
+                    target.permission_mode = role.permission_mode;
+                    target.model = role.model;
+                    w.plan.revision += 1;
+                    scheduler::validate(&w.plan)?;
+                } else if !decision.edits.is_empty() || w.current(node).is_some_and(|a| matches!(&a.phase, Phase::Failed {reason,..} if reason=="quota_exhausted")) {
+                    return Err(bad());
+                }
+                let a = w
+                    .attempts
+                    .get_mut(node)
+                    .and_then(|h| h.last_mut())
+                    .ok_or_else(bad)?;
+                let Phase::Failed { retry_at, .. } = &mut a.phase else {
+                    return Err(bad());
+                };
+                *retry_at = Some(0);
+                return Ok(());
+            } else {
+                let d = w.delivery.as_mut().ok_or_else(bad)?;
+                d.pending.insert(node.clone());
+            }
         }
         (
             Signal::Repair {
@@ -521,7 +594,11 @@ fn decide(w: &mut Workflow, wake: &Wake, decision: &Directive) -> Result<()> {
         }
         _ => return Err(bad()),
     }
-    edit(w, &decision.edits)
+    edit(
+        w,
+        &decision.edits,
+        w.plan.delivery.is_none() && matches!(wake.signal, Signal::Reports { .. }),
+    )
 }
 
 fn repair(w: &mut Workflow, decision: &Directive, feedback: &str) -> Result<()> {

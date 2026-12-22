@@ -18,6 +18,7 @@ pub(super) fn catalog(state: &Value) -> PermissionCatalog {
                     description: row["description"].as_str().unwrap_or_default().into(),
                     dangerous: permissions::is_dangerous_mode_id(id)
                         || (mode["id"] == "autopilot" && id == "on"),
+                    unverified: false,
                 })
             })
             .collect();

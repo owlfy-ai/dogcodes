@@ -1062,7 +1062,9 @@ export const uiKo: UiMessages = {
     currentTooltip: "권한: {label}",
     defaultPermission: "기본 권한",
     description: {
+      antigravityAcceptEdits: "작업 공간의 파일 편집을 자동으로 수락하며, 다른 작업은 계속 확인합니다.",
       antigravityApprovals: "승인이 필요한 도구 작업이 여기에 표시됩니다.",
+      antigravityAuto: "편집과 안전한 명령은 자동으로 실행하고, 되돌릴 수 없는 작업 전에는 확인합니다.",
       antigravityPlan: "Antigravity의 기본 계획 모드를 사용합니다. 승인이 필요한 작업이 여기에 표시됩니다.",
       antigravitySkip: "Antigravity 도구 작업을 자동으로 허용합니다.",
       claudeAcceptEdits: "파일 수정을 허용합니다. 그 외 보호된 작업은 계속 승인이 필요합니다.",
@@ -1126,6 +1128,7 @@ export const uiKo: UiMessages = {
     settings: "권한",
     title: "권한 정책",
     unavailable: "권한을 사용할 수 없음",
+    unverified: "미확인: 에이전트가 새로 추가한 모드로, DogCodes에서는 아직 사용할 수 없습니다.",
   },
   projectActions: {
     label: "{name} 프로젝트 작업",
@@ -1246,6 +1249,7 @@ export const uiKo: UiMessages = {
     reloadFailed: "최신 실행 명령을 읽지 못했습니다. 다시 시도하세요.",
     rename: "이름 변경",
     renameItem: "{label} 이름 변경",
+    restart: "다시 시작",
     running: "실행 중",
     runningCommands: "실행 중인 명령",
     saveFailed: "실행 명령을 저장하지 못했습니다. 다시 시도하세요.",
@@ -2247,6 +2251,7 @@ export const uiKo: UiMessages = {
     stopBeforeDelete: "대화를 삭제하기 전에 메인 작업과 검토를 먼저 중지하세요.",
     stopBeforeChangingDirectory: "디렉터리를 변경하기 전에 프로젝트에서 실행 중인 작업과 검토를 먼저 중지하세요.",
     noReviewPermissionMode: "Agent가 검토에 사용할 수 있는 일반 권한 모드를 제공하지 않습니다.",
+    permissionModeNotImplemented: "이 버전의 에이전트는 선택한 권한 모드를 구현하지 않아 실행을 중지했습니다. 다른 권한 모드를 선택한 뒤 다시 시도하세요.",
     permissionPolicyUnsupported: "현재 Agent는 선택한 권한 정책을 지원하지 않습니다.",
     permissionModeUnconfirmed: "에이전트가 권한 모드를 확인하지 않았습니다.",
     missingSymbol: "{name} 없음",

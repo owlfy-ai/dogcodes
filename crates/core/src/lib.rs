@@ -306,6 +306,16 @@ pub trait CoreRepository: Send + Sync {
     ) -> Result<Vec<history::BotChatMatch>, RepositoryError> {
         Ok(Vec::new())
     }
+    /// Recover the local user's original request for this approved Bot task.
+    /// Keep it out of worker prompts and shared workflow projections.
+    async fn bot_workflow_origin(
+        &self,
+        _owner: Option<&str>,
+        _id: &agent_domain::WorkflowId,
+        _plan_hash: Option<&str>,
+    ) -> Result<Option<(u64, String)>, RepositoryError> {
+        Ok(None)
+    }
     async fn pending_bot_returns(&self) -> Result<Vec<EventEnvelope>, RepositoryError> {
         Ok(Vec::new())
     }
@@ -862,6 +872,7 @@ pub struct Core {
     active_reviews: tokio::sync::Mutex<turn_review::ActiveReviews>,
     // Orders availability changes with new work admission, not live execution.
     agent_admission: tokio::sync::RwLock<()>,
+    lead_sessions: workflow::WorkflowSessions,
     bot_returns: std::sync::atomic::AtomicBool,
     bot_turn: tokio::sync::Mutex<std::collections::BTreeMap<Option<String>, workflow::BotTurn>>,
     workflow_launch: tokio::sync::Mutex<()>,
@@ -1139,6 +1150,7 @@ impl Core {
             catalogs: Arc::default(),
             active_reviews: tokio::sync::Mutex::default(),
             agent_admission: tokio::sync::RwLock::default(),
+            lead_sessions: workflow::WorkflowSessions::default(),
             bot_returns: std::sync::atomic::AtomicBool::new(true),
             bot_turn: tokio::sync::Mutex::default(),
             workflow_launch: tokio::sync::Mutex::default(),
@@ -5318,7 +5330,7 @@ impl Core {
         for event in events {
             if matches!(
                 event.event_type.as_str(),
-                "workflow.settled" | "workflow.resumed" | "bot.reply"
+                "workflow.settled" | "workflow.coordinated" | "workflow.resumed" | "bot.reply"
             ) {
                 self.bot_returns
                     .store(true, std::sync::atomic::Ordering::Release);

@@ -172,6 +172,12 @@ export function TeamPanel({
   const desk = flow?.desk;
   const answer = flow && request && <Respond flow={flow} request={request} />;
   if (!s) return answer ?? null;
+  if (!plan.delivery) {
+    if (!desk?.attention && (!desk?.pending?.signal?.kind || flow?.status !== "active" || desk.retryConsultAt)) return null;
+    return <div className="br-gate">
+      {desk.attention ? answer : desk.pending && <LoadingStatus>{t(desk.pending.signal.kind)}</LoadingStatus>}
+    </div>;
+  }
   const pr = s.watchPr;
   const proof =
     flow?.delivery?.ready && desk?.approved === flow.delivery.head

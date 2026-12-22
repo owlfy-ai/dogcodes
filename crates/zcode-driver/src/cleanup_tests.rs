@@ -48,6 +48,8 @@ for line in sys.stdin:
  elif method=='session/send':
   reply(r);out({'method':'turn.started','params':{'sessionId':id,'turnId':'turn-'+str(r['id'])}})
   if mode=='long':time.sleep(0.2)
+  if mode=='refused':
+   out({'method':'tool.updated','params':{'sessionId':id,'payload':{'kind':'result','toolCallId':'t','toolName':'Bash','result':{'success':False,'error':{'type':'permission_denied','message':'Auto mode is reserved but not implemented yet'}}}}});continue
   if r['params']['content']!='slow':out({'method':'turn.completed','params':{'sessionId':id,'resultType':'success'}})
  elif method=='session/stop':
   time.sleep(0.2);reply(r);time.sleep(0.2)
@@ -373,6 +375,54 @@ async fn queued_turn_closes_before_dispatch_and_does_not_change_native_mode() {
     driver.shutdown(first).await.unwrap();
     drop(driver);
     native.closed().await.unwrap();
+}
+#[test]
+fn only_an_unimplemented_mode_counts_as_refused() {
+    let error =
+        |kind: &str, message: &str| json!({"kind":"error","error":{"type":kind,"message":message}});
+    let refusal = "Auto mode is reserved but not implemented yet";
+    assert!(refuses_mode(&error("permission_denied", refusal)));
+    // A tool's own output, and an ordinary denial, do not stop the turn.
+    assert!(!refuses_mode(&error("tool_execution_failed", refusal)));
+    assert!(!refuses_mode(&error(
+        "permission_denied",
+        "Permission to use Bash has been denied."
+    )));
+}
+#[tokio::test]
+async fn a_mode_zcode_does_not_implement_stops_the_turn_with_a_clear_reason() {
+    let (root, launch) = fixture("refused");
+    let driver = driver(launch);
+    let handle = session(&driver, root.path()).await;
+    let stream = driver
+        .prompt(&handle, prompt(root.path(), "work"))
+        .await
+        .unwrap();
+    assert!(events(stream).await.iter().any(|event| matches!(
+        event,
+        Ok(DriverEvent::TurnFailed { reason }) if reason == "backendText.permissionModeNotImplemented"
+    )));
+    assert_eq!(count(root.path(), "session/stop"), 1);
+    driver.shutdown(handle).await.unwrap();
+}
+#[tokio::test]
+async fn saved_auto_mode_is_sent_as_guarded() {
+    let (root, launch) = fixture("normal");
+    let driver = driver(launch);
+    let handle = session(&driver, root.path()).await;
+    let mut request = prompt(root.path(), "quick");
+    request.permission_mode = Some("auto".into());
+    let stream = driver.prompt(&handle, request).await.unwrap();
+    wait_for(|| count(root.path(), "session/setMode") == 1).await;
+    let log = std::fs::read_to_string(root.path().join("requests.jsonl")).unwrap();
+    let sent = log
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .find(|call| call["method"] == "session/setMode")
+        .unwrap();
+    assert_eq!(sent["params"]["mode"], "guarded");
+    driver.shutdown(handle).await.unwrap();
+    drop(stream);
 }
 #[tokio::test]
 async fn dropping_driver_cleans_a_stubborn_shared_worker_while_the_turn_owns_its_mutex() {

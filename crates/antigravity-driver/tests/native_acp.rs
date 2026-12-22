@@ -98,6 +98,53 @@ async fn native_approvals_and_questions_survive_policy_changes() {
     driver.shutdown(session).await.unwrap();
 }
 
+#[tokio::test]
+#[ignore = "uses a signed-in local agy and real model turns in a temporary workspace"]
+async fn native_edit_and_auto_modes_edit_without_asking() {
+    let executable =
+        std::path::PathBuf::from(std::env::var_os("HOME").unwrap()).join(".local/bin/agy");
+    let version = std::process::Command::new(&executable)
+        .arg("--version")
+        .output()
+        .unwrap();
+    let version = String::from_utf8(version.stdout).unwrap();
+    let driver = AntigravityDriver::connect_ready(
+        "antigravity",
+        &agent_domain::InstallationId::new().to_string(),
+        executable.into(),
+        Some(version.trim().into()),
+    )
+    .await
+    .unwrap();
+    let startup = driver.take_startup_catalogs().permissions.unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let path = workspace.path().canonicalize().unwrap();
+    let cwd = path.to_str().unwrap();
+    for mode in ["accept-edits", "auto"] {
+        startup.validate(Some(mode)).unwrap();
+        let request = SessionRequest {
+            app_mcps: vec![],
+            permission_mode: Some(mode.into()),
+            additional_directories: vec![],
+            working_directory: cwd.into(),
+        };
+        let session = driver
+            .create_selected_session(request, Some("gemini-4-neon-low"), None)
+            .await
+            .unwrap();
+        let file = path.join(format!("{mode}.txt"));
+        let prompt = format!(
+            "Create the file {} containing only the word ok, using your file writing tool once. Do not run commands.",
+            file.display()
+        );
+        let (approvals, _, _) = run_turn(&driver, &session, cwd, prompt, None).await;
+        assert_eq!(approvals, 0, "{mode}");
+        assert!(file.is_file(), "{mode}");
+        eprintln!("native ACP {mode} edit passed");
+        driver.shutdown(session).await.unwrap();
+    }
+}
+
 async fn run_turn(
     driver: &AntigravityDriver,
     session: &SessionHandle,

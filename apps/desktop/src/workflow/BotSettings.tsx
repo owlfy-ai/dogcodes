@@ -1,4 +1,4 @@
-import { useRef, useState, type RefObject } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import type { CoreClient, ExecutorRef } from "@dogcodes/protocol";
 import { useI18n } from "../i18n";
 import { botCopy } from "../i18n/bot";
@@ -28,6 +28,7 @@ export interface Settings {
     fullAccess?: boolean;
     autonomy?: "suggest" | "collaborate" | "develop";
     shareProjectMemory?: boolean;
+    disabledSkills?: string[];
     learn: boolean;
     recall: boolean;
   };
@@ -39,6 +40,26 @@ const blank: Settings = {
   profile: { name: "", avatar: 1, persona: "", systemPrompt: "", executor: null, model: null, learn: true, recall: true },
 };
 const bytes = (text: string) => new TextEncoder().encode(text).length;
+
+interface TemplateFiles {
+  soul: string;
+  skills: Record<string, string>;
+}
+
+async function readTemplate(file: File) {
+  if (file.size > 8 * 1024 * 1024) throw new Error();
+  const data = JSON.parse(await file.text());
+  if (data?.format !== "dogcodes.bot.v1" || typeof data.name !== "string" || !data.name.trim() ||
+      typeof data.instructions !== "string" || typeof data.soul !== "string" || bytes(data.soul) > 65536 ||
+      !data.skills || typeof data.skills !== "object" || Array.isArray(data.skills) ||
+      Object.keys(data.skills).length > 256 || Object.values(data.skills).some(s => typeof s !== "string" || bytes(s) > 65536)) {
+    throw new Error();
+  }
+  // Copy only visible identity fields. Access and accounts always stay local.
+  const avatar = portraitOptions.find(o => o.id === data.avatar)?.id ?? 0;
+  return { fields: { name: String(data.name), avatar, systemPrompt: String(data.instructions) },
+    files: { soul: data.soul, skills: data.skills } as TemplateFiles };
+}
 
 /** Older profiles kept tone apart from the role. Both reach the model as one
  *  prompt, persona first, so they are edited as one text. */
@@ -71,6 +92,44 @@ export function BotSettings({ initial, client, request, onClose, section = "main
   const [discard, askDiscard] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [opening, setOpening] = useState(false);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const [template, setTemplate] = useState<TemplateFiles>();
+  const [library, setLibrary] = useState<{skills: string[]; limited: boolean}>();
+  useEffect(() => {
+    if (!initial) return;
+    let disposed = false;
+    const refresh = () => void request<{skills: string[]; limited: boolean}>({type: "bot", request: {action: "library"}})
+      .then(info => { if (!disposed && Array.isArray(info?.skills)) setLibrary(info); })
+      .catch(() => { if (!disposed) setError(c.homeError); });
+    refresh();
+    window.addEventListener("focus", refresh);
+    return () => { disposed = true; window.removeEventListener("focus", refresh); };
+  }, [initial, request, c.homeError]);
+
+  async function importBot(file: File) {
+    setBusy(true);
+    try {
+      const { fields, files } = await readTemplate(file);
+      update(fields);
+      setTemplate(files);
+    } catch { setError(c.templateError); }
+    finally { setBusy(false); }
+  }
+  async function exportBot() {
+    setOpening(true);
+    setError("");
+    try { await request({ type: "bot", request: { action: "export_template" } }); }
+    catch { setError(c.exportError); }
+    finally { setOpening(false); }
+  }
+  async function openHome() {
+    setOpening(true);
+    setError("");
+    try { await request({ type: "bot", request: { action: "home" } }); }
+    catch { setError(c.homeError); }
+    finally { setOpening(false); }
+  }
   const runtimes = useBotRuntimes(request, client);
   const { enabled, loading, automatic } = runtimes;
   const key = profile.executor ? executorKey(profile.executor) : "";
@@ -89,7 +148,7 @@ export function BotSettings({ initial, client, request, onClose, section = "main
     systemPrompt: bytes(profile.systemPrompt) > 8192,
   };
   const overflow = Object.values(tooLong).some(Boolean);
-  const dirty = (Object.keys(profile) as (keyof Profile)[]).some(field =>
+  const dirty = !!template || (Object.keys(profile) as (keyof Profile)[]).some(field =>
     JSON.stringify(profile[field] ?? null) !== JSON.stringify(base.profile[field] ?? null));
   const canSave = !busy && !!profile.name.trim() && !overflow && !invalidAgent && !(needsChoice && !initial) &&
     !(loading && (!initial || key)) && !(profile.model && !models);
@@ -109,7 +168,8 @@ export function BotSettings({ initial, client, request, onClose, section = "main
     setError("");
     try {
       const saved = await request<Settings>({ type: "bot", request: {
-        action: "save", version: base.version, profile: { ...profile, name: profile.name.trim() },
+        ...(template ? {action: "import_template", ...template} : {action: "save", version: base.version}),
+        profile: { ...profile, name: profile.name.trim(), executor: profile.executor ?? automatic },
       } });
       window.dispatchEvent(new Event("dogcodes:bot-profile"));
       onClose(saved);
@@ -177,7 +237,24 @@ export function BotSettings({ initial, client, request, onClose, section = "main
           {(needsChoice || noAgents) && <small className="be-warn">{needsChoice ? c.chooseHint : c.noAgent}</small>}
         </div>
         {/* A new bot only needs what has no safe default. The rest is in its settings. */}
-        {!initial ? <small>{c.createHint}</small> : <div className="be-sections">
+        {!initial ? <>
+          <small>{c.createHint}</small>
+          <input hidden type="file" accept="application/json,.json" ref={fileInput} onChange={event => {
+            const file = event.target.files?.[0];
+            event.target.value = "";
+            if (file) void importBot(file);
+          }} />
+          {template ? <>
+            <details className="be-template" open>
+              <summary>{c.preview} · {c.skills} {Object.keys(template.skills).length}</summary>
+              {template.soul && <pre>{template.soul}</pre>}
+              {Object.entries(template.skills).map(([name, text]) => <details key={name}>
+                <summary>{name}</summary><pre>{text}</pre>
+              </details>)}
+            </details>
+            <DialogButton onClick={() => { setTemplate(undefined); set(base.profile); setError(""); }}>{c.clearTemplate}</DialogButton>
+          </> : <DialogButton disabled={!!profile.name || !!profile.systemPrompt} onClick={() => fileInput.current?.click()}>{c.importBot}</DialogButton>}
+        </> : <div className="be-sections">
           <label className="be-row">
             <span>{c.quotaOut}{takeover === "enabled" && <small>{c.anyAgentHint}</small>}</span>
             <select name="bot-takeover" value={takeover}
@@ -208,6 +285,25 @@ export function BotSettings({ initial, client, request, onClose, section = "main
             <input role="switch" type="checkbox" name="bot-share-memory" checked={!!profile.shareProjectMemory}
               onChange={e => update({ shareProjectMemory: e.target.checked })} />
           </label>}
+          <div className="be-row">
+            <span>{c.homeFolder}<small>{c.homeHint}</small></span>
+            <DialogButton disabled={opening} onClick={() => void openHome()}>{c.homeOpen}</DialogButton>
+          </div>
+          {library?.limited && <small className="be-warn">{c.capacity}</small>}
+          {!!library?.skills.length && <details className="be-template">
+            <summary>{c.skills} · {library.skills.length}</summary>
+            {library.skills.map(name => {
+              const off = profile.disabledSkills ?? [];
+              return <label className="be-row" key={name}><span>{name}</span>
+                <input type="checkbox" role="switch" checked={!off.includes(name)}
+                  onChange={e => update({disabledSkills: e.target.checked ? off.filter(n => n !== name) : [...off, name]})} />
+              </label>;
+            })}
+          </details>}
+          <div className="be-row">
+            <small>{c.exportHint}</small>
+            <DialogButton disabled={opening || dirty || library?.limited} onClick={() => void exportBot()}>{c.exportBot}</DialogButton>
+          </div>
         </div>}
       </fieldset>
     </AppDialog>

@@ -578,6 +578,40 @@ impl CoreRepository for SqliteStore {
         }
         Ok(found)
     }
+    async fn bot_workflow_origin(
+        &self,
+        owner: Option<&str>,
+        id: &agent_domain::WorkflowId,
+        plan_hash: Option<&str>,
+    ) -> Result<Option<(u64, String)>, RepositoryError> {
+        let db = self.connection.lock().map_err(poison_error)?;
+        let stream = owner.map_or_else(
+            || "global-bot-chat".to_owned(),
+            |id| format!("global-bot-chat:{id}"),
+        );
+        db.query_row(
+            "WITH reply AS (
+                SELECT sequence, json_extract(payload_json,'$.requestId') AS request,
+                    json_extract(payload_json,'$.profileVersion') AS profile
+                FROM events WHERE stream_type='system' AND stream_id=?1 AND event_type='bot.reply'
+                  AND coalesce(json_extract(payload_json,'$.response.dispatch.id'),
+                               json_extract(payload_json,'$.response.started'))=?2
+                  AND (?3 IS NULL OR json_extract(payload_json,'$.response.wake.plan')=?3)
+                ORDER BY sequence DESC LIMIT 1
+            )
+            SELECT r.profile,json_extract(u.payload_json,'$.text') FROM reply r JOIN events u
+              ON u.stream_type='system' AND u.stream_id=?1 AND u.event_type='bot.user'
+              AND u.sequence<r.sequence AND json_extract(u.payload_json,'$.requestId')=r.request
+              AND json_extract(u.payload_json,'$.version')=r.profile
+              AND json_extract(u.payload_json,'$.author') IS NULL
+              AND coalesce(json_extract(u.payload_json,'$.lan'),0)=0
+            ORDER BY u.sequence DESC LIMIT 1",
+            params![stream, id.as_str(), plan_hash],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()
+        .map_err(storage_error)
+    }
     async fn pending_bot_returns(&self) -> Result<Vec<EventEnvelope>, RepositoryError> {
         let db = self.connection.lock().map_err(poison_error)?;
         let mut query=db.prepare("SELECT e.sequence,event_id,stream_type,stream_id,stream_version,

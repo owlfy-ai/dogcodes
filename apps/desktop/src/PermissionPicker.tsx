@@ -6,7 +6,7 @@ import { focusComposerInput } from "./composerFocus";
 import { useEffect, useRef, useState } from "react";
 import type { ActiveRunSummary, CoreClient, ExecutorRef, PermissionCatalog, TaskId } from "@dogcodes/protocol";
 import "./permissions.css";
-import { permissionPresentation } from "./permissionPresentation";
+import { permissionPresentation, selectedModeId } from "./permissionPresentation";
 import { permissionCatalogEntry, subscribePermissionCatalog } from "./permissionCatalogCache";
 import { PermissionIcon } from "./PermissionIcon";
 import { useI18n } from "./i18n";
@@ -43,7 +43,7 @@ export function PermissionPicker({client,executor,taskId,version,run,disabled,on
     const apply=(value:PermissionCatalog)=>{
       if (!live) return;
       let stored:string|null=null;try{stored=localStorage.getItem(key);}catch{/* storage may be unavailable */}
-      const mode=value.modes.find(m=>m.id===stored)?.id??value.defaultModeId;
+      const mode=selectedModeId(executor.providerId,value,stored);
       setCatalog(value);setSelected(mode);change.current(mode);
     };
     const cached=entry.peek();
@@ -90,14 +90,14 @@ export function PermissionPicker({client,executor,taskId,version,run,disabled,on
     {open&&<FloatingPopover className="permission-menu" role="menu" aria-label={t("permissionPicker.title")} onKeyDown={event=>{
       if(!["ArrowDown","ArrowUp","Home","End"].includes(event.key))return;
       event.preventDefault();
-      const items=Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]'));
+      const items=Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]:not(:disabled)'));
       const index=items.indexOf(document.activeElement as HTMLButtonElement);
       const next=event.key==="Home"?0:event.key==="End"?items.length-1:(index+(event.key==="ArrowUp"?-1:1)+items.length)%items.length;
       items[next]?.focus();
     }}>
       <div className="permission-menu-header"><span>{t("permissionPicker.title")}</span><button type="button" disabled={catalogLoading||blocked} aria-busy={catalogLoading} aria-label={t(catalogLoading?"permissionPicker.loading":"activity.refresh")} data-tooltip={t(catalogLoading?"permissionPicker.loading":"activity.refresh")} onClick={()=>{force.current=true;setRetry(n=>n+1);}}><DropdownRefreshIcon refreshing={catalogLoading} /></button></div>
       {error&&<InlineError className="permission-error" onRetry={()=>{force.current=true;setRetry(n=>n+1);}}>{t(error==="busy"?"permissionPicker.busyError":"permissionPicker.loadError")}</InlineError>}
-      {catalog&&(!modes.length?<div className="permission-empty">{t("permissionPicker.noModes")}</div>:modes.map(mode=><button type="button" role="menuitemradio" disabled={blocked} aria-checked={selected===mode.id} key={mode.id} onClick={()=>select(mode.id)}><PermissionIcon providerId={executor.providerId} mode={mode} /><span><strong>{mode.label}</strong>{mode.description&&<small>{mode.description}</small>}</span><span aria-hidden="true">{selected===mode.id?"✓":""}</span></button>))}
+      {catalog&&(!modes.length?<div className="permission-empty">{t("permissionPicker.noModes")}</div>:modes.map(mode=><button type="button" role="menuitemradio" disabled={blocked||mode.unverified} aria-checked={selected===mode.id} key={mode.id} onClick={()=>select(mode.id)}><PermissionIcon providerId={executor.providerId} mode={mode} /><span><strong>{mode.label}</strong>{mode.description&&<small>{mode.description}</small>}</span><span aria-hidden="true">{selected===mode.id?"✓":""}</span></button>))}
       <div className="permission-hint">{t("permissionPicker.appliesNextTurn")}</div>
     </FloatingPopover>}
   </div>;

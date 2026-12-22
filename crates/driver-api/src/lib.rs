@@ -3,6 +3,7 @@
 pub mod attachments;
 pub mod failure;
 pub mod models;
+pub mod permission_help;
 pub mod permissions;
 pub mod presentation;
 
