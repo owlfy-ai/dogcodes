@@ -210,7 +210,18 @@ function filename(value: string) {
     return value;
   }
 }
-export function ReviewPatch({ diff, review }: { diff: string; review: Review }) {
+/** The path a file's diff is about, read ahead from its preamble. */
+function patchPath(lines: string[], row: number) {
+  let path = "";
+  for (let i = row + 1; i < lines.length && !/^(diff --git |@@ )/.test(lines[i]); i++) {
+    const text = lines[i];
+    if (/^(--- |\+\+\+ )/.test(text) && text.slice(4) !== "/dev/null") path = filename(text.slice(4));
+    else if (text.startsWith("rename to ")) path = text.slice(10);
+  }
+  return path || lines[row].slice(11).replace(/^.* b\//, "");
+}
+/** A diff by file with line numbers. With a review, each line takes a note. */
+export function ReviewPatch({ diff, review }: { diff: string; review?: Review }) {
   const a = assistantCopy(useI18n().resolvedLanguage);
   const [limit, setLimit] = useState(600);
   const lines = diff.split("\n");
@@ -232,11 +243,19 @@ export function ReviewPatch({ diff, review }: { diff: string; review: Review }) 
           next = Number(header[2]);
           hunk = true;
         }
+        if (text.startsWith("diff --git ")) return <div key={row} className="br-file">{patchPath(lines, row)}</div>;
+        if (!hunk && diff.startsWith("diff ") && /^(index |--- |\+\+\+ |(new|deleted) file mode |similarity index )/.test(text)) return null;
         if (!hunk || !file || !/^[+ -]/.test(text)) return <div key={row}>{text}</div>;
         const from = text[0] === "+" ? "" : old++;
         const to = text[0] === "-" ? "" : next++;
         const path = file;
         const label = path + ":" + (to || from) + (to ? "" : " (−)");
+        if (!review) return (
+          <div key={row} data-change={text[0]}>
+            <span className="br-gutter"><span>{from}</span><span>{to}</span></span>
+            {text}
+          </div>
+        );
         const marked = review.notes.some((n) => n.anchor.kind === "line" && n.anchor.row === row);
         return (
           <div key={row} data-change={text[0]}>

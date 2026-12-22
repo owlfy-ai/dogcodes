@@ -3,12 +3,12 @@ import type { CoreClient, ProjectSummary, TaskSummary } from "@dogcodes/protocol
 import { useI18n } from "../i18n";
 import { assistantCopy } from "../i18n/workflowAssistant";
 import { LoadingStatus } from "../LoadingStatus";
-import { useLoadingVisibility } from "../useLoadingVisibility";
+import { userFacingError } from "../userFacingError";
 import { WorkflowDetail } from "./WorkflowDetail";
 import { MemoryPanel } from "./MemoryPanel";
-import type { MemoryEntry, Workflow, WorkflowRequest } from "./types";
+import type { Workflow, WorkflowRequest } from "./types";
+import "../pageKit.css";
 import "./assistant.css";
-import { ProjectPicker } from "../ProjectPicker";
 import { BotTools, BotIcon, botRequest } from "./BotNavigation";
 import { TaskCenter } from "./TaskCenter";
 import { BotHome } from "./BotHome";
@@ -72,49 +72,25 @@ export function WorkflowAssistant({
     setId(id);
     setHome(false);
     setMemory(false);
-    setError("");
   }
   function chat() {
     setId(null);
     setHome(true);
     setMemory(false);
-    setError("");
   }
   const [chatDraft, setChatDraft] = useState("");
   const [projectId, selectProject] = useState("");
-  const [error, setError] = useState("");
   const [historyReady, setHistoryReady] = useState(false);
   const [historyError, setHistoryError] = useState("");
   const [memory, setMemory] = useState(false);
-  const [notes, setNotes] = useState<MemoryEntry[]>([]);
-  const [loadingNotes, setLoadingNotes] = useState(false);
-  const loading = useLoadingVisibility(loadingNotes);
-  const project = projects.find((p) => p.projectId === projectId);
   const selected = history.find((w) => w.id === id);
   const scroll = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (scroll.current) scroll.current.scrollTop = 0;
   }, [selected?.id, memory]);
-  const noteRead = useRef(0);
   const cursor = useRef(0);
-  const refreshNotes = useCallback(async () => {
-    const generation = ++noteRead.current;
-    setLoadingNotes(true);
-    try {
-      const rows = await request<MemoryEntry[]>({ type: "memories", projectId: projectId || null });
-      if (generation === noteRead.current) setNotes(rows);
-    } finally {
-      if (generation === noteRead.current) setLoadingNotes(false);
-    }
-  }, [request, projectId]);
-  useEffect(() => {
-    if (!memory) return;
-    setNotes([]);
-    void refreshNotes().catch((e) => setError(String(e)));
-    return () => {
-      noteRead.current++;
-    };
-  }, [refreshNotes, memory]);
+  const copy = useRef(c);
+  copy.current = c;
   const merge = useCallback((rows: Workflow[]) => {
     setHistory((prev) => {
       const byId = new Map(prev.map((w) => [w.id, w]));
@@ -141,7 +117,7 @@ export function WorkflowAssistant({
         }
         setHistoryReady(true);
       } catch (e) {
-        if (!stopped) setHistoryError(String(e));
+        if (!stopped) setHistoryError(userFacingError(e, copy.current.refreshFailed));
       }
       if (!stopped) timer = setTimeout(() => void read(), id || home ? 1800 : 6000);
     }
@@ -171,9 +147,13 @@ export function WorkflowAssistant({
     selectProject(projectId);
     setId(null);
     setHome(false);
-    setError("");
     setMemory(true);
   }
+  const back = (
+    <button type="button" className="wf-back" onClick={chat}>
+      <BotIcon name="back" />{b.backToChat}
+    </button>
+  );
   return (
     <section ref={setContainer} className="wf-assistant">
       <BotTools target={tools}>
@@ -213,19 +193,19 @@ export function WorkflowAssistant({
           editMemory={showMemory}
         />
       {!home && (
-        <div className="wf-main" ref={scroll}>
-          <button className="bot-plain bot-nav" aria-label={b.chat} data-tooltip={b.chat}
-            onClick={chat}><BotIcon name="back" /></button>
+        <div className="wf-main wf-page" ref={scroll}>
           <div className="wf-content">
-            {historyError && <p role="alert">{historyError}</p>}
-            {error && <p role="alert">{error}</p>}
+            {historyError && !memory && <p className="page-alert" role="alert">{historyError}</p>}
             {selected ? (
               <WorkflowDetail
+                back={back}
                 request={request}
-                key={selected.id}
                 workflow={selected}
                 tasks={tasks}
+                projects={projects}
+                workflows={history}
                 projectName={projects.find((p) => p.projectId === selected.plan.projectId)?.displayName}
+                onOpen={openWorkflow}
                 onOpenTask={(taskId) => {
                   try {
                     sessionStorage.setItem(returnKey, selected.id);
@@ -249,38 +229,13 @@ export function WorkflowAssistant({
                 }
               />
             ) : memory ? (
-              <>
-                <div className="wf-page-title">
-                  <h2>{c.memory}</h2>
-                </div>
-                <div className="wf-project-line">
-                  <ProjectPicker
-                    projects={projects}
-                    selectedProject={project ?? null}
-                    disabled={false}
-                    onSelect={(id) => {
-                      selectProject(id);
-                      setError("");
-                    }}
-                    onOpenFolder={onOpenFolder}
-                    onClear={() => selectProject("")}
-                    emptyLabel={b.noProject}
-                  />
-                </div>
-                {loading.pending ? (
-                  loading.visible && <LoadingStatus layout="panel">{c.loading}</LoadingStatus>
-                ) : (
-                  <MemoryPanel
-                    key={projectId}
-                    items={notes}
-                    projectId={projectId}
-                    request={request}
-                    refresh={refreshNotes}
-                  />
-                )}
-              </>
+              <MemoryPanel back={back} projects={projects} projectId={projectId} onProject={selectProject}
+                onOpenFolder={onOpenFolder} request={request} />
             ) : (
-              <LoadingStatus layout="panel">{c.loading}</LoadingStatus>
+              <>
+                {back}
+                <LoadingStatus layout="panel">{c.loading}</LoadingStatus>
+              </>
             )}
           </div>
         </div>

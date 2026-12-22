@@ -1,6 +1,6 @@
 /*
  * Shared building blocks of the full-page views (Agent management, LAN computers,
- * phone pairing, remote hosts), modelled on Agent management: a one-line intro with the
+ * phone pairing, remote hosts, a Bot's memories and tasks), modelled on Agent management: a one-line intro with the
  * page's action at its end, sections titled with a count, and bordered lists of rows.
  */
 .page-intro { display: flex; align-items: center; gap: 12px 20px; margin-bottom: 20px; }
@@ -20,7 +20,7 @@
 .page-row { display: flex; align-items: center; gap: 12px; min-width: 0; min-height: 60px; padding: 10px 14px 10px 16px; box-sizing: border-box; font-size: .8125rem; }
 .page-list > li + li, .page-list > .page-row + .page-row, .page-row + .page-subrows, .page-subrows + .page-row { border-top: 1px solid var(--line); }
 .page-row-icon { display: grid; place-items: center; flex: none; width: 34px; height: 34px; border-radius: 9px; background: var(--panel-raised); color: var(--muted); border: 1px solid var(--line); }
-.remote-page .page-row-icon svg { width: 18px; height: 18px; }
+:is(.remote-page, .wf-page) .page-row-icon svg { width: 18px; height: 18px; }
 .page-row-main { display: grid; gap: 3px; flex: 1; min-width: 0; }
 .page-row-title { display: flex; align-items: center; gap: 8px; min-width: 0; font-weight: 600; line-height: 1.4; }
 .page-row-title > bdi, .page-row-title > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -43,39 +43,41 @@
 .page-status::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; opacity: .6; flex: none; }
 .page-status[data-tone="ok"]::before { background: #639e57; opacity: 1; box-shadow: 0 0 0 3px color-mix(in srgb, #639e57 18%, transparent); }
 .page-status[data-tone="warn"]::before { background: #c79a3b; opacity: 1; }
+.page-status[data-tone="live"]::before { background: light-dark(#2f7fb5, #80c7ff); opacity: 1; }
 .page-status[data-tone="error"]::before { background: #c35b4a; opacity: 1; }
 
 /* Buttons: secondary by default, `.send` stays the app's primary, quiet-danger for revoking. */
-.remote-page .page-button { height: 30px; padding: 0 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: inherit; font-size: .75rem; font-weight: 500; white-space: nowrap; }
-.remote-page .page-button:hover:not(:disabled) { background: var(--panel-raised); border-color: color-mix(in srgb, var(--muted) 60%, var(--line)); }
-.remote-page .page-button[data-tone="danger"] { color: var(--muted); background: transparent; }
-.remote-page .page-button[data-tone="danger"]:hover:not(:disabled) { border-color: #c35b4a55; background: #c35b4a0d; color: #c35b4a; }
-.remote-page .page-button[data-tone="ghost"] { border-color: transparent; background: transparent; color: var(--muted); }
-.remote-page .page-button[data-tone="ghost"]:hover:not(:disabled) { background: color-mix(in srgb, currentColor 7%, transparent); color: inherit; border-color: transparent; }
-.remote-page .page-button svg { width: 14px; height: 14px; }
-.remote-page .send { height: 32px; padding: 0 14px; font-weight: 650; white-space: nowrap; }
-.remote-page :is(.page-button, .send):focus-visible { outline: 2px solid var(--green); outline-offset: 2px; }
+:is(.remote-page, .wf-page) .page-button { height: 30px; padding: 0 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: inherit; font-size: .75rem; font-weight: 500; white-space: nowrap; }
+:is(.remote-page, .wf-page) .page-button:hover:not(:disabled) { background: var(--panel-raised); border-color: color-mix(in srgb, var(--muted) 60%, var(--line)); }
+:is(.remote-page, .wf-page) .page-button[data-tone="danger"] { color: var(--muted); background: transparent; }
+:is(.remote-page, .wf-page) .page-button[data-tone="danger"]:hover:not(:disabled) { border-color: #c35b4a55; background: #c35b4a0d; color: #c35b4a; }
+:is(.remote-page, .wf-page) .page-button[data-tone="ghost"] { border-color: transparent; background: transparent; color: var(--muted); }
+:is(.remote-page, .wf-page) .page-button[data-tone="ghost"]:hover:not(:disabled) { background: color-mix(in srgb, currentColor 7%, transparent); color: inherit; border-color: transparent; }
+:is(.remote-page, .wf-page) .page-button svg { width: 14px; height: 14px; }
+:is(.remote-page, .wf-page) .send { height: 32px; padding: 0 14px; font-weight: 650; white-space: nowrap; }
+:is(.remote-page, .wf-page) :is(.page-button, .send):focus-visible { outline: 2px solid var(--green); outline-offset: 2px; }
 
 .page-input { height: 30px; min-width: 0; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: inherit; font: inherit; font-size: .8125rem; }
 .page-input:focus { outline: none; border-color: var(--green); box-shadow: 0 0 0 3px color-mix(in srgb, var(--green) 18%, transparent); }
 .page-input[aria-invalid="true"] { border-color: #c35b4a88; }
+textarea.page-input { height: auto; min-height: 96px; padding: 8px 10px; line-height: 1.6; resize: vertical; }
 .page-select { height: 30px; padding: 0 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: inherit; font: inherit; font-size: .75rem; cursor: pointer; }
 .page-select:focus-visible { outline: 2px solid var(--green); outline-offset: 2px; }
 
 /* Nothing to list yet: what goes here and, when there is one, how to add it. */
 .page-empty { display: grid; justify-items: center; gap: 6px; padding: 22px 20px; border: 1px dashed var(--line); border-radius: 12px; color: var(--muted); font-size: .75rem; line-height: 1.6; text-align: center; }
 .page-empty-icon { display: grid; place-items: center; width: 40px; height: 40px; margin-bottom: 4px; border-radius: 11px; background: var(--panel-raised); }
-.remote-page .page-empty-icon svg { width: 20px; height: 20px; }
+:is(.remote-page, .wf-page) .page-empty-icon svg { width: 20px; height: 20px; }
 .page-empty strong { color: var(--text, CanvasText); font-size: .8125rem; font-weight: 600; }
 .page-empty p { max-width: 560px; text-wrap: pretty; margin: 0; }
 .page-empty > button { margin-top: 8px; }
 
 /* Fine print under a section: what an approval lets the other side do. */
 .page-note { display: flex; align-items: flex-start; gap: 7px; margin: 10px 2px 0; color: var(--muted); font-size: .6875rem; line-height: 1.65; }
-.remote-page .page-note svg { flex: none; width: 14px; height: 14px; margin-top: 2px; }
+:is(.remote-page, .wf-page) .page-note svg { flex: none; width: 14px; height: 14px; margin-top: 2px; }
 
 .page-alert { display: flex; align-items: flex-start; gap: 10px; margin: 0 0 20px; padding: 11px 14px; border: 1px solid #c35b4a55; border-radius: 10px; background: #c35b4a0a; color: color-mix(in srgb, #c35b4a 75%, CanvasText); font-size: .75rem; line-height: 1.6; overflow-wrap: anywhere; }
-.remote-page .page-alert svg { flex: none; width: 16px; height: 16px; margin-top: 1px; }
+:is(.remote-page, .wf-page) .page-alert svg { flex: none; width: 16px; height: 16px; margin-top: 1px; }
 
 @container (max-width: 560px) {
   .page-intro { flex-wrap: wrap; }

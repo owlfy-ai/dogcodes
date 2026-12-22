@@ -8,7 +8,7 @@ import { t, useI18n } from "../i18n";
 import { botCopy } from "../i18n/bot";
 import { runCopy } from "../i18n/botRun";
 import { assistantCopy } from "../i18n/workflowAssistant";
-import { pickCopy } from "../i18n/workflowDetail";
+import { pickCopy, stepIssue } from "../i18n/workflowDetail";
 import { LoadingStatus } from "../LoadingStatus";
 import { MarkdownMessage } from "../MarkdownMessage";
 import type { Item } from "./BotHome";
@@ -575,8 +575,7 @@ export function BotRun({
         {error !== null && (error !== "user_stopped" || canRetry) && (
           <InlineError className="br-error" role="status"
             onRetry={canRetry ? () => onRetry(node.id) : undefined} retryDisabled={busy} retryLabel={d.retry}>
-            {error === "user_stopped" ? c.stopNote : error === "resume_conflict" ? c.resumeConflict :
-              error === "quota_exhausted" ? t("agentUi.exhausted", undefined, lang) : error}
+            {error === "user_stopped" ? c.stopNote : stepIssue(lang, error)}
           </InlineError>
         )}
       </div>
@@ -696,7 +695,7 @@ export function BotRun({
                     {typeof label === "string" ? label : key}
                     {data.attempt != null && " · " + d.attemptN.replace("{n}", String(data.attempt))}
                     {data.reason || data.instruction || data.text ? (
-                      <p>{data.reason === "quota_exhausted" ? t("agentUi.exhausted", undefined, lang) : key === "blocked" ? deliveryIssue(lang, data.reason) : data.reason ?? data.instruction ?? data.text}</p>
+                      <p>{key === "blocked" ? deliveryIssue(lang, data.reason) : data.reason ? stepIssue(lang, data.reason) : data.instruction ?? data.text}</p>
                     ) : null}
                   </span>
                 </div>

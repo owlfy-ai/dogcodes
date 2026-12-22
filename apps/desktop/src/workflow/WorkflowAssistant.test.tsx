@@ -11,6 +11,7 @@ import { BotSettings } from "./BotSettings";
 import { BotEntry } from "./BotNavigation";
 import { WorkflowAssistant } from "./WorkflowAssistant";
 import { DeliveryPanel } from "./DeliveryPanel";
+import { MemoryPanel } from "./MemoryPanel";
 import { WorkflowDetail } from "./WorkflowDetail";
 import type { Plan, Workflow, WorkflowRequest } from "./types";
 
@@ -340,7 +341,7 @@ it("shows tool activity and refuses a stale or replayed control proposal", async
   await act(async () => root.render(<WorkflowAssistant client={client} projects={projects} onOpenTask={vi.fn()} />));
   await enterText("停掉上次那单");
   await click(host.querySelector(".bot-composer .composer-submit")!);
-  expect(host.querySelector(".bot-reply")?.textContent).toContain("查询工作流 · 读取报告");
+  expect(host.querySelector(".bot-reply")?.textContent).toContain("查询任务 · 读取报告");
   expect(host.querySelector<HTMLButtonElement>(".bot-reply button")?.disabled).toBe(true);
   expect(document.querySelector("dialog")).toBeNull();
   expect(workflow.mock.calls.some(([c]) => c.type === "control")).toBe(false);
@@ -425,7 +426,7 @@ it("keeps chat scope in the memory view and treats an explicit memory as local e
   await click(buttonNamed("管理 Bot"));
   await click(buttonNamed("记忆"));
   expect(workflow).toHaveBeenCalledWith({ type: "memories", projectId: "one" });
-  await click(host.querySelector(".bot-nav")!);
+  await click(host.querySelector(".wf-back")!);
   expect(host.querySelector(".bot-selects .project-picker-trigger")?.getAttribute("data-tooltip")).toBe("/one");
 });
 
@@ -1019,7 +1020,7 @@ it("controls only the card that was clicked, independently of the linked convers
   expect(host.querySelector(".bot-locate")?.textContent).toBe("定位流程");
   await click(button("暂停"));
   expect(document.querySelector("dialog")).toBeNull();
-  expect(footer.querySelector(".br-confirm")?.textContent).toContain("正在执行的节点不受影响");
+  expect(footer.querySelector(".br-confirm")?.textContent).toContain("正在执行的步骤不受影响");
   expect(api.mock.calls.some(([call]) => call.type === "control")).toBe(false);
   await click(button("确认暂停"));
   expect(api).toHaveBeenCalledWith({ type: "control", id: flow.id, version: 1, control: { action: "pause" } });
@@ -1376,7 +1377,8 @@ it("shows decisions and submits a versioned answer from the inline team card",as
   expect(panel.textContent).toContain("余额要保留小数吗？");
   expect(panel.textContent).toContain("补充分录");
   expect(panel.textContent).toContain("使用 balance");
-  expect(panel.textContent).toContain("DC01");
+  expect(panel.textContent).toContain("积分余额");
+  expect(panel.textContent).not.toMatch(/DC01|n0|ledger/);
   expect(panel.textContent).not.toContain("待验收");
   await enterText("只保留整数",".br-team-answer input");
   await click(buttonNamed("回复并继续"));
@@ -1676,7 +1678,7 @@ it("keeps only task center and new chat in the toolbar and controls the selected
   await click(host.querySelector(".bot-center-row")!);
   expect(host.querySelector(".bot-center")).toBeNull();
   expect(host.querySelector(".wf-main")).toBeTruthy();
-  await click(host.querySelector(".wf-main .bot-nav")!);
+  await click(host.querySelector(".wf-main .wf-back")!);
   expect(host.querySelector<HTMLSelectElement>(".bot-topic select")?.value).toBe("");
   expect(host.querySelector<HTMLTextAreaElement>(".bot-composer textarea")?.value).toBe("另一个独立需求");
   await click(buttonNamed("任务中心"));
@@ -1941,4 +1943,94 @@ it("sends files with a message, shows them in the chat, and keeps unsent ones wi
   await click(buttonNamed("管理 Bot"));
   await click(buttonNamed("error.log"));
   expect(waiting()).toEqual(["next.txt"]);
+});
+
+it("adds, searches, edits and deletes memories in the scope that was chosen", async () => {
+  const note = { id: "mem_1", projectId: "one", kind: "note", text: "金额按分存储", version: 3, updatedAt: 1,
+    author: { kind: "local" }, meta: { source: "conversation" } };
+  let rows: unknown[] = [];
+  const request = vi.fn(async (call: { type: string }) => (call.type === "memories" ? rows : undefined));
+  const type = async (selector: string, value: string) =>
+    act(async () => {
+      const field = document.querySelector<HTMLInputElement | HTMLTextAreaElement>(selector)!;
+      Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), "value")!.set!.call(field, value);
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  const submit = () => click(document.querySelector<HTMLButtonElement>(".app-dialog button[type=submit]")!);
+  await act(async () =>
+    root.render(<MemoryPanel request={request as unknown as WorkflowRequest} projects={projects} projectId="one" onProject={vi.fn()} />));
+  expect(host.textContent).toContain("还没有记忆");
+  expect(host.querySelector("input[type=search]")).toBeNull();
+
+  await click(host.querySelector<HTMLButtonElement>(".page-empty .send")!);
+  await click(document.querySelector<HTMLInputElement>("input[value=alias]")!);
+  await type(".app-dialog input.page-input", "a/b");
+  expect(document.querySelector(".app-dialog [role=alert]")).not.toBeNull();
+  expect(document.querySelector<HTMLButtonElement>(".app-dialog button[type=submit]")!.disabled).toBe(true);
+  await click(document.querySelector<HTMLInputElement>("input[value=global]")!);
+  await type(".app-dialog textarea", " 先给结论 ");
+  rows = [note];
+  await submit();
+  expect(request).toHaveBeenCalledWith(expect.objectContaining({
+    type: "save_memory", version: 0, projectId: null, kind: "note", text: "先给结论",
+  }));
+  expect(document.querySelector(".app-dialog")).toBeNull();
+  expect(host.querySelector(".wm-row")!.textContent).toContain("来自对话");
+
+  await type("input[type=search]", "没有这条");
+  expect(host.textContent).toContain("没有匹配的记忆");
+  await type("input[type=search]", "金额");
+  await click(host.querySelector<HTMLButtonElement>('[aria-label="编辑"]')!);
+  await type(".app-dialog textarea", "金额按元存储");
+  request.mockRejectedValueOnce(new Error("version conflict"));
+  await submit();
+  expect(document.querySelector(".app-dialog [role=alert]")!.textContent).toContain("未能保存");
+  await submit();
+  expect(request).toHaveBeenCalledWith({
+    type: "save_memory", id: "mem_1", version: 3, projectId: "one", kind: "note", text: "金额按元存储",
+  });
+
+  await click(host.querySelector<HTMLButtonElement>('[aria-label="删除"]')!);
+  expect(document.querySelector(".app-dialog")!.textContent).toContain("金额按分存储");
+  rows = [];
+  await click(Array.from(document.querySelectorAll<HTMLButtonElement>(".app-dialog footer button")).at(-1)!);
+  expect(request).toHaveBeenCalledWith({ type: "delete_memory", id: "mem_1", version: 3, projectId: "one", kind: "note" });
+  expect(host.textContent).toContain("还没有记忆");
+});
+
+it("opens a finished task on its result, and explains failures without internal codes", async () => {
+  const flow = state({
+    goal: "评估订单页", projectId: "one", deliverable: "sum", maxAttempts: 2, maxParallel: 2,
+    nodes: [
+      { ...spec, id: "r1", after: [], executor },
+      { ...spec, id: "sum", kind: "review", after: ["r1"], executor },
+    ],
+  } as unknown as Plan);
+  const attempt = (number: number, phase: unknown) => ({
+    number, taskId: "t" + number, inputs: [], createFingerprint: "fp", binding: null, terminalSequence: null, phase,
+  });
+  flow.status = "completed";
+  flow.attempts = {
+    r1: [attempt(1, { state: "failed", reason: "quota_exhausted" }), attempt(2, { state: "succeeded", report: "r" })],
+    sum: [attempt(1, { state: "succeeded", report: "s" })],
+  } as unknown as Workflow["attempts"];
+  const read = vi.fn().mockRejectedValueOnce(new Error("disk")).mockResolvedValue("**可以发布**");
+  await act(async () =>
+    root.render(<WorkflowDetail workflow={flow} projectName="商城" onControl={vi.fn()} onOpenTask={vi.fn()} readReport={read} />));
+  expect(read).toHaveBeenCalledWith("sum", 1);
+  expect(host.querySelector(".wd-result")!.textContent).toContain("disk");
+  await click(host.querySelector<HTMLButtonElement>(".wd-result .inline-error button")!);
+  expect(host.querySelector(".wd-result strong + p, .wd-result p strong")!.textContent).toBe("可以发布");
+  expect(host.querySelector(".wf-problems")).toBeNull();
+  expect(host.querySelector(".wd-meta")!.textContent).toContain("已完成 2 / 2");
+  const step = host.querySelector('[data-step="r1"]')!;
+  expect(step.textContent).toContain("额度已用完");
+  expect(step.textContent).not.toContain("quota_exhausted");
+
+  flow.status = "needs_attention";
+  flow.attempts = { r1: [attempt(1, { state: "failed", reason: "connection_lost" })] } as unknown as Workflow["attempts"];
+  await act(async () =>
+    root.render(<WorkflowDetail workflow={{ ...flow, id: "other" }} onControl={vi.fn()} onOpenTask={vi.fn()} readReport={read} />));
+  expect(host.querySelector(".wf-problems")!.textContent).toContain("连接中断");
+  expect(host.querySelector(".wd-result")).toBeNull();
 });

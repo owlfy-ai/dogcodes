@@ -1,5 +1,5 @@
 import { ReviewImage, ReviewPatch, useCandidateReview, type Review } from "./CandidateReview";
-import { TeamLimits, TeamPanel } from "./TeamPanel";
+import { TeamLimits, TeamPanel, stepName } from "./TeamPanel";
 import { providerLabel } from "../agentPresentation";
 import type {ProjectSummary} from "@dogcodes/protocol";
 import { ConfirmDialog } from "../AppDialog";
@@ -32,19 +32,20 @@ const commands: Record<string, string> = {
   unittest: "python3 -m unittest discover -s tests",
 };
 
-function Screenshot({ id, head, round, tag, request, digest, review }: {
+function Screenshot({ id, head, round, tag, name, request, digest, review }: {
   digest:string; review?:Review;
   id: string;
   head: string;
   round: number;
   tag: string;
+  name: string;
   request: WorkflowRequest;
 }) {
   const c = deliveryCopy(useI18n().resolvedLanguage);
   const [image, setImage] = useState<string>();
   const [loading, setLoading] = useState(false);
   const [failed, setFailed] = useState(false);
-  const label = `${c.evidence} · ${tag} · ${c.round(round)}`;
+  const label = `${c.evidence} · ${name} · ${c.round(round)}`;
   return (
     <details className="br-screenshot" onToggle={(e) => {
       if (!e.currentTarget.open || loading || image) return;
@@ -81,9 +82,9 @@ function Diff({ id, head, request, review }: { review?: Review; id: string; head
       }}
     >
       <summary>
-        {c.diffLabel} · <code>{head.slice(0, 8)}</code>
+        {c.diffLabel}<span><code>{head.slice(0, 8)}</code></span>
       </summary>
-      {loading ? <LoadingStatus>{c.reading}</LoadingStatus> : review && diff ? <ReviewPatch review={review} diff={diff}/> : <pre>{diff}</pre>}
+      {loading ? <LoadingStatus>{c.reading}</LoadingStatus> : diff !== undefined && <ReviewPatch review={review} diff={diff}/>}
     </details>
   );
 }
@@ -120,8 +121,8 @@ function Adopt({ flow, head, request, projects }: { flow: Workflow; head: string
       {saved ? (
         <strong>{undo ? c.undone : c.adopted}</strong>
       ) : (
-        <button type="button" ref={trigger} onClick={() => setConfirm(true)}>
-          {label} · {head.slice(0, 8)}
+        <button type="button" className={undo ? undefined : "wf-primary"} ref={trigger} onClick={() => setConfirm(true)}>
+          {label}
         </button>
       )}
       {confirm && (
@@ -267,6 +268,39 @@ function VersionPanel({
   });
   const criteria = plan.supervision?.criteria ?? [];
   const title = candidates ? c.compare : c.integrate;
+  const reworks = d && !candidates ? d.round - 1 : 0;
+  const checkingNow = !!d?.checking && flow?.status === "active";
+  const technical = (
+    <details className="br-technical">
+      <summary>{c.details}</summary>
+      <div className="br-technical-content">
+        <div className="br-gate-heading">
+          <strong>{title}</strong>
+          <code data-tooltip={policy.sourceHead ? policy.sourceHead + " → " + policy.base : policy.base}>
+            {policy.sourceHead || policy.shadow ? c.snapshot : policy.base.slice(0, 8)}
+          </code>
+          {!candidates && <span>{c.rework} {d ? d.round - 1 : 0} / {policy.maxReworks}</span>}
+        </div>
+        {d?.directory && (d.issue || d.ready) && (
+          <code>{d.ready && !candidates ? d.directory + "/integration-" + d.head : d.directory}</code>
+        )}
+        <TeamLimits plan={plan} flow={flow} />
+        {previews.map(({ id, name, tool, runtime, reviewers }) => (
+          <p key={id}>
+            {name} · {tool} · {c.runtimes[runtime]}
+            {reviewers && <> → {reviewers}</>}
+          </p>
+        ))}
+        {!d?.ready && !candidates && (
+          <div className="br-gate-commands">
+            {policy.checks.map((check) => (
+              <code key={check}>{commands[check] ?? deliveryIssue(lang, "missing_test_command")}</code>
+            ))}
+          </div>
+        )}
+      </div>
+    </details>
+  );
   return (
     <section className="br-gate" aria-label={title}>
       {!flow && (
@@ -292,9 +326,28 @@ function VersionPanel({
           )}
         </div>
       )}
-      <div className="br-options">
-        {d && d.round > 1 && !candidates && <strong>{c.rework} {d.round - 1} / {policy.maxReworks}</strong>}
-        {!flow && criteria.length > 0 && (
+      {d && flow && (d.issue || d.ready || checkingNow || reworks > 0) && (
+        <div className="br-outcome">
+          {d.issue ? (
+            <strong className="br-gate-issue" role="alert">{deliveryIssue(lang, d.issue)}</strong>
+          ) : d.ready ? (
+            <strong className="br-gate-ok" role="status">{deliveryLabel(lang, plan, d.adopted)}</strong>
+          ) : checkingNow && <LoadingStatus>{c.checking}</LoadingStatus>}
+          {reworks > 0 && <span>{c.rework} {reworks} / {policy.maxReworks}</span>}
+          {request && !candidates && (
+            <div className="br-actions">
+              {criteria.length > 0 && flow.actor.kind !== "paired_device" && !policy.sourceHead && !policy.shadow &&
+                !flow.desk?.publication && d.ready && !d.adopted && flow.desk?.approved === d.head && (
+                <Publish key={"publish-" + flow.version} flow={flow} head={d.head} request={request} />
+              )}
+              <Adopt projects={projects} key={flow.version} flow={flow} head={d.head} request={request} />
+            </div>
+          )}
+        </div>
+      )}
+      {flow?.desk?.publication && request && <Published flow={flow} request={request} />}
+      {!flow && <div className="br-options">
+        {criteria.length > 0 && (
           <details className="br-criteria">
             <summary>{c.criteria(criteria.length)}</summary>
             <ol>
@@ -302,119 +355,75 @@ function VersionPanel({
             </ol>
           </details>
         )}
-        <details className="br-technical">
-          <summary>{c.details}</summary>
-          <div className="br-technical-content">
-            <div className="br-gate-heading">
-              <strong>{title}</strong>
-              <code data-tooltip={policy.sourceHead ? policy.sourceHead + " → " + policy.base : policy.base}>
-                {policy.sourceHead || policy.shadow ? c.snapshot : policy.base.slice(0, 8)}
-              </code>
-              {!candidates && <span>{c.rework} {d ? d.round - 1 : 0} / {policy.maxReworks}</span>}
-            </div>
-            {d?.directory && (d.issue || d.ready) && (
-              <code>{d.ready && !candidates ? d.directory + "/integration-" + d.head : d.directory}</code>
-            )}
-            <TeamLimits plan={plan} flow={flow} />
-            {previews.map(({ id, name, tool, runtime, reviewers }) => (
-              <p key={id}>
-                {name} · {tool} · {c.runtimes[runtime]}
-                {reviewers && <> → {reviewers}</>}
-              </p>
-            ))}
-            {!d?.ready && !candidates && (
-              <div className="br-gate-commands">
-                {policy.checks.map((check) => (
-                  <code key={check}>{commands[check] ?? deliveryIssue(lang, "missing_test_command")}</code>
-                ))}
-              </div>
-            )}
-          </div>
-        </details>
-      </div>
+        {technical}
+      </div>}
       <TeamPanel plan={plan} flow={flow} projects={projects} workflows={workflows} onOpen={onOpen} request={request} />
-      {!!d?.revisions.length && (
-        <details>
-          <summary>
-            {c.contributions} · {d.revisions.length}
-          </summary>
-          {d.revisions.map((r) => (
-            <div key={r.node + r.attempt}>
-              <b>
-                {r.node} · #{r.attempt}
-              </b>{" "}
-              <code>
-                {r.base.slice(0, 8)} → {r.result.slice(0, 8)}
-              </code>
-              <p>{r.files.join(" · ") || c.noChanges}</p>
-              {flow && request && <Diff request={request} id={flow.id} head={r.source} />}
-              {candidates && flow && request && (
-                <Adopt projects={projects} key={flow.version} flow={flow} head={r.source} request={request} />
-              )}
-            </div>
-          ))}
-        </details>
-      )}
-      {!!d?.checks.length && (
-        <details className="br-checks">
-          <summary>
-            {c.checkHistory}
-            {!!checks.size && !!policy.checks.length && !candidates && <span> · {c.passedCount(passing, policy.checks.length)}</span>}
-          </summary>
-          {d.checks.slice().reverse().map((v) => (
-            <details key={[v.round, v.head, v.command, v.at].join("-")}>
-              <summary>
-                <span className={v.exit === 0 ? "br-gate-ok" : "br-gate-issue"}>
-                  {v.exit === null ? c.unverified : v.exit === 0 ? c.passed : c.failed}
-                </span>
-                {" · "}
-                {c.round(v.round)} · <code>{v.command}</code> · {v.head.slice(0, 8)}
-              </summary>
-              <small>
-                {v.environment}{v.exit !== null && ` · exit ${v.exit}`} · {new Date(v.at).toLocaleString(lang)}
-              </small>
-              <pre>{v.output}</pre>
-            </details>
-          ))}
-        </details>
-      )}
-      {flow && request && d?.checks.flatMap((v) =>
-        Object.entries(v.screenshots ?? {}).map(([tag, digest]) => (
-          <Screenshot key={`${flow.id}-${v.round}-${v.head}-${tag}-${digest}`} request={request}
-            id={flow.id} head={v.head} round={v.round} tag={tag} digest={digest}
-            review={v.head===d.head && v.round===d.round ? review : undefined} />
-        ))
-      )}
-      {d?.feedback.map((feedback, i) => (
-        <details key={i}>
-          <summary>
-            {c.feedback} · {i + 1}
-          </summary>
-          <pre>{feedback}</pre>
-        </details>
-      ))}
-      {d?.checking && flow?.status === "active" && <LoadingStatus>{c.checking}</LoadingStatus>}
-      {d?.issue && (
-        <p className="br-gate-issue" role="alert">
-          {deliveryIssue(lang, d.issue)}
-        </p>
-      )}
-      {d?.ready && (
-        <strong className="br-gate-ok" role="status">
-          {deliveryLabel(lang, plan, d.adopted)}
-        </strong>
-      )}
-      {d && flow && request && !candidates && d.head !== policy.base && (
-        <Diff review={review} key={d.head} id={flow.id} head={d.head} request={request} />
-      )}
+      {flow && <div className="br-rows">
+        {d && flow && request && !candidates && d.head !== policy.base && (
+          <Diff review={review} key={d.head} id={flow.id} head={d.head} request={request} />
+        )}
+        {flow && request && d?.checks.flatMap((v) =>
+          Object.entries(v.screenshots ?? {}).map(([tag, digest]) => (
+            <Screenshot key={`${flow.id}-${v.round}-${v.head}-${tag}-${digest}`} request={request}
+              id={flow.id} head={v.head} round={v.round} tag={tag} digest={digest}
+              name={criteria[Number(tag.slice(2)) - 1]?.label ?? tag}
+              review={v.head===d.head && v.round===d.round ? review : undefined} />
+          ))
+        )}
+        {!!d?.checks.length && (
+          <details className="br-checks">
+            <summary>
+              {c.checkHistory}
+              {!!checks.size && !!policy.checks.length && !candidates && <span>{c.passedCount(passing, policy.checks.length)}</span>}
+            </summary>
+            {d.checks.slice().reverse().map((v) => (
+              <details key={[v.round, v.head, v.command, v.at].join("-")}>
+                <summary>
+                  <span className={v.exit === 0 ? "br-gate-ok" : "br-gate-issue"}>
+                    {v.exit === null ? c.unverified : v.exit === 0 ? c.passed : c.failed}
+                  </span>
+                  <code>{v.command}</code>
+                  <span>{c.round(v.round)}</span>
+                </summary>
+                <small>
+                  {v.head.slice(0, 8)} · {v.environment}{v.exit !== null && ` · exit ${v.exit}`} · {new Date(v.at).toLocaleString(lang)}
+                </small>
+                <pre>{v.output}</pre>
+              </details>
+            ))}
+          </details>
+        )}
+        {!!d?.revisions.length && (
+          <details>
+            <summary>
+              {c.contributions}<span>{d.revisions.length}</span>
+            </summary>
+            {d.revisions.map((r) => (
+              <div key={r.node + r.attempt}>
+                <p>
+                  <strong>{stepName(plan, r.node, lang)}{r.attempt > 1 && " #" + r.attempt}</strong>{" "}
+                  <code>{r.base.slice(0, 8)} → {r.result.slice(0, 8)}</code>
+                </p>
+                {r.files.length ? <ul>{r.files.map((file) => <li key={file}><code>{file}</code></li>)}</ul> : <p>{c.noChanges}</p>}
+                {flow && request && <Diff request={request} id={flow.id} head={r.source} />}
+                {candidates && flow && request && (
+                  <Adopt projects={projects} key={flow.version} flow={flow} head={r.source} request={request} />
+                )}
+              </div>
+            ))}
+          </details>
+        )}
+        {d?.feedback.map((feedback, i) => (
+          <details key={i}>
+            <summary>
+              {c.feedback}{d.feedback.length > 1 && <span>{i + 1} / {d.feedback.length}</span>}
+            </summary>
+            <pre>{feedback}</pre>
+          </details>
+        ))}
+        {technical}
+      </div>}
       {footer}
-      {flow?.desk?.publication && request && <Published flow={flow} request={request} />}
-      {flow && request && d && !candidates && (
-        <Adopt projects={projects} key={flow.version} flow={flow} head={d.head} request={request} />
-      )}
-      {criteria.length > 0 && flow?.actor.kind !== "paired_device" && !policy.sourceHead && !policy.shadow && flow && !flow.desk?.publication && request && d?.ready && !d.adopted && !candidates && flow.desk?.approved===d.head && (
-        <Publish key={"publish-" + flow.version} flow={flow} head={d.head} request={request} />
-      )}
     </section>
   );
 }

@@ -1,15 +1,8 @@
-.br-adopt button {
-  border: 1px solid var(--line);
-  color: var(--text);
-  padding: 5px 10px;
-  border-radius: 7px;
-  background: var(--panel);
-  cursor: pointer;
-}
 .br-gate {
+  --text: color-mix(in srgb, CanvasText 88%, transparent);
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 8px;
+  gap: 12px;
   min-width: 0;
   padding: 14px 20px;
   border-top: 1px solid var(--line);
@@ -21,7 +14,8 @@
   margin: 0;
 }
 .br-gate strong,
-.br-gate summary {
+.br-gate summary,
+.br-review-notes {
   color: var(--text);
 }
 .br-gate-heading,
@@ -45,13 +39,6 @@
   border-radius: 5px;
   background: color-mix(in srgb, currentColor 6%, transparent);
 }
-.br-gate summary {
-  cursor: pointer;
-}
-.br-gate details > div {
-  padding: 5px 12px;
-  border-left: 2px solid var(--line);
-}
 .br-gate pre {
   max-height: 300px;
   overflow: auto;
@@ -74,9 +61,10 @@
   gap: 6px;
 }
 .br-team {
-  padding: 10px 12px;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
   border-radius: 10px;
-  background: color-mix(in srgb, currentColor 5%, transparent);
 }
 .br-team-answer form {
   display: flex;
@@ -97,13 +85,67 @@
   cursor: default;
 }
 .br-team-link {
-  padding: 6px 10px;
-  border-left: 2px solid var(--line);
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: color-mix(in srgb, currentColor 5%, transparent);
 }
-.br-team-link button {
-  justify-self: start;
+.br-team-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.br-team summary > span:last-child {
+  color: var(--muted);
+  font-weight: 400;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.br-gate .br-team-list {
+  display: grid;
+  gap: 10px;
+  margin: 8px 0 0;
+  padding: 0 0 0 20px;
+}
+.br-team-link details[open] {
+  display: grid;
+  gap: 6px;
+}
+.br-team-link button::after {
+  content: "";
+  display: inline-block;
+  width: 5px;
+  height: 5px;
+  margin: 0 0 1px 7px;
+  border: solid currentColor;
+  border-width: 1.5px 1.5px 0 0;
+  transform: rotate(45deg);
+}
+.br-gate .br-team-answer > strong[role="alert"] {
   color: var(--text);
-  cursor: pointer;
+  font-size: 13px;
+  font-weight: 550;
+}
+.br-team-list li::marker {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.br-team-list li[data-met]::marker {
+  content: "✓  ";
+  color: light-dark(#467014, #b5df74);
+}
+.br-team-list strong {
+  font-weight: 550;
+}
+.br-team-list small {
+  display: block;
+  font-size: 11px;
+}
+.br-gate .br-team ul {
+  margin: 6px 0 0;
+  padding: 0 0 0 18px;
 }
 .br-screenshot img {
   display: block;
@@ -140,9 +182,6 @@
   flex-basis: 100%;
 }
 .br-options > details > summary {
-  display: flex;
-  align-items: center;
-  gap: 8px;
   width: fit-content;
   min-height: 24px;
   color: var(--muted);
@@ -150,18 +189,6 @@
 .br-options > details > summary:hover,
 .br-options > details[open] > summary {
   color: var(--text);
-}
-.br-options > details > summary::after {
-  content: "";
-  width: 6px;
-  height: 6px;
-  margin: 0 3px 3px 0;
-  border: solid currentColor;
-  border-width: 0 1.5px 1.5px 0;
-  transform: rotate(45deg);
-}
-.br-options > details[open] > summary::after {
-  transform: translateY(3px) rotate(225deg);
 }
 .br-criteria ol {
   margin: 4px 0;
@@ -194,15 +221,15 @@
     margin-top: 5px;
   }
 }
-.br-gate .br-patch {
+.br-patch {
   white-space: pre;
   font: 12px/1.7 ui-monospace, monospace;
   color: var(--text);
-  background: #8881;
+  background: var(--panel);
   overflow: auto;
   max-height: 52vh;
+  border: 1px solid var(--line);
   border-radius: 8px;
-  margin-top: 8px;
   user-select: text;
 }
 .br-patch > div {
@@ -217,7 +244,8 @@
 .br-patch [data-change="-"] {
   background: #df5d5021;
 }
-.br-gate .br-patch [data-change] button {
+.br-patch [data-change] button,
+.br-gutter {
   position: sticky;
   left: 0;
   font: inherit;
@@ -236,7 +264,7 @@
   color: var(--green);
   font-weight: bold;
 }
-.br-gate .br-patch button:hover {
+.br-patch button:hover {
   color: var(--text);
   background: var(--panel-raised);
 }
@@ -313,7 +341,7 @@
   padding: 2px 5px;
   border-radius: 0 0 5px 0;
 }
-.br-gate .br-patch .br-more {
+.br-patch .br-more {
   position: sticky;
   left: 0;
   color: inherit;
@@ -322,20 +350,186 @@
   background: var(--panel);
   padding: 6px 12px;
 }
-.br-checks > summary span {
-  color: var(--muted);
-  font-weight: 400;
+.br-patch [data-change] :is(button, .br-gutter) {
+  vertical-align: top;
 }
-.br-checks > details {
-  padding: 5px 0 0 15px;
+.br-gutter > span,
+.br-patch button > span {
+  min-height: 1.7em;
 }
-.br-confirm-diff summary {
+.br-gutter {
+  grid-template-columns: 5ch 5ch;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.br-patch > .br-file {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 5px 10px;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel-raised);
+  font-weight: 600;
+}
+.br-patch > :not(:first-child).br-file {
+  border-top: 1px solid var(--line);
+}
+
+/* Where the work stands, with what can be done about it. */
+.br-outcome {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  min-height: 32px;
+}
+.br-gate .br-outcome > strong {
+  font-size: 13px;
+  font-weight: 600;
+}
+.br-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-inline-start: auto;
+}
+.br-actions > .br-adopt {
+  max-width: 340px;
+}
+.br-gate .br-adopt button,
+.br-gate .br-team-link button {
+  min-height: 30px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+}
+.br-gate .br-adopt button:hover:not(:disabled),
+.br-gate .br-team-link button:hover:not(:disabled) {
+  background: var(--panel-raised);
+}
+.br-gate .br-adopt .wf-primary {
+  border-color: transparent;
+  background: var(--green);
+  color: #19230b;
+  font-weight: 600;
+}
+.br-gate .br-adopt .wf-primary:hover:not(:disabled) {
+  background: var(--green);
+}
+
+/* The evidence behind it: one line each, opened in place. */
+.br-gate summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  list-style: none;
   cursor: pointer;
 }
-.br-confirm-diff pre {
+.br-gate summary::-webkit-details-marker {
+  display: none;
+}
+.br-gate summary::after,
+.br-confirm-diff summary::after {
+  content: "";
+  flex: none;
+  width: 6px;
+  height: 6px;
+  margin: -3px 3px 0;
+  border: solid var(--muted);
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+}
+.br-gate details[open] > summary::after,
+.br-confirm-diff details[open] > summary::after {
+  margin-top: 3px;
+  transform: rotate(225deg);
+}
+.br-rows {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow: clip;
+}
+.br-rows > details + details {
+  border-top: 1px solid var(--line);
+}
+.br-rows > details > summary {
+  min-height: 38px;
+  padding: 0 12px;
+  font-weight: 500;
+}
+.br-rows > details > summary:hover {
+  background: color-mix(in srgb, currentColor 3%, transparent);
+}
+.br-rows > details > summary:focus-visible {
+  outline-offset: -2px;
+}
+.br-rows summary > span:last-child {
+  margin-inline-start: auto;
+  color: var(--muted);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+.br-rows summary:not(:has(> span:last-child))::after {
+  margin-inline-start: auto;
+}
+.br-rows > details > :not(summary) {
+  margin: 0 12px 12px;
+}
+.br-rows > details > div {
+  min-width: 0;
+}
+.br-rows > details > details {
+  margin-bottom: 0;
+  border-top: 1px solid var(--line);
+}
+.br-rows > details > details > summary {
+  min-height: 34px;
+}
+.br-rows > details > details > :not(summary) {
+  margin: 0 0 10px;
+}
+.br-rows > details > div > details {
+  margin-top: 8px;
+}
+.br-rows > details > div > details > summary {
+  width: fit-content;
+}
+.br-rows > details > div > details > :not(summary) {
+  margin-top: 8px;
+}
+.br-rows ul {
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.br-rows > details > pre,
+.br-rows details details > pre {
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: color-mix(in srgb, currentColor 5%, transparent);
+  color: var(--text);
+  font: 12px/1.65 ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+.br-gate details > small {
+  display: block;
+}
+.br-confirm-diff {
+  margin-top: 12px;
+}
+.br-confirm-diff summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  list-style: none;
+  cursor: pointer;
+}
+.br-confirm-diff .br-patch {
   max-height: min(34vh, 320px);
-  overflow: auto;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  font-size: 0.9em;
+  margin-top: 8px;
 }

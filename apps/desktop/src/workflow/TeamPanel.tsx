@@ -1,8 +1,9 @@
 import { useState } from "react";
 import type { ProjectSummary } from "@dogcodes/protocol";
 import { providerLabel } from "../agentPresentation";
-import { useI18n } from "../i18n";
+import { useI18n, type ResolvedLanguage } from "../i18n";
 import { teamLabel } from "../i18n/team";
+import { pickCopy } from "../i18n/workflowDetail";
 import { LoadingStatus } from "../LoadingStatus";
 import type { Plan, Workflow, WorkflowRequest } from "./types";
 
@@ -31,6 +32,12 @@ const terminal = new Set([
   "pr_closed",
   "pr_incomplete",
 ]);
+
+/** What people call a step: who runs it and what it is for. */
+export function stepName(plan: Plan, id: string, lang: ResolvedLanguage) {
+  const node = plan.nodes.find((n) => n.id === id);
+  return node ? providerLabel(node.executor.providerId, lang) + " · " + pickCopy(lang).kind[node.kind] : id;
+}
 
 function Respond({ flow, request }: { flow: Workflow; request: WorkflowRequest }) {
   const { resolvedLanguage: lang } = useI18n();
@@ -186,10 +193,11 @@ export function TeamPanel({
       {pr && (
         <details>
           <summary>
-            {pr.repository} #{pr.number} · {t(pr.trigger)} · {t(desk?.observation?.state ?? "waiting")}
+            {pr.repository} #{pr.number}
+            <span>{t(pr.trigger)} · {t(desk?.observation?.state ?? "waiting")}</span>
           </summary>
           <p>{t("pull")}</p>
-          <pre>{desk?.observation?.details}</pre>
+          {desk?.observation?.details && <pre>{desk.observation.details}</pre>}
         </details>
       )}
       {s.companions.length > 0 && <p>{t("linked")}</p>}
@@ -199,31 +207,33 @@ export function TeamPanel({
         const result = desk?.imports.find((r) => r.id === id);
         return (
           <div key={id} className="br-team-link">
-            <strong>
-              {project?.displayName ?? child.projectId} · {child.goal}
-            </strong>
+            <div className="br-team-head">
+              <strong>{project?.displayName ?? child.projectId}</strong>
+              {linked && onOpen && (
+                <button type="button" onClick={() => onOpen(id)}>
+                  {t(linked.status)}
+                </button>
+              )}
+            </div>
+            <p>{child.goal}</p>
             <details>
               <summary>
-                {child.nodes.map((n) => providerLabel(n.executor.providerId, lang)).join(" · ")}
+                {[...new Set(child.nodes.map((n) => providerLabel(n.executor.providerId, lang)))].join(" · ")}
               </summary>
-              <code>{project?.path} · {child.delivery?.base.slice(0, 8)}</code>
+              <code>{[project?.path, child.delivery?.base.slice(0, 8)].filter(Boolean).join(" · ")}</code>
               {child.nodes.map((n) => (
                 <p key={n.id}>
-                  {n.id} · {n.permissionMode} · {n.instruction}
+                  <strong>{stepName(child, n.id, lang)}</strong> {n.instruction}
                 </p>
               ))}
-              <p>{child.delivery?.checks.join(" · ")}</p>
-              <p>{child.supervision?.criteria.map((c) => c.label).join(" · ")}</p>
+              {!!child.supervision?.criteria.length && (
+                <ul>{child.supervision.criteria.map((c) => <li key={c.label}>{c.label}</li>)}</ul>
+              )}
             </details>
             {result && (
               <p className="br-gate-ok">
-                {result.head.slice(0, 8)} · {result.summary}
+                {result.summary} <code>{result.head.slice(0, 8)}</code>
               </p>
-            )}
-            {linked && onOpen && (
-              <button type="button" onClick={() => onOpen(id)}>
-                {t(linked.status)} ↗
-              </button>
             )}
           </div>
         );
@@ -231,47 +241,51 @@ export function TeamPanel({
       {flow && s.criteria.length > 0 && (
         <details open={!!proof}>
           <summary>
-            {t("criteria")} · {s.criteria.length}
+            {t("criteria")}<span>{s.criteria.length}</span>
           </summary>
-          {s.criteria.map((c, i) => {
-            const evidence = proof?.find((p) => p.label === c.label);
-            return (
-              <div key={c.label}>
-                <code>{"DC" + String(i + 1).padStart(2, "0")}</code> · {t(c.kind)} · {c.label}
-                {evidence && <p className="br-gate-ok">✓ {evidence.evidence}</p>}
-              </div>
-            );
-          })}
+          <ol className="br-team-list">
+            {s.criteria.map((c) => {
+              const evidence = proof?.find((p) => p.label === c.label);
+              return (
+                <li key={c.label} data-met={evidence ? true : undefined}>
+                  <strong>{c.label}</strong>
+                  <p>{t(c.kind)}</p>
+                  {evidence && <p className="br-gate-ok">{evidence.evidence}</p>}
+                </li>
+              );
+            })}
+          </ol>
         </details>
       )}
       {desk && desk.history.length > 0 && (
         <details>
           <summary>
-            {t("decisions")} · {desk.history.at(-1)?.decision.summary}
+            {t("decisions")}<span>{desk.history.at(-1)?.decision.summary}</span>
           </summary>
-          {desk.history.map(({ wake, at, decision: r }) => (
-            <div key={wake.ticket}>
+          <ol className="br-team-list">{desk.history.map(({ wake, at, decision: r }) => (
+            <li key={wake.ticket}>
+              <strong>{r.summary}</strong>
               <small>
-                {new Date(at).toLocaleTimeString(lang)} · {t(wake.signal.kind)} ·{" "}
-                {wake.signal.node ?? r.owners.join(" + ")}
+                {[
+                  new Date(at).toLocaleTimeString(lang, { hour: "2-digit", minute: "2-digit" }),
+                  t(wake.signal.kind),
+                  ...(wake.signal.node ? [wake.signal.node] : r.owners).map((id) => stepName(plan, id, lang)),
+                ].join(" · ")}
               </small>
               {wake.signal.text && <p>{wake.signal.text}</p>}
-              <p>
-                <strong>{r.summary}</strong>
-              </p>
               {r.edits.map((e) => (
                 <p key={e.id}>
-                  {t(e.before ? "insert" : "replace")} · {e.id} {e.before && "→ " + e.before} ·{" "}
+                  {t(e.before ? "insert" : "replace")} · {stepName(plan, e.id, lang)}{lang.startsWith("zh") ? "：" : ": "}
                   {e.instruction}
                 </p>
               ))}
               {Object.entries(r.messages).map(([node, body]) => (
                 <p key={node}>
-                  → {node} · {body}
+                  {stepName(plan, node, lang)}{lang.startsWith("zh") ? "：" : ": "}{body}
                 </p>
               ))}
-            </div>
-          ))}
+            </li>
+          ))}</ol>
         </details>
       )}
       {desk?.pending && !desk.attention && flow?.status === "active" && (
