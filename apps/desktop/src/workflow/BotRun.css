@@ -10,10 +10,9 @@
   margin: 8px 0 0;
   background: var(--panel);
   border: 1px solid var(--line);
-  border-radius: 16px;
+  border-radius: 12px;
   overflow: clip;
   line-height: 1.5;
-  box-shadow: 0 3px 10px #00000005, 0 1px 2px #00000005;
 }
 .bot-dispatch[data-status="active"] {
   --br-status: var(--br-live);
@@ -67,13 +66,7 @@
   height: 1.15em;
   flex: none;
 }
-.br-header {
-  padding: 17px 20px 14px;
-}
-.br-title,
 .br-project,
-.br-progress,
-.br-status,
 .br-agent,
 .br-state,
 .br-meta,
@@ -87,17 +80,232 @@
   align-items: center;
   gap: 7px;
 }
-.br-title {
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 14px;
+/* The brief: one line for the task, one for its steps. */
+.br-bar {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  min-height: 40px;
+  box-sizing: border-box;
+  padding: 6px 12px;
 }
-.br-title strong {
-  font-size: 1.13em;
-  line-height: 1.55;
-  letter-spacing: -0.01em;
+.bot-dispatch .br-toggle {
+  flex: 1 1 0;
+  min-width: 0;
+  justify-content: flex-start;
+  gap: 9px;
+  padding: 0;
+  font-size: 1em;
 }
-.br-status,
+/* The whole bar opens the task. Its controls stay above. */
+.bot-dispatch .br-toggle::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 11px;
+}
+.bot-dispatch .br-toggle:not(:disabled):hover {
+  background: none;
+}
+.br-toggle:hover::after {
+  background: color-mix(in srgb, currentColor 2.5%, transparent);
+}
+.br-toggle:focus-visible {
+  outline: none;
+}
+.br-toggle:focus-visible::after {
+  outline: 2px solid var(--green);
+  outline-offset: -2px;
+}
+.br-toggle strong {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.br-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--br-status);
+}
+[data-status="active"] > .br-bar .br-dot {
+  animation: br-pulse 2s ease-in-out infinite;
+  color: var(--br-status);
+}
+.br-status {
+  flex: none;
+  white-space: nowrap;
+  font-size: 0.88em;
+  color: var(--br-status);
+}
+.br-count {
+  font-size: 0.88em;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.br-bar > .br-icon {
+  color: var(--muted);
+  transition: transform 0.18s;
+}
+.br-bar:has(.br-toggle[aria-expanded="true"]) > .br-icon {
+  transform: rotate(180deg);
+}
+.br-bar > .br-controls {
+  position: relative;
+  display: flex;
+  gap: 2px;
+}
+.bot-dispatch .br-controls button {
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  color: var(--muted);
+}
+.bot-dispatch .br-controls button:not(:disabled):hover,
+.br-controls [aria-expanded="true"] {
+  color: inherit;
+}
+.br-bar .br-controls .br-icon {
+  width: 14px;
+  height: 14px;
+  stroke-width: 2.2;
+}
+.br-controls .br-pause .br-icon {
+  stroke-width: 3;
+}
+.bot-dispatch .br-confirm .br-cancel {
+  color: light-dark(#b43229, #ff9288);
+}
+.bot-dispatch .br-confirm .br-resume {
+  color: var(--br-ok);
+}
+.br-strip {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding: 0 12px 9px 27px;
+}
+.br-strip > .br-icon {
+  width: 12px;
+  height: 12px;
+  color: var(--muted);
+}
+.bot-dispatch .br-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px 2px 5px;
+  border-radius: 7px;
+  background: var(--br-faint);
+  color: var(--br-ink);
+  font-size: 0.86em;
+  line-height: 1.6;
+  --state-color: var(--muted);
+}
+.bot-dispatch .br-chip:not(:has(.agent-icon)) {
+  padding-inline: 8px;
+}
+.bot-dispatch button.br-chip:hover {
+  background: color-mix(in srgb, currentColor 10%, transparent);
+}
+.br-chip .agent-icon.small {
+  width: 1.3em;
+  height: 1.3em;
+  margin: 0;
+}
+.br-chip .br-icon,
+.br-chip > i {
+  color: var(--state-color);
+  width: 11px;
+  height: 11px;
+  stroke-width: 3;
+  box-sizing: border-box;
+}
+.br-chip > i {
+  border: 1.5px solid currentColor;
+  border-radius: 50%;
+  opacity: 0.45;
+}
+.br-chip[data-state="running"] {
+  --state-color: var(--br-live);
+}
+.br-chip[data-state="running"] > i {
+  opacity: 1;
+  border-right-color: transparent;
+  animation: br-spin 0.95s linear infinite;
+}
+.br-chip[data-state="succeeded"] {
+  --state-color: var(--br-ok);
+}
+.br-chip:is([data-state="failed"], [data-state="blocked"], [data-state="unknown"], [data-state="attention"]) {
+  --state-color: var(--br-warn);
+}
+.br-chip[data-state="cancelled"] {
+  opacity: 0.6;
+}
+.br-alerts,
+.br-brief,
+.bot-dispatch > .br-team-answer {
+  --text: color-mix(in srgb, CanvasText 88%, transparent);
+  margin: 0;
+  padding: 8px 12px 9px 27px;
+  border-top: 1px solid var(--line);
+  font-size: 0.92em;
+  overflow-wrap: anywhere;
+}
+.br-alerts {
+  list-style: none;
+  display: grid;
+  gap: 5px;
+}
+.br-alerts li {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--br-ink);
+}
+.br-alerts li > .br-icon {
+  color: var(--br-warn);
+}
+.br-alerts li > span {
+  flex: 1;
+  min-width: 0;
+}
+.br-alerts strong {
+  color: var(--text);
+}
+.br-brief {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.br-brief .br-outcome {
+  flex: 1;
+}
+.bot-dispatch :is(.br-alerts, .br-brief) button:not(.wf-primary) {
+  flex: none;
+  padding: 3px 9px;
+  background: var(--br-faint);
+}
+.br-details {
+  border-top: 1px solid var(--line);
+}
+.br-about {
+  padding: 11px 16px 12px;
+}
+.br-about p {
+  margin: 0;
+  max-height: 12em;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .br-state {
   font-size: 0.85em;
   font-weight: 520;
@@ -105,48 +313,11 @@
   white-space: nowrap;
   gap: 5px;
 }
-.br-status {
-  color: var(--br-status);
-  background: color-mix(in srgb, currentColor 9%, transparent);
-  padding: 3px 9px;
-  border-radius: 99px;
-}
-.br-status i {
-  width: 6px;
-  height: 6px;
-  background: currentColor;
-  border-radius: 50%;
-}
-[data-status="active"] .br-status i {
-  animation: br-pulse 2s ease-in-out infinite;
-}
 .br-project {
   color: var(--br-ink);
   font-size: 0.88em;
   margin-top: 7px;
   flex-wrap: wrap;
-}
-.br-progress {
-  margin-inline-start: auto;
-  font-variant-numeric: tabular-nums;
-}
-.br-progress progress {
-  appearance: none;
-  display: block;
-  width: 6em;
-  height: 5px;
-  border: 0;
-  background: var(--line);
-  border-radius: 5px;
-  overflow: hidden;
-}
-.br-progress progress::-webkit-progress-bar {
-  background: var(--line);
-}
-.br-progress progress::-webkit-progress-value {
-  background: var(--green);
-  border-radius: 5px;
-  transition: width 0.45s ease;
 }
 .br-path {
   color: var(--muted);
@@ -416,52 +587,21 @@
 }
 .br-footer,
 .br-permission {
-  padding: 10px 14px;
+  padding: 8px 12px;
   flex-wrap: wrap;
 }
-.br-footer:has(.br-controls) {
-  display: grid;
-  grid-template-columns: 1fr auto 1fr;
-}
-.br-footer:has(.br-controls) > button {
-  justify-self: end;
-}
-.br-history[open], .br-confirm {
-  grid-column: 1 / -1;
-}
-.br-controls {
-  grid-column: 2;
-  display: flex;
-  align-items: center;
-  gap: 5px;
-}
-.br-controls button {
-  padding: 5px 10px;
-}
-.br-controls .br-icon {
-  stroke-width: 2.2;
-}
-.br-controls .br-pause .br-icon {
-  stroke-width: 3.4;
-}
-.br-footer .br-cancel {
-  color: light-dark(#b43229, #ff9288);
-}
-.br-footer .br-resume {
-  color: var(--br-ok);
-}
-.br-controls [aria-expanded="true"], .br-confirm button:last-child {
-  background: color-mix(in srgb, currentColor 9%, transparent);
-}
-.br-confirm {
+.br-bar > .br-confirm {
+  position: relative;
   order: 1;
+  flex: 1 0 100%;
+  box-sizing: border-box;
   display: flex;
   gap: 6px;
   align-items: center;
   flex-wrap: wrap;
   justify-content: flex-end;
   border-top: 1px solid var(--line);
-  padding: 9px 4px 0;
+  padding: 7px 0 2px;
 }
 .br-confirm span {
   flex: 1 1 240px;
@@ -500,7 +640,8 @@
 }
 .br-permission {
   justify-content: flex-end;
-  padding: 13px 17px;
+  padding: 9px 12px 10px 27px;
+  border-top: 1px solid var(--line);
   gap: 12px;
 }
 .br-permission > div {
@@ -711,18 +852,6 @@
   .br-map > .br-links {
     height: 22px;
   }
-  .br-header {
-    padding: 13px;
-  }
-  .br-title {
-    gap: 8px;
-  }
-  .br-title strong {
-    font-size: 1.05em;
-  }
-  .br-progress progress {
-    display: none;
-  }
   .br-footer {
     padding: 9px;
     gap: 3px;
@@ -741,21 +870,6 @@
   }
 }
 
-@container run (max-width: 24em) {
-  .br-footer:has(.br-controls) {
-    grid-template-columns: 1fr auto;
-  }
-  .br-controls {
-    grid-column: 1 / -1;
-    grid-row: 1;
-    justify-content: center;
-  }
-}
-
-.br-gate + .br-permission {
-  padding-inline: 20px;
-  border-top: 1px solid var(--line);
-}
 .br-permission .br-supervised {
   color: var(--muted);
 }

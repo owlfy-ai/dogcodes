@@ -704,6 +704,29 @@ async fn bot(
 async fn wait_bot(core: &Arc<Core>) -> serde_json::Value {
     wait_bot_for(core, 110).await
 }
+/// The latest reply. A plan the Bot starts is followed by its own event.
+fn bot_reply(inbox: &serde_json::Value) -> &serde_json::Value {
+    inbox["items"]
+        .as_array()
+        .and_then(|items| items.iter().find(|e| e["event"] == "bot.reply"))
+        .map_or(&serde_json::Value::Null, |e| &e["data"]["response"])
+}
+/// Make the Bot propose work for confirmation instead of starting it.
+/// Returns the profile version later messages must name.
+async fn collaborate(core: &Arc<Core>) -> u64 {
+    let mut settings = bot(core, serde_json::json!({"action":"profile"}))
+        .await
+        .unwrap();
+    settings["profile"]["autonomy"] = serde_json::json!("collaborate");
+    bot(
+        core,
+        serde_json::json!({"action":"save","profile":settings["profile"],"version":settings["version"]}),
+    )
+    .await
+    .unwrap()["version"]
+        .as_u64()
+        .unwrap()
+}
 
 async fn wait_bot_for(core: &Arc<Core>, seconds: u64) -> serde_json::Value {
     tokio::time::timeout(std::time::Duration::from_secs(seconds), async {
@@ -2326,6 +2349,8 @@ async fn bot_message_routes_through_one_model_turn_to_two_real_scheduler_claims(
         .find(|p| p.display_name == "日历")
         .unwrap()
         .project_id;
+    // A collaborating Bot only proposes. Nothing below starts by itself.
+    let version = collaborate(&core).await;
     for text in [
         SPOKEN_REQUEST,
         "帮我检查一下波波侠",
@@ -2343,13 +2368,13 @@ async fn bot_message_routes_through_one_model_turn_to_two_real_scheduler_claims(
             &core,
             json!({
                 "action":"send","requestId":agent_domain::CommandId::new(),
-                "version":0,"text":text,"projectId":scope
+                "version":version,"text":text,"projectId":scope
             }),
         )
         .await
         .unwrap();
         let inbox = wait_bot(&core).await;
-        let response = &inbox["items"][0]["data"]["response"];
+        let response = bot_reply(&inbox);
         if text == "bad key" {
             assert_eq!(response["error"], "invalid_dispatch");
         } else if text == "重复工具" {
@@ -2359,7 +2384,7 @@ async fn bot_message_routes_through_one_model_turn_to_two_real_scheduler_claims(
                 response["dispatch"]["plan"]["nodes"][0]["devices"],
                 json!(["browser"])
             );
-            assert!(response["started"].is_null());
+            assert!(response["autoStart"].is_null());
         } else if matches!(text, "未查询的模型" | "桌面验证") {
             assert_eq!(response["error"], "agent_required");
         } else if text == "帮我看一下那个应用" {
@@ -2374,17 +2399,24 @@ async fn bot_message_routes_through_one_model_turn_to_two_real_scheduler_claims(
         }
         assert!(core.workflows(false).await.unwrap().is_empty());
     }
-    let payload = json!({"action":"send","requestId":agent_domain::CommandId::new(),"version":0,"projectId":shop,"text":"钵钵虾的功能还有什么不完善的，claude和kimi都看一下"});
+    // Autonomous work starts as soon as the reply is stored.
+    let mut settings = bot(&core, json!({"action":"profile"})).await.unwrap();
+    settings["profile"]["autonomy"] = json!("develop");
+    let version = bot(
+        &core,
+        json!({"action":"save","profile":settings["profile"],"version":settings["version"]}),
+    )
+    .await
+    .unwrap()["version"]
+        .clone();
+    let payload = json!({"action":"send","requestId":agent_domain::CommandId::new(),"version":version,"projectId":shop,"text":"钵钵虾的功能还有什么不完善的，claude和kimi都看一下"});
     bot(&core, payload.clone()).await.unwrap();
     let inbox = wait_bot(&core).await;
-    let response = &inbox["items"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|r| r["event"] == "bot.reply")
-        .unwrap()["data"]["response"];
-    assert!(response["started"].is_string(), "{response}");
-    let id = WorkflowId::parse(response["started"].as_str().unwrap()).unwrap();
+    let response = bot_reply(&inbox);
+    assert_eq!(response["autoStart"], true, "{response}");
+    let id = WorkflowId::parse(response["dispatch"]["id"].as_str().unwrap()).unwrap();
+    assert_eq!(core.workflow(&id).await.unwrap().actor, ActorRef::LocalUser);
+    assert_eq!(inbox["items"][0]["event"], "workflow.started", "{inbox}");
     bot(&core, payload).await.unwrap();
     let completed = finish(&core, &id).await;
     assert_eq!(completed.status, Status::Completed);
@@ -2413,13 +2445,13 @@ async fn bot_message_routes_through_one_model_turn_to_two_real_scheduler_claims(
     assert_eq!(kimi.received_requests().await.len(), 1);
     bot(
         &core,
-        json!({"action":"send","requestId":agent_domain::CommandId::new(),"version":0,
+        json!({"action":"send","requestId":agent_domain::CommandId::new(),"version":version,
         "projectId":shop,"text":"刚才检查出来了什么"}),
     )
     .await
     .unwrap();
     let inbox = wait_bot(&core).await;
-    let response = &inbox["items"][0]["data"]["response"];
+    let response = bot_reply(&inbox);
     assert_eq!(
         response["tools"],
         json!(["list_workflows", "read_report"]),
@@ -2439,13 +2471,13 @@ async fn bot_message_routes_through_one_model_turn_to_two_real_scheduler_claims(
     {
         bot(
             &core,
-            json!({"action":"send","requestId":agent_domain::CommandId::new(),"version":0,
+            json!({"action":"send","requestId":agent_domain::CommandId::new(),"version":version,
             "projectId":shop,"workflowId":pending_id,"text":text}),
         )
         .await
         .unwrap();
         let inbox = wait_bot(&core).await;
-        let response = &inbox["items"][0]["data"]["response"];
+        let response = bot_reply(&inbox);
         let decision = &response["decision"];
         assert_eq!(decision["id"], pending_id.as_str(), "{response}");
         assert_eq!(decision["version"], pending.version);
@@ -2460,7 +2492,7 @@ async fn bot_message_routes_through_one_model_turn_to_two_real_scheduler_claims(
     .unwrap();
     bot(
         &core,
-        json!({"action":"send","requestId":agent_domain::CommandId::new(),"version":0,
+        json!({"action":"send","requestId":agent_domain::CommandId::new(),"version":version,
         "projectId":shop,"text":"独立对话"}),
     )
     .await

@@ -405,7 +405,9 @@ impl SummaryText {
         self.changes.as_ref().map_or(0, |tx| *tx.borrow())
     }
     pub(super) fn subscribe(&self) -> Option<tokio::sync::watch::Receiver<u64>> {
-        self.changes.as_ref().map(|tx| tx.subscribe())
+        self.changes
+            .as_ref()
+            .map(tokio::sync::watch::Sender::subscribe)
     }
 
     fn push_legacy(&mut self, delta: &str) -> Result<(), String> {

@@ -296,8 +296,8 @@ it("keeps permission approval in chat and starts both independent reports with o
     )
   );
   expect(host.querySelector(".bot-reply > small")?.textContent).toContain("钵钵虾");
-  expect(host.querySelectorAll(".bot-assignment")).toHaveLength(2);
-  expect(host.querySelector(".bot-dispatch")?.textContent).toContain("Kimi");
+  expect(host.querySelectorAll(".br-chip")).toHaveLength(2);
+  expect(host.querySelector('[data-chip="r2"]')?.getAttribute("aria-label")).toContain("Kimi");
   expect(workflow.mock.calls.some(([call]) => call.type === "start")).toBe(false);
   const grants = host.querySelector(".br-device-grants")?.textContent;
   expect(grants).toContain("Claude Code 可以查看并操作浏览器、本机桌面");
@@ -848,7 +848,7 @@ function inlineRun(join: boolean, otherIds: string[] = [], pending = false) {
     return { items, cursor: items.length, more: false, pending };
   });
   const open = vi.fn();
-  const render = async (tasks: unknown[] = []) =>
+  const brief = async (tasks: unknown[] = []) =>
     act(async () => {
       root.render(
         <WorkflowAssistant
@@ -859,7 +859,12 @@ function inlineRun(join: boolean, otherIds: string[] = [], pending = false) {
         />
       );
     });
-  return { api, step, add, render, open, flow };
+  /** Tasks arrive folded. Most tests look at what the unfolded card holds. */
+  const render = async (tasks: unknown[] = []) => {
+    await brief(tasks);
+    for (const toggle of host.querySelectorAll<HTMLElement>('.br-toggle[aria-expanded="false"]')) await click(toggle);
+  };
+  return { api, step, add, brief, render, open, flow };
 }
 
 it("shows the current project note and waits for confirmation before forgetting it", async () => {
@@ -1087,6 +1092,84 @@ it("does not report a later consultation retry as another quota wait", async () 
   expect(host.querySelector(".br-hub")?.textContent).not.toContain("等待额度恢复");
 });
 
+it("keeps a task to one line and its steps until it is unfolded, and still shows what needs the user", async () => {
+  const { flow, add, step, brief, open } = inlineRun(true);
+  flow.plan.goal = "检查功能缺口\n1. 核对退款流程\n2. 核对权限";
+  add("workflow.started", { workflowId: flow.id });
+  step("n0", { state: "succeeded" });
+  step("n1", { state: "failed", reason: "网络中断", retryAt: null });
+  await brief();
+  const card = host.querySelector(".bot-dispatch")!;
+  const toggle = card.querySelector<HTMLButtonElement>(".br-toggle")!;
+  expect(toggle.getAttribute("aria-expanded")).toBe("false");
+  expect(card.querySelector(".br-count")?.textContent).toBe("1/3");
+  expect(Array.from(card.querySelectorAll<HTMLElement>(".br-chip"), (chip) => chip.dataset.state)).toEqual(["succeeded", "failed", "blocked"]);
+  expect(card.querySelector(".br-map, .br-footer, .br-permission")).toBeNull();
+  expect(card.querySelector('[data-alert="n1"]')?.textContent).toContain("网络中断");
+  expect(card.querySelectorAll(".br-alerts li")).toHaveLength(1);
+  // A step that ran opens its own session. One that has not is only a label.
+  await click(card.querySelector<HTMLElement>('[data-chip="n0"]')!);
+  expect(open).toHaveBeenCalledWith("n0", flow.id);
+  expect(card.querySelector('[data-chip="n2"]')?.tagName).toBe("SPAN");
+  await click(card.querySelector<HTMLElement>(".br-alerts button")!);
+  expect(document.querySelector("dialog")?.textContent).toContain("功能缺口");
+  await click(toggle);
+  expect(card.querySelectorAll(".bot-assignment")).toHaveLength(3);
+  expect(card.querySelector(".br-strip, .br-alerts")).toBeNull();
+});
+
+it("folds the steps of a large plan into a count", async () => {
+  const { flow, add, brief } = inlineRun(true);
+  flow.plan.nodes = Array.from({ length: 12 }, (_, i) => ({ ...flow.plan.nodes[0]!, id: "s" + i, inputs: i ? ["s" + (i - 1)] : [] }));
+  flow.plan.deliverable = "s11";
+  add("workflow.started", { workflowId: flow.id });
+  await brief();
+  expect(host.querySelectorAll("[data-chip]")).toHaveLength(7);
+  await click(buttonNamed("+5"));
+  expect(host.querySelectorAll(".bot-assignment")).toHaveLength(12);
+});
+
+it("adopts a finished delivery from the folded card", async () => {
+  const { flow, add, brief } = inlineRun(true);
+  flow.status = "completed";
+  flow.plan.delivery = { base: "0".repeat(40), maxReworks: 2, candidates: false, checks: ["node"] };
+  flow.delivery = { head: "a".repeat(40), directory: "/tmp/isolated", round: 1, pending: [], checking: false, ready: true,
+    issue: null, revisions: [], feedback: [], checks: [] };
+  add("workflow.started", { workflowId: flow.id });
+  await brief();
+  expect(host.querySelector(".br-status")?.textContent).toBe("待验收");
+  expect(host.querySelector(".br-gate")).toBeNull();
+  await click(host.querySelector<HTMLButtonElement>(".br-brief .br-adopt button")!);
+  expect(document.querySelector("dialog")?.textContent).toContain("将变更应用到原项目");
+});
+
+it.each([true, false])("waits for the Bot to start its own plan and offers a start only if it did not (pending=%s)", async (pending) => {
+  const { flow, add, brief, api } = inlineRun(true, [], pending);
+  const dispatch = { id: "unstarted", plan: flow.plan };
+  add("bot.user", { requestId: "r", text: "核查" });
+  add("bot.reply", { requestId: "r", name: "Milo", response: { dispatch, autoStart: true } });
+  await brief();
+  const status = host.querySelector(".br-status");
+  expect(host.textContent).not.toContain("允许执行");
+  if (pending) {
+    expect(status?.textContent).toBe("正在启动");
+    expect(host.querySelector(".br-permission")).toBeNull();
+  } else {
+    expect(status?.textContent).toBe("未能启动");
+    await click(buttonNamed("启动"));
+    expect(api).toHaveBeenCalledWith({ type: "start", ...dispatch });
+  }
+});
+
+it("links the conversation to a task the Bot started for it", async () => {
+  const { client, workflow } = homeClient({ autoStart: true, dispatch: { id: "draft", plan: { projectId: "one", goal: "方案", nodes: [], deliverable: "" } } });
+  await act(async () => root.render(<WorkflowAssistant client={client} projects={projects} onOpenTask={vi.fn()} />));
+  await enterText("出一份方案");
+  await click(host.querySelector(".bot-composer .composer-submit")!);
+  expect(host.querySelector<HTMLSelectElement>(".bot-topic select")?.value).toBe("draft");
+  expect(workflow.mock.calls.some(([call]) => call.type === "start")).toBe(false);
+});
+
 it("controls only the card that was clicked, independently of the linked conversation", async () => {
   const { flow, api, add, render } = inlineRun(true, ["other"]);
   add("workflow.started", { workflowId: "other" });
@@ -1094,32 +1177,33 @@ it("controls only the card that was clicked, independently of the linked convers
   await render();
   const topic = host.querySelector<HTMLSelectElement>(".bot-topic select")!;
   await change(topic, "other");
-  const footer = host.querySelector('[data-bot-run="draft"] .br-footer')!;
-  const button = (text: string) => Array.from(footer.querySelectorAll("button")).find((b) => b.textContent === text)!;
+  const bar = host.querySelector('[data-bot-run="draft"] .br-bar')!;
+  const button = (text: string) => Array.from(bar.querySelectorAll("button"))
+    .find((b) => (b.getAttribute("aria-label") ?? b.textContent) === text)!;
   expect(host.querySelector(".bot-composer")?.textContent).not.toMatch(/暂停|恢复|停止|取消运行|定位流程/);
   expect(host.querySelector(".bot-locate")?.textContent).toBe("定位流程");
   await click(button("暂停"));
   expect(document.querySelector("dialog")).toBeNull();
-  expect(footer.querySelector(".br-confirm")?.textContent).toContain("正在执行的步骤不受影响");
+  expect(bar.querySelector(".br-confirm")?.textContent).toContain("正在执行的步骤不受影响");
   expect(api.mock.calls.some(([call]) => call.type === "control")).toBe(false);
   await click(button("确认暂停"));
   expect(api).toHaveBeenCalledWith({ type: "control", id: flow.id, version: 1, control: { action: "pause" } });
-  expect(host.querySelector('[data-bot-run="other"] .br-controls')?.textContent).toContain("暂停");
+  expect(host.querySelector('[data-bot-run="other"] .br-pause')?.getAttribute("data-tooltip")).toBe("暂停");
   expect(topic.value).toBe("other");
   await click(button("恢复"));
   await click(button("确认恢复"));
   expect(api).toHaveBeenCalledWith({ type: "control", id: flow.id, version: 2, control: { action: "resume" } });
   await click(button("停止"));
   await click(button("取消"));
-  expect(footer.querySelector(".br-confirm")).toBeNull();
+  expect(bar.querySelector(".br-confirm")).toBeNull();
   await click(button("停止"));
   await click(button("确认停止"));
   expect(api).toHaveBeenCalledWith({ type: "control", id: flow.id, version: 3, control: { action: "cancel" } });
-  expect(footer.querySelector(".br-controls")).toBeNull();
+  expect(bar.querySelector(".br-controls")).toBeNull();
   expect(api.mock.calls.filter(([call]) => call.type === "control")).toHaveLength(3);
 });
 
-it("drops a stale footer confirmation and removes controls after completion", async () => {
+it("drops a stale confirmation and removes controls after completion", async () => {
   const { flow, api, step, add, render } = inlineRun(false);
   add("workflow.started", { workflowId: flow.id });
   await render();
@@ -1256,7 +1340,7 @@ it("updates an auto-start in place from fork to join and reads only the selected
   });
   await render();
   expect(host.querySelector(".bot-dispatch")).toBe(card);
-  expect(card.querySelector("progress")?.value).toBe(3);
+  expect(card.querySelector(".br-count")?.textContent).toBe("3/3");
   expect(card.querySelector(".br-current")).toBeNull();
   expect(card.querySelector(".br-reports h2")?.textContent).toBe("评估结果");
   expect(card.textContent).not.toContain("旧版");
@@ -1364,7 +1448,7 @@ it("shows integration evidence in chat and discards stale node states when work 
   expect(host.querySelector(".br-gate")?.textContent).toContain("积分不正确");
   expect(host.querySelector(".br-gate")?.textContent).toContain("expected 42");
   expect(host.querySelector(".br-checks summary")?.textContent).not.toContain("本轮通过");
-  expect(host.querySelector(".br-progress progress")?.getAttribute("value")).toBe("0");
+  expect(host.querySelector(".br-count")?.textContent).toBe("0/3");
   expect(host.querySelector(".br-gate")?.textContent).not.toContain("待验收");
 });
 

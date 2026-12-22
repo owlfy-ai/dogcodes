@@ -608,6 +608,25 @@ impl Core {
         Ok(!result.duplicate)
     }
 
+    /// Start the plan of a reply that was just stored, while its turn is held.
+    async fn start_reply(
+        self: &Arc<Self>,
+        owner: Option<&str>,
+        request_id: &CommandId,
+        dispatch: &Value,
+    ) -> Result<(), CoreError> {
+        if dispatch["directory"].is_object() {
+            self.start_directory(owner, ActorRef::LocalUser, request_id.clone())
+                .await?;
+            return Ok(());
+        }
+        let proposal = |_| invalid("invalid proposal");
+        let id: WorkflowId = serde_json::from_value(dispatch["id"].clone()).map_err(proposal)?;
+        let plan = serde_json::from_value(dispatch["plan"].clone()).map_err(proposal)?;
+        self.start_workflow(&id, ActorRef::LocalUser, plan).await?;
+        Ok(())
+    }
+
     async fn start_directory(
         self: &Arc<Self>,
         owner: Option<&str>,
@@ -1056,12 +1075,32 @@ impl Core {
                                 &origin,
                             )
                             .await;
-                        let response = match result {
+                        let mut response = match result {
                             Ok(answer) => answer,
                             Err(_) => json!({"error":"unavailable"}),
                         };
-                        let _=core.append_bot(profile.bot_id.as_deref(),"bot.reply",format!("bot:reply:{request_id}"),
+                        // Autonomy is the local user's standing consent. Work
+                        // asked for elsewhere still needs its own confirmation.
+                        let start = origin.actor == ActorRef::LocalUser
+                            && !origin.lan
+                            && profile.autonomy == Autonomy::Develop
+                            && response["dispatch"].is_object();
+                        if start {
+                            response["autoStart"] = json!(true);
+                        }
+                        let dispatch = start.then(|| response["dispatch"].clone());
+                        let saved=core.append_bot(profile.bot_id.as_deref(),"bot.reply",format!("bot:reply:{request_id}"),
                             json!({"requestId":request_id,"author":origin.actor,"profileVersion":version,"name":profile.name,"projectId":project_id,"workflowId":workflow.map(|w|w.id),"response":response}),None).await;
+                        // Only a stored plan may run. A refused start leaves the
+                        // reply without a task, and the chat offers it again.
+                        if let (Ok(true), Some(dispatch)) = (saved, dispatch) {
+                            let _ = Box::pin(core.start_reply(
+                                profile.bot_id.as_deref(),
+                                &request_id,
+                                &dispatch,
+                            ))
+                            .await;
+                        }
                     });
                 }
                 Ok(json!({"requestId":request_id}))

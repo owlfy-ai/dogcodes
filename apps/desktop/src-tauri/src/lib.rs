@@ -346,14 +346,18 @@ async fn core_reveal_local_project(
     show_local_directory(&target, true).await
 }
 
-async fn show_local_directory(target: &std::path::Path, _reveal: bool) -> Result<(), String> {
+async fn show_local_directory(
+    target: &std::path::Path,
+    // Only Finder can select a folder in its parent.
+    #[cfg_attr(not(target_os = "macos"), allow(unused_variables))] reveal: bool,
+) -> Result<(), String> {
     if !target.is_absolute() || !target.is_dir() {
         return Err("backendText.m167102a9".into());
     }
     #[cfg(target_os = "macos")]
     let mut command = {
         let mut command = tokio::process::Command::new("/usr/bin/open");
-        if _reveal {
+        if reveal {
             command.arg("-R");
         }
         command.arg(target);

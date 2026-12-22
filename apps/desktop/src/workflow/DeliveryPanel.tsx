@@ -226,6 +226,39 @@ function Publish({flow,head,request}:{flow:Workflow;head:string;request:Workflow
   </div>
 }
 
+/** Where a delivery stands and what can be done with it. `brief` leaves the state to the card around it. */
+export function DeliveryOutcome({ plan, flow, projects, request, brief }: {
+  plan: Plan; flow: Workflow; projects?: ProjectSummary[]; request?: WorkflowRequest; brief?: boolean;
+}) {
+  const { resolvedLanguage: lang } = useI18n();
+  const c = deliveryCopy(lang);
+  const policy = plan.delivery;
+  const d = flow.delivery;
+  if (!policy || !d) return null;
+  const reworks = policy.candidates ? 0 : d.round - 1;
+  const checking = d.checking && flow.status === "active";
+  if (!d.issue && !d.ready && !checking && !reworks) return null;
+  return (
+    <div className="br-outcome">
+      {d.issue ? (
+        <strong className="br-gate-issue" role="alert">{deliveryIssue(lang, d.issue)}</strong>
+      ) : d.ready ? (
+        !brief && <strong className="br-gate-ok" role="status">{deliveryLabel(lang, plan, d.adopted)}</strong>
+      ) : checking && <LoadingStatus>{c.checking}</LoadingStatus>}
+      {reworks > 0 && <span>{c.rework} {reworks} / {policy.maxReworks}</span>}
+      {request && !policy.candidates && (
+        <div className="br-actions">
+          {!!plan.supervision?.criteria.length && flow.actor.kind !== "paired_device" && !policy.sourceHead && !policy.shadow &&
+            !flow.desk?.publication && d.ready && !d.adopted && flow.desk?.approved === d.head && (
+            <Publish key={"publish-" + flow.version} flow={flow} head={d.head} request={request} />
+          )}
+          <Adopt projects={projects} key={flow.version} flow={flow} head={d.head} request={request} />
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function DeliveryPanel(props:DeliveryProps) {
   return <VersionPanel key={[props.flow?.id,props.flow?.status==="completed" ? props.flow.version : ""].join("/")} {...props}/>;
 }
@@ -268,8 +301,6 @@ function VersionPanel({
   });
   const criteria = plan.supervision?.criteria ?? [];
   const title = candidates ? c.compare : c.integrate;
-  const reworks = d && !candidates ? d.round - 1 : 0;
-  const checkingNow = !!d?.checking && flow?.status === "active";
   const technical = (
     <details className="br-technical">
       <summary>{c.details}</summary>
@@ -326,25 +357,7 @@ function VersionPanel({
           )}
         </div>
       )}
-      {d && flow && (d.issue || d.ready || checkingNow || reworks > 0) && (
-        <div className="br-outcome">
-          {d.issue ? (
-            <strong className="br-gate-issue" role="alert">{deliveryIssue(lang, d.issue)}</strong>
-          ) : d.ready ? (
-            <strong className="br-gate-ok" role="status">{deliveryLabel(lang, plan, d.adopted)}</strong>
-          ) : checkingNow && <LoadingStatus>{c.checking}</LoadingStatus>}
-          {reworks > 0 && <span>{c.rework} {reworks} / {policy.maxReworks}</span>}
-          {request && !candidates && (
-            <div className="br-actions">
-              {criteria.length > 0 && flow.actor.kind !== "paired_device" && !policy.sourceHead && !policy.shadow &&
-                !flow.desk?.publication && d.ready && !d.adopted && flow.desk?.approved === d.head && (
-                <Publish key={"publish-" + flow.version} flow={flow} head={d.head} request={request} />
-              )}
-              <Adopt projects={projects} key={flow.version} flow={flow} head={d.head} request={request} />
-            </div>
-          )}
-        </div>
-      )}
+      {flow && <DeliveryOutcome plan={plan} flow={flow} projects={projects} request={request} />}
       {flow?.desk?.publication && request && <Published flow={flow} request={request} />}
       {!flow && <div className="br-options">
         {criteria.length > 0 && (

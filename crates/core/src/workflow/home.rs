@@ -213,7 +213,7 @@ fn load(root: &Path, profile: &BotProfile, redactor: &dyn SecretRedactor) -> io:
             continue;
         }
         let mut entries = fs::read_dir(folder.join(group))?.collect::<io::Result<Vec<_>>>()?;
-        entries.sort_by_key(|e| e.file_name());
+        entries.sort_by_key(std::fs::DirEntry::file_name);
         for entry in entries {
             let Ok(name) = entry.file_name().into_string() else {
                 continue;
@@ -223,7 +223,12 @@ fn load(root: &Path, profile: &BotProfile, redactor: &dyn SecretRedactor) -> io:
             }
             let path = if group == "skills" && entry.file_type()?.is_dir() {
                 format!("skills/{name}/SKILL.md")
-            } else if group != "skills" && name.ends_with(".md") && entry.file_type()?.is_file() {
+            } else if group != "skills"
+                && std::path::Path::new(&name)
+                    .extension()
+                    .is_some_and(|ext| ext == "md")
+                && entry.file_type()?.is_file()
+            {
                 format!("{group}/{name}")
             } else {
                 continue;

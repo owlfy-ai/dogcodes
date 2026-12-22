@@ -1,5 +1,5 @@
 import { InlineError } from "../InlineError";
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useId, useMemo, useRef, useState } from "react";
 import type { ProjectSummary, TaskSummary } from "@dogcodes/protocol";
 import { permissionKind } from "../permissionPresentation";
 import { executorKey } from "../agentOptions";
@@ -17,9 +17,9 @@ import { analyzeWorkflow, pendingAction, type NodeInfo } from "./workflowGraph";
 import { latestRework, ReworkLinks } from "./ReworkLinks";
 import { RunLinks, routeWorkflow } from "./RunLinks";
 import { RunHistorySummary } from "./RunHistorySummary";
-import { TeamPanel } from "./TeamPanel";
-import { DeliveryPanel } from "./DeliveryPanel";
-import { deliveryIssue, deliveryLabel } from "../i18n/delivery";
+import { Respond, TeamPanel } from "./TeamPanel";
+import { DeliveryOutcome, DeliveryPanel } from "./DeliveryPanel";
+import { deliveryCopy, deliveryIssue, deliveryLabel } from "../i18n/delivery";
 import "./BotRun.css";
 
 const paths = {
@@ -124,15 +124,20 @@ function Report({
   );
 }
 
+/** Steps shown in the brief before the rest fold into a count. */
+const CHIPS = 8;
+
 type RunAction = Exclude<WorkflowControl["action"], "retry">;
 
 export function RunControls({
   status,
   busy,
+  iconOnly,
   onAdjust,
   onControl,
 }: {
   onAdjust?: () => void;
+  iconOnly?: boolean;
   status: Workflow["status"];
   busy: boolean;
   onControl: (action: RunAction) => void;
@@ -148,10 +153,13 @@ export function RunControls({
     setAction(null);
     trigger.current?.focus({ preventScroll: true });
   };
+  const name = (kind: RunAction) => (kind === "cancel" ? c.stop : d[kind]);
   const button = (kind: RunAction) => (
     <button
       type="button"
       className={"br-" + kind}
+      aria-label={name(kind)}
+      data-tooltip={iconOnly ? name(kind) : undefined}
       disabled={busy}
       aria-expanded={action === kind}
       onClick={(event) => {
@@ -160,7 +168,7 @@ export function RunControls({
       }}
     >
       <Icon name={kind} />
-      {kind === "cancel" ? c.stop : d[kind]}
+      {!iconOnly && name(kind)}
     </button>
   );
   return (
@@ -220,8 +228,13 @@ interface RunProps {
   request: WorkflowRequest;
   linked: boolean;
   busy: boolean;
+  /** The turn that planned this task is still being finished. */
+  starting?: boolean;
   ready: boolean;
   registerDirectory?: boolean;
+  /** The Bot starts this plan itself, so nothing has to be approved here. */
+  automatic?: boolean;
+  /** Offered when the plan needs the user to start it, or did not start. */
   authorize?: () => void;
   onAsk: (summarize?: boolean) => void;
   onOpen: () => void;
@@ -241,8 +254,10 @@ export function BotRun({
   request,
   linked,
   busy,
+  starting,
   ready,
   registerDirectory,
+  automatic,
   authorize,
   onAsk,
   onOpen,
@@ -255,6 +270,8 @@ export function BotRun({
     c = runCopy(lang),
     d = pickCopy(lang),
     a = assistantCopy(lang);
+  const [open, setOpen] = useState(false);
+  const detailsId = useId();
   const [historyOpen, setHistoryOpen] = useState(false);
   const [approvals, setApprovals] = useState<ApprovalNote[] | null>([]);
   const loadHistory = useRef(request);
@@ -314,7 +331,9 @@ export function BotRun({
     : events.length
     ? b.started
     : authorize
-    ? c.proposed
+    ? automatic ? c.startFailed : c.proposed
+    : automatic && starting
+    ? c.starting
     : b.expired;
   const scopes = [plan, ...(plan.supervision?.companions ?? []).map((child) => child.plan)];
   const write = scopes.some((scope) => scope.nodes.some((node) => node.access === "write"));
@@ -407,17 +426,71 @@ export function BotRun({
     return log.sort((a, b) => a.at - b.at);
   }
 
-  function renderNode(info: NodeInfo) {
-    const { node, state, latest, dependencies } = info;
+  /** What a step is waiting for or failed on, shared by the brief and the full view. */
+  function troubleOf({ node, latest }: NodeInfo) {
     const action = pendingAction(latest, tasks);
     const waiting = latest?.phase.state === "failed" ? latest.phase.retryAt : null;
-    const error = waiting != null ? null :
-      latest?.phase.state === "failed" || latest?.phase.state === "unknown" ? latest.phase.reason : null;
-    const canRetry =
-      error !== null &&
-      latest &&
+    const error = waiting == null && (latest?.phase.state === "failed" || latest?.phase.state === "unknown")
+      ? latest.phase.reason : null;
+    const canRetry = error !== null && !!latest &&
       latest.number - (flow?.clock?.offsets[node.id] ?? 0) < plan.maxAttempts &&
       (live || flow?.status === "needs_attention");
+    return { action, waiting, error, canRetry };
+  }
+  function resumesAt({ latest }: NodeInfo, at: number) {
+    const quota = latest?.phase.state === "failed" && latest.phase.reason === "quota_exhausted";
+    return (quota ? b.quotaWait + " · " : "") + b.resumeAt + " " + retryTime(at);
+  }
+
+  function renderChip(info: NodeInfo) {
+    const { node, latest } = info;
+    const { action, waiting, error } = troubleOf(info);
+    const state = action || waiting != null ? "attention" : !latest && flow?.status === "cancelled" ? "cancelled" : info.state;
+    const provider = (latest?.executor ?? node.executor).providerId;
+    const label = action
+      ? d.statusLabel.needs_attention
+      : waiting != null
+      ? resumesAt(info, waiting)
+      : error === "user_stopped"
+      ? c.stopped
+      : flow ? d.nodeState[state === "attention" ? info.state : state] : "";
+    const name = [providerLabel(provider, lang), d.kind[node.kind], label].filter(Boolean).join(" · ");
+    const instruction = node.instruction.length > 160 ? node.instruction.slice(0, 160) + "…" : node.instruction;
+    const content = <>
+      <AgentIcon providerId={provider} size="small" />
+      {d.kind[node.kind]}
+      {state === "succeeded" ? <Icon name="check" /> : state === "attention" || error ? <Icon name="alert" /> : <i />}
+    </>;
+    const shared = { className: "br-chip", "data-chip": node.id, "data-state": state, "data-tooltip": name + "\n" + instruction, "aria-label": name };
+    return latest && latest.phase.state !== "claimed"
+      ? <button type="button" key={node.id} {...shared} onClick={() => onOpenTask(latest.taskId)}>{content}</button>
+      : <span key={node.id} role="img" {...shared}>{content}</span>;
+  }
+
+  function renderAlert(info: NodeInfo) {
+    const { node, latest } = info;
+    const { action, waiting, error, canRetry } = troubleOf(info);
+    if (!latest || (!action && error === null && (waiting == null || !live))) return null;
+    if (error === "user_stopped" && !canRetry) return null;
+    const provider = (latest.executor ?? node.executor).providerId;
+    return (
+      <li key={node.id} data-alert={node.id}>
+        <Icon name="alert" />
+        <span>
+          <strong>{providerLabel(provider, lang)} · {d.kind[node.kind]}</strong>{" "}
+          {action ? d[action === "question" ? "waitingAnswer" : "waitingApproval"]
+            : waiting != null ? resumesAt(info, waiting)
+            : error === "user_stopped" ? c.stopNote : stepIssue(lang, error!)}
+        </span>
+        {action ? <button type="button" onClick={() => onOpenTask(latest.taskId)}>{d[action]}</button>
+          : canRetry && <button type="button" disabled={busy} onClick={() => onRetry(node.id)}>{d.retry}</button>}
+      </li>
+    );
+  }
+
+  function renderNode(info: NodeInfo) {
+    const { node, state, latest, dependencies } = info;
+    const { action, waiting, error, canRetry } = troubleOf(info);
     const cancelled = !latest && flow?.status === "cancelled";
     const running = state === "running" && !action;
     const label = error === "user_stopped" ? c.stopped : action
@@ -509,8 +582,7 @@ export function BotRun({
             </span>
             {waiting != null && live && (
               <span className="br-meta">
-                {latest?.phase.state === "failed" && latest.phase.reason === "quota_exhausted" && b.quotaWait + " · "}
-                {b.resumeAt} {retryTime(waiting)}
+                {resumesAt(info, waiting)}
               </span>
             )}
             {carried.length > 0 && (
@@ -584,7 +656,21 @@ export function BotRun({
     );
   }
 
+  const alerts = open ? [] : infos.map(renderAlert).filter(Boolean);
+  if (!open && pendingReset) alerts.push(
+    <li key="coordinator"><Icon name="alert" /><span><strong>{b.coordinatorLabel}</strong> {coordinatorLabel}</span></li>
+  );
+  const shownSteps = infos.length > CHIPS ? CHIPS - 1 : infos.length;
+  let drawn = 0;
+  const strip = stages.map((row) => {
+    const visible = row.slice(0, Math.max(0, shownSteps - drawn));
+    drawn += visible.length;
+    return visible;
+  }).filter((row) => row.length);
+  const outcome = !open && flow?.delivery && (flow.delivery.issue || flow.delivery.ready);
+
   return (
+    <>
     <section
       className="bot-dispatch"
       data-bot-run={id}
@@ -592,79 +678,107 @@ export function BotRun({
       data-status={needsInput ? "needs_attention" : flow?.status ?? "proposal"}
       aria-label={plan.goal}
     >
-      <header className="br-header">
-        <div className="br-title">
+      <header className="br-bar">
+        <button type="button" className="br-toggle" aria-expanded={open} aria-controls={detailsId} onClick={() => setOpen(!open)}>
+          <i className="br-dot" aria-hidden="true" />
           <strong>{plan.goal}</strong>
-          <span className="br-status" role="status">
-            <i />
-            {status}
-          </span>
-        </div>
-        {plan.schedule && <div className="br-project">
-          <span>{b.scheduled} · {flow?.clock?.runs ?? 0}/{plan.schedule.count}
-          {" · "}{plan.schedule.everyMinutes}{b.interval}</span>
-          {(!flow || flow.clock?.nextAt != null) && <time>
-            {b.nextRun}{new Date(flow?.clock?.nextAt ?? plan.schedule.firstAt).toLocaleString(lang)}
-          </time>}
-        </div>}
-        <div className="br-project">
-          <Icon name="folder" />
-          <span data-tooltip={project?.path}>
-            {project?.displayName ?? plan.projectId} · {project?.targetId ?? a.dev}
-          </span>
-          {flow ? (
-            <span className="br-progress">
-              <progress aria-label={c.status} max={infos.length} value={finished} />
-              {c.progress(finished, infos.length)}
-            </span>
-          ) : (
-            <span className="br-path">{project?.path}</span>
-          )}
-        </div>
+        </button>
+        <span className="br-status" role="status">{status}</span>
+        {flow && infos.length > 1 && (
+          <span className="br-count" aria-label={c.progress(finished, infos.length)}>{finished}/{infos.length}</span>
+        )}
+        {/* Discard an open confirmation if a newer snapshot arrives. */}
+        {flow && <RunControls key={flow.version} iconOnly status={flow.status} busy={busy || !ready} onControl={onControl} />}
+        <Icon name="down" />
       </header>
-      <div className="br-map" data-dense={stages.length >= 4 || undefined}>
-        {repair && <ReworkLinks repair={repair} />}
-        <div className="br-hub">
-          {hubProvider ? <AgentIcon providerId={hubProvider} size="small" /> : <Icon name="branch" />}
-          {coordinatorLabel ?? <>{planner && providerLabel(planner, lang)} {c.planned}</>}
-          <span>
-            {layered && stages.length !== infos.length && c.stages(stages.length) + " · "}
-            {!layered && parallel(infos.length) ? c.parallel(infos.length) : c.steps(infos.length)}
-          </span>
-        </div>
-        {stages.map((row, i) => (
+      {!open && <div className="br-strip" role="group" aria-label={d.steps}>
+        {strip.map((row, i) => (
           <Fragment key={i}>
-            <RunLinks routes={gaps[i]} depth={i} live={live} tasks={tasks} />
-            <div className="br-stage" data-stage={i + 1} data-count={Math.min(row.length, 4)}>
-              <RunLinks routes={rails[i]} depth={i} live={live} tasks={tasks} rail />
-              {row.length > 1 && stages.length > 1 && (
-                <span className="br-group">
-                  <Icon name="branch" />
-                  {parallel(row.length) ? c.parallel(row.length) : c.split(row.length)}
-                </span>
-              )}
-              {row.map(renderNode)}
-            </div>
+            {i > 0 && <Icon name="next" />}
+            {row.map(renderChip)}
           </Fragment>
         ))}
-        <RunLinks routes={gaps[stages.length]} depth={stages.length} live={live} tasks={tasks} />
-        <div className="br-hub br-collect">
-          <Icon name={flow?.status === "completed" ? "check" : "inbox"} />
-          {flow?.status === "completed" ? b.final : output.length > 1 ? c.separate : c.collect}
-          <span>
-            {deliveries.length} / {output.length}
-          </span>
+        {infos.length > shownSteps && (
+          <button type="button" className="br-chip" aria-label={c.steps(infos.length)} onClick={() => setOpen(true)}>
+            +{infos.length - shownSteps}
+          </button>
+        )}
+      </div>}
+      {alerts.length > 0 && <ul className="br-alerts">{alerts}</ul>}
+      {outcome && flow && (
+        <div className="br-brief">
+          <DeliveryOutcome brief plan={plan} flow={flow} projects={projects} request={request} />
+          {plan.delivery?.candidates && flow.delivery?.ready && (
+            <button type="button" onClick={() => setOpen(true)}>{deliveryCopy(lang).contributions}</button>
+          )}
         </div>
+      )}
+      {!open && flow && <Respond flow={flow} request={request} />}
+      <div id={detailsId} className="br-details" hidden={!open}>
+        {open && <>
+          <div className="br-about">
+            <p>{plan.goal}</p>
+            {plan.schedule && <div className="br-project">
+              <span>{b.scheduled} · {flow?.clock?.runs ?? 0}/{plan.schedule.count}
+              {" · "}{plan.schedule.everyMinutes}{b.interval}</span>
+              {(!flow || flow.clock?.nextAt != null) && <time>
+                {b.nextRun}{new Date(flow?.clock?.nextAt ?? plan.schedule.firstAt).toLocaleString(lang)}
+              </time>}
+            </div>}
+            <div className="br-project">
+              <Icon name="folder" />
+              <span data-tooltip={project?.path}>
+                {project?.displayName ?? plan.projectId} · {project?.targetId ?? a.dev}
+              </span>
+              {!flow && <span className="br-path">{project?.path}</span>}
+            </div>
+          </div>
+          <div className="br-map" data-dense={stages.length >= 4 || undefined}>
+            {repair && <ReworkLinks repair={repair} />}
+            <div className="br-hub">
+              {hubProvider ? <AgentIcon providerId={hubProvider} size="small" /> : <Icon name="branch" />}
+              {coordinatorLabel ?? <>{planner && providerLabel(planner, lang)} {c.planned}</>}
+              <span>
+                {layered && stages.length !== infos.length && c.stages(stages.length) + " · "}
+                {!layered && parallel(infos.length) ? c.parallel(infos.length) : c.steps(infos.length)}
+              </span>
+            </div>
+            {stages.map((row, i) => (
+              <Fragment key={i}>
+                <RunLinks routes={gaps[i]} depth={i} live={live} tasks={tasks} />
+                <div className="br-stage" data-stage={i + 1} data-count={Math.min(row.length, 4)}>
+                  <RunLinks routes={rails[i]} depth={i} live={live} tasks={tasks} rail />
+                  {row.length > 1 && stages.length > 1 && (
+                    <span className="br-group">
+                      <Icon name="branch" />
+                      {parallel(row.length) ? c.parallel(row.length) : c.split(row.length)}
+                    </span>
+                  )}
+                  {row.map(renderNode)}
+                </div>
+              </Fragment>
+            ))}
+            <RunLinks routes={gaps[stages.length]} depth={stages.length} live={live} tasks={tasks} />
+            <div className="br-hub br-collect">
+              <Icon name={flow?.status === "completed" ? "check" : "inbox"} />
+              {flow?.status === "completed" ? b.final : output.length > 1 ? c.separate : c.collect}
+              <span>
+                {deliveries.length} / {output.length}
+              </span>
+            </div>
+          </div>
+        </>}
       </div>
-      {plan.delivery && <DeliveryPanel projects={projects} workflows={workflows} onOpen={openProjectRun} plan={plan} flow={flow} request={request} />}
-      {!plan.delivery && plan.supervision && flow && (
+      {(open || authorize) && plan.delivery && <DeliveryPanel projects={projects} workflows={workflows} onOpen={openProjectRun} plan={plan} flow={flow} request={request} />}
+      {open && !plan.delivery && plan.supervision && flow && (
         <TeamPanel plan={plan} flow={flow} request={request} />
       )}
-      {synthesis && <div className="br-synthesis"><MarkdownMessage text={synthesis} /></div>}
       {!!deliveries.length && (
-        <div className="br-reports">{deliveries.map(({ info, excerpt }) => report(info, excerpt))}</div>
+        <div className="br-reports">
+          {deliveries.map(({ info, excerpt }) => report(info, synthesis || deliveries.length > 1 ? undefined : excerpt))}
+        </div>
       )}
-      {flow && (
+      {open && flow && (
         <footer className="br-footer">
           <details className="br-history" onToggle={e => setHistoryOpen(e.currentTarget.open)}>
             <summary>
@@ -707,13 +821,7 @@ export function BotRun({
                 </div>
               );
             })}
-            <button type="button" onClick={onOpen}>
-              {c.details}
-              <Icon name="next" />
-            </button>
           </details>
-          {/* Discard an open confirmation if a newer snapshot arrives. */}
-          <RunControls key={flow.version} status={flow.status} busy={busy || !ready} onControl={onControl} />
           {flow.status === "completed" && !synthesis && output.length > 1 && (
             <button type="button" onClick={() => onAsk(true)}>
               {c.summary}
@@ -723,6 +831,10 @@ export function BotRun({
             <Icon name="chat" />
             {flow.status === "active" ? b.adjust : b.ask}
           </button>
+          <button type="button" onClick={onOpen}>
+            {c.details}
+            <Icon name="next" />
+          </button>
         </footer>
       )}
       {authorize && (
@@ -731,7 +843,7 @@ export function BotRun({
             {registerDirectory && <p>{b.registerDirectory} {project?.path}</p>}
             {plan.fullAccess ? (
               <p className="br-full"><strong>{b.fullAccess}</strong> · {b.fullWarning}</p>
-            ) : <strong>{b.autonomous}</strong>}
+            ) : automatic && <p>{c.startHint}</p>}
             {deviceGrants.length > 0 && (
               <div className="br-device-grants">
                 {deviceGrants.map((grant, i) => <p key={i}>{grant}</p>)}
@@ -746,11 +858,13 @@ export function BotRun({
             disabled={busy || !ready || !project}
             onClick={authorize}
           >
-            {plan.fullAccess ? b.allowFull : write ? b.allowEdit : b.allow}
+            {automatic ? c.start : plan.fullAccess ? b.allowFull : write ? b.allowEdit : b.allow}
             <Icon name="next" />
           </button>
         </div>
       )}
     </section>
+    {synthesis && <div className="br-synthesis"><MarkdownMessage text={synthesis} /></div>}
+    </>
   );
 }

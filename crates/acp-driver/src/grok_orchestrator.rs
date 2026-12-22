@@ -71,7 +71,7 @@ async fn read_answer(stdout: impl AsyncRead + Unpin, tx: &Events) -> Result<(), 
                 .await
                 .map_err(|_| unavailable())?;
             }
-            Some("error") | Some("end") if event["type"] == "error" || event["isError"] == true => {
+            Some("error" | "end") if event["type"] == "error" || event["isError"] == true => {
                 // Never log vendor payloads or classify a tool result as quota.
                 agent_runtime::record_diagnostic("grok_bot_stream", "provider_error");
                 if ["message", "error", "data"]
@@ -147,7 +147,7 @@ impl GrokText {
             handle: SessionHandle::scoped(uuid::Uuid::now_v7().to_string()),
             pending: Mutex::new(None),
             profile: Mutex::new(None),
-            started: Default::default(),
+            started: std::sync::atomic::AtomicBool::default(),
             cancel: tokio::sync::watch::channel(false).0,
         }
     }
@@ -293,7 +293,7 @@ impl AgentDriver for GrokText {
                 // Keep process-tree retirement and require both a valid end
                 // event and a successful exit before committing the answer.
                 let wait = async { child.wait_with_output(0).await.map_err(|_| unavailable()) };
-                let (_, _, output) = tokio::try_join!(send, read_answer(stdout, &tx), wait)?;
+                let ((), (), output) = tokio::try_join!(send, read_answer(stdout, &tx), wait)?;
                 if !output.status.success() {
                     agent_runtime::record_diagnostic("grok_bot_stream", "unsuccessful_exit");
                     return Err(unavailable());
@@ -305,7 +305,7 @@ impl AgentDriver for GrokText {
             let result = tokio::select! {
                 result = run => result,
                 _ = stop.changed() => Err(unavailable()),
-                _ = tx.closed() => return,
+                () = tx.closed() => return,
             };
             let _ = tx.send(result).await;
         });

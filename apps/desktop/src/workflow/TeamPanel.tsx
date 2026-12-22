@@ -39,7 +39,8 @@ export function stepName(plan: Plan, id: string, lang: ResolvedLanguage) {
   return node ? providerLabel(node.executor.providerId, lang) + " · " + pickCopy(lang).kind[node.kind] : id;
 }
 
-function Respond({ flow, request }: { flow: Workflow; request: WorkflowRequest }) {
+/** The question or check a stopped task needs answered. */
+export function Respond({ flow, request }: { flow: Workflow; request: WorkflowRequest }) {
   const { resolvedLanguage: lang } = useI18n();
   const t = (key: string) => teamLabel(lang, key);
   const [reply, setReply] = useState("");

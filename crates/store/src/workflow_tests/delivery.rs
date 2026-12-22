@@ -244,12 +244,25 @@ async fn directory_question(live: bool) {
         .await
         .unwrap();
     let inbox = wait_bot(&core).await;
-    let message = &inbox["items"][0]["data"];
+    let message = &inbox["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["event"] == "bot.reply")
+        .unwrap()["data"];
+    let dispatch = &message["response"]["dispatch"];
     assert_eq!(
-        message["response"]["dispatch"]["directory"]["displayName"], "go-server",
+        dispatch["directory"]["displayName"], "go-server",
         "{message}"
     );
-    assert_eq!(core.bootstrap().await.unwrap().projects.len(), 1);
+    // The Bot adds the folder and starts the work without another step.
+    assert_eq!(message["response"]["autoStart"], true);
+    assert_eq!(core.bootstrap().await.unwrap().projects.len(), 2);
+    let id: WorkflowId = serde_json::from_value(dispatch["id"].clone()).unwrap();
+    assert_eq!(
+        json!(core.workflow(&id).await.unwrap().plan.project_id),
+        dispatch["directory"]["projectId"]
+    );
     assert!(
         bot(
             &core,
@@ -258,16 +271,15 @@ async fn directory_question(live: bool) {
         .await
         .is_err()
     );
+    // Starting it again from the chat does not add a second task.
     let started = bot(
         &core,
         json!({"action":"start_directory","requestId":message["requestId"]}),
     )
     .await
     .unwrap();
-    assert_eq!(
-        started["plan"]["projectId"],
-        message["response"]["dispatch"]["directory"]["projectId"]
-    );
+    assert_eq!(started["id"], dispatch["id"]);
+    assert_eq!(core.workflows(false).await.unwrap().len(), 1);
     assert_eq!(core.bootstrap().await.unwrap().projects.len(), 2);
 }
 
@@ -333,9 +345,10 @@ async fn desktop_proposal(live: bool) {
         register(&core, store.as_ref(), Arc::new(Worker(executor(id)))).await;
     }
     test_plan(&core, dir.to_str().unwrap()).await;
-    bot(&core,json!({"action":"send","requestId":agent_domain::CommandId::new(),"version":0,"text":DESKTOP_REQUEST})).await.unwrap();
+    let version = collaborate(&core).await;
+    bot(&core,json!({"action":"send","requestId":agent_domain::CommandId::new(),"version":version,"text":DESKTOP_REQUEST})).await.unwrap();
     let inbox = wait_bot(&core).await;
-    let reply = &inbox["items"][0]["data"]["response"];
+    let reply = bot_reply(&inbox);
     println!(
         "trace={} error={} reason={} correction={}",
         reply["tools"], reply["error"], reply["reason"], reply["correctionReason"]
@@ -366,9 +379,9 @@ async fn desktop_proposal(live: bool) {
         assert_eq!(reply["correctionReason"], "mcp_rejected");
         assert!(!reply.to_string().contains("REJECTED_FIELD"));
         for text in ["重复错误依赖", "纠错时切换工具"] {
-            bot(&core, json!({"action":"send","requestId":agent_domain::CommandId::new(),"version":0,"text":text})).await.unwrap();
+            bot(&core, json!({"action":"send","requestId":agent_domain::CommandId::new(),"version":version,"text":text})).await.unwrap();
             let inbox = wait_bot(&core).await;
-            let response = &inbox["items"][0]["data"]["response"];
+            let response = bot_reply(&inbox);
             assert_eq!(response["error"], "invalid_dispatch");
             assert!(response["decision"].is_null());
             assert!(response["dispatch"].is_null());
@@ -1022,17 +1035,23 @@ async fn points(group: bool, dirty: bool, folder: bool, review: bool) {
         .await
         .unwrap();
     } else {
+        // The fixture edits the plan before it starts, so propose it first.
+        let version = collaborate(&core).await;
         bot(
         &core,
-        json!({"action":"send","requestId":agent_domain::CommandId::new(),"version":0,"text":text}),
+        json!({"action":"send","requestId":agent_domain::CommandId::new(),"version":version,"text":text}),
     )
     .await
     .unwrap();
     }
     let inbox = wait_bot(&core).await;
-    let response = &inbox["items"][0]["data"]["response"];
+    let response = bot_reply(&inbox);
     let mut plan: Plan = serde_json::from_value(response["dispatch"]["plan"].clone())
         .unwrap_or_else(|e| panic!("{e} {response}"));
+    if !group {
+        // Collaboration turns off repair rounds. Restore the requested ones.
+        plan.delivery.as_mut().unwrap().max_reworks = 2;
+    }
     assert!(core.workflows(false).await.unwrap().is_empty());
     let id: WorkflowId = serde_json::from_value(response["dispatch"]["id"].clone()).unwrap();
     let dir = if plan.project_id == first.project_id {

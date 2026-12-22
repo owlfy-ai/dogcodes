@@ -74,12 +74,12 @@ impl Slot {
         let (tx, mut rx) = oneshot::channel::<Return>();
         *self.0.lock().expect("Bot session") = Some(tx);
         tokio::spawn(async move {
-            let expiry = tokio::time::sleep(Duration::from_secs(300));
+            let expiry = tokio::time::sleep(Duration::from_mins(5));
             tokio::pin!(expiry);
             loop {
                 tokio::select! {
                     biased;
-                    _ = &mut expiry => break,
+                    () = &mut expiry => break,
                     stale = idle.listener.accept() => if stale.is_err() {break},
                     next = &mut rx => {
                         if let Ok(next) = next {let _ = next.send(idle);}

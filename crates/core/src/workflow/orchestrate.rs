@@ -2,10 +2,7 @@
 use super::{intent::Intent, planner, project::BotProject, scheduler};
 use crate::Core;
 use agent_domain::WorkflowId;
-use agent_protocol::{
-    ActorRef,
-    workflow::{Access, Node, NodeKind, Plan},
-};
+use agent_protocol::workflow::{Access, Node, NodeKind, Plan};
 use serde_json::{Value, json};
 
 use super::directory::AgentEntry;
@@ -78,7 +75,6 @@ impl Core {
             Option<agent_protocol::workflow::Schedule>,
             &[agent_domain::PromptAttachment],
         ),
-        read_private_context: bool,
     ) -> Value {
         let Ok(intent) = planner::validate(intent, text, true) else {
             return json!({"error":"invalid_dispatch"});
@@ -114,39 +110,6 @@ impl Core {
             return json!({"error":"invalid_dispatch"});
         }
 
-        // No history replay can enter here. Automatic execution is restricted
-        // to native enforced read-only access and an explicitly scoped request.
-        let auto = plan.schedule.is_none()
-            && !plan.full_access
-            && project.selected
-            && !read_private_context
-            && !plan.requires_devices()
-            && plan.nodes.iter().all(|n| n.access == Access::ReadOnly)
-            && !text.contains(['`', '“', '”', '"'])
-            && super::intent::parse_intent(text).is_ok_and(|local| {
-                local.nodes.len() == intent.nodes.len()
-                    && local.nodes.iter().zip(&intent.nodes).all(|(a, b)| {
-                        a.kind == b.kind
-                            && agents.iter().any(|entry| {
-                                entry.key == b.agent
-                                    && (entry.provider == a.agent
-                                        || entry
-                                            .names
-                                            .iter()
-                                            .any(|n| n.eq_ignore_ascii_case(&a.agent)))
-                            })
-                            && a.model.is_none()
-                            && b.model.is_none()
-                    })
-            });
-        if auto
-            && self
-                .start_workflow(&id, ActorRef::LocalUser, plan.clone())
-                .await
-                .is_ok()
-        {
-            return json!({"started":id});
-        }
         let mut dispatch = json!({"id":id,"plan":plan});
         if let Some(directory) = project.preview() {
             dispatch["directory"] = json!(directory);

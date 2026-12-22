@@ -155,6 +155,9 @@ struct ToolProgress {
 
 impl ToolProgress {
     fn stalled(&mut self, params: &Value, result: &Value, revision: u32) -> bool {
+        // Re-checking a whole set of files once is legitimate. Require the
+        // same sequence at least three times and eight redundant calls.
+        const MAX_PERIOD: usize = 16;
         use sha2::{Digest, Sha256};
         let key = Sha256::new()
             .chain_update(params["name"].to_string())
@@ -163,9 +166,6 @@ impl ToolProgress {
             .chain_update(revision.to_le_bytes())
             .finalize()
             .into();
-        // Re-checking a whole set of files once is legitimate. Require the
-        // same sequence at least three times and eight redundant calls.
-        const MAX_PERIOD: usize = 16;
         self.recent.push_back(key);
         if self.recent.len() > MAX_PERIOD * 3 {
             self.recent.pop_front();
@@ -605,7 +605,8 @@ impl Exchange<'_, '_> {
                     && let (Some(w), Ok(spec)) = (self.draft.workflow, &outcome)
                 {
                     let node = spec["nodeId"].as_str().unwrap_or_default();
-                    let offset = spec["offset"].as_u64().unwrap_or(0) as usize;
+                    let offset =
+                        usize::try_from(spec["offset"].as_u64().unwrap_or(0)).unwrap_or(usize::MAX);
                     if let Some(a) = w.current(node) {
                         outcome = core
                             .workflow_report(&w.id, node, a.number)
@@ -959,9 +960,9 @@ impl<'w> Draft<'w> {
                     result=&mut inference=>break Some(result),
                     Ok((stream,_))=listener.accept()=>{
                         let mut reader=BufReader::new(stream.take(70000));
-                        let mut line=String::new();
-                        if !matches!(tokio::time::timeout(Duration::from_millis(750),reader.read_line(&mut line)).await,Ok(Ok(_))) {continue}
-                        let Ok(v)=serde_json::from_str::<Value>(&line) else{continue};
+                        let mut request=String::new();
+                        if !matches!(tokio::time::timeout(Duration::from_millis(750),reader.read_line(&mut request)).await,Ok(Ok(_))) {continue}
+                        let Ok(v)=serde_json::from_str::<Value>(&request) else{continue};
                         if v["token"]!=*token{continue}
                         if v["query"]["method"]=="tools/call"
                             && let Some(name)=v["query"]["params"]["name"].as_str()

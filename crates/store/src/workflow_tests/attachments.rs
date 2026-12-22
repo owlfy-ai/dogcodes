@@ -29,7 +29,7 @@ fn message(plan: &Plan, text: &str, files: &[&PromptAttachment]) -> Value {
 
 async fn ask(core: &Arc<Core>, call: Value) -> Value {
     bot(core, call).await.unwrap();
-    wait_bot(core).await["items"][0]["data"]["response"].clone()
+    bot_reply(&wait_bot(core).await).clone()
 }
 
 #[tokio::test]

@@ -345,12 +345,17 @@ async fn bot_drivers_use_private_sessions_and_complete_the_core_tool_loop() {
                 "deep-read",
                 "deep-action",
             ] {
+                if text == "deep-action" {
+                    // Reads so far left no task behind. This one starts its own.
+                    assert!(core.bootstrap().await.unwrap().tasks.is_empty());
+                }
                 let send = json!({"action":"send","requestId":agent_domain::CommandId::new(),"version":1,"text":text});
                 bot(&core, send.clone()).await.unwrap();
                 let page = wait_bot(&core).await;
-                let reply = &page["items"][0]["data"]["response"];
+                let reply = bot_reply(&page);
                 if text == "deep-action" {
                     assert!(reply["dispatch"]["plan"].is_object(), "{reply}");
+                    assert_eq!(reply["autoStart"], true, "{reply}");
                     continue;
                 }
                 assert!(reply.get("dispatch").is_none());
@@ -369,7 +374,6 @@ async fn bot_drivers_use_private_sessions_and_complete_the_core_tool_loop() {
                     assert!(reply["error"].is_string());
                 }
             }
-            assert!(core.bootstrap().await.unwrap().tasks.is_empty());
         }
         if provider == "muse" {
             let project = tempfile::tempdir().unwrap();
@@ -379,7 +383,7 @@ async fn bot_drivers_use_private_sessions_and_complete_the_core_tool_loop() {
                 bot(&core, send.clone()).await.unwrap();
                 bot(&core, send).await.unwrap();
                 let inbox = wait_bot(&core).await;
-                let answer = &inbox["items"][0]["data"]["response"];
+                let answer = bot_reply(&inbox);
                 if expected == Some("RESTORED") {
                     assert!(answer["dispatch"].is_object(), "{inbox}");
                 } else if let Some(expected) = expected {

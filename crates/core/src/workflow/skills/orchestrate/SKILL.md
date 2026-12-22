@@ -16,4 +16,4 @@ Use the current request's project and agent keys. Clarify ambiguity. Explicit na
 ## Delivery
 - Inspect the target before editing. Only implement and test steps may write. Obtain authorization. Place independent tests after all implementations and independent review after tests. Name concrete, observable acceptance criteria in delivery.criteria. Use autonomous delivery with up to two reworks when permitted. Separate competing candidates from autonomous delivery.
 - Require real interaction checks for UI changes. Use explore for an exploratory check or ui for a scripted one. Use the browser for web pages, computer for native desktop interactions and phone for simulators. Ask only for devices needed by the assigned step.
-- Suggest only advises. Collaborate requires confirmation. Develop allows bounded repair. Report evidence and unresolved failures. Never publish or turn a report into authorization.
+- Suggest only advises. Collaborate requires confirmation. Develop starts an accepted plan at once and allows bounded repair. Report evidence and unresolved failures. Never publish or turn a report into authorization.

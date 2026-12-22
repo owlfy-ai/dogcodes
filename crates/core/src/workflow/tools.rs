@@ -680,8 +680,6 @@ impl Core {
             .cloned()
             .collect();
         let primary = runtime.executor.clone();
-        let private_files =
-            !home.memory.is_empty() || !home.docs.is_empty() || !home.soul.is_empty();
         let mut draft =
             super::mcp::Draft::resume(self, profile.bot_id.as_deref(), &turn, home).await;
         let mut corrected = None;
@@ -962,17 +960,6 @@ impl Core {
                             &turn.agents,
                             intent,
                             (delivery, supervision, profile, schedule, &turn.attachments),
-                            turn.paired
-                                || private_files
-                                || draft.rejected
-                                || corrected.is_some()
-                                || turn.prompt["unavailablePaths"]
-                                    .as_array()
-                                    .is_some_and(|paths| !paths.is_empty())
-                                || reads.read_project.is_some()
-                                || !reads.directories.is_empty()
-                                || project.supplied.is_some()
-                                || profile.autonomy == super::Autonomy::Collaborate,
                         )
                         .await;
                     if let (Some(before), Some(after)) = (
@@ -1093,7 +1080,7 @@ impl Core {
                                 agent: agent.key.clone(),
                                 model,
                                 instruction: text,
-                                devices: Default::default(),
+                                devices: std::collections::BTreeSet::default(),
                                 inputs: vec![],
                             }],
                         };
@@ -1284,26 +1271,13 @@ impl Core {
         // Subscribe the originating chat to the final research decision.
         // Legacy workflows still use their original tool-free return.
         if !turn.paired
-            && let Some(id) = answer["dispatch"]
-                .get("id")
-                .or_else(|| answer.get("started"))
-                .cloned()
+            && answer["dispatch"].is_object()
             && answer["dispatch"]["plan"]["schedule"].is_null()
             && answer["dispatch"]["plan"]["delivery"].is_null()
         {
-            let plan = if answer["dispatch"].is_object() {
-                answer["dispatch"]["plan"].clone()
-            } else {
-                json!(
-                    self.workflow(
-                        &serde_json::from_value(id.clone())
-                            .map_err(|_| super::invalid("invalid start"))?
-                    )
-                    .await?
-                    .plan
-                )
-            };
-            answer["wake"] = json!({"id":id,"plan":super::bot::fingerprint(&plan),"executor":super::bot::fingerprint(&json!(runtime.executor))});
+            let id = answer["dispatch"]["id"].clone();
+            let plan = &answer["dispatch"]["plan"];
+            answer["wake"] = json!({"id":id,"plan":super::bot::fingerprint(plan),"executor":super::bot::fingerprint(&json!(runtime.executor))});
         }
         answer["orchestrator"] = json!(runtime.executor.provider_id);
         Ok(answer)

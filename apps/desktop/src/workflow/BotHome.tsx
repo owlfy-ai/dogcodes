@@ -76,6 +76,8 @@ export type Item = {
       text?: string;
       remoteTask?: RemoteProposal;
       dispatch?: { id: string; plan: Plan; directory?: ProjectSummary };
+      /** Core starts the dispatched plan as soon as this reply is stored. */
+      autoStart?: boolean;
       directoryLink?: string;
       memoryChange?: MemoryChange;
       readDirectories?: string[];
@@ -252,8 +254,9 @@ export function BotHome({
   const toolStatus = live?.tool ? toolNames[live.tool] ?? c.sending : undefined;
   const stages = draftStages(draft?.data.nodes ?? []);
   useEffect(() => {
-    if (lastTurn?.data.requestId !== submitted.current || !lastTurn?.data.response?.started) return;
-    const started = workflows.find((w) => w.id === lastTurn.data.response?.started);
+    const reply = lastTurn?.data.requestId === submitted.current ? lastTurn?.data.response : undefined;
+    const id = reply?.dispatch?.id ?? reply?.started;
+    const started = id && workflows.find((w) => w.id === id);
     if (!started) return;
     submitted.current = null;
     setScope(started.plan.projectId);
@@ -658,8 +661,10 @@ export function BotHome({
         request={request}
         linked={linked === id}
         busy={busy || pending}
+        automatic={reply?.autoStart}
+        starting={pending && item === lastTurn}
         authorize={
-          dispatch && !flow && !timeline.length && item === lastTurn
+          dispatch && !flow && !timeline.length && item === lastTurn && !(reply?.autoStart && pending)
             ? () => void authorize(dispatch, item.data.requestId)
             : undefined
         }
@@ -853,7 +858,7 @@ export function BotHome({
         ref={list}
         onClickCapture={(e) => {
           // The next background change must not scroll past a report the user just opened.
-          if (e.target instanceof Element && e.target.closest(".bot-dispatch summary, .br-report-trigger")) {
+          if (e.target instanceof Element && e.target.closest(".bot-dispatch summary, .br-toggle, .br-report-trigger")) {
             follow.current = false;
           }
         }}

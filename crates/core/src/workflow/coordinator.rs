@@ -547,10 +547,9 @@ fn decide(w: &mut Workflow, wake: &Wake, decision: &Directive) -> Result<()> {
                 };
                 *retry_at = Some(0);
                 return Ok(());
-            } else {
-                let d = w.delivery.as_mut().ok_or_else(bad)?;
-                d.pending.insert(node.clone());
             }
+            let d = w.delivery.as_mut().ok_or_else(bad)?;
+            d.pending.insert(node.clone());
         }
         (
             Signal::Repair {
