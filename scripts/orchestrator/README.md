@@ -1,5 +1,7 @@
 # Orchestrator 验收
 
+[Bot 连续会话、Worker 回传与按需编排设计](continuous-bot.md)
+
 日常回归执行 `node scripts/orchestrator/replay.mjs`。使用离线驱动、临时 Git 仓库与回环端口，不请求在线模型。结果保存在 `target/orchestrator/replay-*.json`。
 
 ## P40 真实 Agent 联测
@@ -77,13 +79,13 @@ flutter test -d "$SIMULATOR_ID" --dart-define="DOGCODES_MONITOR_FIXTURE=$(base64
 
 ### P46 驱动
 
-桌面应用和守护进程把当前可执行文件作为本机 stdio 桥。每次推理使用独立的回环端口和随机凭据。协调者切换账号时重新建立连接。普通对话、提交摘要和执行任务不会因此获得编排工具。编排操作只接受 MCP 调用。桥程序缺失、无法监听或驱动未接入时返回 `mcp_unavailable`，不会派发任务。普通答复直接使用 Markdown。即使答复中包含完整的 JSON 计划，也只作为文字显示。
+桌面应用和守护进程把当前可执行文件作为本机 stdio 桥。每个编排会话使用独立的回环端口和随机凭据，仅在当前请求处理时提供工具。协调者切换账号时重新建立连接。普通对话、提交摘要和执行任务不会因此获得编排工具。编排操作只接受 MCP 调用。桥程序缺失、无法监听或驱动未接入时返回 `mcp_unavailable`，不会派发任务。普通答复直接使用 Markdown。即使答复中包含完整的 JSON 计划，也只作为文字显示。
 
 | 驱动 | 规划会话的接入点 |
 | --- | --- |
 | Codex | 临时线程配置 |
 | Claude Code | 严格 MCP 配置和限定工具名 |
-| Grok | 临时目录的 .grok/config.toml 和单次调用 |
+| Grok | 会话独立的 GROK_HOME、受限 MCP 和原生会话恢复 |
 | ZCode | 会话级服务器和工具白名单 |
 | Pi 0.99 及以上 | 临时扩展注册服务器，限制工具前缀 |
 | Muse | 空预设，禁用 shell 和写入，信任范围限于本次临时目录，使用 ACP 注入 |

@@ -312,6 +312,7 @@ impl From<&str> for TargetExecutable {
     }
 }
 
+#[derive(Clone)]
 pub struct TargetCommand {
     target: SharedTarget,
     request: ProcessRequest,

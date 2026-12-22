@@ -286,6 +286,9 @@ impl Session {
             _ => Err(purpose.startup_pending().into()),
         }
     }
+    pub fn driver(&self) -> Arc<dyn AgentDriver> {
+        self.driver.clone()
+    }
     pub fn handle(&self) -> &SessionHandle {
         &self.handle
     }

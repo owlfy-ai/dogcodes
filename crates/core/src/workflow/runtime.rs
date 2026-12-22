@@ -76,8 +76,8 @@ pub(super) struct OrchestratorRuntime {
     pub executor: ExecutorRef,
     takeover: Takeover,
     remaining: Option<VecDeque<ExecutorRef>>,
-    model: Option<String>,
-    thinking: Option<String>,
+    pub(super) model: Option<String>,
+    pub(super) thinking: Option<String>,
     pub(super) server: Option<driver_api::AppMcp>,
     /// Shown to the model with every prompt of this turn.
     pub(super) images: Vec<agent_domain::PromptAttachment>,
@@ -238,7 +238,10 @@ impl OrchestratorRuntime {
         system: String,
     ) -> Result<String, CoreError> {
         loop {
-            let err = match self.invoke(core, prompt.clone(), system.clone()).await {
+            let err = match self
+                .invoke(core, prompt.clone(), system.clone(), None, None)
+                .await
+            {
                 Err(err @ CoreError::Driver(driver_api::DriverError::QuotaExhausted { .. })) => err,
                 result => return result,
             };
@@ -287,6 +290,8 @@ impl OrchestratorRuntime {
         core: &Core,
         prompt: String,
         system: String,
+        preview: Option<&super::bot::ReplyPreview>,
+        resident: Option<&mut Option<crate::auxiliary_session::Session>>,
     ) -> Result<String, CoreError> {
         let execution = core.admit_execution(&self.executor).await?.execution();
         if !Arc::ptr_eq(&execution.driver, &self.driver) {
@@ -303,12 +308,17 @@ impl OrchestratorRuntime {
                 thinking: self.thinking.clone(),
                 images: self.images.clone(),
             },
+            preview.map(|p| &p.text),
+            resident,
         )
         .await
         .map_err(|e| match e {
             TextError::Quota(resets_at_unix) => {
                 CoreError::Driver(driver_api::DriverError::QuotaExhausted { resets_at_unix })
             }
+            TextError::Stale => CoreError::Driver(driver_api::DriverError::SessionMissing(
+                "expired Bot session".into(),
+            )),
             TextError::Other(s) => CoreError::CapabilityUnavailable(s),
         })
     }

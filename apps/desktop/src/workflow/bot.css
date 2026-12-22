@@ -308,3 +308,4 @@
 .bot-composer .composer-controls > button.bot-model {
   flex-shrink: 1;
 }
+.br-synthesis { padding: 12px 20px; overflow-wrap: anywhere; }

@@ -153,6 +153,13 @@ async fn plan(
 ) -> Result<(WorkflowId, Plan), Error> {
     fs::write(root.join(format!("{name}.txt")), goal)?;
     let r = propose(core, None, goal, &root.join(format!("{name}.json"))).await?;
+    if name == "audit"
+        && !r["planningTools"]
+            .as_array()
+            .is_some_and(|calls| calls.iter().any(|v| v == "load_orchestration_skill"))
+    {
+        return Err("missing orchestration guide".into());
+    }
     if !r["dispatch"].is_object() {
         return Err("expected a proposal".into());
     }
@@ -191,10 +198,20 @@ async fn main() -> Result<(), Error> {
             println!("PASS verified import and interoperability originals unchanged");
             return Ok(());
         }
-        [flag, case] if flag == "--run" && matches!(case.as_str(), "linked" | "concurrent") => {
+        [flag, case]
+            if flag == "--run"
+                && matches!(
+                    case.as_str(),
+                    "linked" | "concurrent" | "session" | "worker"
+                ) =>
+        {
             case == "linked"
         }
-        _ => return Err("pass --run linked or --run concurrent to spend real model quota".into()),
+        _ => {
+            return Err(
+                "pass --run linked, concurrent, worker or session to spend real model quota".into(),
+            );
+        }
     };
     let root = tempfile::Builder::new()
         .prefix("dc-p40-")
@@ -211,6 +228,82 @@ async fn main() -> Result<(), Error> {
     register(&core, "claude-code").await?;
     let service = Fixture::create(&core, &root, "DownloadService").await?;
     let client = Fixture::create(&core, &root, "DownloadClient").await?;
+    if std::env::args().nth(2).as_deref() == Some("session") {
+        bot(
+            &core,
+            BotCall::Save {
+                version: 0,
+                profile: BotProfile {
+                    executor: Some(codex),
+                    learn: false,
+                    recall: false,
+                    ..Default::default()
+                },
+            },
+        )
+        .await?;
+        let first=propose(&core,Some(service.id.clone()),"仅问答。请依次用 inspect_project 看项目目录，再读取 downloads.mjs，告诉我首行批次号和两个函数名。不派发。",&root.join("first.json")).await?;
+        let second = propose(
+            &core,
+            Some(service.id.clone()),
+            "直接重复上次回答的批次号，不用工具。",
+            &root.join("second.json"),
+        )
+        .await?;
+        println!(
+            "first inferences {} follow-up warm {}",
+            first["inferences"], second["reusedSession"]
+        );
+        if first["planningTools"]
+            .as_array()
+            .is_some_and(|calls| calls.iter().any(|v| v == "load_orchestration_skill"))
+            || first["inferences"] != 1
+            || first["tools"].as_array().is_none_or(|t| t.len() < 2)
+            || second["reusedSession"] != true
+            || [&first, &second]
+                .iter()
+                .any(|r| !r["text"].as_str().unwrap_or("").contains(&service.marker))
+        {
+            return Err("session check failed".into());
+        }
+        service.unchanged()?;
+        println!("PASS native follow-up and inline reads");
+        return Ok(());
+    }
+    if std::env::args().nth(2).as_deref() == Some("worker") {
+        bot(
+            &core,
+            BotCall::Save {
+                version: 0,
+                profile: BotProfile {
+                    executor: Some(codex),
+                    learn: false,
+                    recall: false,
+                    ..Default::default()
+                },
+            },
+        )
+        .await?;
+        let mut parent = None;
+        for (index,goal) in [
+            "用 worker_start 只派 Claude Code 在 DownloadClient 只读调研 downloads.mjs 的 chooseDownload，返回文件首行批次号及函数名。不改文件，不联网。",
+            "请用 list_workflows 找到 DownloadClient 刚完成的 Claude Code 任务，再用 worker_follow_up 追问原执行者：只根据上一份报告复述首行批次号及函数名，不再读文件。"
+        ].iter().enumerate(){
+            let (id,plan)=plan(&core,&root,&format!("worker-{index}"),goal).await?;
+            client.validate(&plan,false)?;
+            if plan.parent_task_id!=parent || plan.nodes[0].id!=["worker","followup"][index]{return Err("wrong follow-up binding".into())}
+            core.start_workflow(&id,ActorRef::LocalUser,plan).await?;
+            wait_return(&core,&id,&client).await?;
+            let w=core.workflow(&id).await?;
+            let a=w.current(&w.plan.deliverable).ok_or("missing worker")?;
+            let report=core.workflow_report(&id,&w.plan.deliverable,a.number).await?;
+            if !report.contains(&client.marker){return Err("lost report".into())}
+            parent=Some(a.task_id.clone());
+        }
+        client.unchanged()?;
+        println!("PASS worker, return and follow-up");
+        return Ok(());
+    }
     let instructions = concat!(
         "Dispatch directly with named agent keys. Use delivery.companions for linked development. ",
         "Do not inspect projects before dispatch. No devices. Default models. Short assignments. ",
@@ -265,6 +358,10 @@ async fn main() -> Result<(), Error> {
         }
     }
     result??;
+    if !linked {
+        wait_return(&core, &a, &service).await?;
+        wait_return(&core, &b, &client).await?;
+    }
     service.unchanged()?;
     client.unchanged()?;
     println!(
@@ -276,6 +373,57 @@ async fn main() -> Result<(), Error> {
         }
     );
     Ok(())
+}
+
+async fn wait_return(core: &Arc<Core>, id: &WorkflowId, fixture: &Fixture) -> Result<(), Error> {
+    let mut seen = 0;
+    tokio::time::timeout(Duration::from_mins(5), async {
+        loop {
+            core.reconcile_workflows().await?;
+            let w = core.workflow(id).await?;
+            if seen != w.version {
+                seen = w.version;
+                println!("worker {id} v{seen} {:?}", w.status);
+            }
+            for node in &w.plan.nodes {
+                if let Some(a) = w
+                    .current(&node.id)
+                    .filter(|a| matches!(a.phase, Phase::Running))
+                {
+                    if let Some(req) = core.pending_approvals(&a.task_id, 1).await?.first() {
+                        return Err(format!("unexpected permission for {}", req.tool_name).into());
+                    }
+                }
+            }
+            if !matches!(w.status, Status::Active | Status::Completed) {
+                return Err("blocked worker".into());
+            }
+            let inbox = bot(
+                core,
+                BotCall::Inbox {
+                    before: None,
+                    after: None,
+                },
+            )
+            .await?;
+            let summaries = inbox["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|i| i["event"] == "bot.summary" && i["data"]["workflowId"] == id.as_str())
+                .collect::<Vec<_>>();
+            if let Some(item) = summaries.first() {
+                let text = item["data"]["text"].as_str().unwrap_or("");
+                if summaries.len() != 1 || !text.contains(&fixture.marker) {
+                    return Err(format!("bad summary: {text}").into());
+                }
+                println!("return {id} verified on v{}", w.version);
+                return Ok::<_, Error>(());
+            }
+            tokio::time::sleep(Duration::from_millis(400)).await;
+        }
+    })
+    .await?
 }
 
 async fn observe(

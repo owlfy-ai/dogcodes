@@ -12,6 +12,65 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::sync::Arc;
 
+// Keep only a weak handle to the current inference. No partial answer is
+// persisted, replayed as chat history or inherited by a takeover.
+#[derive(Clone, Default)]
+pub(crate) struct BotTurn {
+    gate: Arc<tokio::sync::Mutex<()>>,
+    pub(super) resident: super::resident::Slot,
+    preview: std::sync::Weak<ReplyPreview>,
+}
+
+#[derive(Default)]
+pub(super) struct ReplyPreview {
+    request_id: String,
+    provider: String,
+    tool: std::sync::Mutex<Option<String>>,
+    // After a tool handoff the provider may say "queued". That's an
+    // acknowledgement to Core, not a user-facing reply.
+    pub handoff: std::sync::OnceLock<String>,
+    pub text: std::sync::Mutex<crate::commit_summary::SummaryText>,
+}
+
+impl ReplyPreview {
+    pub(super) fn progress(&self, name: &str) {
+        *self.tool.lock().expect("tool") = Some(name.to_owned());
+        self.text.lock().expect("preview").notify();
+    }
+}
+
+impl Core {
+    pub(super) async fn preview_reply(
+        &self,
+        (owner, id): (Option<&str>, &CommandId),
+        provider: &str,
+        context: &Value,
+    ) -> Arc<ReplyPreview> {
+        let preview = Arc::new(ReplyPreview {
+            request_id: id.to_string(),
+            provider: provider.to_owned(),
+            text: std::sync::Mutex::new(crate::commit_summary::SummaryText::observed()),
+            tool: std::sync::Mutex::new(
+                context["toolResults"]
+                    .as_array()
+                    .and_then(|calls| calls.last())
+                    .and_then(|call| call["call"]["tool"].as_str())
+                    .map(str::to_owned),
+            ),
+            ..Default::default()
+        });
+        if let Some(turn) = self
+            .bot_turn
+            .lock()
+            .await
+            .get_mut(&owner.map(str::to_owned))
+        {
+            turn.preview = Arc::downgrade(&preview);
+        }
+        preview
+    }
+}
+
 const CHAT: &str = "global-bot-chat";
 const SETTINGS: &str = "global-bot-profile";
 // Persisted IDs in BotAvatar.tsx: the app mark (0) and fifteen dog breeds.
@@ -102,6 +161,10 @@ pub enum BotCall {
     Save {
         version: u64,
         profile: BotProfile,
+    },
+    WaitReply {
+        request_id: CommandId,
+        revision: u64,
     },
     Inbox {
         before: Option<u64>,
@@ -287,7 +350,7 @@ impl Core {
             .lock()
             .await
             .get(&owner.map(str::to_owned))
-            .is_some_and(|turn| turn.try_lock().is_err());
+            .is_some_and(|turn| turn.gate.try_lock().is_err());
         let reply = self
             .paired_bot_event(owner, actor, request, "reply")
             .await?;
@@ -352,6 +415,7 @@ impl Core {
             .await
             .entry(owner.map(str::to_owned))
             .or_default()
+            .gate
             .clone();
         let _guard = lock.lock().await;
         let mut cursor = ev.sequence;
@@ -623,13 +687,14 @@ impl Core {
     ) -> Result<Value, CoreError> {
         let actor = &origin.actor;
         let owner = bot_id.as_deref();
-        let turn = self
+        let state = self
             .bot_turn
             .lock()
             .await
             .entry(bot_id.clone())
             .or_default()
             .clone();
+        let turn = state.gate;
         match request {
             BotCall::StartDirectory { request_id } => {
                 let _guard = turn.try_lock().map_err(|_| invalid("bot busy"))?;
@@ -650,6 +715,7 @@ impl Core {
             } => {
                 profile.bot_id = bot_id.clone();
                 let _guard = turn.try_lock().map_err(|_| invalid("bot busy"))?;
+                state.resident.clear();
                 if profile.avatar.is_some_and(|id| id > LAST_BOT_AVATAR)
                     || profile.name.trim().is_empty()
                     || profile.name.len() > 120
@@ -686,9 +752,30 @@ impl Core {
                 let (version, profile) = self.bot_profile(owner).await?;
                 Ok(json!({"version":version,"profile":profile}))
             }
+            BotCall::WaitReply {
+                request_id,
+                revision,
+            } => {
+                let watch = state
+                    .preview
+                    .upgrade()
+                    .filter(|p| p.request_id == request_id.as_str())
+                    .and_then(|p| p.text.lock().expect("reply preview").subscribe());
+                if let Some(mut watch) = watch {
+                    let _ = tokio::time::timeout(
+                        std::time::Duration::from_millis(850),
+                        watch.wait_for(|v| *v != revision),
+                    )
+                    .await;
+                }
+                Ok(Value::Null)
+            }
             BotCall::Inbox { before, after } => {
                 // First load and scrollback read newest first. Incremental reads
                 // take the oldest unseen page to avoid gaps during a burst.
+                // Sample before reading events so a reply committed during
+                // the read never looks like an interrupted turn.
+                let pending = turn.try_lock().is_err();
                 let after = after.filter(|&n| n > 0);
                 if before.is_some() && after.is_some() {
                     return Err(invalid("ambiguous bot cursor"));
@@ -703,7 +790,6 @@ impl Core {
                     events.reverse();
                 }
                 let cursor = events.first().map_or(after.unwrap_or(0), |e| e.sequence);
-                let pending = turn.try_lock().is_err();
                 let segments = if events.is_empty() {
                     vec![]
                 } else {
@@ -732,6 +818,30 @@ impl Core {
                     items.push(item);
                 }
                 let mut page = json!({"cursor":cursor,"pending":pending,"items":items,"more":more});
+                if pending
+                    && before.is_none()
+                    && let Some(preview) = state.preview.upgrade()
+                {
+                    let handoff = preview.handoff.get();
+                    let active_tool = preview.tool.lock().expect("tool");
+                    let buffer = preview.text.lock().expect("reply preview");
+                    let (text, tool) = if let Some(name) = handoff {
+                        (String::new(), Some(name.as_str()))
+                    } else {
+                        let tool = if buffer.reading_project {
+                            Some("inspect_project")
+                        } else {
+                            active_tool.as_deref()
+                        };
+                        (buffer.snapshot(), tool)
+                    };
+                    page["stream"] = json!({
+                        "requestId":preview.request_id,"revision":buffer.revision(),
+                        "orchestrator":preview.provider,
+                        "tool":tool,
+                        "text":self.redactor.redact(text.trim()).text,
+                    });
+                }
                 // A busy background job can fill the first page. Hydrate the
                 // active chat separately without moving the scrollback cursor.
                 let thread = segments.first().map_or(0, |s| s.1);
@@ -762,6 +872,7 @@ impl Core {
             }
             BotCall::ResumeChat { request_id, thread } => {
                 let _guard = turn.try_lock().map_err(|_| invalid("bot busy"))?;
+                state.resident.clear();
                 if thread != 0
                     && !self
                         .repository
@@ -783,6 +894,7 @@ impl Core {
             }
             BotCall::Reset { request_id } => {
                 let _guard = turn.try_lock().map_err(|_| invalid("bot busy"))?;
+                state.resident.clear();
                 self.append_bot(
                     owner,
                     "bot.reset",
@@ -828,6 +940,9 @@ impl Core {
                     .clone()
                     .try_lock_owned()
                     .map_err(|_| invalid("bot busy"))?;
+                if actor != &ActorRef::LocalUser {
+                    state.resident.clear();
+                }
                 let (current, profile) = self.bot_profile(owner).await?;
                 if version != current || (current == 0 && owner.is_some()) {
                     return Err(CoreError::Conflict("bot profile changed".into()));

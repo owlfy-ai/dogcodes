@@ -94,7 +94,8 @@ export type Item = {
     };
   };
 };
-type Page = { context?:Item[]; cursor: number; pending: boolean; items: Item[]; more: boolean };
+type ReplyStream = { revision?: number; requestId: string; orchestrator: string; text: string; tool?: string | null };
+type Page = { stream?: ReplyStream; context?:Item[]; cursor: number; pending: boolean; items: Item[]; more: boolean };
 type Decision = {
   flow: Workflow;
   control: WorkflowControl | { action: "instruct"; nodeId: string; text: string; requestId: string };
@@ -183,7 +184,7 @@ export function BotHome({
     }
     const items = feed.filter((row) => {
       if (row.event === "bot.reset") return false;
-      if (row.event.startsWith("workflow.") || row.event === "bot.steered")
+      if (row.event.startsWith("workflow.") || row.event === "bot.steered" || row.event === "bot.summary")
         return runs.has(row.data.workflowId ?? "") || (thread === 0 && row.thread === undefined);
       return (row.thread ?? 0) === thread;
     });
@@ -191,6 +192,7 @@ export function BotHome({
   }, [feed, thread]);
   const [more, setMore] = useState(false);
   const [pending, setPending] = useState(false);
+  const [stream, setStream] = useState<ReplyStream>();
   const [busy, setBusy] = useState(false);
   const [savedLink, setSavedLink] = useState("");
   const [memoryDialog, setMemoryDialog] = useState<{ sequence: number; change: MemoryChange; old?: string } | null>(null);
@@ -237,6 +239,16 @@ export function BotHome({
   const draft = pending && lastTurn?.event === "bot.user" && lastTurn.data.requestId
     ? items.slice().reverse().find(row => row.event === "bot.plan" && row.data.requestId === lastTurn.data.requestId)
     : undefined;
+  const live = pending && !draft && lastTurn?.event === "bot.user" && lastTurn.data.requestId === stream?.requestId
+    ? stream : undefined;
+  const activeProvider = live?.orchestrator ?? profile?.executor?.providerId;
+  const toolNames: Record<string, string> = {
+    inspect_project: c.projectRead,
+    list_models: c.modelsRead,
+    list_workflows: c.flowsRead,
+    read_report: c.reportRead,
+  };
+  const toolStatus = live?.tool ? toolNames[live.tool] ?? c.sending : undefined;
   const stages = draftStages(draft?.data.nodes ?? []);
   useEffect(() => {
     if (lastTurn?.data.requestId !== submitted.current || !lastTurn?.data.response?.started) return;
@@ -311,7 +323,14 @@ export function BotHome({
         cursor.current = page.cursor;
         add([...(page.context ?? []), ...page.items]);
         setPending(page.pending);
-        if (page.pending && delay) delay = 800;
+        const next = page.pending ? page.stream : undefined;
+        setStream(prev => prev?.requestId === next?.requestId && prev?.orchestrator === next?.orchestrator
+          && prev?.tool === next?.tool && prev?.text === next?.text ? prev : next);
+        if (delay && home && next?.revision != null) {
+          setLoading(false);
+          await request({ type: "bot", request: { action: "wait_reply", requestId: next.requestId, revision: next.revision } });
+          delay = 40;
+        } else if (page.pending && delay) delay = !home ? 800 : next?.text ? 120 : 320;
       } catch (e) {
         if (alive) setInboxError(String(e));
       }
@@ -325,10 +344,10 @@ export function BotHome({
       alive = false;
       clearTimeout(timer);
     };
-  }, [request, refresh]);
+  }, [request, refresh, home]);
   useEffect(() => {
     if (follow.current && list.current) list.current.scrollTop = list.current.scrollHeight;
-  }, [items, pending, editing, workflows]);
+  }, [items, pending, live?.text, editing, workflows]);
   async function older(until?: number) {
     const panel = list.current;
     const height = panel?.scrollHeight ?? 0;
@@ -590,7 +609,7 @@ export function BotHome({
     const { workflowId, response } = item.data;
     const id = response?.dispatch?.id ?? response?.started;
     if (id) anchors.set(id, item);
-    if (workflowId && (item.event.startsWith("workflow.") || item.event === "bot.steered")) {
+    if (workflowId && (item.event.startsWith("workflow.") || item.event === "bot.steered" || item.event === "bot.summary")) {
       if (!anchors.has(workflowId)) anchors.set(workflowId, item);
       if (!events.has(workflowId)) events.set(workflowId, []);
       events.get(workflowId)!.push(item);
@@ -680,12 +699,6 @@ export function BotHome({
     const reply = data.response;
     const sources = new Set(reply?.readDirectories);
     if (project && (!sources.size || reply?.readProjectId)) sources.add(project.displayName);
-    const toolNames: Record<string, string> = {
-      inspect_project: c.projectRead,
-      list_models: c.modelsRead,
-      list_workflows: c.flowsRead,
-      read_report: c.reportRead,
-    };
     const toolLabels = [...new Set(reply?.tools?.map((t) => toolNames[t]).filter(Boolean))];
     if (event === "bot.user" || event === "bot.reply")
       return (
@@ -860,10 +873,15 @@ export function BotHome({
           </div>
         )}
         {items.map(render)}
-        {pending ? (
+        {live?.text ? (
+          <article className="bot-reply" aria-busy="true">
+            <small>{profile?.name ?? "DogCodes"} · {providerLabel(live.orchestrator)} · {toolStatus ?? c.sending}</small>
+            <MarkdownMessage text={live.text} streaming />
+          </article>
+        ) : pending && lastTurn?.event !== "bot.reply" ? (
           <div className="bot-thinking">
-            {profile?.executor && <AgentIcon providerId={profile.executor.providerId} size="small" />}
-            <LoadingStatus>{draft ? run.planning : run.thinking}</LoadingStatus>
+            {activeProvider && <AgentIcon providerId={activeProvider} size="small" />}
+            <LoadingStatus>{draft ? run.planning : toolStatus ?? run.thinking}</LoadingStatus>
             {stages.length > 0 && (
               <ol className="br-draft" aria-live="polite" aria-label={run.planning}>
                 {stages.map((stage, index) => (

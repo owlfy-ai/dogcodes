@@ -306,6 +306,9 @@ pub trait CoreRepository: Send + Sync {
     ) -> Result<Vec<history::BotChatMatch>, RepositoryError> {
         Ok(Vec::new())
     }
+    async fn pending_bot_returns(&self) -> Result<Vec<EventEnvelope>, RepositoryError> {
+        Ok(Vec::new())
+    }
     async fn bot_events(
         &self,
         _owner: Option<&str>,
@@ -859,8 +862,8 @@ pub struct Core {
     active_reviews: tokio::sync::Mutex<turn_review::ActiveReviews>,
     // Orders availability changes with new work admission, not live execution.
     agent_admission: tokio::sync::RwLock<()>,
-    bot_turn:
-        tokio::sync::Mutex<std::collections::BTreeMap<Option<String>, Arc<tokio::sync::Mutex<()>>>>,
+    bot_returns: std::sync::atomic::AtomicBool,
+    bot_turn: tokio::sync::Mutex<std::collections::BTreeMap<Option<String>, workflow::BotTurn>>,
     workflow_launch: tokio::sync::Mutex<()>,
     workflow_devices: workflow::devices::Pool,
     workflow_adoption: tokio::sync::Mutex<()>,
@@ -1136,6 +1139,7 @@ impl Core {
             catalogs: Arc::default(),
             active_reviews: tokio::sync::Mutex::default(),
             agent_admission: tokio::sync::RwLock::default(),
+            bot_returns: std::sync::atomic::AtomicBool::new(true),
             bot_turn: tokio::sync::Mutex::default(),
             workflow_launch: tokio::sync::Mutex::default(),
             workflow_devices: workflow::devices::Pool::default(),
@@ -4347,7 +4351,8 @@ impl Core {
                                 }
                                 let _stage = timing.stage("native_replacement_create");
                                 let session = driver
-                                    .create_selected_session(
+                                    .create_task_session(
+                                        !interactive,
                                         SessionRequest {
                                             app_mcps: app_mcps.clone(),
                                             permission_mode: permission_mode.clone(),
@@ -4438,7 +4443,8 @@ impl Core {
                         let _stage = timing.stage("native_session_create");
                         (
                             driver
-                                .create_selected_session(
+                                .create_task_session(
+                                    !interactive,
                                     SessionRequest {
                                         app_mcps: app_mcps.clone(),
                                         permission_mode: permission_mode.clone(),
@@ -5310,6 +5316,13 @@ impl Core {
 
     fn publish(&self, events: &[EventEnvelope]) {
         for event in events {
+            if matches!(
+                event.event_type.as_str(),
+                "workflow.settled" | "workflow.resumed" | "bot.reply"
+            ) {
+                self.bot_returns
+                    .store(true, std::sync::atomic::Ordering::Release);
+            }
             let _ = self.events.send(event.clone());
         }
     }

@@ -345,6 +345,7 @@ export function BotRun({
       })
       .join(" + ");
   const newest = events.slice().reverse();
+  const synthesis = newest.find(e => e.event === "bot.summary")?.data.text;
   const deliveries = output.flatMap((info) => {
     const event = newest.find(
       (row) =>
@@ -372,7 +373,7 @@ export function BotRun({
   }
   function executionLog() {
     const blocks = desk?.quotaBlocks;
-    const log: (Item | { at: number; key: string; note: string })[] = events.filter(e=>e.event!=="workflow.message");
+    const log: (Item | { at: number; key: string; note: string })[] = events.filter(e=>e.event!=="workflow.message" && e.event!=="bot.summary");
     for (const m of flow?.messages ?? []) {
       const signal = desk?.history.find(h=>h.wake.ticket===m.ticket)?.wake.signal;
       const from = m.ticket === null ? c.mailUser : signal?.to===m.node && signal.node ? names([signal.node]) : b.coordinatorLabel;
@@ -655,6 +656,7 @@ export function BotRun({
         </div>
       </div>
       {plan.delivery && <DeliveryPanel projects={projects} workflows={workflows} onOpen={openProjectRun} plan={plan} flow={flow} request={request} />}
+      {synthesis && <div className="br-synthesis"><MarkdownMessage text={synthesis} /></div>}
       {!!deliveries.length && (
         <div className="br-reports">{deliveries.map(({ info, excerpt }) => report(info, excerpt))}</div>
       )}
@@ -708,7 +710,7 @@ export function BotRun({
           </details>
           {/* Discard an open confirmation if a newer snapshot arrives. */}
           <RunControls key={flow.version} status={flow.status} busy={busy || !ready} onControl={onControl} />
-          {flow.status === "completed" && output.length > 1 && (
+          {flow.status === "completed" && !synthesis && output.length > 1 && (
             <button type="button" onClick={() => onAsk(true)}>
               {c.summary}
             </button>

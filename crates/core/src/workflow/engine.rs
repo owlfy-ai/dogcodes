@@ -254,6 +254,7 @@ impl Core {
     /// Reconcile once after startup, on relevant events, and on timer expiry.
     /// A failure in one stream must not starve unrelated workflows.
     pub async fn reconcile_workflows(self: &Arc<Self>) -> Result<usize, CoreError> {
+        self.resume_bot_returns().await?;
         let workflows = self.workflows(true).await?;
         let mut available = usize::from(scheduler::MAX_PARALLEL)
             .saturating_sub(workflows.iter().map(Workflow::occupied).sum());

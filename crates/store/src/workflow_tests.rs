@@ -622,7 +622,7 @@ async fn fixture_turn(h: &driver_api::SessionHandle, fixture: String) -> String 
     if result["isError"] == true {
         eprintln!("MCP rejected fixture {result}");
     }
-    "queued".into()
+    String::new()
 }
 
 async fn register_live_claude(
@@ -2492,10 +2492,12 @@ async fn bot_live_selected_runtime() {
         .or_else(|| catalog.models.first().map(|m| m.id.clone()))
         .expect("missing provider model catalog");
     let model = catalog.models.iter().find(|m| m.id == id).unwrap();
+    let stream_test = std::env::var_os("DOGCODES_BOT_TEST_STREAM").is_some();
+    let preferred_effort = if stream_test { "high" } else { "low" };
     let effort = model
         .thinking_options
         .iter()
-        .find(|o| o.id == "low")
+        .find(|o| o.id == preferred_effort)
         .or_else(|| model.thinking_options.first())
         .map(|e| e.id.as_str());
     eprintln!("Testing {provider} {} {effort:?}", model.id);
@@ -2520,6 +2522,82 @@ async fn bot_live_selected_runtime() {
             .await
             .unwrap();
         isolated.shutdown(handle).await.unwrap();
+        return;
+    }
+    if stream_test {
+        let dir = tempfile::tempdir().unwrap();
+        let mut paths = Vec::new();
+        for (name, description) in [
+            (
+                "rain-desktop",
+                "RAIN-724: a weather notebook for gardeners. Charts daily rainfall.",
+            ),
+            (
+                "rain-app",
+                "A phone app that reminds gardeners to water seedlings.",
+            ),
+            (
+                "rain-server",
+                "A service that syncs rainfall records and computes monthly totals.",
+            ),
+        ] {
+            let path = dir.path().join(name);
+            std::fs::create_dir(&path).unwrap();
+            std::fs::write(path.join("README.md"), description).unwrap();
+            paths.push(path.display().to_string());
+        }
+        let request = agent_domain::CommandId::new();
+        let text = format!(
+            "{} 这个项目是做什么的？请读取三个目录中的 README.md，列出桌面端项目代号，再用三段文字分别说明三个使用场景。",
+            paths.join("\n")
+        );
+        bot(
+            &core,
+            json!({"action":"send","version":1,"requestId":request,"text":text}),
+        )
+        .await
+        .unwrap();
+        let started = std::time::Instant::now();
+        let mut previews = Vec::new();
+        let mut inspecting = false;
+        let inbox = loop {
+            let page = bot(&core, json!({"action":"inbox"})).await.unwrap();
+            if page["pending"] == false {
+                break page;
+            }
+            if !inspecting && page["stream"]["tool"] == "inspect_project" {
+                inspecting = true;
+                eprintln!("inspecting at {:?}", started.elapsed());
+            }
+            if let Some(text) = page["stream"]["text"].as_str().filter(|s| !s.is_empty()) {
+                assert_eq!(page["stream"]["requestId"], json!(request));
+                assert_eq!(page["stream"]["orchestrator"], provider);
+                if previews.last().map(String::as_str) != Some(text) {
+                    if previews.is_empty() {
+                        eprintln!("first preview at {:?}", started.elapsed());
+                    }
+                    previews.push(text.to_owned());
+                }
+            }
+            assert!(started.elapsed().as_secs() < 180);
+            tokio::time::sleep(std::time::Duration::from_millis(120)).await;
+        };
+        assert!(inbox.get("stream").is_none());
+        let reply = &inbox["items"][0]["data"]["response"];
+        let text = reply["text"].as_str().unwrap_or_else(|| panic!("{reply}"));
+        let prefixes = previews
+            .iter()
+            .filter(|s| s.len() < text.len() && text.starts_with(s.as_str()))
+            .count();
+        eprintln!(
+            "finished at {:?}, {prefixes} distinct partial answers, {} characters",
+            started.elapsed(),
+            text.chars().count()
+        );
+        assert!(
+            inspecting && text.contains("RAIN-724") && prefixes >= 2,
+            "{reply}"
+        );
         return;
     }
     if std::env::var_os("DOGCODES_BOT_TEST_CHAT").is_some() {
@@ -2761,4 +2839,71 @@ async fn workflow_does_not_dispatch_when_a_granted_device_is_disabled() {
     let w = finish(&core, &id).await;
     assert_eq!(w.status, Status::NeedsAttention);
     assert!(driver.received_requests().await.is_empty());
+}
+
+#[tokio::test]
+async fn bot_completion_is_recovered_once_and_cancelled_work_never_wakes() {
+    use agent_core::{AppendRequest, CoreRepository};
+    use agent_protocol::{NewEvent, StreamRef, StreamType};
+    use serde_json::json;
+    use sha2::{Digest, Sha256};
+    let store = Arc::new(SqliteStore::open_in_memory().unwrap());
+    let (core, _, plan) = setup(&store).await;
+    let hash = hex::encode(Sha256::digest(json!(plan).to_string().as_bytes()));
+    for cancel in [true, false] {
+        let id = WorkflowId::new();
+        let w = core
+            .start_workflow(&id, ActorRef::LocalUser, plan.clone())
+            .await
+            .unwrap();
+        if cancel {
+            core.control_workflow(&id, w.version, Control::Cancel)
+                .await
+                .unwrap();
+        } else {
+            assert_eq!(finish(&core, &id).await.status, Status::Completed);
+        }
+        // A stale profile must consume the return without sending any
+        // reports to a new provider, even after a restart.
+        store
+            .append(AppendRequest {
+                command_id: agent_domain::CommandId::new(),
+                idempotency_key: format!("fixture-{id}"),
+                request_fingerprint: None,
+                expected_stream_version: None,
+                artifacts: vec![],
+                events: vec![NewEvent::hub(
+                    StreamRef {
+                        stream_type: StreamType::System,
+                        stream_id: "global-bot-chat".into(),
+                    },
+                    "bot.reply",
+                    json!({"profileVersion":42,"response":{"wake":{"id":id,"plan":hash}}}),
+                )],
+            })
+            .await
+            .unwrap();
+    }
+    store.rebuild_projections().unwrap();
+    assert_eq!(store.pending_bot_returns().await.unwrap().len(), 1);
+    let reopened = Arc::new(Core::new(store.clone()));
+    reopened.reconcile_workflows().await.unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(3), async {
+        while !store.pending_bot_returns().await.unwrap().is_empty() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    store.rebuild_projections().unwrap();
+    assert!(store.pending_bot_returns().await.unwrap().is_empty());
+    let inbox = wait_bot(&reopened).await;
+    let rows = inbox["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|row| row["event"] == "bot.summary")
+        .collect::<Vec<_>>();
+    assert_eq!(rows.len(), 1);
+    assert!(rows[0]["data"]["text"].is_null());
 }

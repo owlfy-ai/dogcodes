@@ -1797,6 +1797,9 @@ impl AgentDriver for ClaudeDriver {
         self.create_planning_session(directory, model, thinking, system, None)
             .await
     }
+    fn reusable_planning_session(&self) -> bool {
+        self.supports_planning_mcp()
+    }
     fn supports_planning_mcp(&self) -> bool {
         self.execution_target().is_local()
     }
@@ -1965,6 +1968,31 @@ impl AgentDriver for ClaudeDriver {
         workspace: Option<&str>,
     ) -> Result<driver_api::ModelCatalog, DriverError> {
         models::read(self, workspace).await
+    }
+    async fn create_task_session(
+        &self,
+        worker: bool,
+        request: SessionRequest,
+        model: Option<&str>,
+        thinking: Option<&str>,
+    ) -> Result<SessionHandle, DriverError> {
+        // Interactive plan mode exposes ExitPlanMode, which asks for
+        // write permission instead of returning the investigation result.
+        if worker
+            && request.permission_mode.as_deref() == Some("plan")
+            && request.app_mcps.is_empty()
+        {
+            return self
+                .restricted_session(
+                    &request.working_directory,
+                    &request.additional_directories,
+                    "plan",
+                    model,
+                    thinking,
+                )
+                .await;
+        }
+        self.create_selected_session(request, model, thinking).await
     }
     async fn create_selected_session(
         &self,

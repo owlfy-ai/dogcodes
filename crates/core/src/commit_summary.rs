@@ -85,15 +85,16 @@ pub(super) async fn run_text_session(
     lifetime: Option<std::sync::Arc<dyn crate::AnalysisLifetime>>,
     purpose: TextPurpose,
 ) -> Result<String, String> {
-    run_text_session_typed(driver, prompt, model, lifetime, purpose)
+    run_text_session_typed(driver, prompt, model, lifetime, purpose, None, None)
         .await
         .map_err(|e| match e {
-            TextError::Quota(_) => "backendText.m51c64e3f".into(),
+            TextError::Stale | TextError::Quota(_) => "backendText.m51c64e3f".into(),
             TextError::Other(s) => s,
         })
 }
 
 pub(super) enum TextError {
+    Stale,
     Quota(Option<i64>),
     Other(String),
 }
@@ -124,19 +125,29 @@ pub(super) async fn run_text_session_typed(
     model: Option<&str>,
     lifetime: Option<std::sync::Arc<dyn crate::AnalysisLifetime>>,
     purpose: TextPurpose,
+    preview: Option<&std::sync::Mutex<SummaryText>>,
+    mut resident: Option<&mut Option<crate::auxiliary_session::Session>>,
 ) -> Result<String, TextError> {
     let requested = model.map(str::to_owned);
     let images = match &purpose {
         TextPurpose::Bot { images, .. } => images.clone(),
         TextPurpose::Commit { .. } => vec![],
     };
-    let driver = if matches!(purpose, TextPurpose::Bot { .. }) {
-        driver.orchestrator_driver()
+    let prior = resident.as_mut().and_then(|slot| slot.take());
+    let warm = prior.is_some();
+    let driver = if let Some(session) = &prior {
+        session.driver()
+    } else if matches!(purpose, TextPurpose::Bot { .. }) {
+        driver
+            .orchestrator_driver()
+            .map_err(|e| e.to_string())?
+            .unwrap_or(driver)
     } else {
-        driver.independent_session_driver()
-    }
-    .map_err(|e| e.to_string())?
-    .unwrap_or(driver);
+        driver
+            .independent_session_driver()
+            .map_err(|e| e.to_string())?
+            .unwrap_or(driver)
+    };
     let planning = matches!(
         &purpose,
         TextPurpose::Bot {
@@ -144,71 +155,75 @@ pub(super) async fn run_text_session_typed(
             ..
         }
     ) && driver.supports_planning_mcp();
-    let mut session = crate::auxiliary_session::Session::start(
-        driver.clone(),
-        lifetime,
-        crate::auxiliary_session::Purpose::Summary,
-        move |driver, cwd, start| async move {
-            let thinking = match &purpose {
-                TextPurpose::Commit { thinking } => thinking,
-                TextPurpose::Bot {
-                    system,
-                    thinking,
-                    server,
-                    ..
-                } => {
-                    start.check()?;
-                    // The runtime validated the exact installation's model catalog.
-                    // A fresh ACP process must start in its isolated profile first.
-                    return driver
-                        .create_planning_session(
-                            &cwd,
-                            requested.as_deref(),
-                            thinking.as_deref(),
-                            system,
-                            server.as_ref(),
-                        )
-                        .await
-                        .map_err(|e| e.to_string());
-                }
-            };
-            // Catalog and creation stay owned after their observer stops waiting.
-            // Only select thinking values advertised for the native default.
-            let catalog = driver
-                .model_catalog_for(None)
-                .await
-                .map_err(|e| e.to_string())?;
-            start.check()?;
-            // A chosen model no longer offered falls back to the native default.
-            let model = requested
-                .as_ref()
-                .filter(|id| catalog.models.iter().any(|model| &model.id == *id))
-                .cloned()
-                .or_else(|| catalog.default_model.clone());
-            let lowest = model
-                .as_ref()
-                .and_then(|id| catalog.models.iter().find(|option| &option.id == id))
-                .and_then(|option| lowest_thinking(&option.thinking_options));
-            let thinking = thinking
-                .as_deref()
-                .filter(|_| model == requested)
-                .or(lowest);
-            driver
-                .create_selected_session(
-                    SessionRequest {
-                        app_mcps: vec![],
-                        permission_mode: None,
-                        additional_directories: vec![],
-                        working_directory: cwd,
-                    },
-                    model.as_deref(),
-                    thinking,
-                )
-                .await
-                .map_err(|e| e.to_string())
-        },
-    )
-    .await?;
+    let mut session = if let Some(previous) = prior {
+        previous
+    } else {
+        crate::auxiliary_session::Session::start(
+            driver.clone(),
+            lifetime,
+            crate::auxiliary_session::Purpose::Summary,
+            move |driver, cwd, start| async move {
+                let thinking = match &purpose {
+                    TextPurpose::Commit { thinking } => thinking,
+                    TextPurpose::Bot {
+                        system,
+                        thinking,
+                        server,
+                        ..
+                    } => {
+                        start.check()?;
+                        // The runtime validated the exact installation's model catalog.
+                        // A fresh ACP process must start in its isolated profile first.
+                        return driver
+                            .create_planning_session(
+                                &cwd,
+                                requested.as_deref(),
+                                thinking.as_deref(),
+                                system,
+                                server.as_ref(),
+                            )
+                            .await
+                            .map_err(|e| e.to_string());
+                    }
+                };
+                // Catalog and creation stay owned after their observer stops waiting.
+                // Only select thinking values advertised for the native default.
+                let catalog = driver
+                    .model_catalog_for(None)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                start.check()?;
+                // A chosen model no longer offered falls back to the native default.
+                let model = requested
+                    .as_ref()
+                    .filter(|id| catalog.models.iter().any(|model| &model.id == *id))
+                    .cloned()
+                    .or_else(|| catalog.default_model.clone());
+                let lowest = model
+                    .as_ref()
+                    .and_then(|id| catalog.models.iter().find(|option| &option.id == id))
+                    .and_then(|option| lowest_thinking(&option.thinking_options));
+                let thinking = thinking
+                    .as_deref()
+                    .filter(|_| model == requested)
+                    .or(lowest);
+                driver
+                    .create_selected_session(
+                        SessionRequest {
+                            app_mcps: vec![],
+                            permission_mode: None,
+                            additional_directories: vec![],
+                            working_directory: cwd,
+                        },
+                        model.as_deref(),
+                        thinking,
+                    )
+                    .await
+                    .map_err(|e| e.to_string())
+            },
+        )
+        .await?
+    };
     let handle = session.handle().clone();
     let cwd = session.directory().to_string_lossy().into_owned();
     let result = tokio::time::timeout(std::time::Duration::from_mins(2), async {
@@ -221,6 +236,10 @@ pub(super) async fn run_text_session_typed(
             prompt,
         };
         let mut stream = match driver.prompt(&handle, request.clone()).await {
+            Err(
+                driver_api::DriverError::SessionMissing(_)
+                | driver_api::DriverError::Disconnected(_),
+            ) if warm => return Err(TextError::Stale),
             // Refused before the turn began, so the same session can still answer.
             Err(driver_api::DriverError::CapabilityUnavailable(_))
                 if !request.attachments.is_empty() =>
@@ -231,9 +250,18 @@ pub(super) async fn run_text_session_typed(
             }
             other => other?,
         };
-        let mut text = SummaryText::default();
+        let local = std::sync::Mutex::default();
+        let buffer = preview.unwrap_or(&local);
         while let Some(event) = stream.next().await {
-            match event? {
+            let mut text = buffer.lock().expect("text session");
+            let event = event?;
+            if matches!(
+                event,
+                DriverEvent::TextDelta { .. } | DriverEvent::Presentation { .. }
+            ) {
+                text.notify();
+            }
+            match event {
                 DriverEvent::TextDelta { text: delta, .. } => {
                     text.push_legacy(&delta)?;
                 }
@@ -249,6 +277,9 @@ pub(super) async fn run_text_session_typed(
                     }
                     match data["type"].as_str() {
                         Some("message") => text.push_message(item_id, &data)?,
+                        Some("tool") if planning && data["name"] == "inspect_project" => {
+                            text.reading_project = true;
+                        }
                         Some("tool") if !planning => {
                             return Err("backendText.m8d6fff46".into());
                         }
@@ -281,7 +312,11 @@ pub(super) async fn run_text_session_typed(
     })
     .await
     .unwrap_or_else(|_| Err("backendText.m51d71498".into()));
-    if let Some(cleanup) = session.cleanup(result.is_err()) {
+    if result.is_ok()
+        && let Some(slot) = resident
+    {
+        *slot = Some(session);
+    } else if let Some(cleanup) = session.cleanup(result.is_err()) {
         cleanup.await.map_err(|_| "backendText.m2f36e562")??;
     }
     result
@@ -290,14 +325,35 @@ pub(super) async fn run_text_session_typed(
 // ACP adapters publish normalized messages rather than the legacy TextDelta stream.
 // Keep snapshots separate from deltas, and do not duplicate providers that publish both.
 #[derive(Default)]
-struct SummaryText {
+pub(super) struct SummaryText {
+    changes: Option<tokio::sync::watch::Sender<u64>>,
+    pub(super) reading_project: bool,
     legacy: String,
     messages: std::collections::BTreeMap<String, String>,
     order: Vec<String>,
     seen: std::collections::HashSet<String>,
 }
 impl SummaryText {
+    pub(super) fn observed() -> Self {
+        Self {
+            changes: Some(tokio::sync::watch::channel(0).0),
+            ..Default::default()
+        }
+    }
+    pub(super) fn notify(&self) {
+        if let Some(tx) = &self.changes {
+            tx.send_modify(|v| *v += 1);
+        }
+    }
+    pub(super) fn revision(&self) -> u64 {
+        self.changes.as_ref().map_or(0, |tx| *tx.borrow())
+    }
+    pub(super) fn subscribe(&self) -> Option<tokio::sync::watch::Receiver<u64>> {
+        self.changes.as_ref().map(|tx| tx.subscribe())
+    }
+
     fn push_legacy(&mut self, delta: &str) -> Result<(), String> {
+        self.reading_project = false;
         self.legacy.push_str(delta);
         self.check_size()
     }
@@ -307,6 +363,7 @@ impl SummaryText {
         {
             return Ok(());
         }
+        self.reading_project = false;
         if !self.messages.contains_key(&item_id) {
             self.order.push(item_id.clone());
         }
@@ -330,17 +387,22 @@ impl SummaryText {
             Ok(())
         }
     }
-    fn finish(self) -> Result<String, String> {
-        let text = if self.legacy.trim().is_empty() {
+    pub(super) fn snapshot(&self) -> String {
+        if self.check_size().is_err() {
+            return String::new();
+        }
+        if self.legacy.trim().is_empty() {
             self.order
                 .iter()
-                .filter_map(|id| self.messages.get(id))
-                .cloned()
+                .filter_map(|id| self.messages.get(id).map(String::as_str))
                 .collect::<Vec<_>>()
                 .join("\n")
         } else {
-            self.legacy
-        };
+            self.legacy.clone()
+        }
+    }
+    fn finish(&self) -> Result<String, String> {
+        let text = self.snapshot();
         if text.trim().is_empty() {
             Err("backendText.m534cad54".into())
         } else {

@@ -1,0 +1,91 @@
+//! One local chat owns one native planning handle. The Bot turn gate
+//! serializes checkout. An idle endpoint never serves or queues RPCs.
+use super::{bot::fingerprint, runtime::OrchestratorRuntime, tools::Turn};
+use crate::auxiliary_session::Session;
+use serde_json::json;
+use std::{
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+use tokio::{net::TcpListener, sync::oneshot};
+
+type Return = oneshot::Sender<Resident>;
+#[derive(Default, Clone)]
+pub(super) struct Slot(Arc<Mutex<Option<oneshot::Sender<Return>>>>);
+
+pub(super) struct Resident {
+    pub session: Option<Session>,
+    pub listener: TcpListener,
+    pub server: driver_api::AppMcp,
+    pub _directory: tempfile::TempDir,
+    pub owner: Arc<dyn driver_api::AgentDriver>,
+    pub binding: String,
+}
+
+pub(super) fn binding(turn: &Turn<'_>, runtime: &OrchestratorRuntime, system: &str) -> String {
+    let projects = turn
+        .projects
+        .iter()
+        .map(|p| {
+            json!([
+                (!p.temporary).then_some(&p.id),
+                p.version,
+                p.key,
+                p.root,
+                p.target,
+                p.supplied
+            ])
+        })
+        .collect::<Vec<_>>();
+    let agents = turn
+        .agents
+        .iter()
+        .map(|a| (&a.key, &a.executor, &a.projects))
+        .collect::<Vec<_>>();
+    fingerprint(&json!([
+        agents,
+        system,
+        runtime.executor,
+        runtime.model,
+        runtime.thinking,
+        projects,
+        turn.scope,
+        turn.selected.map(|w| &w.id),
+        turn.prompt["autonomy"],
+        turn.prompt["referenceNotes"]
+    ]))
+}
+
+impl Slot {
+    pub fn clear(&self) {
+        self.0.lock().expect("Bot session").take();
+    }
+
+    pub async fn take(&self, binding: &str, runtime: &OrchestratorRuntime) -> Option<Resident> {
+        let checkout = self.0.lock().expect("Bot session").take()?;
+        let (tx, rx) = oneshot::channel();
+        checkout.send(tx).ok()?;
+        let idle = rx.await.ok()?;
+        (idle.binding == binding && Arc::ptr_eq(&idle.owner, &runtime.driver)).then_some(idle)
+    }
+
+    pub fn park(&self, idle: Resident) {
+        let (tx, mut rx) = oneshot::channel::<Return>();
+        *self.0.lock().expect("Bot session") = Some(tx);
+        tokio::spawn(async move {
+            let expiry = tokio::time::sleep(Duration::from_secs(300));
+            tokio::pin!(expiry);
+            loop {
+                tokio::select! {
+                    biased;
+                    _ = &mut expiry => break,
+                    stale = idle.listener.accept() => if stale.is_err() {break},
+                    next = &mut rx => {
+                        if let Ok(next) = next {let _ = next.send(idle);}
+                        break;
+                    }
+                }
+            }
+        });
+    }
+}

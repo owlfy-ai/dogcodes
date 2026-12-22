@@ -2,6 +2,7 @@
 mod api;
 mod attachments;
 mod bot;
+pub(crate) use bot::BotTurn;
 pub mod coordinator;
 pub use api::WorkflowCall;
 pub use bot::{Autonomy, BotCall, BotListing, BotProfile};
@@ -26,6 +27,8 @@ pub mod project;
 mod publish;
 mod review;
 pub use review::ReviewNote;
+mod resident;
+mod returns;
 mod routing;
 mod runtime;
 pub use runtime::Takeover;

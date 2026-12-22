@@ -179,7 +179,7 @@ impl Core {
             }
         );
         let reply = workflow::mcp::Draft::coordinating(w)
-            .invoke(self, &mut runtime, &payload, system, None)
+            .invoke(self, &mut runtime, &payload, system, None, None)
             .await?;
         let workflow::mcp::Outcome::Decision(decision) = reply else {
             return Ok(None);

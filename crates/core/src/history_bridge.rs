@@ -691,7 +691,13 @@ fn remote_query(address: &str, token: &str, query: Value) -> Result<Value, Strin
         std::net::TcpStream::connect_timeout(&address, std::time::Duration::from_secs(2))
             .map_err(|_| "history unavailable")?;
     stream
-        .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+        .set_read_timeout(Some(std::time::Duration::from_secs(
+            if query["method"] == "tools/call" {
+                90
+            } else {
+                5
+            },
+        )))
         .map_err(|_| "history unavailable")?;
     stream
         .set_write_timeout(Some(std::time::Duration::from_secs(5)))

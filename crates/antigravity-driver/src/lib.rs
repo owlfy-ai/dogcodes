@@ -1278,6 +1278,9 @@ impl AgentDriver for AntigravityDriver {
         }
         driver_api::attachments::deliver_to_target(&self.executable.target, items).await
     }
+    fn reusable_planning_session(&self) -> bool {
+        self.supports_planning_mcp()
+    }
     fn supports_planning_mcp(&self) -> bool {
         self.acp
             .as_ref()

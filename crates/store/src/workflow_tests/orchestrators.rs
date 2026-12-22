@@ -76,6 +76,14 @@ def answer(text):
   if agent=='codebuddy':assert '--no-session-persistence' in args and arg('--tools')==''
   assert 'SECRET_PERSONA' in Path(arg('--system-prompt-file')).read_text()
  data=json.loads(text)
+ if agent=='grok':
+  marker=Path(__file__).with_suffix('.native')
+  if data['user']=='follow':
+   assert 'conversation' not in data and arg('--resume')==marker.read_text()
+  else:
+   assert not data['conversation']
+   if marker.exists():assert marker.read_text()!=arg('--session-id')
+   marker.write_text(arg('--session-id'))
  if agent=='antigravity' and data['user']=='startup':
   return '⚠ failed to construct executor: failed to resolve components: unknown component'
  if agent=='antigravity' and data['user'] in ['catalog','foreign','persistent']:
@@ -110,19 +118,32 @@ def answer(text):
       toolCall=dict(toolCallId='denied',title='Denied'),options=[dict(optionId='go',name='Approve',kind='allow_once')])))
   return 'ignored'
  key=data['agents'][0]['key']
- if not data['toolResults']:
-  ping(endpoint,'list_models',dict(agents=[key]))
-  return 'queued'
- assert 'chosen' in [m['id'] for m in data['toolResults'][0]['result'][key]]
+ assert not data['toolResults']
+ models=ping(endpoint,'list_models',dict(agents=[key]))
+ assert 'chosen' in [m['id'] for m in models[key]]
  return 'RESULT-251'
 if agent=='grok' and '-p' in args:
  if probe:
   assert arg('--tools')=='' and arg('--permission-mode')=='dontAsk' and arg('--allow')=='mcp__dogcodes_orchestrator__*'
-  cfg=Path('.grok/config.toml').read_text()
+  home=Path(os.environ['GROK_HOME'])
+  assert home.name.startswith('dogcodes-grok-') and home.stat().st_mode & 0o077 == 0
+  assert '--trust' not in args and not Path('.grok/config.toml').exists()
+  cfg=(home/'config.toml').read_text()
   ping(json.loads(cfg.split('args = ')[1].splitlines()[0]))
  else:assert arg('--tools')=='' and arg('--deny')=='*' and arg('--max-turns')=='1'
  assert arg('--model')=='chosen' and arg('--reasoning-effort')=='low'
- out(dict(text=answer(sys.stdin.read()),stopReason='end_turn'))
+ assert arg('--output-format')=='streaming-json'
+ text=answer(sys.stdin.read())
+ out(dict(type='thought',data='PRIVATE'))
+ out(dict(type='text',data=text[:3]))
+ if text=='RESULT-251':
+  import time
+  for i in range(500):
+   if Path(__file__).with_suffix('.release').exists():break
+   time.sleep(.01)
+  else:sys.exit(1)
+ out(dict(type='text',data=text[3:]))
+ out(dict(type='end',stopReason='end_turn'))
  sys.exit(0)
 for line in sys.stdin:
  req=json.loads(line)
@@ -211,7 +232,31 @@ async fn bot_drivers_use_private_sessions_and_complete_the_core_tool_loop() {
                 continue;
             }
             bot(&core,json!({"action":"send","requestId":agent_domain::CommandId::new(),"version":1,"text":text})).await.unwrap();
+            if provider == "grok" {
+                // The peer will not finish until the first delta has crossed
+                // the same incremental inbox boundary used by BotHome.
+                tokio::time::timeout(std::time::Duration::from_secs(10), async {
+                    let mut cursor = 0;
+                    loop {
+                        let page = bot(&core, json!({"action":"inbox","after":cursor}))
+                            .await
+                            .unwrap();
+                        assert_eq!(page["pending"], true, "{page}");
+                        assert!(!page.to_string().contains("PRIVATE"));
+                        cursor = page["cursor"].as_u64().unwrap();
+                        if page["stream"]["text"] == "RES" {
+                            assert_eq!(page["stream"]["orchestrator"], "grok");
+                            std::fs::write(root.path().join("grok.release"), "").unwrap();
+                            break;
+                        }
+                        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                    }
+                })
+                .await
+                .unwrap();
+            }
             let inbox = wait_bot(&core).await;
+            assert!(inbox.get("stream").is_none());
             let response = &inbox["items"][0]["data"]["response"];
             if text == "catalog" {
                 assert_eq!(response["text"], "RESULT-251", "{provider} {response}");
@@ -219,7 +264,7 @@ async fn bot_drivers_use_private_sessions_and_complete_the_core_tool_loop() {
                 assert_eq!(response["tools"], json!(["list_models"]));
                 assert_eq!(
                     response["planningTools"],
-                    json!(["list_agents", "list_models", "list_agents"]),
+                    json!(["list_agents", "list_models"]),
                     "{provider}"
                 );
             } else if text == "startup" {
@@ -230,6 +275,24 @@ async fn bot_drivers_use_private_sessions_and_complete_the_core_tool_loop() {
                     response["error"], "unavailable",
                     "{provider} {text} {response}"
                 );
+            }
+        }
+        if provider == "grok" {
+            for text in ["follow", "fresh"] {
+                if text == "fresh" {
+                    bot(
+                        &core,
+                        json!({"action":"reset","requestId":agent_domain::CommandId::new()}),
+                    )
+                    .await
+                    .unwrap();
+                }
+                bot(&core,json!({"action":"send","requestId":agent_domain::CommandId::new(),"version":1,"text":text})).await.unwrap();
+                let page = wait_bot(&core).await;
+                let reply = &page["items"][0]["data"]["response"];
+                assert_eq!(reply["text"], "RESULT-251", "{page}");
+                assert_eq!(reply["reusedSession"], text == "follow");
+                assert_eq!(reply["inferences"], 1);
             }
         }
         if provider == "muse" {

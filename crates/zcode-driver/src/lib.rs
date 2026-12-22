@@ -1374,6 +1374,9 @@ impl AgentDriver for ZcodeDriver {
         self.create_planning_session(directory, model, thinking, system, None)
             .await
     }
+    fn reusable_planning_session(&self) -> bool {
+        self.supports_planning_mcp()
+    }
     fn supports_planning_mcp(&self) -> bool {
         self.execution_target().is_local()
     }

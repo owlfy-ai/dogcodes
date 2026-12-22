@@ -721,6 +721,50 @@ it("resets the model and effort together when restoring automatic orchestration"
   });
 });
 
+it("streams only the active Bot answer and replaces it with one durable Markdown reply", async () => {
+  vi.useFakeTimers();
+  try {
+    const { client, workflow } = homeClient();
+    const api = workflow.getMockImplementation()!;
+    const user = { event: "bot.user", sequence: 1, at: 10, data: { requestId: "current", text: "这个项目做什么？" } };
+    const reply = { event: "bot.reply", sequence: 2, at: 11, data: {
+      requestId: "current", name: "DogCodes", response: { text: "**天气**记录工具", orchestrator: "grok" },
+    } };
+    let stream = { revision: 1, requestId: "old", orchestrator: "grok", text: "旧回答", tool: "inspect_project" };
+    let done = false;
+    workflow.mockImplementation(async (call) => {
+      const req = call.request as { action: string; after: number } | undefined;
+      if (req?.action === "wait_reply") return null;
+      if (req?.action !== "inbox") return api(call);
+      return { items: done ? [reply] : req.after ? [] : [user], cursor: done ? 2 : 1, pending: !done, more: false, stream };
+    });
+    const tick = () => act(async () => { await vi.advanceTimersByTimeAsync(350); });
+    await act(async () => root.render(<WorkflowAssistant client={client} projects={projects} onOpenTask={vi.fn()} />));
+    expect(host.textContent).not.toContain("旧回答");
+    stream = { ...stream, requestId: "current", text: "" };
+    await tick();
+    expect(host.querySelector(".bot-thinking")?.textContent).toContain("探索项目");
+    expect(workflow).toHaveBeenCalledWith(expect.objectContaining({
+      request: { action: "wait_reply", requestId: "current", revision: 1 },
+    }));
+    stream = { ...stream, revision: 2, text: "**天气**" };
+    await tick();
+    expect(host.querySelector(".bot-thinking")).toBeNull();
+    expect(host.querySelector(".bot-reply[aria-busy=true] strong")?.textContent).toBe("天气");
+    stream = { ...stream, orchestrator: "codex", text: "接手回答" };
+    await tick();
+    expect(host.querySelector(".bot-reply")?.textContent).toContain("Codex");
+    expect(host.querySelector(".bot-reply")?.textContent).not.toContain("天气");
+    done = true;
+    await tick();
+    expect(host.querySelectorAll(".bot-reply")).toHaveLength(1);
+    expect(host.querySelector(".bot-reply")?.textContent).toContain("天气记录工具");
+    expect(host.querySelector(".bot-reply[aria-busy=true]")).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it("shows only the current draft, grouping parallel steps before their consumer", async () => {
   const { render, add } = inlineRun(true, [], true);
   add("bot.user", { requestId: "current", text: "核查" });
@@ -1203,6 +1247,18 @@ it("retries a failed read from the report header without adding a button below t
   await click(trigger);
   expect(host.querySelector(".br-reports [role=alert]")).toBeNull();
   expect(host.querySelector(".br-full strong")?.textContent).toBe("完成");
+});
+
+it("attaches a completed Bot synthesis to its task without repeating the request", async () => {
+  const { flow, add, step, render } = inlineRun(false);
+  add("bot.reply", { name: "Milo", response: { dispatch: { id: flow.id, plan: flow.plan } } });
+  for (const node of ["n0", "n1"]) step(node, { state: "succeeded" });
+  flow.status = "completed";
+  add("bot.summary", { workflowId: flow.id, text: "**结论** 已核实" });
+  await render();
+  expect(host.querySelectorAll(".br-synthesis")).toHaveLength(1);
+  expect(host.querySelector(".br-synthesis strong")?.textContent).toBe("结论");
+  expect(host.textContent).not.toContain("请助手汇总");
 });
 
 it("keeps independent results together and only drafts a request for synthesis", async () => {

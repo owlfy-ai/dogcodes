@@ -712,6 +712,11 @@ pub trait AgentDriver: Send + Sync {
         self.create_tool_free_session(directory, model, Some(system))
             .await
     }
+    /// Only adapters that can accept another prompt on the exact same
+    /// scoped planning handle may keep a local chat warm.
+    fn reusable_planning_session(&self) -> bool {
+        false
+    }
     /// A single host-issued planning capability, never the worker's MCP collection.
     /// A driver must opt in to receive planning requests.
     fn supports_planning_mcp(&self) -> bool {
@@ -920,6 +925,18 @@ pub trait AgentDriver: Send + Sync {
                 .collect(),
             default_model: None,
         })
+    }
+    /// A worker produces a terminal report rather than an interactive
+    /// planning conversation. Adapters can restrict the native tool set.
+    async fn create_task_session(
+        &self,
+        worker: bool,
+        request: SessionRequest,
+        model: Option<&str>,
+        thinking: Option<&str>,
+    ) -> Result<SessionHandle, DriverError> {
+        let _ = worker;
+        self.create_selected_session(request, model, thinking).await
     }
     async fn create_selected_session(
         &self,

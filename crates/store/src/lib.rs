@@ -578,6 +578,22 @@ impl CoreRepository for SqliteStore {
         }
         Ok(found)
     }
+    async fn pending_bot_returns(&self) -> Result<Vec<EventEnvelope>, RepositoryError> {
+        let db = self.connection.lock().map_err(poison_error)?;
+        let mut query=db.prepare("SELECT e.sequence,event_id,stream_type,stream_id,stream_version,
+            event_type,schema_version,occurred_at,recorded_at,correlation_id,causation_id,source_json,payload_json,extensions_json
+            FROM events e JOIN workflows w ON w.id=json_extract(e.payload_json,'$.response.wake.id')
+            WHERE e.stream_type='system' AND e.event_type='bot.reply' AND w.active=0
+            AND json_extract(w.state_json,'$.status')='completed'
+            AND e.stream_id='global-bot-chat'||ifnull(':'||json_extract(w.state_json,'$.plan.botId'),'')
+            AND NOT EXISTS(SELECT 1 FROM command_dedup d WHERE d.idempotency_key=
+            'bot:return:'||w.id||':'||json_extract(w.state_json,'$.version')||ifnull(':'||json_extract(w.state_json,'$.plan.botId'),''))").map_err(storage_error)?;
+        query
+            .query_map([], row_to_event)
+            .map_err(storage_error)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(storage_error)
+    }
     async fn bot_events(
         &self,
         owner: Option<&str>,
