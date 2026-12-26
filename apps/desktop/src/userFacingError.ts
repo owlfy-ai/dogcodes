@@ -1,7 +1,11 @@
 import { getGlobalResolvedLanguage, translate as t } from "./i18n";
 import { displayBackendText } from "./backendText";
+/** Carries text already written for the user, in their language. */
+export class UserFacingError extends Error {}
+
 /** Keep actionable product messages, without exposing transport errors or stack traces. */
 export function userFacingError(cause: unknown, fallback: string): string {
+  if (cause instanceof UserFacingError) return cause.message;
   const message = cause instanceof Error ? cause.message : typeof cause === "string" ? cause : "";
   const known = displayBackendText(message);
   if (known !== message) return known;

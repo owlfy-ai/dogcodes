@@ -4,11 +4,13 @@ import type { CoreClient, ExecutorRef } from "@dogcodes/protocol";
 import { executorKey } from "../agentOptions";
 import { enabledAgents, useAgentPreferences } from "../agentPreferences";
 import { AgentIcon, providerLabel } from "../agentPresentation";
-import { useI18n } from "../i18n";
-import { botCopy } from "../i18n/bot";
+import { showContextMenu, type ContextMenuEntry } from "../ContextMenu";
+import { UserFacingError } from "../userFacingError";
+import { useI18n, type ResolvedLanguage } from "../i18n";
+import { botCopy, botFailure } from "../i18n/bot";
 import { assistantCopy } from "../i18n/workflowAssistant";
 import { FloatingPopover } from "../FloatingPopover";
-import type { Settings } from "./BotSettings";
+import { BotSettings, type Settings } from "./BotSettings";
 import type { Workflow, WorkflowRequest } from "./types";
 
 import { BotAvatar } from "./BotAvatar";
@@ -21,6 +23,7 @@ const paths = {
   back: "M20 12H4m7-7-7 7 7 7",
   next: "m9 6 6 6-6 6",
   close: "m6 6 12 12M18 6 6 18",
+  more: "M5 12h.01M12 12h.01M19 12h.01",
 };
 export function BotIcon({ name }: { name: keyof typeof paths }) {
   return (
@@ -43,7 +46,7 @@ export function BotTools({ target, children }: { target?: HTMLElement | null; ch
   return target ? createPortal(content, target) : content;
 }
 
-type Identity = { id: string | null; name: string; avatar?: number | null };
+export type Identity = { id: string | null; name: string; avatar?: number | null };
 type BotSummary = { purpose: string; providerId: string | null; model: string | null };
 
 function summarizeProfile(profile?: Settings["profile"]): BotSummary {
@@ -62,19 +65,44 @@ export function botRequest(client: CoreClient, botId?: string | null): WorkflowR
     client.workflow!<T>(botId ? { type: "as_bot", botId, call } : call);
 }
 
-export function BotEntry({ client, active, name, onName, selected, open, create, createRef }: {
+/** A Bot's actions, the same wherever its name is right-clicked. */
+export function botActions(language: ResolvedLanguage, request: WorkflowRequest, on: {
+  chat: () => void; memory: () => void; settings: () => void | Promise<unknown>; disabled?: boolean;
+}): ContextMenuEntry[] {
+  const c = botCopy(language);
+  // The menu stays open while these run and shows this text if they fail.
+  const run = async (action: "home" | "export_template", failure: string) => {
+    try { await request({ type: "bot", request: { action } }); }
+    catch (cause) { throw new UserFacingError(botFailure(language, cause, failure)); }
+  };
+  return [
+    { label: c.reset, disabled: on.disabled, onSelect: on.chat },
+    "separator",
+    { label: c.settings, disabled: on.disabled, onSelect: on.settings },
+    { label: c.memory, onSelect: on.memory },
+    "separator",
+    { label: c.openHome, tooltip: c.homeHint, disabled: on.disabled, onSelect: () => run("home", c.homeError) },
+    { label: c.exportBot, tooltip: c.exportHint, disabled: on.disabled, onSelect: () => run("export_template", c.exportError) },
+  ];
+}
+
+export function BotEntry({ client, active, name, onName, selected, open, openChat, openMemory, create, createRef }: {
   client: CoreClient;
   active: boolean;
   name: string;
   selected: string | null;
   onName: (name: string) => void;
   open: (bot: Identity) => void;
+  /** Opens the Bot on a new chat. */
+  openChat: (bot: Identity) => void;
+  openMemory: (bot: Identity) => void;
   create: () => void;
   createRef?: RefObject<HTMLButtonElement | null>;
 }) {
   const { resolvedLanguage } = useI18n();
   const c = botCopy(resolvedLanguage);
   const preferences = useAgentPreferences();
+  const [editing, setEditing] = useState<{ bot: Identity; settings: Settings }>();
   const [revision, refresh] = useState(0);
   useEffect(() => {
     const update = () => refresh(n => n + 1);
@@ -126,6 +154,21 @@ export function BotEntry({ client, active, name, onName, selected, open, create,
     });
     return () => { alive = false; };
   }, [client, selected, revision, preferences, onName]);
+  const actions = (bot: Identity) => {
+    const request = botRequest(client, bot.id);
+    return botActions(resolvedLanguage, request, {
+      chat: () => openChat(bot),
+      memory: () => openMemory(bot),
+      settings: async () => {
+        try {
+          const settings = await request<Settings>({ type: "bot", request: { action: "profile" } });
+          setEditing({ bot, settings });
+        } catch (cause) {
+          throw new UserFacingError(botFailure(resolvedLanguage, cause, c.actionFailed));
+        }
+      },
+    });
+  };
   return (
     <section className="history-section bot-section" aria-label={c.bots}>
       <header className="history-section-header">
@@ -137,16 +180,19 @@ export function BotEntry({ client, active, name, onName, selected, open, create,
       {bots.map((bot) => <BotRow key={bot.id ?? "default"} client={client} botId={bot.id} avatar={bot.avatar ?? undefined}
         summary={summaries[bot.id ?? "default"]} automaticProvider={automaticProvider}
         active={active && selected === bot.id} name={selected === bot.id ? name : bot.name}
-        open={() => open(bot)} />)}
+        open={() => open(bot)} actions={() => actions(bot)} />)}
+      {editing && <BotSettings key={editing.bot.id ?? "default"} client={client} initial={editing.settings}
+        request={botRequest(client, editing.bot.id)} onClose={() => setEditing(undefined)} />}
     </section>
   );
 }
 
-function BotRow({ client, active, botId, name, open, avatar, summary, automaticProvider }: {
+function BotRow({ client, active, botId, name, open, actions, avatar, summary, automaticProvider }: {
   avatar?: number;
   summary?: BotSummary;
   automaticProvider?: string | null;
   client: CoreClient; active: boolean; botId: string | null; name: string; open: () => void;
+  actions: () => ContextMenuEntry[];
 }) {
   const { resolvedLanguage: lang } = useI18n(),
     c = botCopy(lang),
@@ -195,6 +241,7 @@ function BotRow({ client, active, botId, name, open, avatar, summary, automaticP
     ? status.running + " " + c.active
     : summary?.purpose || (agentId ? summary?.model ?? providerLabel(agentId, lang) : a.assistant);
   return (
+    <div className="bot-row" onContextMenu={(event) => showContextMenu(event, actions())}>
       <button type="button" className="bot-entry" aria-current={active ? "page" : undefined} onClick={open}>
         <BotAvatar avatar={avatar} />
         <span>
@@ -205,26 +252,21 @@ function BotRow({ client, active, botId, name, open, avatar, summary, automaticP
           </small>
         </span>
         {status.attention > 0 && <i />}
-        <BotIcon name="next" />
       </button>
+      <button type="button" className="bot-row-more" aria-haspopup="menu" aria-label={c.actions(name)} data-tooltip={c.actions(name)}
+        onClick={(event) => showContextMenu(event, actions(), event.currentTarget)}>
+        <BotIcon name="more" />
+      </button>
+    </div>
   );
 }
 
-export function BotMenu({
-  target,
-  name,
-  disabled,
-  edit,
-  memory,
-  recent,
-  more,
-  older,
-}: {
+/** The Bot's name above its chat. It switches between recent chats; a right click offers the Bot's actions. */
+export function BotTitle({ target, name, disabled, actions, recent, more, older }: {
   target?: HTMLElement | null;
   name: string;
   disabled: boolean;
-  edit: (trigger: HTMLButtonElement) => void;
-  memory: () => void;
+  actions: ContextMenuEntry[];
   recent: { id: number; label: string; current: boolean; select: () => void }[];
   more: boolean;
   older: () => void;
@@ -247,6 +289,11 @@ export function BotMenu({
     <div
       className="bot-menu"
       ref={root}
+      onContextMenu={(e) => {
+        if (e.target instanceof Element && e.target.closest(".bot-menu-list")) return;
+        toggle(false);
+        showContextMenu(e, actions);
+      }}
       onKeyDown={(e) => {
         if (e.key === "Escape") {
           toggle(false);
@@ -257,42 +304,29 @@ export function BotMenu({
         if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) toggle(false);
       }}
     >
-      <button
-        ref={button}
-        className="bot-menu-trigger"
-        aria-label={a.manage}
-        data-tooltip={a.manage}
-        aria-expanded={open}
-        onClick={() => toggle(!open)}
-      >
-        <strong>{name}</strong>
-        <BotIcon name="next" />
-      </button>
+      {recent.length > 0 || more ? (
+        <button
+          ref={button}
+          type="button"
+          className="bot-menu-trigger"
+          aria-label={name + " · " + a.recent}
+          data-tooltip={a.recent}
+          aria-expanded={open}
+          onClick={() => toggle(!open)}
+        >
+          <strong>{name}</strong>
+          <BotIcon name="next" />
+        </button>
+      ) : (
+        <h1 className="bot-title">{name}</h1>
+      )}
       {open && (
         <FloatingPopover placement="bottom" align="start" className="project-picker-menu bot-menu-list">
-          <button
-            disabled={disabled}
-            onClick={() => {
-              toggle(false);
-              edit(button.current!);
-            }}
-          >
-            <BotIcon name="settings" />
-            {c.settings}
-          </button>
-          <button
-            onClick={() => {
-              toggle(false);
-              memory();
-            }}
-          >
-            <BotIcon name="memory" />
-            {a.memory}
-          </button>
-          {(recent.length > 0 || more) && <small>{a.recent}</small>}
+          <small>{a.recent}</small>
           {recent.map((chat) => (
             <button
               key={chat.id}
+              type="button"
               aria-current={chat.current || undefined}
               disabled={disabled}
               onClick={() => {
@@ -306,7 +340,7 @@ export function BotMenu({
             </button>
           ))}
           {more && (
-            <button disabled={disabled} onClick={older}>
+            <button type="button" className="bot-menu-more" disabled={disabled} onClick={older}>
               {c.more}
             </button>
           )}

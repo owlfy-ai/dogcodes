@@ -4,7 +4,7 @@ import type { CoreClient, ProjectSummary, PromptAttachment, TaskSummary } from "
 import { ulid } from "ulid";
 import { RemoteTask, type RemoteProposal } from "./RemoteTask";
 import { BotAvatar } from "./BotAvatar";
-import { BotTools, BotIcon, BotMenu } from "./BotNavigation";
+import { BotTools, BotIcon, BotTitle, botActions } from "./BotNavigation";
 import { enabledAgents, readAgentPreferences } from "../agentPreferences";
 import { ProjectPicker } from "../ProjectPicker";
 import { SentPrompt } from "../composer/SentPrompt";
@@ -16,6 +16,7 @@ import { useVoiceDraft } from "../voiceDraft";
 import { AttachmentPreviews, SentAttachments, useAttachments, type Attachment } from "../attachments";
 import { AttachmentUploadRecovery } from "../AttachmentUploadRecovery";
 import { userFacingError } from "../userFacingError";
+import { InlineError } from "../InlineError";
 import { ConfirmDialog } from "../AppDialog";
 import { LoadingStatus } from "../LoadingStatus";
 import { MarkdownMessage } from "../MarkdownMessage";
@@ -23,11 +24,12 @@ import { useLoadingVisibility } from "../useLoadingVisibility";
 import { revealTimelineItem } from "../ConversationSearch";
 import { useI18n } from "../i18n";
 import { runCopy } from "../i18n/botRun";
-import { botCopy, dispatchIssue } from "../i18n/bot";
+import { botCopy, botFailure, dispatchIssue } from "../i18n/bot";
 import { assistantCopy } from "../i18n/workflowAssistant";
 import { pickCopy } from "../i18n/workflowDetail";
 import { AgentIcon, providerLabel } from "../agentPresentation";
 import { BotModelPicker, useBotRuntimes } from "./BotModelPicker";
+import { BotPermissionPicker } from "./BotPermissionPicker";
 import { BotSettings, type Settings } from "./BotSettings";
 import type { WorkflowNode, MemoryEntry, Plan, Workflow, WorkflowControl, WorkflowRequest } from "./types";
 import "./bot.css";
@@ -128,6 +130,8 @@ export function BotHome({
   page,
   reveal,
   onRevealed,
+  newChat,
+  onNewChat,
   text,
   setText,
 }: {
@@ -140,6 +144,9 @@ export function BotHome({
   /** A message found by search, possibly in an older chat or not loaded yet. */
   reveal?: { thread: number; sequence: number };
   onRevealed?: () => void;
+  /** Asked for from the sidebar: start a new chat once this one is loaded. */
+  newChat?: object;
+  onNewChat?: () => void;
   text: string;
   setText: React.Dispatch<React.SetStateAction<string>>;
   historyError: string;
@@ -165,7 +172,6 @@ export function BotHome({
     detail = pickCopy(resolvedLanguage);
   const [settings, setSettings] = useState<Settings | null>(null);
   const [editing, setEditing] = useState<"main" | "memory" | null>(null);
-  const editTrigger = useRef<HTMLButtonElement>(null);
   const memoryTrigger = useRef<HTMLButtonElement>(null);
   const [feed, setItems] = useState<Item[]>([]);
   const thread = feed.at(-1)?.thread ?? 0;
@@ -211,6 +217,13 @@ export function BotHome({
   const [inboxError, setInboxError] = useState("");
   const notice = error || profileError || inboxError || historyError;
   const [refresh, reload] = useState(0);
+  const [profileRevision, reloadProfile] = useState(0);
+  useEffect(() => {
+    // Settings can also be saved from the sidebar.
+    const update = () => reloadProfile((n) => n + 1);
+    window.addEventListener("dogcodes:bot-profile", update);
+    return () => window.removeEventListener("dogcodes:bot-profile", update);
+  }, []);
   const [confirm, setConfirm] = useState<Decision | null>(null);
 
   const [loading, setLoading] = useState(true);
@@ -297,7 +310,7 @@ export function BotHome({
         setProfileError("");
       } catch (e) {
         if (!active) return;
-        setProfileError(String(e));
+        setProfileError(botFailure(resolvedLanguage, e, c.actionFailed));
         timer = setTimeout(loadProfile, 5000);
       }
     }
@@ -306,7 +319,7 @@ export function BotHome({
       active = false;
       clearTimeout(timer);
     };
-  }, [request, refresh]);
+  }, [request, refresh, profileRevision]);
   useEffect(() => {
     let alive = true;
     let timer: ReturnType<typeof setTimeout>;
@@ -336,7 +349,7 @@ export function BotHome({
           delay = 40;
         } else if (page.pending && delay) delay = !home ? 800 : next?.text ? 120 : 320;
       } catch (e) {
-        if (alive) setInboxError(String(e));
+        if (alive) setInboxError(botFailure(resolvedLanguage, e, c.chatFailed));
       }
       if (alive) {
         setLoading(false);
@@ -374,7 +387,7 @@ export function BotHome({
         if (panel) panel.scrollTop += panel.scrollHeight - height;
       });
     } catch (e) {
-      setError(String(e));
+      setError(botFailure(resolvedLanguage, e, c.actionFailed));
     } finally {
       add(rows);
       setBusy(false);
@@ -398,14 +411,14 @@ export function BotHome({
       );
       merge([next]);
     } catch (e) {
-      setError(String(e));
+      setError(botFailure(resolvedLanguage, e, c.actionFailed));
     } finally {
       setBusy(false);
       setConfirm(null);
       reload((r) => r + 1);
     }
   }
-  async function chooseRuntime(next: Settings["profile"]) {
+  async function saveProfile(next: Settings["profile"], failure: string) {
     if (!settings || busy || pending) return;
     setBusy(true);
     setError("");
@@ -418,7 +431,9 @@ export function BotHome({
       );
       window.dispatchEvent(new Event("dogcodes:bot-profile"));
     } catch {
-      setError(c.runtimeUnavailable);
+      setError(failure);
+      // Another window may have saved first. Show what is actually in force.
+      reload((r) => r + 1);
     } finally {
       setBusy(false);
     }
@@ -465,7 +480,7 @@ export function BotHome({
       follow.current = true;
       reload((r) => r + 1);
     } catch (e) {
-      setError(c.notSent + " " + String(e));
+      setError([c.notSent, botFailure(resolvedLanguage, e, "")].filter(Boolean).join(" "));
       reload((r) => r + 1);
     } finally {
       setBusy(false);
@@ -496,7 +511,7 @@ export function BotHome({
       reload((r) => r + 1);
       return true;
     } catch (e) {
-      setError(String(e));
+      setError(botFailure(resolvedLanguage, e, c.actionFailed));
       return false;
     } finally {
       setBusy(false);
@@ -530,6 +545,16 @@ export function BotHome({
     follow.current = false;
     return revealTimelineItem(botItemId(reveal.sequence), null, finish);
   }, [reveal, home, loading, inboxError, busy, feed, more, thread, pending]);
+  const startedFor = useRef<typeof newChat>(undefined);
+  useEffect(() => {
+    if (!newChat || !home || loading || busy || startedFor.current === newChat) return;
+    startedFor.current = newChat;
+    onNewChat?.();
+    if (inboxError) return;
+    if (pending) return setError(c.replying);
+    if (items.length) void startTopic();
+    else input.current?.focus();
+  }, [newChat, home, loading, busy]);
   function memoryTitle(change: MemoryChange) {
     return change.action === "forget" ? c.forgetMemory : change.action === "alias" ? c.aliasMemory : c.changeMemory;
   }
@@ -545,7 +570,7 @@ export function BotHome({
         return setAppliedChange(sequence);
       setMemoryDialog({ sequence, change, old: old?.text });
     } catch (e) {
-      setError(String(e));
+      setError(botFailure(resolvedLanguage, e, c.actionFailed));
     } finally {
       setBusy(false);
     }
@@ -565,7 +590,7 @@ export function BotHome({
       });
       setAppliedChange(sequence);
     } catch (e) {
-      setError(String(e));
+      setError(botFailure(resolvedLanguage, e, c.actionFailed));
     } finally {
       setMemoryDialog(null);
       setBusy(false);
@@ -582,7 +607,7 @@ export function BotHome({
       }
       setSavedLink(text);
     } catch (e) {
-      setError(String(e));
+      setError(botFailure(resolvedLanguage, e, c.actionFailed));
     } finally {
       setBusy(false);
     }
@@ -601,7 +626,7 @@ export function BotHome({
       follow.current = true;
       reload((r) => r + 1);
     } catch (e) {
-      setError(String(e));
+      setError(botFailure(resolvedLanguage, e, c.actionFailed));
     } finally {
       setBusy(false);
     }
@@ -821,9 +846,13 @@ export function BotHome({
   const title = selected?.action === "instruct" ? c.check : selected ? detail[selected.action] : c.control;
   return (
     <>
-    <BotMenu target={heading} name={profile?.name ?? "DogCodes"} disabled={!profile || busy || pending}
-      edit={trigger => { editTrigger.current = trigger; setEditing("main"); }}
-      memory={() => editMemory(projectId)}
+    <BotTitle target={heading} name={profile?.name ?? "DogCodes"} disabled={!profile || busy || pending}
+      actions={botActions(resolvedLanguage, request, {
+        disabled: !profile || busy || pending,
+        chat: () => void startTopic(),
+        settings: () => setEditing("main"),
+        memory: () => editMemory(projectId),
+      })}
       recent={Array.from(recent, ([id,label])=>({id,label,current:thread===id && home,
         select:()=>id===thread ? showChat() : void startTopic(id)})).reverse()}
       more={more} older={()=>void older()}/>
@@ -832,7 +861,6 @@ export function BotHome({
       <AttachmentUploadRecovery busy={busy} attachedIds={[...drafts.current.values()].flatMap((draft) => draft.files).concat(attachments.items).map((item) => item.id)} />
       {editing && settings && (
         <BotSettings client={client} initial={settings} request={request} section={editing}
-          returnFocus={editTrigger}
           onClose={(saved) => {
             if (saved) setSettings(saved);
             setEditing(null);
@@ -904,7 +932,7 @@ export function BotHome({
           lastTurn?.event === "bot.user" && items.includes(lastTurn) && <p>{c.interrupted}</p>
         )}
       </div>
-      {notice && <div role="alert">{notice}</div>}
+      {notice && <InlineError className="bot-notice">{notice}</InlineError>}
       <div className="bot-dock">
         <div className="welcome-composer">
           <div className="welcome-project-bar bot-selects">
@@ -961,6 +989,13 @@ export function BotHome({
               lang={resolvedLanguage}
               onAddAttachment={fileDrop.choose}
               attachDisabled={busy}
+              permission={profile && (
+                <BotPermissionPicker
+                  profile={profile}
+                  disabled={busy || pending}
+                  choose={(next) => void saveProfile(next, c.permissionFailed)}
+                />
+              )}
               voiceInput={isTauri() ? <ComposerVoiceInput key={thread} disabled={busy} lang={resolvedLanguage} onTranscript={dictate} /> : undefined}
               send={{ waiting: attachments.pending > 0, disabled: busy || pending || !settings || runtimes.loading || attachments.pending > 0 || (!text.trim() && !attachments.items.length) }}
             >
@@ -969,8 +1004,8 @@ export function BotHome({
                   runtimes={runtimes}
                   profile={profile}
                   disabled={busy || pending}
-                  edit={() => { editTrigger.current = null; setEditing("main"); }}
-                  choose={(next) => void chooseRuntime(next)}
+                  edit={() => setEditing("main")}
+                  choose={(next) => void saveProfile(next, c.runtimeUnavailable)}
                 />
               )}
             </ComposerControls>

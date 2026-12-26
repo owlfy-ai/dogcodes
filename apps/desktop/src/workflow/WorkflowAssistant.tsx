@@ -15,7 +15,7 @@ import { BotHome } from "./BotHome";
 import { botCopy } from "../i18n/bot";
 
 export function WorkflowAssistant({
-  focus, onFocused, reveal, onRevealed, botId,
+  focus, onFocused, reveal, onRevealed, command, onCommand, botId,
   client,
   projects,
   tasks,
@@ -32,6 +32,9 @@ export function WorkflowAssistant({
   /** A chat message to open and mark. */
   reveal?: { thread: number; sequence: number };
   onRevealed?: () => void;
+  /** Chosen in the sidebar for this Bot. */
+  command?: { kind: "chat" | "memory" };
+  onCommand?: () => void;
   heading?: HTMLElement | null;
   tools?: HTMLElement | null;
   onName?: (name: string) => void;
@@ -149,6 +152,13 @@ export function WorkflowAssistant({
     setHome(false);
     setMemory(true);
   }
+  useEffect(() => {
+    if (command?.kind === "chat") chat();
+    else if (command) {
+      showMemory(scope);
+      onCommand?.();
+    }
+  }, [command]);
   const back = (
     <button type="button" className="wf-back" onClick={chat}>
       <BotIcon name="back" />{b.backToChat}
@@ -173,6 +183,8 @@ export function WorkflowAssistant({
           page={page}
           reveal={reveal}
           onRevealed={onRevealed}
+          newChat={command?.kind === "chat" ? command : undefined}
+          onNewChat={onCommand}
           text={chatDraft}
           setText={setChatDraft}
           client={client}

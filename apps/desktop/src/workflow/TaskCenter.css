@@ -21,6 +21,9 @@
   max-width: min(36vw, 340px);
   font-size: calc(14px * var(--ui-scale));
 }
+.task-heading .bot-title {
+  padding: 6px 9px;
+}
 .bot-menu-trigger svg {
   transform: rotate(90deg);
   color: var(--muted);
@@ -53,10 +56,11 @@
 }
 .bot-menu-list small {
   display: block;
-  margin: 5px 6px;
-  padding: 9px 4px 1px;
+  padding: 5px 9px 6px;
   color: var(--muted);
-  border-top: 1px solid var(--line);
+}
+.task-header .bot-menu-list .bot-menu-more {
+  color: var(--muted);
 }
 .bot-menu-trigger:hover,
 .bot-menu-list button:hover,

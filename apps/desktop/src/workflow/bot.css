@@ -20,7 +20,7 @@
   background: transparent;
   cursor: pointer;
 }
-.bot-entry:hover,
+.bot-row:is(:hover, :focus-within) .bot-entry,
 .bot-plain:hover:not(:disabled),
 .bot-plain[aria-expanded="true"],
 .bot-plain[aria-pressed="true"] {
@@ -80,8 +80,45 @@
   border-radius: 50%;
   background: #e0a44c;
 }
-.bot-entry svg {
+.bot-row {
+  position: relative;
+}
+.bot-row + .bot-row {
+  margin-top: 2px;
+}
+.bot-row-more {
+  position: absolute;
+  inset-block: 0;
+  right: 6px;
+  margin-block: auto;
+  display: grid;
+  place-items: center;
+  width: calc(26px * var(--ui-scale));
+  height: calc(26px * var(--ui-scale));
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
   color: var(--muted);
+  cursor: pointer;
+  opacity: 0;
+}
+.bot-row-more path {
+  stroke-width: 2.6;
+}
+.bot-row:is(:hover, :focus-within) .bot-row-more {
+  opacity: 1;
+}
+/* The text makes room for the button only while it shows. */
+.bot-row:is(:hover, :focus-within) .bot-entry {
+  padding-inline-end: calc(38px * var(--ui-scale));
+}
+.bot-row:is(:hover, :focus-within) .bot-entry i {
+  display: none;
+}
+.bot-row-more:is(:hover, :focus-visible) {
+  background: color-mix(in srgb, currentColor 14%, transparent);
+  color: inherit;
 }
 .bot-icon {
   width: calc(17px * var(--ui-scale));
@@ -267,6 +304,9 @@
   margin-bottom: 22px;
   line-height: 1.65;
 }
+.bot-log article > button {
+  margin: 8px 8px 0 0;
+}
 .bot-log article > p {
   white-space: pre-wrap;
   margin: 5px 0;
@@ -283,9 +323,12 @@
   margin-inline-start: auto;
   padding: 10px 16px;
 }
-.bot-home > [role="alert"] {
-  padding: 8px 20px;
+.bot-notice {
+  flex: none;
+  box-sizing: border-box;
+  width: min(var(--conversation-content-width, 860px), calc(100% - 40px));
   max-height: 22%;
+  margin: 8px auto 0;
   overflow: auto;
 }
 @container assistant (max-width:530px) {

@@ -60,7 +60,7 @@ import { unavailable as composerUnavailable, type Panel } from "./i18n/composer"
 export { ComposerInput } from "./ComposerInput";
 import { BotSettings } from "./workflow/BotSettings";
 import { assistantCopy } from "./i18n/workflowAssistant";
-import { BotEntry, botRequest } from "./workflow/BotNavigation";
+import { BotEntry, botRequest, type Identity } from "./workflow/BotNavigation";
 import { WorkflowAssistant } from "./workflow/WorkflowAssistant";
 import { SidebarNavIcon } from "./SidebarNavIcon";
 import { ActivityIcon } from "./ActivityIcon";
@@ -1323,6 +1323,11 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
     setBotReveal({ botId: chat.botId, thread: chat.thread, sequence: chat.sequence });
     setActiveView("workflow");
   }, []);
+  const [botCommand, setBotCommand] = useState<{ botId: string | null; kind: "chat" | "memory" }>();
+  const runBotCommand = (bot: Identity, kind: "chat" | "memory") => {
+    setBotReveal(undefined); setCreatingBot(null); setDeliveryFocus(undefined);
+    setBotId(bot.id); setBotName(bot.name); setBotCommand({ botId: bot.id, kind }); setActiveView("workflow");
+  };
   const finishBotReveal = useCallback(() => setBotReveal(undefined), []);
   useEffect(() => {
     if (!searchReveal || searchReveal.taskId !== selectedTaskId || loadedTaskId !== selectedTaskId) return;
@@ -1660,7 +1665,8 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
         <ConversationSearch includeLan={!filteredProject} client={client} tasks={listedTasks} projects={snapshot.projects} shortcutKey={shortcutKey} onOpen={openSearchResult} onOpenBot={openBotSearchResult} onReveal={() => { if (sidebarCollapsed) toggleSidebar(); }}>
         {client.workflow && <BotEntry client={client} createRef={createBotTrigger} active={activeView === "workflow"} name={botName} selected={botId} onName={setBotName}
           create={() => setCreatingBot(crypto.randomUUID())}
-          open={bot => { setBotReveal(undefined); setCreatingBot(null); setBotId(bot.id); setBotName(bot.name); setBotPage(page => page + 1); setActiveView("workflow"); }} />}
+          openChat={bot => runBotCommand(bot, "chat")} openMemory={bot => runBotCommand(bot, "memory")}
+          open={bot => { setBotReveal(undefined); setBotCommand(undefined); setCreatingBot(null); setBotId(bot.id); setBotName(bot.name); setBotPage(page => page + 1); setActiveView("workflow"); }} />}
         {/* Both act on the projects below, so they sit with that list and not with the search or the bots. */}
         <div className="sidebar-project-actions">
           <button ref={newConversationButton} aria-keyshortcuts={`${shortcutKey}+N`} className="sidebar-new-conversation" type="button" aria-label={t("nav.newConversation", undefined, resolvedLang)}
@@ -1726,7 +1732,7 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
       {selectedTaskId && <GitCredentialPrompt taskId={selectedTaskId} />}
       {isTauri() && <AppUpdateNotice running={Boolean(snapshot?.tasks.some(task => task.activePrimaryRun))} />}
       {activeView === "workflow" && client.workflow ? (
-        <WorkflowAssistant key={botId ?? "default"} botId={botId} client={client} focus={deliveryFocus} onFocused={() => setDeliveryFocus(undefined)} reveal={botReveal?.botId === botId ? botReveal : undefined} onRevealed={finishBotReveal} page={botPage} tools={botTools} heading={botHeading} onName={setBotName} onOpenFolder={openProjectFolder} projects={snapshot.projects.filter(p=>p.displayName!==SCRATCH_PROJECT_NAME)}
+        <WorkflowAssistant key={botId ?? "default"} botId={botId} client={client} focus={deliveryFocus} onFocused={() => setDeliveryFocus(undefined)} reveal={botReveal?.botId === botId ? botReveal : undefined} onRevealed={finishBotReveal} command={botCommand?.botId === botId ? botCommand : undefined} onCommand={() => setBotCommand(undefined)} page={botPage} tools={botTools} heading={botHeading} onName={setBotName} onOpenFolder={openProjectFolder} projects={snapshot.projects.filter(p=>p.displayName!==SCRATCH_PROJECT_NAME)}
           tasks={snapshot.tasks}
           onOpenTask={(taskId,flow) => { void refresh().then(() => {
             setWorker({task:taskId,flow,bot:botId,open:true});

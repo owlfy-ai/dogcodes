@@ -1,8 +1,10 @@
+import { userFacingError } from "../userFacingError";
+import type { ResolvedLanguage } from "./types";
 const zh = {
   remoteStart: "确认并在远端执行", remoteStop: "停止任务", remoteUnavailable: "目标电脑或执行者不可用，请检查连接和配对。",
   scheduled: "定时巡检", interval: " 分钟一次", nextRun: "下次 ",
-  importBot: "从模板创建", exportBot: "导出模板", templateError: "无法读取模板，请检查文件格式和大小。", exportError: "导出失败，请检查文件夹权限并使用新文件名。", exportHint: "仅导出名称、头像、角色说明和已启用的技能。分享前请检查内容。", preview: "检查模板内容", clearTemplate: "取消导入", skills: "专属技能", capacity: "资料过多，部分文件未加载。请精简文件夹后重试。",
-  homeFolder: "Bot 文件夹", homeHint: "管理专属技能、角色说明和长期笔记。修改后下一轮对话生效。", homeOpen: "打开文件夹", homeError: "无法打开 Bot 文件夹，请检查目录权限。",
+  importBot: "从模板创建", exportBot: "导出模板", templateError: "无法读取模板，请检查文件格式和大小。", exportError: "导出失败，请检查文件夹权限并使用新文件名。", templateTitle: "Bot 模板", exportHint: "仅导出名称、头像、角色说明和已启用的技能。分享前请检查内容。", preview: "检查模板内容", clearTemplate: "取消导入", skills: "专属技能", capacity: "资料过多，部分文件未加载。请精简文件夹后重试。",
+  homeFolder: "Bot 文件夹", homeHint: "管理专属技能、角色说明和长期笔记。修改后下一轮对话生效。", homeOpen: "打开文件夹", openHome: "打开 Bot 文件夹", homeError: "无法打开 Bot 文件夹，请检查目录权限。",
   shareProjectMemory: "让执行 Agent 使用项目记忆",
   shareHint: "仅限当前项目的笔记和验收经验。默认 Bot 的设置也用于独立对话。",
   changeMemory: "更新记忆", forgetMemory: "删除记忆", aliasMemory: "添加项目别名", memoryDone: "记忆已更新",
@@ -70,7 +72,7 @@ const zh = {
   noTakeover: "不切换",
   memory: "记忆",
   memoryHint: "记住你的偏好和项目约定，并在对话中使用。说「记住全局：…」可跨项目使用。",
-  createHint: "默认自主执行并开启记忆，创建后可在「Bot 设置」中调整。",
+  createHint: "默认自主执行并开启记忆。执行权限可在对话框中切换，记忆可在「Bot 设置」中调整。",
   name: "名称",
   executionPermission: "执行权限",
   autonomous: "自主执行",
@@ -78,7 +80,9 @@ const zh = {
   autoHint: "任务规划好后直接开始，包括修改项目文件。超出 Agent 自动权限的操作仍需确认。",
   fullWarning: "任务规划好后直接开始，可在项目外读写文件、联网和执行命令，仅用于可信项目。",
   allowFull: "允许完全访问并执行",
-  legacyAccess: "你之前限制了自动派发或返工。选择执行权限并保存后，Bot 才会启用自主调度。",
+  legacyAccess: "你之前限制了自动派发或返工。选择执行权限后，Bot 才会启用自主调度。",
+  permissionScope: "对之后规划的任务生效，已开始的任务不变。",
+  permissionFailed: "未能更改执行权限，请重试。",
   scope:
     "主聊天保存在此电脑。所选模型会收到项目名、别名和可用 Agent 信息，可按需读取项目目录、相关源码片段、验证记录、任务进度和报告。一次请求可能使用多轮模型额度。规划好的任务会直接开始，包括修改文件。",
   mcpUnavailable: "无法连接编排工具，未派发任务。请检查 Agent 的 MCP 支持。",
@@ -98,6 +102,10 @@ const zh = {
   notSent: "发送状态待确认，已保留草稿。",
   interrupted: "上次回复中断，未自动重发。",
   replying: "Bot 正在回复当前聊天，完成后再打开其他聊天。",
+  botBusy: "Bot 正在回复，请在回复结束后再试。",
+  actionFailed: "操作未完成，请重试。",
+  chatFailed: "暂时无法读取对话，正在重试。",
+  actions: (name: string) => `${name} 的操作`,
   main: "主聊天",
   you: "你",
   sending: "正在回复…",
@@ -153,8 +161,8 @@ const zh = {
 const en: typeof zh = {
   remoteStart: "Confirm and run remotely", remoteStop: "Stop task", remoteUnavailable: "The computer or agent is unavailable. Check the connection and pairing.",
   scheduled: "Scheduled inspection", interval: " min interval", nextRun: "Next ",
-  importBot: "From template", exportBot: "Export template", templateError: "Check the template format and file size.", exportError: "Check folder permissions and choose a new filename.", exportHint: "Includes name, avatar, role instructions and enabled skills only. Review before sharing.", preview: "Review template", clearTemplate: "Clear template", skills: "Bot skills", capacity: "Some documents could not be loaded. Reduce the folder size and try again.",
-  homeFolder: "Bot folder", homeHint: "Manage skills, role instructions and long-term notes. Changes apply on the next turn.", homeOpen: "Open folder", homeError: "Couldn’t open the Bot folder. Check its permissions.",
+  importBot: "From template", exportBot: "Export template", templateError: "Check the template format and file size.", exportError: "Check folder permissions and choose a new filename.", templateTitle: "Bot template", exportHint: "Includes name, avatar, role instructions and enabled skills only. Review before sharing.", preview: "Review template", clearTemplate: "Clear template", skills: "Bot skills", capacity: "Some documents could not be loaded. Reduce the folder size and try again.",
+  homeFolder: "Bot folder", homeHint: "Manage skills, role instructions and long-term notes. Changes apply on the next turn.", homeOpen: "Open folder", openHome: "Open Bot folder", homeError: "Couldn’t open the Bot folder. Check its permissions.",
   shareProjectMemory: "Share project notes with executing agents",
   shareHint: "Current project notes and verification lessons only. The default Bot’s setting also applies to standalone chats.",
   changeMemory: "Update memory", forgetMemory: "Delete memory", aliasMemory: "Add project alias", memoryDone: "Memory updated",
@@ -222,7 +230,7 @@ const en: typeof zh = {
   noTakeover: "Don’t switch",
   memory: "Memory",
   memoryHint: "Learns your preferences and project conventions for later chats. Use “Remember global: …” to share across projects.",
-  createHint: "Runs autonomously with memory on. Change this later in Bot settings.",
+  createHint: "Runs autonomously with memory on. Change permissions in the chat box and memory in Bot settings.",
   name: "Name",
   executionPermission: "Execution permissions",
   autonomous: "Autonomous",
@@ -230,7 +238,9 @@ const en: typeof zh = {
   autoHint: "Planned tasks start right away, including edits to project files. Actions beyond an agent’s automatic permissions still need approval.",
   fullWarning: "Planned tasks start right away. They can access files outside the project, use the network and run commands. Use only for trusted projects.",
   allowFull: "Allow full access and start",
-  legacyAccess: "Your previous limits on dispatch or repair still apply. Choose and save a permission to enable autonomous scheduling.",
+  legacyAccess: "Your previous limits on dispatch or repair still apply. Choose a permission to enable autonomous scheduling.",
+  permissionScope: "Applies to tasks planned from now on. Tasks already started keep theirs.",
+  permissionFailed: "Couldn’t change the execution permission. Try again.",
   scope:
     "Chat is stored on this computer. The selected model receives project names, aliases and available agents. It can inspect project structure, source excerpts, verification history, available models, progress and reports. A request may use multiple model calls. Planned tasks start right away, including those that edit files.",
   mcpUnavailable: "Couldn’t connect to the orchestration tools. No tasks started. Check the agent’s MCP support.",
@@ -250,6 +260,10 @@ const en: typeof zh = {
   notSent: "Delivery unconfirmed. Your draft has been kept.",
   interrupted: "The last reply was interrupted. It was not sent again.",
   replying: "The Bot is replying in this chat. Open another one when it finishes.",
+  botBusy: "The Bot is replying. Try again when it finishes.",
+  actionFailed: "That didn’t go through. Try again.",
+  chatFailed: "Couldn’t load this chat. Retrying.",
+  actions: (name: string) => `Actions for ${name}`,
   main: "Main chat",
   you: "You",
   sending: "Replying…",
@@ -303,6 +317,11 @@ const en: typeof zh = {
   limit: "Report excerpt. Open the workflow for the full report.",
 };
 export const botCopy = (language: string) => (language.startsWith("zh") ? zh : en);
+
+/** What to tell the user when a Bot request fails, never the raw reason. */
+export function botFailure(language: ResolvedLanguage, cause: unknown, fallback: string) {
+  return /bot busy/i.test(String(cause)) ? botCopy(language).botBusy : userFacingError(cause, fallback);
+}
 
 export function dispatchIssue(language: string, reason?: string) {
   const copy = botCopy(language);

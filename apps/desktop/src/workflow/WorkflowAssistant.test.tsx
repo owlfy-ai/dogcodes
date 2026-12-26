@@ -8,7 +8,9 @@ import { setAgentEnabled } from "../agentPreferences";
 import { AgentQuotaContext } from "../AgentQuotaRing";
 import { AgentAccountsContext } from "../agentPickerOptions";
 import { BotSettings } from "./BotSettings";
+import { BotPermissionPicker } from "./BotPermissionPicker";
 import { BotEntry } from "./BotNavigation";
+import { ContextMenuHost } from "../ContextMenu";
 import { WorkflowAssistant } from "./WorkflowAssistant";
 import { DeliveryPanel } from "./DeliveryPanel";
 import { MemoryPanel } from "./MemoryPanel";
@@ -47,16 +49,23 @@ const change = async (el: HTMLSelectElement, value: string) =>
     el.value = value;
     el.dispatchEvent(new Event("change", { bubbles: true }));
   });
-beforeEach(() => {
+let menuHost: HTMLElement, menuRoot: Root;
+beforeEach(async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
   Object.assign(HTMLDialogElement.prototype, { showModal: vi.fn(), close: vi.fn() });
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
+  menuHost = document.createElement("div");
+  menuRoot = createRoot(menuHost);
+  await act(async () => menuRoot.render(<ContextMenuHost />));
+});
+const rightClick = (selector: string) => act(async () => {
+  document.querySelector(selector)!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 5, clientY: 5 }));
 });
 afterEach(async () => {
-  await act(async () => root.unmount());
+  await act(async () => { root.unmount(); menuRoot.unmount(); });
   host.remove();
   vi.unstubAllGlobals();
 });
@@ -355,7 +364,7 @@ it("saves Bot identity, instructions and a single memory preference", async () =
   await act(async () =>
     root.render(<WorkflowAssistant onName={onName} client={client} projects={projects} onOpenTask={vi.fn()} />)
   );
-  await click(buttonNamed("管理 Bot"));
+  await rightClick(".bot-menu");
   await click(buttonNamed("Bot 设置"));
   await enterText("Milo", "[name=bot-name]");
   await enterText("Use Chinese", "[name=bot-instructions]");
@@ -380,7 +389,7 @@ it("saves Bot identity, instructions and a single memory preference", async () =
 it("keeps sharing project memory opt-in and dependent on memory", async () => {
   const { client, workflow } = homeClient();
   await act(async () => root.render(<WorkflowAssistant client={client} projects={projects} onOpenTask={vi.fn()} />));
-  await click(buttonNamed("管理 Bot"));
+  await rightClick(".bot-menu");
   await click(buttonNamed("Bot 设置"));
   const share = () => document.querySelector<HTMLInputElement>("[name=bot-share-memory]");
   expect(share()!.checked).toBe(false);
@@ -425,7 +434,7 @@ it("keeps chat scope in the memory view and treats an explicit memory as local e
     request: expect.objectContaining({ action: "send", projectId: "one" }),
   });
   expect(workflow.mock.calls.some(([c]) => c.type === "preview")).toBe(false);
-  await click(buttonNamed("管理 Bot"));
+  await rightClick(".bot-menu");
   await click(buttonNamed("记忆"));
   expect(workflow).toHaveBeenCalledWith({ type: "memories", projectId: "one" });
   await click(host.querySelector(".wf-back")!);
@@ -671,21 +680,25 @@ it("keeps an older restriction until a permission is chosen", async () => {
   const profile = { ...mockProfile.profile, executor, autonomy: "collaborate" as const };
   await act(async () => root.render(<BotSettings client={client} request={client.workflow!}
     initial={{ version: 7, profile }} onClose={vi.fn()} />));
-  const permission = document.querySelector<HTMLSelectElement>("[name=bot-execution-permission]")!;
-  expect(permission.selectedOptions[0].textContent).toBe("保留原有限制");
   await click(document.querySelector("dialog button[type=submit]")!);
   expect(workflow).toHaveBeenLastCalledWith({ type: "bot", request: { action: "save", version: 7, profile } });
-  await change(permission, "auto");
-  expect(permission.closest("label")?.textContent).not.toContain("保留原有限制");
+  const choose = vi.fn();
+  await act(async () => root.render(<BotPermissionPicker profile={profile} disabled={false} choose={choose} />));
+  const trigger = host.querySelector<HTMLButtonElement>(".permission-trigger")!;
+  expect(trigger.textContent).toContain("保留原有限制");
+  await click(trigger);
+  expect(host.querySelector('[role=menuitemradio][aria-checked="true"]')).toBeNull();
+  await click(host.querySelector("[role=menuitemradio]")!);
+  expect(choose).toHaveBeenCalledWith({ ...profile, fullAccess: false, autonomy: "develop" });
 });
 
 it("keeps chat and unsaved changes intact until discard is confirmed", async () => {
   const {client, workflow} = homeClient();
   await act(async () => root.render(<WorkflowAssistant client={client} projects={projects} onOpenTask={vi.fn()} />));
   await enterText("未发送的需求");
-  await click(buttonNamed("管理 Bot"));
-  const trigger = buttonNamed("Bot 设置");
-  await click(trigger);
+  host.querySelector<HTMLTextAreaElement>(".bot-composer textarea")!.focus();
+  await rightClick(".bot-menu");
+  await click(buttonNamed("Bot 设置"));
   await enterText("名字", "[name=bot-name]");
   await click(document.querySelector("dialog footer button")!);
   await click(buttonNamed("继续编辑"));
@@ -695,7 +708,7 @@ it("keeps chat and unsaved changes intact until discard is confirmed", async () 
   expect(document.querySelector("dialog")).toBeNull();
   expect(host.querySelector<HTMLTextAreaElement>(".bot-composer textarea")?.value).toBe("未发送的需求");
   expect(workflow).not.toHaveBeenCalledWith(expect.objectContaining({request: expect.objectContaining({action:"save"})}));
-  expect(document.activeElement).toBe(buttonNamed("管理 Bot"));
+  expect(document.activeElement).toBe(host.querySelector(".bot-composer textarea"));
 });
 
 it("offers native default instead of automatic routing and keeps the chosen agent", async () => {
@@ -707,7 +720,7 @@ it("offers native default instead of automatic routing and keeps the chosen agen
     ],
   }));
   await act(async () => root.render(<WorkflowAssistant client={client} projects={projects} onOpenTask={vi.fn()} />));
-  await click(buttonNamed("管理 Bot"));
+  await rightClick(".bot-menu");
   await click(buttonNamed("Bot 设置"));
   const trigger = document.querySelector<HTMLButtonElement>(".bot-settings .composer-model-trigger")!;
   expect(trigger.textContent).toContain("Antigravity");
@@ -1498,13 +1511,80 @@ it("keeps sidebar selections and status queries scoped to the chosen bot", async
   const workflow = vi.fn(async call => call.type === "bots"
     ? [{id:null,name:"DogCodes"},bot] : {rows:[],cursor:0,more:false});
   await act(async () => root.render(<BotEntry client={{workflow} as unknown as CoreClient}
-    name={bot.name} onName={vi.fn()} active selected={bot.id} open={open} create={vi.fn()} />));
+    name={bot.name} onName={vi.fn()} active selected={bot.id} open={open} openChat={vi.fn()} openMemory={vi.fn()} create={vi.fn()} />));
   expect(host.querySelectorAll(".bot-entry")).toHaveLength(2);
   const active=host.querySelector<HTMLButtonElement>(".bot-entry[aria-current=page]")!;
   expect(active.textContent).toContain(bot.name);
   await click(active);
   expect(open).toHaveBeenCalledWith(bot);
   expect(workflow).toHaveBeenCalledWith({type:"as_bot",botId:bot.id,call:{type:"changes",after:0}});
+});
+
+it("offers each Bot's actions from its sidebar row without opening it", async () => {
+  const bot = { id: "other", name: "Inspector" };
+  const profile = { ...mockProfile.profile, executor, name: "Inspector" };
+  let busy = false;
+  const workflow = vi.fn(async (call: Record<string, unknown>): Promise<unknown> => {
+    if (call.type === "bots") return [{ id: null, name: "DogCodes" }, bot];
+    const inner = (call.type === "as_bot" ? call.call : call) as { type: string; request?: { action: string } };
+    if (inner.type === "changes") return { rows: [], cursor: 0, more: false };
+    switch (inner.request?.action) {
+      case "profile": return { version: 3, profile };
+      case "runtimes": return { automatic: executor, choices: [executor] };
+      case "library": return { skills: [], limited: false };
+      case "save": return { version: 4, profile };
+      case "home": if (busy) throw "bot busy"; return null;
+    }
+    return null;
+  });
+  const open = vi.fn(), openChat = vi.fn(), openMemory = vi.fn();
+  await act(async () => root.render(<BotEntry client={{ workflow } as unknown as CoreClient} name="DogCodes" onName={vi.fn()}
+    active selected={null} open={open} openChat={openChat} openMemory={openMemory} create={vi.fn()} />));
+  const other = ".bot-row:last-of-type";
+  const labels = () => Array.from(document.querySelectorAll(".context-menu [role=menuitem]"), item => item.textContent);
+  await rightClick(other);
+  expect(labels()).toEqual(["新对话", "Bot 设置", "记忆", "打开 Bot 文件夹", "导出模板"]);
+  await click(buttonNamed("记忆"));
+  expect(openMemory).toHaveBeenCalledWith(bot);
+  await click(buttonNamed("Inspector 的操作"));
+  await click(buttonNamed("新对话"));
+  expect(openChat).toHaveBeenCalledWith(bot);
+
+  busy = true;
+  await rightClick(other);
+  await click(buttonNamed("打开 Bot 文件夹"));
+  expect(document.querySelector(".context-menu [role=alert]")?.textContent).toBe("Bot 正在回复，请在回复结束后再试。");
+
+  await click(buttonNamed("Bot 设置"));
+  expect(document.querySelector<HTMLInputElement>("[name=bot-name]")?.value).toBe("Inspector");
+  await click(document.querySelector("dialog button[type=submit]")!);
+  expect(workflow).toHaveBeenCalledWith({ type: "as_bot", botId: "other",
+    call: { type: "bot", request: { action: "save", version: 3, profile } } });
+  expect(document.querySelector("dialog")).toBeNull();
+  expect(open).not.toHaveBeenCalled();
+});
+
+it("starts a new chat or opens memories when the sidebar asks", async () => {
+  const { client, workflow } = homeClient();
+  const onCommand = vi.fn();
+  const show = (command?: { kind: "chat" | "memory" }) => act(async () => root.render(
+    <WorkflowAssistant client={client} projects={projects} onOpenTask={vi.fn()} command={command} onCommand={onCommand} />));
+  const resets = () => workflow.mock.calls.filter(([call]) => (call.request as { action?: string })?.action === "reset");
+  await show({ kind: "memory" });
+  expect(host.querySelector(".wf-memory")).not.toBeNull();
+  expect(onCommand).toHaveBeenCalledTimes(1);
+  await show();
+  await show({ kind: "chat" });
+  expect(host.querySelector(".wf-memory")).toBeNull();
+  // An empty chat already is a new one.
+  expect(onCommand).toHaveBeenCalledTimes(2);
+  expect(resets()).toHaveLength(0);
+  await show();
+  await enterText("第一条");
+  await click(host.querySelector(".bot-composer .composer-submit")!);
+  await vi.waitFor(async () => { await act(async () => {}); expect(host.querySelector(".bot-user")).not.toBeNull(); });
+  await show({ kind: "chat" });
+  expect(resets()).toHaveLength(1);
 });
 
 it("shows each bot's purpose and main agent icon in the sidebar subtitle", async () => {
@@ -1569,6 +1649,8 @@ it("shows each bot's purpose and main agent icon in the sidebar subtitle", async
   await act(async () =>
     root.render(
       <BotEntry
+        openChat={vi.fn()}
+        openMemory={vi.fn()}
         client={{ workflow } as unknown as CoreClient}
         name="牧羊犬"
         onName={vi.fn()}
@@ -1790,19 +1872,34 @@ it("binds publication to the displayed remote and accepted revision, with draft 
   expect(request).toHaveBeenLastCalledWith({ type:"publish_candidate", id:flow.id, version:flow.version, head, origin, openPr:true });
 });
 
-it("offers only autonomous or full execution permissions and persists explicit consent", async () => {
+it("switches between autonomous and full execution permissions from the chat box", async () => {
   const {client, workflow} = homeClient();
   await act(async () => root.render(<WorkflowAssistant client={client} projects={projects} onOpenTask={vi.fn()} />));
-  await click(buttonNamed("管理 Bot"));
+  await rightClick(".bot-menu");
   await click(buttonNamed("Bot 设置"));
-  const permission = document.querySelector<HTMLSelectElement>("[name=bot-execution-permission]")!;
-  expect(Array.from(permission.options, option => option.textContent)).toEqual(["自主执行", "完全访问"]);
-  expect(permission.value).toBe("auto");
-  await change(permission, "full");
-  expect(permission.closest("label")?.textContent).toContain("仅用于可信项目");
-  await click(document.querySelector("dialog button[type=submit]")!);
-  expect(workflow).toHaveBeenCalledWith({ type: "bot", request: { action:"save",version:0,
-    profile:expect.objectContaining({fullAccess:true}) } });
+  expect(document.querySelector("dialog")?.textContent).not.toContain("执行权限");
+  await click(document.querySelector("dialog footer button")!);
+  const saves = () => workflow.mock.calls.filter(([call]) => (call.request as {action?: string})?.action === "save");
+  const trigger = () => host.querySelector<HTMLButtonElement>(".bot-composer .permission-trigger")!;
+  const options = () => Array.from(host.querySelectorAll<HTMLButtonElement>(".permission-menu [role=menuitemradio]"));
+  expect(trigger().textContent).toContain("自主执行");
+  await click(trigger());
+  expect(options().map(option => option.querySelector("strong")?.textContent)).toEqual(["自主执行", "完全访问"]);
+  expect(options()[1].textContent).toContain("仅用于可信项目");
+  await click(options()[0]);
+  expect(saves()).toHaveLength(0);
+
+  await click(trigger());
+  workflow.mockRejectedValueOnce(new Error("offline"));
+  await click(options()[1]);
+  expect(host.textContent).toContain("未能更改执行权限");
+  expect(trigger().textContent).toContain("自主执行");
+
+  await click(trigger());
+  await click(options()[1]);
+  expect(saves().at(-1)?.[0]).toEqual({ type: "bot", request: { action:"save",version:0,
+    profile:expect.objectContaining({fullAccess:true,autonomy:"develop"}) } });
+  expect(trigger().textContent).toContain("完全访问");
 });
 
 it("requires a distinct confirmation before a full access workflow starts", async () => {
@@ -1922,7 +2019,7 @@ it("keeps only task center and new chat in the toolbar and controls the selected
     )
   );
   expect([...tools.querySelectorAll("button")].map((b) => b.ariaLabel)).toEqual(["任务中心", "新对话"]);
-  expect(heading.querySelector("button")?.textContent).toContain("DogCodes");
+  expect(heading.textContent).toContain("DogCodes");
   await enterText("另一个独立需求");
   await click(buttonNamed("任务中心"));
   expect(host.querySelector("[data-group=active]")?.textContent).toContain("订单统计");
@@ -1982,7 +2079,7 @@ it("isolates chats from background workflow events and restores the previous dra
   expect(host.querySelector(".bot-log")?.textContent).not.toContain("需求一");
   expect(host.querySelector(".bot-dispatch")).toBeNull();
   expect(host.querySelector<HTMLTextAreaElement>(".bot-composer textarea")?.value).toBe("");
-  await click(buttonNamed("管理 Bot"));
+  await click(host.querySelector(".bot-menu-trigger")!);
   await click(buttonNamed("需求一"));
   expect(host.querySelector(".bot-log")?.textContent).toContain("需求一");
   expect(host.querySelector<HTMLTextAreaElement>(".bot-composer textarea")?.value).toBe("草稿一");
@@ -2139,7 +2236,7 @@ const footerControls = () =>
       : el.matches(".permission-trigger, .mode-chip") || el.querySelector(".permission-trigger") ? "permission" : "model"
   );
 
-it("uses the project chat box without permissions, under the Bot's name", async () => {
+it("uses the project chat box with execution permissions, under the Bot's name", async () => {
   const { client, workflow } = homeClient();
   const api = workflow.getMockImplementation()!;
   workflow.mockImplementation(async (call) =>
@@ -2149,7 +2246,7 @@ it("uses the project chat box without permissions, under the Bot's name", async 
   );
   await act(async () => root.render(<WorkflowAssistant client={client} projects={projects} onOpenTask={vi.fn()} />));
   expect(host.querySelector(".bot-empty h2")?.textContent).toBe("Milo");
-  expect(footerControls()).toEqual(["attach", "space", "model", "send"]);
+  expect(footerControls()).toEqual(["attach", "permission", "space", "model", "send"]);
   expect(host.querySelector<HTMLButtonElement>(".bot-composer .composer-submit")!.disabled).toBe(true);
 });
 
@@ -2205,7 +2302,7 @@ it("sends files with a message, shows them in the chat, and keeps unsent ones wi
   await choose("next.txt");
   await click(buttonNamed("新对话"));
   expect(waiting()).toEqual([]);
-  await click(buttonNamed("管理 Bot"));
+  await click(host.querySelector(".bot-menu-trigger")!);
   await click(buttonNamed("error.log"));
   expect(waiting()).toEqual(["next.txt"]);
 });

@@ -1,5 +1,6 @@
 /* Only the editor body scrolls, keeping the current action visible. */
 .app-dialog:has(.bot-settings) {
+  --be-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23888' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E");
   --edge: clamp(16px, 3vw, 24px);
   --be-subtle: color-mix(in srgb, currentColor 28%, var(--muted));
   --be-border: color-mix(in srgb, currentColor 5%, var(--line));
@@ -55,7 +56,9 @@
   color: var(--be-subtle);
   font-weight: 400;
   line-height: 1.55;
+  text-wrap: pretty;
 }
+.bot-settings > .app-dialog-button { justify-self: start; }
 .bot-settings > label small { margin-inline-start: 4px; font-size: .88em; }
 .be-identity { display: grid; grid-template-columns: auto minmax(0,1fr); align-items: center; gap: 18px; }
 .be-avatar, .be-portraits button {
@@ -119,18 +122,22 @@
   gap: 16px;
   padding: 11px 14px;
   min-height: 47px;
-  cursor: pointer;
 }
+.bot-settings label.be-row { cursor: pointer; }
+.be-row > span { flex: 1; min-width: 0; font-weight: 520; }
+.bot-settings .be-row .app-dialog-button { flex: none; min-height: 32px; padding: 5px 12px; white-space: nowrap; background: var(--panel); }
 .be-row + .be-row { border-top: 1px solid var(--line); }
 .be-row small { display: block; margin-top: 2px; }
 .bot-settings .be-row select {
+  appearance: none;
   flex: none;
   max-width: 50%;
   min-height: 32px;
-  padding: 4px 8px;
+  padding: 4px 28px 4px 11px;
+  text-overflow: ellipsis;
   border-radius: 8px;
   border: 1px solid var(--be-border);
-  background: var(--panel);
+  background: var(--panel) var(--be-chevron) right 9px center / 13px no-repeat;
   color: inherit;
   font-weight: 400;
   cursor: pointer;
@@ -138,8 +145,8 @@
 .bot-settings .be-warn { color: color-mix(in srgb, #eb9227 72%,currentColor); }
 .bot-settings .be-field { position: relative; display: grid; gap: 6px; grid-template-columns: minmax(0,1fr); }
 .be-field > span { justify-self: start; font-weight: 520; }
-.be-field .composer-model-trigger { height: auto; min-height: 39px; padding: 6px 10px; font-size: 1em; }
-.be-field .composer-model-trigger:hover { background: color-mix(in srgb,currentColor 5%,var(--panel)); }
+.be-field .composer-model-trigger { height: auto; min-height: 39px; padding: 6px 32px 6px 10px; font-size: 1em; background: var(--panel) var(--be-chevron) right 11px center / 14px no-repeat; }
+.be-field .composer-model-trigger:hover { background-color: color-mix(in srgb,currentColor 5%,var(--panel)); }
 .be-field .composer-model-trigger .composer-model-name { font-weight: 400; }
 .bot-settings .be-row input {
   appearance: none;
@@ -175,7 +182,30 @@
   border-block: 1px solid var(--line);
   overflow-wrap: anywhere;
 }
-.be-template summary { cursor: pointer; }
+.be-template summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  list-style: none;
+  cursor: pointer;
+}
+.be-template summary::-webkit-details-marker { display: none; }
+.be-template summary::after {
+  content: "";
+  flex: none;
+  width: 14px;
+  height: 14px;
+  background: var(--be-chevron) center / contain no-repeat;
+  transform: rotate(-90deg);
+}
+.be-template[open] > summary::after, .be-template details[open] > summary::after { transform: none; }
+/* Between other settings, the skills are one more row of the list. */
+.bot-settings .be-sections .be-template { padding: 0; border-block-end: 0; font-size: inherit; }
+.be-sections .be-template > summary { min-height: 47px; padding: 0 14px; font-weight: 520; }
+.be-sections .be-template .be-row { min-height: 40px; padding-block: 7px; border-top: 1px solid var(--line); }
+.be-sections .be-template .be-row > span { font-weight: 400; }
+.be-template + .be-row { border-top: 1px solid var(--line); }
 .be-template details { padding-block: 4px; }
 .be-template pre {
   max-height: 11em;

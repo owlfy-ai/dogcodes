@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 import type { CoreClient, ExecutorRef } from "@dogcodes/protocol";
 import { useI18n } from "../i18n";
-import { botCopy } from "../i18n/bot";
+import { botCopy, botFailure } from "../i18n/bot";
 import { assistantCopy } from "../i18n/workflowAssistant";
 import { BotModelPicker, useBotRuntimes } from "./BotModelPicker";
 import { executorKey } from "../agentOptions";
@@ -101,7 +101,7 @@ export function BotSettings({ initial, client, request, onClose, section = "main
     let disposed = false;
     const refresh = () => void request<{skills: string[]; limited: boolean}>({type: "bot", request: {action: "library"}})
       .then(info => { if (!disposed && Array.isArray(info?.skills)) setLibrary(info); })
-      .catch(() => { if (!disposed) setError(c.homeError); });
+      .catch(e => { if (!disposed) setError(botFailure(resolvedLanguage, e, c.homeError)); });
     refresh();
     window.addEventListener("focus", refresh);
     return () => { disposed = true; window.removeEventListener("focus", refresh); };
@@ -120,14 +120,14 @@ export function BotSettings({ initial, client, request, onClose, section = "main
     setOpening(true);
     setError("");
     try { await request({ type: "bot", request: { action: "export_template" } }); }
-    catch { setError(c.exportError); }
+    catch (e) { setError(botFailure(resolvedLanguage, e, c.exportError)); }
     finally { setOpening(false); }
   }
   async function openHome() {
     setOpening(true);
     setError("");
     try { await request({ type: "bot", request: { action: "home" } }); }
-    catch { setError(c.homeError); }
+    catch (e) { setError(botFailure(resolvedLanguage, e, c.homeError)); }
     finally { setOpening(false); }
   }
   const runtimes = useBotRuntimes(request, client);
@@ -140,7 +140,6 @@ export function BotSettings({ initial, client, request, onClose, section = "main
   const models = catalog.loading || !executor ? undefined : catalog.catalog.models.filter(m => !m.unavailableReason);
   const selected = models?.find(m => m.id === profile.model);
   const efforts = selected?.thinkingOptions ?? [];
-  const legacy = profile.autonomy === "suggest" || profile.autonomy === "collaborate";
   const invalidAgent = !loading && ((!!key && !executor) ||
     (!!models && ((!!profile.model && !selected) || (!!profile.thinking && !efforts.some(e => e.id === profile.thinking)))));
   const tooLong = {
@@ -175,7 +174,7 @@ export function BotSettings({ initial, client, request, onClose, section = "main
       onClose(saved);
     } catch (e) {
       const reason = String(e);
-      setError(/sensitive/i.test(reason) ? c.noSecrets : /version|conflict/i.test(reason) ? c.saveConflict : c.saveFailed);
+      setError(/sensitive/i.test(reason) ? c.noSecrets : /version|conflict/i.test(reason) ? c.saveConflict : /bot busy/i.test(reason) ? c.botBusy : c.saveFailed);
       setBusy(false);
     }
   }
@@ -265,17 +264,6 @@ export function BotSettings({ initial, client, request, onClose, section = "main
             </select>
           </label>
           <label className="be-row">
-            <span>{c.executionPermission}
-              <small className={!legacy && profile.fullAccess ? "be-warn" : undefined}>
-                {legacy ? c.legacyAccess : profile.fullAccess ? c.fullWarning : c.autoHint}</small></span>
-            <select name="bot-execution-permission" value={legacy ? "" : profile.fullAccess ? "full" : "auto"}
-              onChange={e => update({ fullAccess: e.target.value === "full", autonomy: "develop" })}>
-              {legacy && <option value="" disabled>{c.previous}</option>}
-              <option value="auto">{c.autonomous}</option>
-              <option value="full">{c.fullAccess}</option>
-            </select>
-          </label>
-          <label className="be-row">
             <span>{c.memory}<small>{c.memoryHint}</small></span>
             <input data-dialog-default={section === "memory" ? "" : undefined} role="switch" type="checkbox" name="bot-memory"
               checked={memory} onChange={e => update({ learn: e.target.checked, recall: e.target.checked })} />
@@ -301,7 +289,7 @@ export function BotSettings({ initial, client, request, onClose, section = "main
             })}
           </details>}
           <div className="be-row">
-            <small>{c.exportHint}</small>
+            <span>{c.templateTitle}<small>{c.exportHint}</small></span>
             <DialogButton disabled={opening || dirty || library?.limited} onClick={() => void exportBot()}>{c.exportBot}</DialogButton>
           </div>
         </div>}
