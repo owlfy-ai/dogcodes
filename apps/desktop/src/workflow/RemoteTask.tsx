@@ -1,3 +1,4 @@
+import { PageButton } from "../PageButton";
 import { useEffect, useState } from "react";
 import { useLan } from "../LanProjects";
 import { type MentionAddress, lanError } from "../lanApi";
@@ -69,8 +70,8 @@ export function RemoteTask({ task, language, current }: {
         <strong><bdi>{task.computer}</bdi> · <bdi>{task.project}</bdi></strong>
         <span className="page-row-meta">{task.provider} · {task.environment}{link && link.path && " · " + copy[link.path]}</span>
       </div>
-      {!finished && (started || current) && <button type="button" className="page-button" disabled={!link || pending}
-        onClick={() => void act()}>{started ? c.remoteStop : c.remoteStart}</button>}
+      {!finished && (started || current) && <PageButton icon={started ? "stop" : "play"} disabled={!link || pending}
+        onClick={() => void act()}>{started ? c.remoteStop : c.remoteStart}</PageButton>}
     </div>
     <p>{task.prompt}</p>
     {error ? <small role="alert">{lanError(copy, error)}</small>

@@ -1095,9 +1095,6 @@ button:focus-visible, summary:focus-visible, a:focus-visible { outline: 2px soli
 .history-rename svg { display: block; width: calc(16px * var(--ui-scale)); height: calc(16px * var(--ui-scale)); fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 .history-rename-error { margin: 0; padding: 0 7px 4px; color: #bd594e; font-size: calc(12px * var(--ui-scale)); line-height: 1.5; overflow-wrap: anywhere; }
 
-.quota-refresh-button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; flex-shrink: 0; padding: 9px 14px; border: 1px solid var(--line); border-radius: 9px; background: var(--panel); color: inherit; font: inherit; font-size: calc(13px * var(--ui-scale)); cursor: pointer; }
-.quota-refresh-button:disabled { opacity: .65; cursor: wait; }
-.quota-refresh-button:focus-visible { outline: 2px solid var(--green); outline-offset: 3px; }
 .quota-refresh-status { width: min(780px, 100%); margin: -8px auto 20px; color: var(--muted); font-size: calc(13px * var(--ui-scale)); line-height: 1.6; }
 @media (max-width: 600px) { .quota-center-intro { flex-wrap: wrap; gap: 16px; } }
 

@@ -1,3 +1,4 @@
+import { PageButton } from "./PageButton";
 import { useEffect, useId, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import QRCode from "qrcode";
@@ -187,7 +188,7 @@ export function RemoteDevices({ lang }: { lang?: ResolvedLanguage }) {
               <p>{tr(expiredInvitation ? "expired" : "qrHint")}</p>
             </>}
           </>}
-          {active && <button className="remote-copy" type="button" onClick={() => void copyInvitation()}><PairingIcon kind="copy" /><span role="status">{tr(copied ? "copied" : "copy")}</span></button>}
+          {active && <PageButton className="remote-copy" onClick={() => void copyInvitation()}><PairingIcon kind="copy" /><span role="status">{tr(copied ? "copied" : "copy")}</span></PageButton>}
         </div>
       </div>
       {(failure || localError) && <div className="remote-error" role="alert"><strong>{tr(localError ?? "requestFailed")}</strong>{failure && <p>{failure}</p>}</div>}
@@ -197,8 +198,8 @@ export function RemoteDevices({ lang }: { lang?: ResolvedLanguage }) {
           <span className="page-row-icon"><SidebarNavIcon kind="phone" /></span>
           <div className="page-row-main remote-device-identity"><span className="page-row-title">{tr("phone")}</span><span className="page-row-meta"><code>{device.publicKey.slice(0, 12)}</code></span></div>
           <div className="page-row-actions">
-            <button className="page-button remote-revoke" data-tone="danger" type="button" disabled={busy || generating} aria-label={tr("revokeDevice", { id: device.publicKey.slice(0, 12) })}
-              onClick={event => { revokeTrigger.current = event.currentTarget; setRevoking(device.deviceId); }}>{tr("revoke")}</button>
+            <PageButton className="remote-revoke" tone="danger" disabled={busy || generating} aria-label={tr("revokeDevice", { id: device.publicKey.slice(0, 12) })}
+              onClick={event => { revokeTrigger.current = event.currentTarget; setRevoking(device.deviceId); }}>{tr("revoke")}</PageButton>
           </div>
         </li>)}</ul> : <div className="page-empty remote-empty">
           {status ? <><span className="page-empty-icon"><SidebarNavIcon kind="phone" /></span><p>{tr("emptyDevices")}</p></> : <LoadingStatus>{tr("loading")}</LoadingStatus>}

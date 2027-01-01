@@ -1,3 +1,4 @@
+import { PageButton } from "../PageButton";
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import type { ProjectSummary, TaskSummary } from "@dogcodes/protocol";
 import { AgentIcon, providerLabel } from "../agentPresentation";
@@ -135,14 +136,14 @@ function AttemptRow({ attempt, label, onOpenTask, read }: {
         {issue && <span className="wd-quiet">{stepIssue(lang, issue)}</span>}
         <span className="wd-buttons">
           {attempt.phase.state !== "claimed" && (
-            <button type="button" className="page-button" onClick={() => onOpenTask(attempt.taskId)}>
+            <PageButton icon="workspace" onClick={() => onOpenTask(attempt.taskId)}>
               {assistantCopy(lang).workspace}
-            </button>
+            </PageButton>
           )}
           {state === "succeeded" && (
-            <button type="button" className="page-button" aria-expanded={open} onClick={() => setOpen(!open)}>
+            <PageButton aria-expanded={open} onClick={() => setOpen(!open)}>
               {open ? copy.hideReport : copy.viewReport}
-            </button>
+            </PageButton>
           )}
         </span>
       </div>
@@ -325,15 +326,15 @@ function Detail({
           <h2 id={headingId}>{plan.goal}</h2>
           <div className="wd-buttons" role="group" aria-label={copy.controls}>
             {(status === "active" || status === "paused" || status === "needs_attention") && (
-              <button type="button" className="page-button" data-tone="danger" disabled={busy} onClick={ask({ action: "cancel" })}>
+              <PageButton icon="close" tone="danger" disabled={busy} onClick={ask({ action: "cancel" })}>
                 {copy.cancel}
-              </button>
+              </PageButton>
             )}
             {status === "active" && (
-              <button type="button" className="page-button" disabled={busy} onClick={ask({ action: "pause" })}>{copy.pause}</button>
+              <PageButton icon="pause" disabled={busy} onClick={ask({ action: "pause" })}>{copy.pause}</PageButton>
             )}
             {status === "paused" && (
-              <button type="button" className="send" disabled={busy} onClick={ask({ action: "resume" })}>{copy.resume}</button>
+              <PageButton icon="play" tone="primary" disabled={busy} onClick={ask({ action: "resume" })}>{copy.resume}</PageButton>
             )}
           </div>
         </div>
@@ -360,12 +361,12 @@ function Detail({
               </div>
               <div className="page-row-actions">
                 {action === "retry" ? <>
-                  <button type="button" className="page-button" onClick={() => onOpenTask(taskId)}>{assistantCopy(lang).workspace}</button>
-                  <button type="button" className="send" disabled={busy} onClick={ask({ action: "retry", nodeId: info.node.id })}>{copy.retry}</button>
+                  <PageButton icon="workspace" onClick={() => onOpenTask(taskId)}>{assistantCopy(lang).workspace}</PageButton>
+                  <PageButton icon="refresh" tone="primary" disabled={busy} onClick={ask({ action: "retry", nodeId: info.node.id })}>{copy.retry}</PageButton>
                 </> : (
-                  <button type="button" className={action ? "send" : "page-button"} onClick={() => onOpenTask(taskId)}>
+                  <PageButton icon="workspace" tone={action ? "primary" : undefined} onClick={() => onOpenTask(taskId)}>
                     {action ? copy[action] : assistantCopy(lang).workspace}
-                  </button>
+                  </PageButton>
                 )}
               </div>
             </li>

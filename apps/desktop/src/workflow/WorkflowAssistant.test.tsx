@@ -2564,7 +2564,7 @@ it("adds, searches, edits and deletes memories in the scope that was chosen", as
   expect(host.textContent).toContain("还没有记忆");
   expect(host.querySelector("input[type=search]")).toBeNull();
 
-  await click(host.querySelector<HTMLButtonElement>(".page-empty .send")!);
+  await click(host.querySelector<HTMLButtonElement>(".page-empty .page-button")!);
   await click(document.querySelector<HTMLInputElement>("input[value=alias]")!);
   await type(".app-dialog input.page-input", "a/b");
   expect(document.querySelector(".app-dialog [role=alert]")).not.toBeNull();
@@ -2661,6 +2661,22 @@ it("keeps disabled skills in the profile and out of exports until saved", async 
   expect(workflow).toHaveBeenLastCalledWith({type:"bot",request: {
     action:"save", version:0, profile:expect.objectContaining({disabledSkills:["review"]})
   }});
+});
+
+it("keeps the new Bot dialog open when the template file picker is canceled", async () => {
+  const { client } = homeClient();
+  const onClose = vi.fn();
+  await act(async () => root.render(<BotSettings client={client} request={client.workflow!} onClose={onClose} />));
+  const input = document.querySelector<HTMLInputElement>(".bot-settings input[type=file]")!;
+  const openPicker = vi.fn();
+  input.addEventListener("click", openPicker);
+  await click(buttonNamed("从模板创建"));
+  await act(async () => { input.dispatchEvent(new Event("cancel", { bubbles: true })); });
+  expect(onClose).not.toHaveBeenCalled();
+  await click(buttonNamed("从模板创建"));
+  expect(openPicker).toHaveBeenCalledTimes(2);
+  await click(buttonNamed("取消"));
+  expect(onClose).toHaveBeenCalledOnce();
 });
 
 it("previews template instructions without accepting any embedded authority", async () => {

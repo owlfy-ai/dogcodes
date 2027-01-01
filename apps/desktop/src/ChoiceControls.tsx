@@ -98,6 +98,10 @@ export function SelectField({ children, value, onChange, disabled, compact, over
       aria-activedescendant={open ? activeId : undefined} aria-haspopup="listbox"
       disabled={disabled || !enabled.length} data-tooltip={open ? undefined : tooltip}
       onKeyDown={navigate} onBlur={() => setCursor(null)}
+      onMouseDown={event => {
+        // WebKit otherwise blurs the open trigger before click and reopens the list.
+        if (open && event.button === 0) event.preventDefault();
+      }}
       onClick={event => {
         event.currentTarget.focus({ preventScroll: true });
         setCursor(open ? null : current?.value ?? null);

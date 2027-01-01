@@ -46,16 +46,25 @@
 .page-status[data-tone="live"]::before { background: light-dark(#2f7fb5, #80c7ff); opacity: 1; }
 .page-status[data-tone="error"]::before { background: #c35b4a; opacity: 1; }
 
-/* Buttons: secondary by default, `.send` stays the app's primary, quiet-danger for revoking. */
-:is(.remote-page, .wf-page) .page-button { height: 30px; padding: 0 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: inherit; font-size: .75rem; font-weight: 500; white-space: nowrap; }
-:is(.remote-page, .wf-page) .page-button:hover:not(:disabled) { background: var(--panel-raised); border-color: color-mix(in srgb, var(--muted) 60%, var(--line)); }
-:is(.remote-page, .wf-page) .page-button[data-tone="danger"] { color: var(--muted); background: transparent; }
-:is(.remote-page, .wf-page) .page-button[data-tone="danger"]:hover:not(:disabled) { border-color: #c35b4a55; background: #c35b4a0d; color: #c35b4a; }
-:is(.remote-page, .wf-page) .page-button[data-tone="ghost"] { border-color: transparent; background: transparent; color: var(--muted); }
-:is(.remote-page, .wf-page) .page-button[data-tone="ghost"]:hover:not(:disabled) { background: color-mix(in srgb, currentColor 7%, transparent); color: inherit; border-color: transparent; }
-:is(.remote-page, .wf-page) .page-button svg { width: 14px; height: 14px; }
+/* Full-page actions share metrics regardless of the containing page's font. */
+button.page-button {
+  box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center;
+  flex: none; gap: 6px; height: 2rem; padding: 0 .75rem;
+  border: 1px solid var(--line); border-radius: .5rem; background: var(--panel); color: inherit;
+  font: inherit; font-size: .8125rem; font-weight: 500; line-height: 1; white-space: nowrap;
+  cursor: pointer; transition: background-color .15s, border-color .15s;
+}
+button.page-button > svg { flex: none; width: .875rem; height: .875rem; }
+button.page-button:hover:not(:disabled) { background: var(--panel-raised); border-color: color-mix(in srgb, var(--muted) 60%, var(--line)); }
+button.page-button:disabled { opacity: .5; cursor: default; }
+button.page-button[data-tone="primary"] { background: var(--green); color: #11140e; border-color: transparent; }
+button.page-button[data-tone="primary"]:hover:not(:disabled) { background: color-mix(in srgb, var(--green) 90%, white); border-color: transparent; }
+button.page-button[data-tone="danger"] { color: var(--muted); background: transparent; }
+button.page-button[data-tone="danger"]:hover:not(:disabled) { border-color: #c35b4a55; background: #c35b4a0d; color: #c35b4a; }
+button.page-button[data-tone="ghost"] { border-color: transparent; background: transparent; color: var(--muted); }
+button.page-button[data-tone="ghost"]:hover:not(:disabled) { background: color-mix(in srgb, currentColor 7%, transparent); color: inherit; border-color: transparent; }
 :is(.remote-page, .wf-page) .send { height: 32px; padding: 0 14px; font-weight: 650; white-space: nowrap; }
-:is(.remote-page, .wf-page) :is(.page-button, .send):focus-visible { outline: 2px solid var(--green); outline-offset: 2px; }
+button.page-button:focus-visible, :is(.remote-page, .wf-page) .send:focus-visible { outline: 2px solid var(--green); outline-offset: 2px; }
 
 .page-input { height: 30px; min-width: 0; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: inherit; font: inherit; font-size: .8125rem; }
 .page-input:focus { outline: none; border-color: var(--green); box-shadow: 0 0 0 3px color-mix(in srgb, var(--green) 18%, transparent); }

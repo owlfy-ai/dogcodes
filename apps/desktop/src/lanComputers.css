@@ -76,7 +76,6 @@
 .lan-project[data-active] { background: color-mix(in srgb, var(--green) 9%, transparent); }
 .lan-project-icon { display: grid; place-items: center; flex: none; color: var(--muted); }
 .remote-page .lan-project-icon svg { width: 15px; height: 15px; }
-.page-subrows .page-button { height: 26px; padding: 0 9px; }
 .lan-subrow-error { color: color-mix(in srgb, #c35b4a 80%, CanvasText) !important; }
 .page-subrows .loading-status { margin: 0; }
 
@@ -124,4 +123,4 @@
 .project-heading-trigger .sidebar-project-host bdi, .mode-chip bdi { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mode-chip:has(bdi) { max-width: 35%; min-width: 0; }
 
-.lan-older { display: block; margin: 10px auto; }
+button.lan-older { display: flex; margin: 10px auto; }

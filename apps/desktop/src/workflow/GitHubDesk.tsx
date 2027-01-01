@@ -1,3 +1,4 @@
+import { PageButton } from "../PageButton";
 import { SelectField } from "../ChoiceControls";
 import { ConfirmDialog } from "../AppDialog";
 import { useEffect, useRef, useState } from "react";
@@ -351,8 +352,7 @@ export function GitHubDesk({ client, project, openBot }: Props) {
           </p>
           <div className="page-intro-actions">
             {connection?.login && <span className="page-row-meta">@{connection.login}</span>}
-            <button
-              className="page-button"
+            <PageButton icon="refresh"
               disabled={busy || loading}
               onClick={() => {
                 reset();
@@ -360,19 +360,8 @@ export function GitHubDesk({ client, project, openBot }: Props) {
                 refresh((v) => v + 1);
               }}
             >
-              <svg
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.7"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                aria-hidden="true"
-              >
-                <path d="M3 4v6h6M21 20v-6h-6M3 10a9 9 0 0 1 15-4l2 2M21 14a9 9 0 0 1-15 4l-2-2" />
-              </svg>
               {zh ? "刷新" : "Refresh"}
-            </button>
+            </PageButton>
           </div>
         </div>
         <div className="page-section-header">
@@ -500,9 +489,9 @@ export function GitHubDesk({ client, project, openBot }: Props) {
                     </span>
                   )}
                   {!todo && (
-                    <button
-                      className="page-button page-section-actions"
-                      data-tone="ghost"
+                    <PageButton
+                      className="page-section-actions"
+                      tone="ghost"
                       disabled={busy}
                       onClick={() => {
                         reset();
@@ -511,7 +500,7 @@ export function GitHubDesk({ client, project, openBot }: Props) {
                       }}
                     >
                       {closed ? (zh ? "查看进行中" : "Show open") : zh ? "查看已关闭" : "Show closed"}
-                    </button>
+                    </PageButton>
                   )}
                 </div>
                 {spinner.pending ? (
@@ -608,8 +597,7 @@ export function GitHubDesk({ client, project, openBot }: Props) {
                 {(page > 1 || more) && (
                   <footer>
                     {page > 1 && (
-                      <button
-                        className="page-button"
+                      <PageButton icon="back"
                         disabled={busy}
                         onClick={() => {
                           reset();
@@ -617,11 +605,10 @@ export function GitHubDesk({ client, project, openBot }: Props) {
                         }}
                       >
                         {zh ? "上一页" : "Previous"}
-                      </button>
+                      </PageButton>
                     )}
                     {more && (
-                      <button
-                        className="page-button"
+                      <PageButton icon="next"
                         disabled={busy}
                         onClick={() => {
                           reset();
@@ -629,7 +616,7 @@ export function GitHubDesk({ client, project, openBot }: Props) {
                         }}
                       >
                         {zh ? "下一页" : "Next"}
-                      </button>
+                      </PageButton>
                     )}
                   </footer>
                 )}
@@ -641,9 +628,8 @@ export function GitHubDesk({ client, project, openBot }: Props) {
                   <span className="page-row-meta">
                     {selected.repository} #{selected.number}
                   </span>
-                  <button
-                    className="page-button"
-                    data-tone="ghost"
+                  <PageButton icon="back"
+                    tone="ghost"
                     disabled={busy}
                     onClick={() => {
                       select(undefined);
@@ -651,7 +637,7 @@ export function GitHubDesk({ client, project, openBot }: Props) {
                     }}
                   >
                     {zh ? "返回列表" : "Back to list"}
-                  </button>
+                  </PageButton>
                 </div>
                 {!detail ? (
                   detailsLoading.visible && <LoadingStatus layout="panel">GitHub</LoadingStatus>
@@ -678,29 +664,27 @@ export function GitHubDesk({ client, project, openBot }: Props) {
                     )}
                     <footer>
                       {detail.job && !detail.job.retry ? (
-                        <button
-                          className="page-button"
+                        <PageButton
                           disabled={busy}
                           onClick={() => openBot(bot, detail.job?.workflowId)}
                         >
                           {zh ? "查看 Bot 任务" : "Open Bot task"} {state(detail.job.state)}
-                        </button>
+                        </PageButton>
                       ) : (
                         detail.state === "OPEN" && (
-                          <button
-                            className="send"
+                          <PageButton
+                            tone="primary"
                             disabled={busy}
                             onClick={(e) => ask(e.currentTarget, "handoff")}
                           >
                             {labels.handoff}
-                          </button>
+                          </PageButton>
                         )
                       )}
                       {detail.headRefOid && detail.state === "OPEN" && (
                         <>
                           {detail.watch?.active ? (
-                            <button
-                              className="page-button"
+                            <PageButton
                               disabled={busy}
                               onClick={() =>
                                 void action(async () => {
@@ -715,39 +699,35 @@ export function GitHubDesk({ client, project, openBot }: Props) {
                               }
                             >
                               {zh ? "停止监听" : "Stop watching"}
-                            </button>
+                            </PageButton>
                           ) : (
-                            <button
-                              className="page-button"
+                            <PageButton
                               disabled={busy}
                               onClick={(e) => ask(e.currentTarget, "watch")}
                             >
                               {labels.watch}
-                            </button>
+                            </PageButton>
                           )}
                           {detail.job?.candidate && (
-                            <button
-                              className="page-button"
+                            <PageButton
                               disabled={busy}
                               onClick={(e) => ask(e.currentTarget, "update_pr")}
                             >
                               {labels.update_pr}
-                            </button>
+                            </PageButton>
                           )}
                           {detail.canMerge && (
-                            <button
-                              className="page-button"
+                            <PageButton
                               disabled={busy}
                               onClick={(e) => ask(e.currentTarget, "merge")}
                             >
                               {labels.merge}
-                            </button>
+                            </PageButton>
                           )}
                         </>
                       )}
                       {detail.headRefOid && (
-                        <button
-                          className="page-button"
+                        <PageButton
                           disabled={busy}
                           onClick={() =>
                             void action(async () =>
@@ -764,7 +744,7 @@ export function GitHubDesk({ client, project, openBot }: Props) {
                           }
                         >
                           {patch !== undefined ? (zh ? "收起" : "Hide") : zh ? "查看改动" : "View diff"}
-                        </button>
+                        </PageButton>
                       )}
                     </footer>
                     {detail.watch?.state && (

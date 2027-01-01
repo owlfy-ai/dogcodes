@@ -30,6 +30,19 @@ const key = (key: string) => act(async () => {
   field.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
 });
 const active = () => document.getElementById(field.getAttribute("aria-activedescendant")!)?.dataset.value;
+it("closes on a second click even when WebKit would blur the trigger on mouse down", async () => {
+  await act(async () => field.click());
+  await key("End");
+  expect(active()).toBe("c");
+  await act(async () => {
+    const down = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+    if (field.dispatchEvent(down)) field.blur();
+  });
+  await act(async () => field.click());
+  expect(field.getAttribute("aria-expanded")).toBe("false");
+  expect(host.querySelector('[role=listbox]')).toBeNull();
+  expect(change).not.toHaveBeenCalled();
+});
 it("previews enabled options without changing the checkmark until Enter", async () => {
   await act(async () => field.click());
   expect(active()).toBe("a");

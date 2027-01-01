@@ -57,7 +57,12 @@ export function AppDialog({ title, children, actions, onCancel, onSubmit, wide =
   return createPortal(<dialog ref={dialog} className={`app-dialog${wide ? " app-dialog--wide" : ""}`} aria-labelledby={titleId}
     // A portal still passes clicks to the React parent, such as a row that would open.
     onClick={event => event.stopPropagation()}
-    onCancel={event => { event.preventDefault(); onCancel(); }}>
+    onCancel={event => {
+      // A file input also bubbles a cancel event when its picker is dismissed.
+      if (event.target !== event.currentTarget) return;
+      event.preventDefault();
+      onCancel();
+    }}>
     {onSubmit ? <form onSubmit={(event: FormEvent) => { event.preventDefault(); onSubmit(); }}>{content}</form> : content}
   </dialog>, document.body);
 }

@@ -1,3 +1,4 @@
+import { PageButton } from "./PageButton";
 import { SelectField, SegmentedControl } from "./ChoiceControls";
 import { WorkspaceControls } from "./WorkspaceControls";
 import { type FormEvent, type MouseEvent, type ReactNode, type RefObject, useEffect, useId, useRef, useState } from "react";
@@ -694,7 +695,7 @@ export function ExecutionTargets({ api = tauriTargetApi, terminals = hostTermina
         <header className="page-intro">
           <p>{text("subtitle")}{!!entries?.length && <small>{text("hostsHint")}</small>}</p>
           <div className="page-intro-actions">
-            <button className="send target-new" type="button" onClick={() => setDialog({ entry: null })}>{text("newHost")}</button>
+            <PageButton icon="add" onClick={() => setDialog({ entry: null })}>{text("newHost")}</PageButton>
           </div>
         </header>
         {failure && <div className="remote-error page-alert" role="alert">{failure}</div>}

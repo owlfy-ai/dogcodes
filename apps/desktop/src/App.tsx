@@ -1,3 +1,4 @@
+import { PageButton } from "./PageButton";
 import { SelectField } from "./ChoiceControls";
 import { MentionReply } from "./composer/BotCall";
 import { moveJobs, useMentionTimeline, type MentionItem } from "./composer/mentionJobs";
@@ -2119,18 +2120,17 @@ function AgentRefreshControl({ progress, onRefresh, lang }: { progress: AgentRef
       </>}
       <span className="agent-refresh-spoken">{spoken}</span>
     </p>
-    <button className="quota-refresh-button" type="button" disabled={running} onClick={onRefresh} aria-busy={running}
+    <PageButton icon={running ? undefined : "refresh"} className="quota-refresh-button" disabled={running} onClick={onRefresh} aria-busy={running}
       style={running ? { "--refresh-progress": `${ratio * 100}%` } as React.CSSProperties : undefined} data-running={running || undefined}>
       {running
         ? <svg className="agent-refresh-ring" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" data-indeterminate={!total || undefined}>
             <circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" strokeOpacity=".2" strokeWidth="2" />
             <circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" transform="rotate(-90 8 8)"
               strokeDasharray={circumference} strokeDashoffset={total ? circumference * (1 - ratio) : circumference * .7} />
-          </svg>
-        : <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5M6 7a7 7 0 0 1 12-1l2 6M4 12l2 6a7 7 0 0 0 12-1" /></svg>}
+          </svg> : null}
       {running ? t("agentManagement.refreshing", undefined, lang) : t("agentManagement.refreshStatus", undefined, lang)}
       {running && total > 0 && <span className="agent-refresh-count" aria-hidden="true">{completed}/{total}</span>}
-    </button>
+    </PageButton>
   </div>;
 }
 
@@ -2341,7 +2341,7 @@ function ConnectedConversation({ hub, openPanel, shell, workspaceOpen, onOpenSub
     <input ref={attachmentInput} type="file" multiple hidden onChange={event => { session.addFiles(Array.from(event.target.files ?? [])); event.target.value = ""; }} />
     <RemoteConversationContext.Provider value={true}><TranscriptModeContext.Provider value={mode}>
       <ConversationTranscript client={lan.runtime?.client} onReviewFile={onReviewFile}
-        earlier={conversation?.before && <button type="button" className="page-button lan-older" disabled={session.paging} onClick={session.loadOlder}>{copy.older}</button>}
+        earlier={conversation?.before && <PageButton className="lan-older" disabled={session.paging} onClick={session.loadOlder}>{copy.older}</PageButton>}
         onForked={openFork}
         taskId={history ? task.taskId : null} revision={withMentions} status={String(active?.turnId ?? (pendingAgent ? "connecting" : "")) + ":" + session.paging}
         items={withMentions} activeTurnId={active?.turnId} pendingAgent={pendingAgent}

@@ -1,4 +1,3 @@
-.target-page .target-new { margin-left: auto; flex: none; }
 .conversation-column > .workspace.remote-page.target-page { display: flex; flex-direction: column; overflow: hidden; padding: 0; }
 .conversation-column > .workspace.remote-page.target-page[hidden] { display: none; }
 .target-page .target-tabs { flex: none; padding: 6px 14px; border-bottom: 1px solid var(--line); }

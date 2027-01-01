@@ -10,7 +10,7 @@
   font-size: .8125rem;
 }
 .remote-page svg { width: 20px; height: 20px; flex: none; }
-.remote-page button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; font: inherit; cursor: pointer; transition: background .15s, border-color .15s; }
+.remote-page button:where(:not(.page-button)) { display: inline-flex; align-items: center; justify-content: center; gap: 8px; font: inherit; cursor: pointer; transition: background .15s, border-color .15s; }
 .remote-page button:disabled { cursor: default; opacity: .5; }
 .remote-device-icon { display: grid; place-items: center; flex: none; border: 1px solid var(--line); background: var(--panel-raised); border-radius: 9px; width: 34px; height: 34px; color: var(--muted); }
 .remote-device-icon svg { width: 18px; height: 18px; }
@@ -38,9 +38,7 @@
 .remote-qr-panel > p, .remote-qr-panel > small { margin: 8px 0 0; max-width: 230px; color: var(--muted); font-size: .6875rem; line-height: 1.65; }
 .remote-qr-image { width: min(100%, 212px); margin: 0 0 15px; padding: 8px; box-sizing: border-box; border: 1px solid #0001; border-radius: 12px; background: white; }
 .remote-qr-image img { display: block; width: 100%; height: auto; border-radius: 5px; }
-.remote-page .remote-copy { margin-top: 13px; padding: 7px 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--panel); color: inherit; font-size: .6875rem; }
-.remote-copy svg { width: 14px; height: 14px; }
-.remote-copy:hover { border-color: var(--muted); }
+.remote-page .remote-copy { margin-top: 13px; }
 .remote-error { margin-top: 20px; padding: 12px 14px; border: 1px solid #c35b4a55; border-radius: 9px; background: #c35b4a0a; color: color-mix(in srgb, #c35b4a 75%, CanvasText); line-height: 1.65; overflow-wrap: anywhere; }
 .remote-error strong { font-weight: 550; }
 .remote-error p { margin: 5px 0 0; font-size: .75rem; }

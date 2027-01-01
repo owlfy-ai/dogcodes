@@ -113,6 +113,7 @@ describe("LAN computers", () => {
     await act(async () => vi.advanceTimersByTimeAsync(2100));
     expect(button("打开 DogCodes")).toBeTruthy();
     expect(node.querySelector(".lan-pairing")).toBeNull();
+    expect(button("连接另一台电脑").querySelector(':scope.page-button > svg[aria-hidden="true"]')).not.toBeNull();
     await act(async () => button("连接另一台电脑").click());
     expect(node.querySelector(".lan-pairing")).not.toBeNull();
   });

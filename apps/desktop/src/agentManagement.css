@@ -9,8 +9,6 @@
 .agent-management .quota-center-intro { align-items: center; margin-bottom: 20px; gap: 20px; }
 .agent-management .quota-center-intro > .agent-management-description { max-width: none; margin: 0; text-align: left; }
 .agent-management-description { color: var(--muted); font-size: calc(13px * var(--ui-scale, 1)); line-height: 1.6; }
-.agent-management .quota-refresh-button { border-radius: 8px; padding: 7px 14px; background: var(--panel); }
-.agent-management .quota-refresh-button:hover:not(:disabled) { background: var(--panel-raised); }
 /* Refresh: progress lives in the button, the outcome beside it, never a line of its own. */
 .agent-refresh { display: flex; align-items: center; justify-content: flex-end; gap: 12px; flex-shrink: 0; min-width: 0; }
 .agent-management .quota-refresh-status { display: inline-flex; align-items: center; gap: 6px; width: auto; max-width: 280px; margin: 0; color: var(--muted); font-size: calc(12px * var(--ui-scale, 1)); line-height: 1.4; white-space: nowrap; transition: opacity .4s ease; animation: agent-refresh-outcome .2s ease-out; }

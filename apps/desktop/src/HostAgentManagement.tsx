@@ -1,3 +1,4 @@
+import { PageButton } from "./PageButton";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { AgentUpdate, QuotaSnapshotView } from "@dogcodes/protocol";
 import { QuotaCollectedTime, QuotaPanel, type HostAgentActions } from "./QuotaPanel";
@@ -162,10 +163,10 @@ export function HostAgentManagement({ api, entry, visible, offlineBanner, onRunI
       <div className="quota-center-content">
         <div className="quota-center-intro">
           <p className="agent-management-description">{t("executionTargets.agentsPageHint", { name: entry.target.displayName })}</p>
-          <button className="quota-refresh-button" type="button" disabled={refreshing || !connected} onClick={() => void refresh()} aria-busy={refreshing}>
-            {refreshing ? <span className="task-running-spinner" aria-hidden="true" /> : <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5M6 7a7 7 0 0 1 12-1l2 6M4 12l2 6a7 7 0 0 0 12-1" /></svg>}
+          <PageButton icon={refreshing ? undefined : "refresh"} className="quota-refresh-button" disabled={refreshing || !connected} onClick={() => void refresh()} aria-busy={refreshing}>
+            {refreshing ? <span className="task-running-spinner" aria-hidden="true" /> : null}
             {t(refreshing ? "agentManagement.refreshing" : "agentManagement.refreshStatus")}
-          </button>
+          </PageButton>
         </div>
         {failure && <div className="remote-error" role="alert">{failure}</div>}
         <QuotaPanel views={views} installations={installed} agentUpdates={updates} onDetect={async () => { await detect(); }} management host={host}

@@ -1,3 +1,4 @@
+import { PageButton } from "./PageButton";
 import { tauriTargetApi } from "./executionTargetClient";
 import type { ProjectSummary } from "@dogcodes/protocol";
 import { useEffect, useRef, useState, type ReactNode } from "react";
@@ -12,7 +13,7 @@ import "./remoteDevices.css";
 import "./pageKit.css";
 import "./lanComputers.css";
 
-type IconKind = "globe" | "chevron" | "computer" | "copy" | "check" | "refresh" | "shield" | "alert" | "folder" | "link";
+type IconKind = "globe" | "chevron" | "computer" | "copy" | "check" | "shield" | "alert" | "folder" | "link";
 function LanIcon({ kind }: { kind: IconKind }) {
   return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
     {kind === "computer" ? <><rect x="3" y="4" width="18" height="12" rx="2" /><path d="M8 20h8m-4-4v4" /></>
@@ -20,7 +21,6 @@ function LanIcon({ kind }: { kind: IconKind }) {
       : kind === "globe" ? <><circle cx="12" cy="12" r="9" /><ellipse cx="12" cy="12" rx="4" ry="9" /><path d="M3 12h18" /></>
       : kind === "copy" ? <><rect x="8" y="8" width="12" height="12" rx="2" /><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2" /></>
       : kind === "check" ? <path d="m5 12.5 4.5 4.5L19 7.5" />
-      : kind === "refresh" ? <><path d="M20 11a8 8 0 0 0-14.6-4.5L4 8" /><path d="M4 4v4h4m-4 5a8 8 0 0 0 14.6 4.5L20 16" /><path d="M20 20v-4h-4" /></>
       : kind === "shield" ? <><path d="m12 3 8 3v6c0 4-4 7-8 9-4-2-8-5-8-9V6z" /><path d="m8.5 12 2.5 2.5 4.5-5" /></>
       : kind === "alert" ? <><circle cx="12" cy="12" r="9" /><path d="M12 7.5v5.5m0 3.5v.01" /></>
       : kind === "folder" ? <path d="M3 18V6a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z" />
@@ -102,7 +102,7 @@ function Pairing({ status, copy }: { status: LanOnlineStatus; copy: LanCopy }) {
           <span className="page-row-meta"><code className="lan-code">{formatCode(p.code)}</code>
             <span className="lan-countdown">{lanFormat(copy.expiresIn, { seconds: p.seconds })}</span></span>
         </div>
-        <button type="button" className="page-button" onClick={() => run({ type: "reject", id: p.id })}>{copy.cancel}</button>
+        <PageButton icon="close" onClick={() => run({ type: "reject", id: p.id })}>{copy.cancel}</PageButton>
       </li>)}
     </ul>
   </section>;
@@ -116,8 +116,8 @@ function Pairing({ status, copy }: { status: LanOnlineStatus; copy: LanCopy }) {
       </ol>
       <div className="lan-discovery">
         <SectionHeader title={copy.nearby} count={status.nearby.length}>
-          {status.discovery && <button type="button" className="page-button" data-tone="ghost" aria-expanded={showInput}
-            onClick={() => setShowInput(!showInput)}><LanIcon kind="link" />{copy.manualTitle}</button>}
+          {status.discovery && <PageButton tone="ghost" aria-expanded={showInput}
+            onClick={() => setShowInput(!showInput)}><LanIcon kind="link" />{copy.manualTitle}</PageButton>}
         </SectionHeader>
         {status.nearby.map(n => <div key={n.instance} className="page-row">
           <span className="page-row-icon"><LanIcon kind="computer" /></span>
@@ -125,8 +125,8 @@ function Pairing({ status, copy }: { status: LanOnlineStatus; copy: LanCopy }) {
             <span className="page-row-title"><bdi>{n.name}</bdi></span>
             <span className="page-row-meta"><code>{n.addresses.join(" · ")}</code></span>
           </div>
-          <button type="button" className="send" disabled={!n.addresses.length}
-            onClick={() => run({ type: "pair", address: n.addresses[0] })}>{copy.pair}</button>
+          <PageButton icon="connect" tone="primary" disabled={!n.addresses.length}
+            onClick={() => run({ type: "pair", address: n.addresses[0] })}>{copy.pair}</PageButton>
         </div>)}
         {!status.nearby.length && <p className="lan-nearby-empty">{status.discovery ? copy.empty : copy.noDiscovery}</p>}
         {(showInput || !status.discovery) && <form className="lan-manual" onSubmit={event => {
@@ -137,7 +137,7 @@ function Pairing({ status, copy }: { status: LanOnlineStatus; copy: LanCopy }) {
           <div className="lan-inline-form">
             <input id="lan-address" className="page-input lan-address-input" placeholder="192.168.1.20:45454" value={address}
               aria-invalid={!!manual && !valid} aria-describedby="lan-manual-hint" spellCheck={false} onChange={e => setAddress(e.target.value)} />
-            <button className="page-button" disabled={!valid}>{copy.pair}</button>
+            <PageButton icon="connect" type="submit" disabled={!valid}>{copy.pair}</PageButton>
           </div>
           <span className="page-row-meta" id="lan-manual-hint">{manual && !valid ? copy.invalidAddress : copy.manualHint}</span>
         </form>}
@@ -190,7 +190,7 @@ export function LanComputers({ lang, projects = [] }: { lang: string; projects?:
           <p>{copy.offHint}</p><p>{copy.notice}</p>
           <div className="lan-inline-form">
             <input className="page-input" aria-label={copy.alias} placeholder={copy.alias} maxLength={48} value={name} onChange={e => setAlias(e.target.value)} />
-            <button className="send" disabled={!name.trim()}>{copy.enable}</button>
+            <PageButton icon="connect" type="submit" tone="primary" disabled={!name.trim()}>{copy.enable}</PageButton>
           </div>
         </form>}
 
@@ -203,10 +203,10 @@ export function LanComputers({ lang, projects = [] }: { lang: string; projects?:
                 <span className="page-status" data-tone={status.discovery ? "ok" : "warn"} role="status">{status.discovery ? copy.statusOn : copy.statusManual}</span>
               </div>
               <div className="page-row-actions">
-                <button type="button" className="page-button lan-toggle" data-tone="ghost" aria-expanded={settings}
-                  onClick={() => setSettings(!settings)}>{copy.settings}<LanIcon kind="chevron" /></button>
-                {!firstConnection && !outgoing && <button type="button" className="page-button" aria-expanded={adding}
-                  onClick={() => setAdding(!adding)}>{adding ? copy.cancel : copy.add}</button>}
+                <PageButton className="lan-toggle" tone="ghost" aria-expanded={settings}
+                  onClick={() => setSettings(!settings)}>{copy.settings}<LanIcon kind="chevron" /></PageButton>
+                {!firstConnection && !outgoing && <PageButton icon={adding ? "close" : "connect"} aria-expanded={adding}
+                  onClick={() => setAdding(!adding)}>{adding ? copy.cancel : copy.add}</PageButton>}
               </div>
             </div>
             {settings && <div className="page-row lan-settings">
@@ -214,17 +214,17 @@ export function LanComputers({ lang, projects = [] }: { lang: string; projects?:
                 <span className="page-row-meta">{status.addresses.length ? copy.localAddress : copy.noAddress}</span>
                 <div className="lan-addresses">{status.addresses.map(a => <AddressChip key={a} address={a} copy={copy} />)}</div>
               </div>
-              <button type="button" className="page-button" data-tone="danger" onClick={e => {
+              <PageButton tone="danger" onClick={e => {
                 confirmTrigger.current = e.currentTarget;
                 setStopping(true);
-              }}>{copy.disable}</button>
+              }}>{copy.disable}</PageButton>
             </div>}
           </section>
 
           {showPairing && <Pairing copy={copy} status={status} />}
           {status.links.length > 0 && <section className="page-section">
             <SectionHeader title={copy.links} count={status.links.length} hint={copy.wait}>
-              <button type="button" className="page-button" data-tone="ghost" onClick={lan.refresh}><LanIcon kind="refresh" />{copy.refresh}</button>
+              <PageButton icon="refresh" onClick={lan.refresh}>{copy.refresh}</PageButton>
             </SectionHeader>
             <ul className="page-list">{status.links.map(l => {
               const catalog = catalogs.get(l.key);
@@ -243,12 +243,12 @@ export function LanComputers({ lang, projects = [] }: { lang: string; projects?:
                       {(!l.path || l.path === "lan" || catalog?.error) && <span>{l.internet ? copy.readyWan : copy.localOnly}</span>}
                     </span>
                   </div>
-                  <button className="page-button lan-toggle" data-tone="ghost" aria-expanded={managing === l.key}
-                    onClick={() => setManaging(managing === l.key ? undefined : l.key)}>{copy.manage}<LanIcon kind="chevron" /></button>
+                  <PageButton className="lan-toggle" tone="ghost" aria-expanded={managing === l.key}
+                    onClick={() => setManaging(managing === l.key ? undefined : l.key)}>{copy.manage}<LanIcon kind="chevron" /></PageButton>
                 </div>
                 {managing === l.key && <div className="page-row lan-settings">
                   <span className="page-row-meta">{copy.identity}<code data-tooltip={l.key}>{l.key.slice(0, 12)}</code></span>
-                  <button type="button" className="page-button" data-tone="danger" onClick={event => setConfirm({ type: "forget", key: l.key, name: label }, event.currentTarget)}>{copy.forget}</button>
+                  <PageButton tone="danger" onClick={event => setConfirm({ type: "forget", key: l.key, name: label }, event.currentTarget)}>{copy.forget}</PageButton>
                 </div>}
                 <ul className="page-subrows">
                   {!catalog ? <li className="page-subrows-note"><LoadingStatus>{copy.loadingProjects}</LoadingStatus></li>
@@ -287,27 +287,27 @@ export function LanComputers({ lang, projects = [] }: { lang: string; projects?:
                     {g.internet && !g.synced && <span className="page-row-meta">{copy.syncHint}</span>}
                   </div>
                   <div className="page-row-actions">
-                    <button type="button" className="page-button" disabled={busy} onClick={e => {
+                    <PageButton disabled={busy} onClick={e => {
                       if (g.internet) run({ type: "setInternet", key: g.key, revision: g.revision, enabled: false });
                       else { confirmTrigger.current = e.currentTarget; setInternet(g); }
                     }}>
                       {g.internet ? copy.disableWan : copy.enableWan}
-                    </button>
-                    {g.sharing && <button type="button" className="page-button" onClick={() => run({ type: "releaseDevices", key: g.key, revision: g.revision })}>{copy.stopSharing}</button>}
-                    <button type="button" className="page-button" data-tone="danger" onClick={event => setConfirm({ type: "revoke", key: g.key, name: g.name }, event.currentTarget)}>{copy.revoke}</button>
+                    </PageButton>
+                    {g.sharing && <PageButton onClick={() => run({ type: "releaseDevices", key: g.key, revision: g.revision })}>{copy.stopSharing}</PageButton>}
+                    <PageButton tone="danger" onClick={event => setConfirm({ type: "revoke", key: g.key, name: g.name }, event.currentTarget)}>{copy.revoke}</PageButton>
                   </div>
                 </div>
                 {g.approved.length > 0 && <ul className="page-subrows" aria-label={copy.approvedProjects}>
                   {g.approved.map(p => <li key={p.id}>
                     <span className="lan-project-icon"><LanIcon kind="folder" /></span><bdi>{p.target && sshLabel(p.target)}{p.name}</bdi>
-                    <button type="button" className="page-button" data-tone="ghost" onClick={() => run({ type: "revokeProject", key: g.key, revision: g.revision, project: p.id })}>{copy.revokeProject}</button>
+                    <PageButton tone="ghost" onClick={() => run({ type: "revokeProject", key: g.key, revision: g.revision, project: p.id })}>{copy.revokeProject}</PageButton>
                   </li>)}
                 </ul>}
                 {servers.length > 0 && <ul className="page-subrows" aria-label={copy.shareSsh}>
                   {servers.filter(p => !g.approved.some(a => a.id === p.projectId && a.version === p.streamVersion && a.target === p.targetId)).map(p =>
                     <li key={p.projectId}>
                       <span className="lan-project-icon"><LanIcon kind="folder" /></span><bdi data-tooltip={p.path}>{sshLabel(p.targetId!)}{p.displayName}</bdi>
-                      <button type="button" className="page-button" onClick={e => { confirmTrigger.current = e.currentTarget; setShare({ key: g.key, revision: g.revision, name: g.name, project: p }); }}>{copy.shareSsh}</button>
+                      <PageButton icon="share" onClick={e => { confirmTrigger.current = e.currentTarget; setShare({ key: g.key, revision: g.revision, name: g.name, project: p }); }}>{copy.shareSsh}</PageButton>
                     </li>)}
                 </ul>}
               </li>)}

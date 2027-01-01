@@ -1,3 +1,4 @@
+import { PageButton } from "../PageButton";
 import { RadioOption } from "../ChoiceControls";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { ulid } from "ulid";
@@ -112,7 +113,7 @@ export function MemoryPanel({ request, back, projects, projectId, onProject, onO
       : { id: "mem_" + ulid(), kind: projectId ? "project" : "global", text: "" });
   }
 
-  const add = <button type="button" className="send" onClick={(e) => edit(e.currentTarget)}>{c.note}</button>;
+  const add = <PageButton icon="note" tone="primary" onClick={(e) => edit(e.currentTarget)}>{c.note}</PageButton>;
   const kinds: [Kind, string, string][] = [
     ["project", c.scoped, project?.displayName ?? ""],
     ["global", c.global, c.globalHint],
@@ -142,10 +143,10 @@ export function MemoryPanel({ request, back, projects, projectId, onProject, onO
           </span>
         </div>
         <div className="page-row-actions">
-          <button type="button" className="page-button" data-tone="ghost" disabled={busy} aria-label={c.edit} data-tooltip={c.edit}
-            onClick={(e) => edit(e.currentTarget, item)}><RowIcon name="edit" /></button>
-          <button type="button" className="page-button" data-tone="ghost" disabled={busy} aria-label={c.remove} data-tooltip={c.remove}
-            onClick={(e) => { trigger.current = e.currentTarget; setError(""); setRemoving(item); }}><RowIcon name="trash" /></button>
+          <PageButton tone="ghost" disabled={busy} aria-label={c.edit} data-tooltip={c.edit}
+            onClick={(e) => edit(e.currentTarget, item)}><RowIcon name="edit" /></PageButton>
+          <PageButton tone="ghost" disabled={busy} aria-label={c.remove} data-tooltip={c.remove}
+            onClick={(e) => { trigger.current = e.currentTarget; setError(""); setRemoving(item); }}><RowIcon name="trash" /></PageButton>
         </div>
       </li>
     );

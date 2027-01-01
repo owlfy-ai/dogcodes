@@ -278,6 +278,7 @@ it("refreshes installed Agents, their model catalogs, and quotas from Agent mana
   await click(button("正在刷新"));
   expect(read).toHaveBeenCalledTimes(count);
   await act(async () => finish(views));
+  expect(button("刷新状态").querySelector(':scope.page-button > svg[aria-hidden="true"]')).not.toBeNull();
   expect(button("刷新状态").disabled).toBe(false);
   expect(element.querySelector('.quota-refresh-status')?.textContent).toMatch(/已刷新|已完成刷新/);
   await click(button("新建对话"));

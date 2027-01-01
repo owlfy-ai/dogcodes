@@ -511,6 +511,15 @@ describe("connections page", () => {
     expect(tabs()).toHaveLength(2);
   });
 
+  it("opens the new host form from the shared page action", async () => {
+    await page(fakeApi(idle));
+    const create = document.querySelector<HTMLButtonElement>(".page-intro-actions .page-button")!;
+    expect(create.querySelector(':scope.page-button > svg[aria-hidden="true"]')).not.toBeNull();
+    expect(create.textContent).toBe("New remote host");
+    await act(async () => create.click());
+    expect(document.querySelector('[role="dialog"] .target-form')).not.toBeNull();
+  });
+
   it("describes an empty list", async () => {
     await page(fakeApi(idle));
     expect(document.body.textContent).toContain("No remote hosts yet.");
