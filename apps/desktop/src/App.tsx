@@ -2356,7 +2356,7 @@ function ConnectedConversation({ hub, openPanel, shell, workspaceOpen, onOpenSub
           executorOptions: options, sending: sending || session.files.pending > 0, cancelling: session.cancelling, submissionPending: session.blocked,
           draft: draft || (session.files.items.length ? t("app.attachment") : ""), onAddAttachment: () => attachmentInput.current?.click(), onSelect: session.select, onCancel: session.cancel,
           permissionPicker: <span className="mode-chip" data-tooltip={copy.runOn + " " + selected.machine}><bdi>{selected.machine}</bdi></span>,
-          modelPicker: <ComposerModelPicker options={options} showQuotaFallback onOpen={session.refreshQuota} current={provider ? task.preferredExecutor : undefined}
+          modelPicker: <ComposerModelPicker options={options} modelCache={models.cache} showQuotaFallback onOpen={session.refreshQuota} current={provider ? task.preferredExecutor : undefined}
             catalog={models.catalog} model={choice?.provider === provider ? choice.model ?? null : null} thinking={choice?.provider === provider ? choice.thinking ?? null : null}
             loading={models.loading} error={models.failed ? copy.failed : null} disabled={sending || !!active}
             onRetry={models.retry} onSelectAgent={session.select} onChoose={session.select} />,

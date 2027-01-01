@@ -15,7 +15,14 @@ export function PickerCheck() {
   return <svg className="composer-model-check" viewBox="0 0 16 16" aria-hidden="true"><path d="m3.5 8.5 3 3 6-7" /></svg>;
 }
 
-// Arrow keys only move focus. Enter and Space retain native button activation.
+function preferredButton(options: HTMLButtonElement[]) {
+  return options.find(button => button.classList.contains("focused"))
+    ?? options.find(button => button.getAttribute("aria-pressed") === "true")
+    ?? options.find(button => button.hasAttribute("data-default"))
+    ?? options[0];
+}
+
+// Arrow keys only move focus. The picker owns the selection until confirmation.
 function navigatePicker(event: KeyboardEvent<HTMLDivElement>) {
   const { key, target, currentTarget: menu } = event;
   if (event.nativeEvent.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
@@ -32,11 +39,7 @@ function navigatePicker(event: KeyboardEvent<HTMLDivElement>) {
     if (!columns[destination]) return;
     // The native default row doesn't own the efforts displayed for a named model.
     if (destination === 2 && !search && !(target as HTMLElement).matches('[aria-expanded="true"]')) return;
-    const options = buttons(destination);
-    next = options.find(button => button.classList.contains("focused"))
-      ?? options.find(button => button.getAttribute("aria-pressed") === "true")
-      ?? options.find(button => button.hasAttribute("data-default"))
-      ?? options[0];
+    next = preferredButton(buttons(destination));
   } else if (search) {
     next = buttons(1)[0] ?? buttons(0)[0];
   } else {
@@ -96,11 +99,12 @@ export function PickerListHeader({ name, reading, actions, quotaFallback }: {
   </header>;
 }
 
-function PickerAgentRail({ agents, selectedKey, readingFor, onSelect, onPreview }: {
+function PickerAgentRail({ agents, selectedKey, readingFor, onSelect, onPreview, onNavigate }: {
   agents: ComposerModelOption[]; selectedKey: string;
   readingFor: (option: ComposerModelOption) => PickerReading | undefined;
   onSelect: (option: ComposerModelOption) => void;
   onPreview?: (key: string) => void;
+  onNavigate?: (key: string) => void;
 }) {
   const { t } = useI18n();
   const accountBadge = (option: ComposerModelOption) => {
@@ -120,7 +124,7 @@ function PickerAgentRail({ agents, selectedKey, readingFor, onSelect, onPreview 
       return <button type="button" key={option.key} className={active ? "agent-picker-option active" : "agent-picker-option"}
         aria-label={label} aria-pressed={active} aria-description={reading?.description ?? t("quota.noReading")}
         data-tooltip={label} data-tooltip-rows={reading?.tooltip}
-        onMouseEnter={() => onPreview?.(option.key)} onFocus={() => onPreview?.(option.key)} onClick={() => onSelect(option)}>
+        onMouseEnter={() => onPreview?.(option.key)} onFocus={() => { onPreview?.(option.key); onNavigate?.(option.key); }} onClick={() => onSelect(option)}>
         <span className="composer-agent-mark">
           <PickerQuotaArc reading={reading} />
           <AgentMark providerId={option.executor.providerId} />

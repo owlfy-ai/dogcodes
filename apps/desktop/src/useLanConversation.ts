@@ -3,7 +3,9 @@ import { attachmentMime, exceedsAttachmentLimit, useAttachments } from "./attach
 import { discardSentDraft } from "./composer/draftStorage";
 import { uploadFiles } from "./lanAttachments";
 import { translate as t } from "./i18n";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { ModelCatalogCache } from "./modelCatalogCache";
+import { useModelCatalog } from "./useModelCatalog";
 import type { ExecutorRef, ModelCatalog, PendingApproval, QuestionAnswer, QuotaSnapshot, RunId, TaskSummary, TimelineItem, TurnId } from "@dogcodes/protocol";
 import { enabledAgents, useAgentPreferences } from "./agentPreferences";
 import { lanCall, lanError, type LanTurn } from "./lanApi";
@@ -62,20 +64,15 @@ function useHostQuotas(project: LanProject, agents: string[], enabled: boolean, 
 }
 
 function useRemoteModels(project: LanProject, provider: string, enabled: boolean) {
-  const [revision, reload] = useState(0);
-  const [models, setModels] = useState<{ provider: string; catalog: ModelCatalog; failed: boolean }>();
-  useEffect(() => {
-    if (!enabled || !provider) return;
-    let stopped = false;
-    setModels(undefined);
-    void lanCall<{ Models: ModelCatalog }>({ type: "models", project: project.id, key: project.key, provider })
-      .then(({ Models }) => { if (!stopped) setModels({ provider, catalog: Models, failed: false }); })
-      .catch(() => { if (!stopped) setModels({ provider, catalog: emptyCatalog, failed: true }); });
-    return () => { stopped = true; };
-  }, [project.id, project.key, provider, enabled, revision]);
-  const result = provider === models?.provider ? models : undefined;
-  return { catalog: result?.catalog ?? emptyCatalog, loading: !!provider && enabled && !result,
-    failed: result?.failed, retry: () => reload(n => n + 1) };
+  const cache = useMemo(() => enabled ? new ModelCatalogCache(async agent => {
+    const result = await lanCall<{ Models: ModelCatalog }>({ type: "models", project: project.id, key: project.key, provider: agent.providerId });
+    if (!Array.isArray(result?.Models?.models)) throw new Error(t("modelPicker.listFailed"));
+    return result.Models;
+  }, []) : undefined, [project.id, project.key, enabled]);
+  const current = enabled && provider ? executor(provider) : undefined;
+  const models = useModelCatalog(cache, current, null, undefined, null, !!current, false);
+  return { cache, catalog: current ? models.catalog : emptyCatalog, loading: !!current && models.loading,
+    failed: !!models.error, retry: models.refresh };
 }
 
 // The view owns no transport. Keep native project and task IDs on the wire,

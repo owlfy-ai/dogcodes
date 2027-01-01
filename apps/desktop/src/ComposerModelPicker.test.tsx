@@ -195,14 +195,14 @@ async function arrow(key: string, options: KeyboardEventInit = {}) {
 it("moves between Agent, model and effort without committing while navigating", async () => {
   await render();
   await click(container.querySelector(".composer-model-trigger")!);
-  const [opus, sonnet] = container.querySelectorAll(".composer-model-option");
   await arrow("ArrowDown");
-  expect(document.activeElement).toBe(opus);
+  expect(document.activeElement?.textContent).toBe("Opus 5.5");
   await arrow("ArrowLeft");
   expect(document.activeElement).toBe(container.querySelector('.agent-picker-option[aria-label="Claude Code"]'));
   await arrow("ArrowDown");
   expect(document.activeElement).toBe(container.querySelector('.agent-picker-option[aria-label="Codex"]'));
   await arrow("ArrowUp");
+  const [opus, sonnet] = container.querySelectorAll(".composer-model-option");
   await arrow("ArrowRight");
   expect(document.activeElement).toBe(opus);
   await arrow("ArrowRight");
@@ -240,5 +240,45 @@ it("preserves search caret movement and skips an absent effort column", async ()
   expect(result?.textContent).toContain("GPT Codex");
   await arrow("ArrowRight");
   expect(document.activeElement).toBe(result);
+  expect(choose).not.toHaveBeenCalled();
+});
+
+it("previews the rail's Agent and confirms its model only on Enter", async () => {
+  await render();
+  await click(container.querySelector(".composer-model-trigger")!);
+  await arrow("ArrowLeft");
+  await arrow("ArrowDown");
+  expect(document.activeElement?.getAttribute("aria-label")).toBe("Codex");
+  expect(container.querySelector(".composer-model-list header")?.textContent).toContain("Codex");
+  expect(container.querySelector(".composer-model-option")?.textContent).toBe("GPT Codex");
+  expect(container.querySelector(".composer-model-efforts button")).toBeNull();
+  expect(container.querySelector(".composer-model-trigger")?.textContent).toContain("Opus");
+  await arrow("ArrowRight");
+  expect(document.activeElement?.textContent).toBe("GPT Codex");
+  expect(choose).not.toHaveBeenCalled();
+  expect(selectAgent).not.toHaveBeenCalled();
+  await act(async () => { document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
+  expect(choose).toHaveBeenCalledExactlyOnceWith(codex, "gpt", null);
+  expect(container.querySelector(".composer-model-menu")).toBeNull();
+});
+
+it("enters a delayed preview after one right arrow and discards it on Escape", async () => {
+  let resolve!: (catalog: ModelCatalog) => void;
+  const cache = new ModelCatalogCache(() => new Promise(done => { resolve = done; }), []);
+  await act(async () => root.render(<ComposerModelPicker
+    options={[{ key: "claude", executor: claude }, { key: "codex", executor: codex }]} current={claude}
+    catalog={claudeModels} model="opus" thinking="high" loading={false} error={null} disabled={false}
+    modelCache={cache} versionOf={() => null} onRetry={() => {}} onSelectAgent={selectAgent} onChoose={choose} />));
+  await click(container.querySelector(".composer-model-trigger")!);
+  await arrow("ArrowLeft");
+  await arrow("ArrowDown");
+  await arrow("ArrowRight");
+  expect(document.activeElement?.getAttribute("aria-label")).toBe("Codex");
+  await act(async () => resolve(codexModels));
+  expect(document.activeElement?.textContent).toBe("GPT Codex");
+  await act(async () => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })); });
+  await click(container.querySelector(".composer-model-trigger")!);
+  expect(container.querySelector(".composer-model-option")?.textContent).toBe("Opus 5.5");
+  expect(selectAgent).not.toHaveBeenCalled();
   expect(choose).not.toHaveBeenCalled();
 });

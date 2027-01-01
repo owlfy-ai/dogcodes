@@ -4,7 +4,7 @@ import { ModelCatalogCache } from "./modelCatalogCache";
 import { userFacingError } from "./userFacingError";
 import { translate as t } from "./i18n";
 const empty: ModelCatalog = { models: [], defaultModel: null };
-export function useModelCatalog(cache: ModelCatalogCache, executor: ExecutorRef | undefined,
+export function useModelCatalog(cache: ModelCatalogCache | undefined, executor: ExecutorRef | undefined,
   version: string | null, taskId: TaskId | undefined, model: string | null, ready: boolean, busy: boolean) {
   const [state, setState] = useState({ owner: "", catalog: empty, loading: false, refreshing: false, error: null as string | null });
   const [revision, setRevision] = useState(0);
@@ -12,17 +12,18 @@ export function useModelCatalog(cache: ModelCatalogCache, executor: ExecutorRef 
   const owner = JSON.stringify([executor?.providerId, executor?.installationId, executor?.accountId]);
   const check = useCallback(() => setRevision(n => n + 1), []);
   const refresh = useCallback(() => { force.current = true; check(); }, [check]);
-  useEffect(() => cache.subscribe(check), [cache, check]);
+  useEffect(() => executor && cache?.subscribe(check), [cache, check, owner]);
   useEffect(() => {
+    if (!executor) return;
     const checkVisible = () => { if (document.visibilityState !== "hidden") check(); };
     window.addEventListener("focus", checkVisible); document.addEventListener("visibilitychange", checkVisible);
     // Only failed/missing scopes recover on this timer. Successful scopes never expire.
     const timer = window.setInterval(checkVisible, 60_000);
     return () => { window.removeEventListener("focus", checkVisible); document.removeEventListener("visibilitychange", checkVisible); window.clearInterval(timer); };
-  }, [check]);
-  const fallback = executor ? cache.fallback(executor, version, { model, taskId }) : undefined;
+  }, [check, owner]);
+  const fallback = executor ? cache?.fallback(executor, version, { model, taskId }) : undefined;
   useEffect(() => {
-    if (!executor || executor.providerId === "fake") return;
+    if (!cache || !executor || executor.providerId === "fake") return;
     const scope = { model, taskId }, cached = cache.fallback(executor, version, scope);
     const savedError = cache.error(executor, version, scope);
     const error = savedError ? userFacingError(savedError, t("modelPicker.listFailed")) : null;
