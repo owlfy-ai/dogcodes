@@ -5,6 +5,7 @@ import { moveJobs, useMentionTimeline, type MentionItem } from "./composer/menti
 import { lanAttachmentPath } from "./lanAttachments";
 import { bindProjectHosts, projectHost } from "./projectRuntime";
 import { InlineError } from "./InlineError";
+import { useHoverSubmenu } from "./useHoverSubmenu";
 import { useLanConversation } from "./useLanConversation";
 import { LanProvider, lanSummary, lanTaskId, useLan, type LanProject } from "./LanProjects";
 import { GitHubDesk } from "./workflow/GitHubDesk";
@@ -251,7 +252,6 @@ type ExecutorOption = {
   pending?: boolean;
 };
 
-type PreferencesSection = "language" | null;
 
 function readPreference<T extends string>(key: string, fallback: T): T {
   if (typeof window === "undefined") return fallback;
@@ -299,14 +299,11 @@ function PreferencesIcon({ kind }: { kind: "transcript" | "language" | "theme" |
 function PreferencesMenu({
   client,
   open,
-  section,
   language,
   theme,
   scale,
   notifications,
   onNotifications,
-  onToggle,
-  onSection,
   onLanguage,
   onTheme,
   mode,
@@ -322,12 +319,9 @@ function PreferencesMenu({
   notifications: boolean;
   onNotifications: (enabled: boolean) => void;
   open: boolean;
-  section: PreferencesSection;
   language: UiLanguage;
   theme: UiTheme;
   scale: number;
-  onToggle: (section: Exclude<PreferencesSection, null>) => void;
-  onSection: (section: PreferencesSection) => void;
   onLanguage: (value: UiLanguage) => void;
   onTheme: (value: UiTheme) => void;
   mode: TranscriptMode;
@@ -335,6 +329,7 @@ function PreferencesMenu({
   onQuotaDisplay: (value: QuotaDisplay) => void;
   onScale: (value: ScaleAction) => void;
 }) {
+  const languageMenu = useHoverSubmenu(open);
   const labels = getPreferenceLabels(language);
   const quotaDisplay = useQuotaDisplay();
   const modifier = isMacPlatform() ? "⌘" : "Ctrl";
@@ -383,11 +378,13 @@ function PreferencesMenu({
     observer.observe(menu);
     observer.observe(submenu);
     return () => observer.disconnect();
-  }, [open, section, position, popoverRef]);
-  const lastPointer = useRef<{ x: number; y: number } | null>(null);
+  }, [open, languageMenu.open, position, popoverRef]);
+  const lastPointer = useRef<{ x: number; y: number; row: Element | null } | null>(null);
   const pendingSection = useRef<number | undefined>(undefined);
   useEffect(() => () => window.clearTimeout(pendingSection.current), []);
-  useEffect(() => { if (!open) window.clearTimeout(pendingSection.current); }, [open]);
+  useEffect(() => {
+    if (!open) { window.clearTimeout(pendingSection.current); lastPointer.current = null; }
+  }, [open]);
   if (!open || !position) return null;
 
   // Hovering a row opens its submenu. While the pointer travels diagonally toward
@@ -409,25 +406,19 @@ function PreferencesMenu({
     const popover = event.currentTarget;
     let row = event.target as Element | null;
     while (row && row.parentElement !== popover) row = row.parentElement;
-    if (row && row === submenuRef.current) window.clearTimeout(pendingSection.current);
-    else if (row) {
-      const next = ((row as HTMLElement).dataset.section ?? null) as PreferencesSection;
-      window.clearTimeout(pendingSection.current);
-      if (next !== section) {
-        if (section && headingToSubmenu(x, y)) pendingSection.current = window.setTimeout(() => onSection(next), 300);
-        else onSection(next);
-      }
-    }
-    lastPointer.current = { x, y };
-  };
-  // A pointer click lands after hover already opened the row, so it must not toggle it shut.
-  const openSection = (next: Exclude<PreferencesSection, null>) => (event: React.MouseEvent) => {
     window.clearTimeout(pendingSection.current);
-    if (event.detail === 0) onToggle(next); else onSection(next);
+    if (row?.getAttribute("data-section") === "language") {
+      // Moving within the same row must not undo an explicit click to close.
+      if (row !== lastPointer.current?.row) languageMenu.preview();
+    } else if (row && row !== submenuRef.current && languageMenu.open) {
+      if (headingToSubmenu(x, y)) pendingSection.current = window.setTimeout(languageMenu.close, 300);
+      else languageMenu.close();
+    }
+    lastPointer.current = { x, y, row };
   };
 
   const transcriptLabel = (key: string) => t("transcript." + key, undefined, resolveLanguage(language));
-  const optionMenu = section === "language" ? (
+  const optionMenu = languageMenu.open ? (
     <div ref={submenuRef} className="preferences-submenu" role="menu" aria-label={labels.language}>
       {SUPPORTED_LANGUAGES.map((item) => (
         <button key={item.id} type="button" role="menuitemradio" aria-checked={language === item.id} onClick={() => onLanguage(item.id)}>
@@ -438,8 +429,8 @@ function PreferencesMenu({
   ) : null;
 
   return createPortal(
-    <div ref={popoverRef} className="preferences-popover" role="menu" onPointerMove={trackPointer} style={position}>
-      <button type="button" role="menuitem" data-section="language" aria-haspopup="menu" aria-expanded={section === "language"} className={section === "language" ? "selected" : ""} onClick={openSection("language")}>
+    <div ref={popoverRef} className="preferences-popover" role="menu" onPointerMove={trackPointer} onPointerLeave={() => { lastPointer.current = null; }} style={position}>
+      <button type="button" role="menuitem" data-section="language" aria-haspopup="menu" aria-expanded={languageMenu.open} className={languageMenu.open ? "selected" : ""} onClick={() => { window.clearTimeout(pendingSection.current); languageMenu.toggle(); }}>
         <PreferencesIcon kind="language" /><span>{labels.language}</span><span aria-hidden="true">›</span>
       </button>
       <div className="preferences-inline preferences-transcript" role="group" aria-label={transcriptLabel("label")}>
@@ -649,7 +640,6 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
   const [loadedTaskId, setLoadedTaskId] = useState<TaskId | null>(null);
   const [timelineError, setTimelineError] = useState<string | null>(null);
   const [preferencesOpen, setPreferencesOpen] = useState(false);
-  const [preferencesSection, setPreferencesSection] = useState<PreferencesSection>(null);
   const [uiLanguage, setUiLanguage] = useState<UiLanguage>(() => readPreference("dogcodes.ui.language", "system"));
   const resolvedLang = resolveLanguage(uiLanguage);
   const fileDrop = useFileDrop({ lang: resolvedLang, disabled: sending, add: attachments.add, insertText: text => setDraft(previous => previous + text) });
@@ -715,7 +705,7 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
 
   useEffect(() => {
     if (!preferencesOpen) return;
-    const close = () => { setPreferencesOpen(false); setPreferencesSection(null); };
+    const close = () => setPreferencesOpen(false);
     const inside = (target: EventTarget | null) => target instanceof Node
       && (!!preferencesRef.current?.contains(target) || !!preferencesPopoverRef.current?.contains(target));
     // Capture phase: elements that stop propagation (drag regions, rows) still close it.
@@ -725,7 +715,6 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
     const closeOnEscape = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
       setPreferencesOpen(false);
-      setPreferencesSection(null);
       preferencesRef.current?.querySelector<HTMLButtonElement>(".preferences-trigger")?.focus();
     };
     document.addEventListener("pointerdown", closeOnOutsidePointer, true);
@@ -1653,10 +1642,7 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
               aria-label={labels.open}
               aria-keyshortcuts="Control+0 Meta+0"
               aria-expanded={preferencesOpen}
-              onClick={() => {
-                setPreferencesOpen((open) => !open);
-                setPreferencesSection(null);
-              }}
+              onClick={() => setPreferencesOpen((open) => !open)}
             >
               <svg className="preferences-gear" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z" /><circle cx="12" cy="12" r="3" /></svg>
             </button>
@@ -1665,15 +1651,12 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
               anchorRef={preferencesRef}
               popoverRef={preferencesPopoverRef}
               open={preferencesOpen}
-              section={preferencesSection}
               language={uiLanguage}
               theme={uiTheme}
               scale={uiScale}
               notifications={notifications}
               onNotifications={setNotifications}
-              onToggle={(next) => setPreferencesSection((current) => current === next ? null : next)}
-              onSection={setPreferencesSection}
-              onLanguage={(next) => { setUiLanguage(next); setPreferencesOpen(false); setPreferencesSection(null); }}
+              onLanguage={(next) => { setUiLanguage(next); setPreferencesOpen(false); }}
               mode={transcriptMode}
               onMode={setTranscriptMode}
               onTheme={setUiTheme}

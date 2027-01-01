@@ -1,3 +1,4 @@
+import { useHoverSubmenu } from "./useHoverSubmenu";
 import { LanProjectRows, useLanItems } from "./LanProjects";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ProjectId, ProjectSummary } from "@dogcodes/protocol";
@@ -57,9 +58,9 @@ export function SidebarProjectMenu({ projects, filter, onFilter, onOpenFolder, o
   const [query, setQuery] = useState("");
   const lan = useLanItems(query, open && mode !== "add");
   const [entries, setEntries] = useState<TargetEntry[]>([]);
-  const [hostsOpen, setHostsOpen] = useState(false);
+  const hostMenu = useHoverSubmenu(open);
   const root = useRef<HTMLDivElement>(null);
-  const hostsMenu = useRef<HTMLDivElement>(null);
+  const hostMenuRef = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const offersHosts = Boolean(onChooseHost && onNewHost);
   const hosts = useMemo(() => new Map(entries.map(({ target }) => [target.targetId, target.displayName])), [entries]);
@@ -71,7 +72,7 @@ export function SidebarProjectMenu({ projects, filter, onFilter, onOpenFolder, o
   const filtered = projects.find(project => project.projectId === filter);
 
   useEffect(() => {
-    if (!open) { setHostsOpen(false); return; }
+    if (!open) return;
     if (!offersHosts && !projects.some(project => project.targetId)) return;
     let disposed = false;
     void targetApi.list().then(list => { if (!disposed) setEntries(list); }).catch(() => {});
@@ -107,7 +108,7 @@ export function SidebarProjectMenu({ projects, filter, onFilter, onOpenFolder, o
         <svg className="history-sort-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M2 4h16l-6.5 7v4.5l-3 1.5v-6z" /></svg>}
     </button>
     {open && <FloatingPopover align="end" placement="bottom" className="project-picker-menu sidebar-project-popover" role="dialog" aria-label={title}
-      onMouseOver={event => { if (hostsOpen && !hostsMenu.current?.contains(event.target as Node)) setHostsOpen(false); }}>
+      onMouseOver={event => { if (hostMenu.open && !hostMenuRef.current?.contains(event.target as Node)) hostMenu.close(); }}>
       {mode !== "add" && <label className="project-picker-search">
         <svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><circle cx="9" cy="9" r="5.5" /><path d="m13 13 3.5 3.5" /></svg>
         <input autoFocus aria-label={t("projectPicker.searchProjects")} placeholder={t("projectPicker.searchProjects")} value={query}
@@ -118,14 +119,14 @@ export function SidebarProjectMenu({ projects, filter, onFilter, onOpenFolder, o
       </label>}
       {!onStart && mode !== "filter" && !search && <div className="project-picker-actions sidebar-project-add">
         <button type="button" autoFocus={mode === "add"} onClick={() => { finish(); onOpenFolder(); }}><PlusIcon />{t("projectPicker.addFolder")}</button>
-        {offersHosts && <div className="project-picker-hosts" ref={hostsMenu}>
-          <button type="button" aria-haspopup="menu" aria-expanded={hostsOpen} onMouseEnter={() => setHostsOpen(true)} onClick={() => setHostsOpen(true)} onKeyDown={event => {
+        {offersHosts && <div className="project-picker-hosts" ref={hostMenuRef}>
+          <button type="button" aria-haspopup="menu" aria-expanded={hostMenu.open} onMouseEnter={hostMenu.preview} onClick={hostMenu.toggle} onKeyDown={event => {
             if (event.key !== "ArrowRight") return;
-            event.preventDefault(); setHostsOpen(true);
-            setTimeout(() => hostsMenu.current?.querySelector<HTMLButtonElement>('[role="menuitem"]')?.focus());
+            event.preventDefault(); hostMenu.activate();
+            setTimeout(() => hostMenuRef.current?.querySelector<HTMLButtonElement>('[role="menuitem"]')?.focus());
           }}><SidebarNavIcon kind="server" />{t("projectPicker.addRemoteFolder")}<svg className="project-picker-more" viewBox="0 0 16 16" aria-hidden="true"><path d="m6 3 5 5-5 5" /></svg></button>
-          {hostsOpen && <FloatingPopover placement="right" className="project-picker-menu project-picker-host-menu" role="menu" aria-label={t("executionTargets.title")}
-            onKeyDown={event => { if (event.key === "ArrowLeft") { event.preventDefault(); setHostsOpen(false); hostsMenu.current?.querySelector("button")?.focus(); } }}>
+          {hostMenu.open && <FloatingPopover placement="right" className="project-picker-menu project-picker-host-menu" role="menu" aria-label={t("executionTargets.title")}
+            onKeyDown={event => { if (event.key === "ArrowLeft") { event.preventDefault(); hostMenu.close(); hostMenuRef.current?.querySelector("button")?.focus(); } }}>
             {entries.length > 0 && <div className="project-picker-list">{entries.map(entry => <button type="button" role="menuitem" key={entry.target.targetId} onClick={() => { finish(); onChooseHost!(entry); }}>
               <span className="project-picker-copy">{entry.target.displayName}<small>{targetRoute(entry.target.connection)}</small></span>
             </button>)}</div>}

@@ -97,6 +97,10 @@ describe("UiLanguage switching across international languages", () => {
     await move(row("language"), 50, 10);
     await act(async () => { row("language").dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 })); });
     expect(row("language").getAttribute("aria-expanded")).toBe("true");
+    await act(async () => { row("language").dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 })); });
+    await move(row("language"), 51, 10);
+    expect(row("language").getAttribute("aria-expanded")).toBe("false");
+    expect(submenu()).toBeNull();
   });
 
   it("aligns the submenu's first option with its own row and clamps tall lists on resize", async () => {

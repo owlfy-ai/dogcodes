@@ -132,6 +132,16 @@ describe("native project picker interactions", () => {
       expect(items().map(item => item.textContent)).toEqual(["Builddev@build.example.com", "新建远程主机"]);
     });
 
+    it("keeps a hover preview on first click and closes only the submenu on second click", async () => {
+      await renderHosts([host]);
+      await act(async () => { opener().dispatchEvent(new MouseEvent("mouseover", { bubbles: true })); });
+      await click(opener());
+      expect(items()).toHaveLength(2);
+      await click(opener());
+      expect(opener().getAttribute("aria-expanded")).toBe("false");
+      expect(items()).toHaveLength(0);
+    });
+
     it("hands over the chosen host and closes", async () => {
       const { onChooseHost } = await renderHosts([host]);
       await click(opener());

@@ -82,7 +82,12 @@ it("places filter and add on either side of project sorting and shares the menu 
   await click(header.querySelector(".sidebar-project-add button")!);
   expect(onOpenFolder).toHaveBeenCalledOnce();
   await click(add);
-  await click(header.querySelector(".project-picker-hosts button")!);
+  const hosts = header.querySelector(".project-picker-hosts button")!;
+  await click(hosts);
+  expect(hosts.getAttribute("aria-expanded")).toBe("true");
+  await click(hosts);
+  expect(hosts.getAttribute("aria-expanded")).toBe("false");
+  await click(hosts);
   await click(header.querySelector('[role="menuitem"]')!);
   expect(onChooseHost).toHaveBeenCalledWith(host);
 

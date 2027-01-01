@@ -21,7 +21,7 @@ export interface ContextMenuItem {
 export type ContextMenuEntry = ContextMenuItem | "separator" | false | null | undefined;
 
 type Tidy = ContextMenuItem | "separator";
-interface OpenMenu { id: number; point: { x: number; y: number }; entries: Tidy[]; container: Element; returnFocus: HTMLElement | null }
+interface OpenMenu { id: number; point: { x: number; y: number }; entries: Tidy[]; container: Element; anchor?: HTMLElement; returnFocus: HTMLElement | null }
 type AnyMouseEvent = ReactMouseEvent | MouseEvent;
 
 let current: OpenMenu | null = null, lastId = 0;
@@ -50,6 +50,11 @@ export function claimContextMenu(event: AnyMouseEvent) {
 /** Opens at the click point or below a toolbar button. Menus opened from dialogs stay inside them. */
 export function showContextMenu(event: AnyMouseEvent, entries: ContextMenuEntry[], anchor?: HTMLElement) {
   claimContextMenu(event);
+  if (anchor && current?.anchor === anchor) {
+    publish(null);
+    anchor.focus({ preventScroll: true });
+    return;
+  }
   const items = tidy(entries);
   if (!items.length) return;
   const target = anchor ?? (event.target instanceof Element ? event.target : null);
@@ -57,7 +62,7 @@ export function showContextMenu(event: AnyMouseEvent, entries: ContextMenuEntry[
   const bounds = anchor?.getBoundingClientRect();
   publish({
     id: ++lastId, point: bounds ? { x: bounds.left, y: bounds.bottom + 4 } : { x: event.clientX, y: event.clientY }, entries: items,
-    container: target?.closest("dialog") ?? document.body,
+    anchor, container: target?.closest("dialog") ?? document.body,
     returnFocus: active instanceof HTMLElement && active !== document.body ? active : null,
   });
 }
@@ -187,7 +192,12 @@ function Menu({ menu }: { menu: OpenMenu }) {
   const restoreFocus = () => { if (menu.returnFocus?.isConnected) menu.returnFocus.focus(); };
   useEffect(() => {
     host.current?.querySelector<HTMLElement>('[role="menuitem"]:not(:disabled)')?.focus({ preventScroll: true });
-    const outside = (event: PointerEvent) => { if (!host.current?.contains(event.target as Node)) close(); };
+    const outside = (event: PointerEvent) => {
+      const target = event.target as Node;
+      // Keep the menu until the trigger's click can toggle it, including clicks on its SVG.
+      if (event.button === 0 && menu.anchor?.contains(target)) return;
+      if (!host.current?.contains(target)) close();
+    };
     const escape = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
       event.preventDefault(); event.stopPropagation();

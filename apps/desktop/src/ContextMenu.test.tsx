@@ -27,6 +27,29 @@ const rightClick = (target: Element, init: MouseEventInit = {}) => act(async () 
 const choose = (label: string) => act(async () => items().find(item => item.textContent === label)!.click());
 const render = (children: React.ReactNode) => act(async () => root.render(<><ContextMenuHost />{children}</>));
 
+it("toggles a toolbar menu from its icon and switches directly between triggers", async () => {
+  const onSelect = vi.fn();
+  await render(<>{["One", "Two"].map(label => <button key={label} aria-label={label}
+    onClick={event => showContextMenu(event, [{ label, onSelect }], event.currentTarget)}>
+    <svg><path /></svg>
+  </button>)}</>);
+  const [one, two] = container.querySelectorAll("path");
+  const press = async (target: Element) => {
+    await act(async () => { target.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true })); });
+    await act(async () => { target.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
+  };
+  await press(one);
+  expect(labels()).toEqual(["One"]);
+  await press(one);
+  expect(labels()).toEqual([]);
+  await press(one);
+  await press(two);
+  expect(labels()).toEqual(["Two"]);
+  await press(two);
+  expect(labels()).toEqual([]);
+  expect(onSelect).not.toHaveBeenCalled();
+});
+
 function Field({ onPaste }: { onPaste?: (event: React.ClipboardEvent) => void }) {
   const [value, setValue] = useState("hello world");
   return <div onPaste={onPaste} data-accepts-pasted-files=""><textarea aria-label="field" value={value} onChange={event => setValue(event.target.value)} /></div>;
