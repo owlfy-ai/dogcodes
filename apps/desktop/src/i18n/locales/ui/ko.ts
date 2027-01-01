@@ -719,6 +719,7 @@ export const uiKo: UiMessages = {
     unsupported: "이 버전은 리뷰 자료를 읽을 수 없습니다. 데스크톱 서비스를 업데이트하세요.",
   },
   fork: {
+    startTurn: "시작 턴",
     creating: "Fork 생성 중…",
     currentWorkspace: "현재 작업 공간",
     discard: "취소",
@@ -1177,6 +1178,7 @@ export const uiKo: UiMessages = {
     addRemoteFolder: "원격 호스트 폴더 추가",
     startConversation: "프로젝트에서 새 대화 시작",
     collapseHistory: "대화 및 프로젝트 접기",
+    projectTotal: "프로젝트 총 {count}개",
     expandHistory: "대화 및 프로젝트 펼치기",
     filterProjects: "프로젝트 필터링",
     filterTitle: "표시할 대화",

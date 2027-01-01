@@ -65,7 +65,7 @@
 .bot-menu-trigger:hover,
 .bot-menu-list button:hover,
 .bot-menu-list button[aria-current="true"],
-.bot-center button:hover {
+.bot-center button:where(:not(.question-card button)):hover {
   background: #8882;
 }
 .bot-tasks {
@@ -97,13 +97,13 @@
   border-left: 1px solid var(--line);
   box-shadow: -10px 0 28px #0000000a;
 }
-.bot-center header {
+.bot-center > header {
   display: flex;
   align-items: center;
   justify-content: space-between;
   padding-left: 6px;
 }
-.bot-center input {
+.bot-center > input {
   min-width: 0;
   color: inherit;
   font: inherit;
@@ -112,7 +112,7 @@
   border-radius: 9px;
   background: var(--panel);
 }
-.wf-assistant .bot-center input:focus {
+.wf-assistant .bot-center > input:focus {
   outline: 0;
   border-color: var(--green);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--green) 18%, transparent);
@@ -152,7 +152,7 @@
   border-radius: 10px;
   border: 1px solid var(--line);
 }
-.bot-center article button {
+.bot-center article button:where(:not(.question-card button)) {
   color: inherit;
   padding: 6px 8px;
   border: 0;
@@ -160,7 +160,7 @@
   font: inherit;
   border-radius: 7px;
 }
-.bot-center article button:hover {
+.bot-center article button:where(:not(.question-card button)):hover {
   background: #8882;
 }
 .bot-center-row {
@@ -241,3 +241,34 @@
 .bot-center .br-controls .br-adjust {
   margin-inline-end: auto;
 }
+.bot-worker-question {
+  margin: 4px;
+  padding: 8px 4px;
+  border-top: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.bot-worker-question > div:first-child {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  font-size: .9em;
+}
+.bot-worker-question [role="status"], .bot-worker-question small { color: var(--muted); }
+.bot-worker-question .question-card {
+  margin-top: 8px;
+  padding: 10px;
+  border-radius: 12px;
+  font-size: inherit;
+  box-shadow: none;
+}
+.bot-worker-question .question-field legend { font-size: 1em; }
+.bot-worker-question .question-card .approval-actions { padding-top: 8px; }
+/* The worker row already identifies a single question. Keep navigation for multi-page forms. */
+.bot-worker-question .question-card .approval-heading:not(:has(.question-nav)) {
+  display: none;
+}
+.bot-worker-question .question-card .approval-heading:not(:has(.question-nav)) + .question-fields {
+  margin-top: 0;
+}
+.bot-worker-question .question-card .question-option { padding: 6px 8px; }

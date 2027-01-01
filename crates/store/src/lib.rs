@@ -613,6 +613,56 @@ impl CoreRepository for SqliteStore {
         .optional()
         .map_err(storage_error)
     }
+    async fn may_have_worker_answers(&self, task: &TaskId) -> Result<bool, RepositoryError> {
+        let connection = self.connection.lock().map_err(poison_error)?;
+        // Use events_task_type_sequence. Normal scheduler ticks don't need to
+        // materialize the task, forms or answers for unrelated workers.
+        connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM events e
+              WHERE e.stream_type='task' AND e.stream_id=?1 AND e.event_type='approval.resolved'
+              AND json_extract(e.payload_json,'$.workerWorkflowId') IS NOT NULL
+              AND NOT EXISTS (SELECT 1 FROM events d WHERE d.stream_type='task' AND d.stream_id=e.stream_id
+                AND d.event_type='approval.delivery_started' AND d.sequence>e.sequence
+                AND json_extract(d.payload_json,'$.requestedAtSequence')=json_extract(e.payload_json,'$.requestedAtSequence')))",
+            [task.as_str()], |row| row.get(0)).map_err(storage_error)
+    }
+    async fn workflow_lead_usage(
+        &self,
+        owner: Option<&str>,
+        id: &agent_domain::WorkflowId,
+    ) -> Result<Vec<serde_json::Value>, RepositoryError> {
+        let db = self.connection.lock().map_err(poison_error)?;
+        let stream = owner.map_or_else(
+            || "global-bot-chat".to_owned(),
+            |id| format!("global-bot-chat:{id}"),
+        );
+        let mut query=db.prepare("SELECT sequence, 'planning', json_extract(payload_json,'$.response.leadUsage') FROM events
+            WHERE stream_type='system' AND stream_id=?1 AND event_type='bot.reply'
+              AND coalesce(json_extract(payload_json,'$.response.dispatch.id'),json_extract(payload_json,'$.response.started'))=?2
+            UNION ALL SELECT sequence, 'coordination', json_extract(extensions_json,'$.leadUsage') FROM events
+            WHERE stream_type='workflow' AND stream_id=?2 AND extensions_json IS NOT NULL
+            UNION ALL SELECT sequence, 'summary', json_extract(payload_json,'$.leadUsage') FROM events
+            WHERE stream_type='system' AND stream_id=?1 AND event_type='bot.summary' AND json_extract(payload_json,'$.workflowId')=?2
+            ORDER BY sequence").map_err(storage_error)?;
+        let rows = query
+            .query_map(params![stream, id.as_str()], |r| {
+                Ok((r.get::<_, String>(1)?, r.get::<_, Option<String>>(2)?))
+            })
+            .map_err(storage_error)?;
+        let mut out = vec![];
+        for row in rows {
+            let (phase, Some(raw)) = row.map_err(storage_error)? else {
+                continue;
+            };
+            for mut entry in
+                serde_json::from_str::<Vec<serde_json::Value>>(&raw).map_err(json_error)?
+            {
+                entry["phase"] = serde_json::json!(phase);
+                out.push(entry);
+            }
+        }
+        Ok(out)
+    }
     async fn pending_bot_returns(&self) -> Result<Vec<EventEnvelope>, RepositoryError> {
         let db = self.connection.lock().map_err(poison_error)?;
         let mut query=db.prepare("SELECT e.sequence,event_id,stream_type,stream_id,stream_version,

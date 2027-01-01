@@ -719,6 +719,7 @@ export const uiEs: UiMessages = {
     unsupported: "Esta versión no puede leer los materiales de revisión. Actualiza el servicio de escritorio.",
   },
   fork: {
+    startTurn: "Turno inicial",
     creating: "Creando fork…",
     currentWorkspace: "espacio de trabajo actual",
     discard: "Descartar",
@@ -1177,6 +1178,7 @@ export const uiEs: UiMessages = {
     addRemoteFolder: "Añadir carpeta de un host remoto",
     startConversation: "Iniciar una conversación en un proyecto",
     collapseHistory: "Contraer conversaciones y proyectos",
+    projectTotal: "Proyectos: {count}",
     expandHistory: "Expandir conversaciones y proyectos",
     filterProjects: "Filtrar proyectos",
     filterTitle: "Mostrar conversaciones de",

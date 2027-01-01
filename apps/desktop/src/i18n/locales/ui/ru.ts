@@ -719,6 +719,7 @@ export const uiRu: UiMessages = {
     unsupported: "Эта версия не может читать материалы проверки. Обновите настольную службу.",
   },
   fork: {
+    startTurn: "Начальный ход",
     creating: "Создание Fork…",
     currentWorkspace: "текущая рабочая область",
     discard: "Отменить",
@@ -1177,6 +1178,7 @@ export const uiRu: UiMessages = {
     addRemoteFolder: "Добавить папку на удалённом хосте",
     startConversation: "Начать диалог в проекте",
     collapseHistory: "Свернуть диалоги и проекты",
+    projectTotal: "Всего проектов: {count}",
     expandHistory: "Развернуть диалоги и проекты",
     filterProjects: "Фильтр проектов",
     filterTitle: "Показывать беседы из",

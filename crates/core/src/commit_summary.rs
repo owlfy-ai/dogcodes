@@ -232,6 +232,24 @@ pub(super) async fn run_text_session_typed(
     let cwd = session.directory().to_string_lossy().into_owned();
     let local = std::sync::Mutex::new(SummaryText::observed());
     let buffer = preview.unwrap_or(&local);
+    let provider = if bot && preview.is_some() {
+        driver.clone().session_usage_provider()
+    } else {
+        None
+    };
+    let reading = || async {
+        tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            provider
+                .as_ref()?
+                .read_session_usage(&handle.native_session_id),
+        )
+        .await
+        .ok()
+        .flatten()
+    };
+    let before = if warm { reading().await } else { None };
+    let mut meter = crate::turn_usage::TurnMeter::new(0);
     let activity = if planning {
         buffer.lock().expect("text session").subscribe()
     } else {
@@ -291,6 +309,7 @@ pub(super) async fn run_text_session_typed(
                 text.notify();
             }
             match event {
+                DriverEvent::UsageRecorded { request } if bot => meter.requests.observe(request),
                 DriverEvent::TextDelta { text: delta, .. } => {
                     text.push_legacy(&delta).map_err(too_long)?;
                 }
@@ -352,6 +371,17 @@ pub(super) async fn run_text_session_typed(
             Err("backendText.m51d71498".into())
         }
     });
+    if bot && let Some(preview) = preview {
+        let after = reading().await;
+        let (usage, ..) = crate::turn_usage::measure(&crate::turn_usage::TurnUsageInput {
+            before: before.as_ref(),
+            after: after.as_ref(),
+            new_session: !warm,
+            native_session_id: &handle.native_session_id,
+            meter: &meter,
+        });
+        preview.lock().expect("text session").usage = Some(usage);
+    }
     if result.is_ok()
         && let Some(slot) = resident
     {
@@ -388,6 +418,7 @@ pub(super) struct SummaryText {
     bot: bool,
     changes: Option<tokio::sync::watch::Sender<u64>>,
     pub(super) reading_project: bool,
+    pub(super) usage: Option<agent_protocol::TurnUsage>,
     pub(super) steering: Option<std::sync::Arc<dyn driver_api::TurnSteering>>,
     legacy: String,
     messages: std::collections::BTreeMap<String, String>,

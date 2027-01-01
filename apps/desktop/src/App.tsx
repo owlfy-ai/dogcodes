@@ -1,3 +1,4 @@
+import { SelectField } from "./ChoiceControls";
 import { MentionReply } from "./composer/BotCall";
 import { moveJobs, useMentionTimeline, type MentionItem } from "./composer/mentionJobs";
 import { lanAttachmentPath } from "./lanAttachments";
@@ -58,7 +59,7 @@ import { SentPrompt } from "./composer/SentPrompt";
 import { ComposerForm } from "./composer/ComposerForm";
 import { unavailable as composerUnavailable, type Panel } from "./i18n/composer";
 export { ComposerInput } from "./ComposerInput";
-import { BotSettings } from "./workflow/BotSettings";
+import { BotSettings, ManageAgentsContext } from "./workflow/BotSettings";
 import { assistantCopy } from "./i18n/workflowAssistant";
 import { BotEntry, botRequest, type Identity } from "./workflow/BotNavigation";
 import { WorkflowAssistant } from "./workflow/WorkflowAssistant";
@@ -1615,6 +1616,7 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
     <I18nProvider language={uiLanguage}>
       <AgentAccountsContext.Provider value={agentAccounts}>
       <AgentQuotaContext.Provider value={quotaViews}>
+      <ManageAgentsContext.Provider value={() => setActiveView("quota")}>
       <LanProvider enabled={isTauri()} selected={activeView === "lanProject" ? lanProject : undefined}
         open={project => { setProjectFilter(null); setLanProject(project); setActiveView("lanProject"); }}>
       <LanRequests lang={resolvedLang} />
@@ -1895,6 +1897,7 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
       </WorkspaceShell>}
     </main>
       </LanProvider>
+      </ManageAgentsContext.Provider>
     {/* Window-wide status bar, VS Code style: every agent's remaining quota, at the left. */}
     <footer className="app-status-bar">
       <ComposerQuotaBar options={executorOptions} current={selectedTask.preferredExecutor}
@@ -2192,10 +2195,10 @@ function LanDevice({ device, onClose }: { device: "phone" | "browser"; onClose: 
   const select = (value: boolean) => { setStatus("pending"); setLocal(value); };
   return <>
     <div className="workspace-toolbar">
-      <label>{copy.source} <select value={local ? "local" : "host"}
+      <label>{copy.source} <SelectField compact value={local ? "local" : "host"}
         onChange={e => select(e.target.value === "local")}>
         <option value="host">{machine}</option><option value="local">{copy.local}</option>
-      </select></label>
+      </SelectField></label>
       {local && status === "ready" && <small data-tooltip={copy.lendDevice}>{copy.sharingDevice}</small>}
     </div>
     {status === "pending" ? <LoadingStatus layout="panel">{local ? copy.connectDevice : copy.deviceWaiting}</LoadingStatus>

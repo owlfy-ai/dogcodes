@@ -297,7 +297,7 @@ impl OrchestratorRuntime {
         if !Arc::ptr_eq(&execution.driver, &self.driver) {
             return Err(invalid("orchestrator installation changed"));
         }
-        run_text_session_typed(
+        Box::pin(run_text_session_typed(
             execution.driver,
             prompt,
             self.model.as_deref(),
@@ -310,7 +310,7 @@ impl OrchestratorRuntime {
             },
             preview.map(|p| &p.text),
             resident,
-        )
+        ))
         .await
         .map_err(|e| match e {
             TextError::Quota(resets_at_unix) => {

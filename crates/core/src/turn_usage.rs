@@ -79,6 +79,33 @@ pub(crate) fn freeze(
     turn: &TurnId,
     input: TurnUsageInput<'_>,
 ) -> Vec<(&'static str, serde_json::Value)> {
+    let (usage, pending, records) = measure(&input);
+    let mut frozen = Vec::new();
+    for request in &records.records {
+        if pending.contains(&request.request_id) {
+            frozen.push(("usage.request_recorded", json!({"taskId":task,"turnId":turn,"nativeSessionId":input.native_session_id,"request":request})));
+        }
+    }
+    if !input.meter.first_output_recorded
+        && let Some(elapsed) = input.meter.first_output_ms
+    {
+        frozen.push((
+            "turn.first_output",
+            json!({"taskId":task,"turnId":turn,"elapsedMs":elapsed}),
+        ));
+    }
+    frozen.push((
+        "turn.usage_recorded",
+        json!({"taskId":task,"turnId":turn,"usage":usage}),
+    ));
+    frozen
+}
+
+// The Bot uses the same request de-duplication and native turn boundary
+// as a normal conversation without inventing a task or a turn id.
+pub(crate) fn measure(
+    input: &TurnUsageInput<'_>,
+) -> (TurnUsage, BTreeSet<String>, RequestUsageReport) {
     let mut pending = input.meter.pending_requests.clone();
     let mut records = input.meter.requests.clone();
     if let Some(report) = input.after.and_then(|s| s.request_usage.as_ref()) {
@@ -159,25 +186,7 @@ pub(crate) fn freeze(
                 .filter(|model| !matches!(model.as_str(), "auto" | "default")),
         );
     }
-    let mut frozen = Vec::new();
-    for request in &records.records {
-        if pending.contains(&request.request_id) {
-            frozen.push(("usage.request_recorded", json!({"taskId":task,"turnId":turn,"nativeSessionId":input.native_session_id,"request":request})));
-        }
-    }
-    if !input.meter.first_output_recorded
-        && let Some(elapsed) = input.meter.first_output_ms
-    {
-        frozen.push((
-            "turn.first_output",
-            json!({"taskId":task,"turnId":turn,"elapsedMs":elapsed}),
-        ));
-    }
-    frozen.push((
-        "turn.usage_recorded",
-        json!({"taskId":task,"turnId":turn,"usage":usage}),
-    ));
-    frozen
+    (usage, pending, records)
 }
 
 fn supplement_summary_cost(
@@ -479,6 +488,34 @@ mod tests {
             ..SessionUsageSnapshot::new()
         }
     }
+    #[test]
+    fn bot_measurement_merges_live_and_final_usage_with_a_warm_baseline() {
+        let before = snapshot(&[("old", 100)]);
+        let after = snapshot(&[("old", 100), ("new", 25)]);
+        let mut meter = TurnMeter::new(0);
+        meter.requests = snapshot(&[("new", 20)]).request_usage.unwrap();
+        let input = TurnUsageInput {
+            before: Some(&before),
+            after: Some(&after),
+            new_session: false,
+            native_session_id: "native",
+            meter: &meter,
+        };
+        let (usage, ..) = measure(&input);
+        assert_eq!(usage.request_count, Some(1));
+        assert_eq!(usage.input_tokens, Some(25));
+        assert_eq!(usage.cost_usd, None);
+        let empty = TurnMeter::new(0);
+        let (missing, ..) = measure(&TurnUsageInput {
+            before: None,
+            after: None,
+            meter: &empty,
+            ..input
+        });
+        assert_eq!(missing.scope, "unknown");
+        assert_eq!(missing.input_tokens, None);
+    }
+
     #[test]
     fn excludes_previous_requests_and_corrections_and_never_sums_session_snapshots() {
         let before = snapshot(&[("old", 100)]);

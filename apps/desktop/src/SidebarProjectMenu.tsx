@@ -1,4 +1,4 @@
-import { lanSummary, LanProjectRows, useLanItems } from "./LanProjects";
+import { LanProjectRows, useLanItems } from "./LanProjects";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ProjectId, ProjectSummary } from "@dogcodes/protocol";
 import { FloatingPopover } from "./FloatingPopover";
@@ -27,16 +27,8 @@ const Check = () => <span className="project-picker-check" aria-hidden="true">âœ
 export function SidebarProjectSummary({ projects }: { projects: ProjectSummary[] }) {
   const { t } = useI18n();
   const lan = useLanItems();
-  const local = projects.filter(project => project.displayName !== SCRATCH_PROJECT_NAME);
-  const count = local.length + lan.items.length;
-  const visible = local.slice(0, 6);
-  if (visible.length < 6) visible.push(...lan.items.slice(0, 6 - visible.length).map(lanSummary));
-  return <>
-    {visible.length > 0 && <span className="sidebar-project-stack" aria-hidden="true">
-      {visible.map(project => <span key={project.projectId}><ProjectIcon project={project} open={false} /></span>)}
-    </span>}
-    <span className="sidebar-project-total">{t("nav.projectsSection")} {count}</span>
-  </>;
+  const count = projects.filter(project => project.displayName !== SCRATCH_PROJECT_NAME).length + lan.items.length;
+  return <span className="sidebar-project-total">{t("projectPicker.projectTotal", { count })}</span>;
 }
 
 /**

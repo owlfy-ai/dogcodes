@@ -719,6 +719,7 @@ export const uiZhCN: UiMessages = {
     unsupported: "当前版本无法读取审查材料，请更新桌面服务。",
   },
   fork: {
+    startTurn: "起始轮次",
     creating: "正在创建 Fork…",
     currentWorkspace: "当前工作区",
     discard: "放弃",
@@ -1177,6 +1178,7 @@ export const uiZhCN: UiMessages = {
     addRemoteFolder: "添加远程主机目录",
     startConversation: "选择项目新建对话",
     collapseHistory: "收起对话和项目",
+    projectTotal: "共 {count} 个项目",
     expandHistory: "展开对话和项目",
     filterProjects: "筛选项目",
     filterTitle: "显示哪些对话",

@@ -1,11 +1,16 @@
 //! Derive metrics from durable receipts. Do not combine currencies or count
-//! missing prices as zero. The native usage record covers worker turns only.
+//! missing prices as zero. Report observed turns separately by role.
 use crate::{Core, CoreError};
 use agent_protocol::workflow::{MailStatus, Phase, Status, Workflow};
 use serde_json::{Value, json};
 
 impl Core {
     pub(super) async fn workflow_metrics(&self, w: &Workflow) -> Result<Value, CoreError> {
+        let lead = self
+            .repository
+            .workflow_lead_usage(w.plan.bot_id.as_deref(), &w.id)
+            .await?;
+        let mut workers = vec![];
         let mut total = 0.0;
         let mut priced = 0;
         let mut attempts = 0;
@@ -14,7 +19,7 @@ impl Core {
         let mut duplicates = 0;
         let mut approvals = 0;
         let head = self.repository.event_head().await?;
-        for history in w.attempts.values() {
+        for (node, history) in &w.attempts {
             for pair in history.windows(2) {
                 if pair[0].executor != pair[1].executor {
                     switches += 1;
@@ -27,7 +32,7 @@ impl Core {
                 };
                 let mut queued = None;
                 let mut started = None;
-                let mut cost = None;
+                let mut usage = Value::Null;
                 let mut after = b.queued_sequence.saturating_sub(1);
                 let end = a.terminal_sequence.unwrap_or(head);
                 while after < end {
@@ -65,14 +70,16 @@ impl Core {
                             "driver.turn_started" => {
                                 started.get_or_insert(at);
                             }
-                            "turn.usage_recorded" if ev.payload["usage"]["partial"] == false => {
-                                cost = ev.payload["usage"]["costUsd"].as_f64();
-                            }
+                            "turn.usage_recorded" => usage = ev.payload["usage"].clone(),
                             "approval.requested" => approvals += 1,
                             _ => {}
                         }
                     }
                 }
+                let cost = usage["costUsd"]
+                    .as_f64()
+                    .filter(|_| usage["partial"] == false);
+                workers.push(json!({"node":node,"attempt":a.number,"usage":usage}));
                 if let Some(value) = cost.filter(|c| c.is_finite() && *c >= 0.0) {
                     total += value;
                     priced += 1;
@@ -141,7 +148,7 @@ impl Core {
             })
             .count();
         Ok(
-            json!({"attempts":attempts,"switches":switches,"priced":priced,"workerCostUsd":(priced>0).then_some(total),
+            json!({"leadUsage":lead,"workerUsage":workers,"attempts":attempts,"switches":switches,"priced":priced,"workerCostUsd":(priced>0).then_some(total),
            "waitMs":(!waits.is_empty()).then(||waits.iter().sum::<i64>()),"timed":waits.len(),"duplicates":duplicates,"approvals":approvals,
            "verified":verified, "coordinatorSwitches":coordinator_switches, "restoredAttempts":restored,
            "quotaFailures":quota_failures, "retriesAfterStopIncludingManual":stopped_restarts,

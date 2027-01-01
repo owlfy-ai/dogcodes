@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { ProjectId, ProjectSummary, TaskId, TaskSummary } from "@dogcodes/protocol";
 import { SidebarProjectMenu, SidebarProjectSummary } from "./SidebarProjectMenu";
+import { ProjectIcon } from "./ProjectHoverCard";
 import { ConversationHistory } from "./ConversationHistory";
 import { tasksInProject } from "./forkTree";
 import { SCRATCH_PROJECT_NAME } from "./displayNames";
@@ -109,12 +110,23 @@ it("places filter and add on either side of project sorting and shares the menu 
   expect(header.querySelectorAll('[role="menuitemradio"]')).toHaveLength(2);
 });
 
-it("limits the collapsed icon stack while counting every project except scratch", async () => {
+it("shows only the project total excluding scratch when collapsed", async () => {
   const projects = [scratch, one, two, ...Array.from({ length: 6 }, (_, i) => project(String(i), "Project " + i))];
   await act(async () => root.render(<SidebarProjectSummary projects={projects} />));
-  expect(container.querySelectorAll(".sidebar-project-stack > span")).toHaveLength(6);
-  expect(container.querySelector(".sidebar-project-total")?.textContent).toBe("项目 8");
+  expect(container.querySelector("img, svg, .project-initial")).toBeNull();
+  expect(container.querySelector(".sidebar-project-total")?.textContent).toBe("共 8 个项目");
   await act(async () => root.render(<SidebarProjectSummary projects={[scratch]} />));
-  expect(container.querySelector(".sidebar-project-stack")).toBeNull();
-  expect(container.querySelector(".sidebar-project-total")?.textContent).toBe("项目 0");
+  expect(container.querySelector(".sidebar-project-total")?.textContent).toBe("共 0 个项目");
+});
+
+it("keeps project initials and colors stable across list order and skips scratch", async () => {
+  const projects = [project("a", "icmingjia"), project("b", "game"), project("c", ".测试"), scratch];
+  const initials = () => [...container.querySelectorAll<HTMLElement>(".project-initial")].map(el => [el.dataset.initial, el.style.backgroundColor]);
+  const renderIcons = (items: ProjectSummary[]) => act(async () => root.render(items.map(item => <ProjectIcon key={item.projectId} project={item} />)));
+  await renderIcons(projects);
+  const first = initials();
+  expect(first.map(([letter]) => letter)).toEqual(["I", "G", "测"]);
+  expect(first[0][1]).not.toBe(first[1][1]);
+  await renderIcons([...projects].reverse());
+  expect(initials()).toEqual(first.reverse());
 });

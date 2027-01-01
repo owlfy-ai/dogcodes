@@ -73,6 +73,10 @@ fn source(path: &str) -> bool {
                     | "sql"
                     | "html"
                     | "css"
+                    | "gd"
+                    | "tscn"
+                    | "tres"
+                    | "godot"
             )
         ))
 }
@@ -162,7 +166,7 @@ impl crate::Core {
             let blob = files.get(path.as_str()).ok_or("unsupported_path")?;
             let raw = snapshot.read(&["cat-file", "blob", blob]).await?;
             // Screen the full source before slicing so page boundaries cannot split a secret.
-            if self.redactor.redact(&raw).finding_count() == 0 {
+            if !raw.contains('\0') && self.redactor.redact(&raw).finding_count() == 0 {
                 let excerpt = excerpt(&raw, page, &mut more);
                 bytes += excerpt.len();
                 if bytes > MAX_RESULT_BYTES {
@@ -199,7 +203,10 @@ impl crate::Core {
             for (file, blob) in matched.by_ref().take(HITS_PER_PAGE) {
                 let raw = snapshot.read(&["cat-file", "blob", blob]).await?;
                 let excerpt = matches_in(&raw, q);
-                if !excerpt.is_empty() && self.redactor.redact(&excerpt).finding_count() == 0 {
+                if !excerpt.is_empty()
+                    && !raw.contains('\0')
+                    && self.redactor.redact(&raw).finding_count() == 0
+                {
                     snippets[*file] = json!(excerpt);
                 }
             }
@@ -311,6 +318,9 @@ fn inspect_folder(
         let Ok(raw) = std::str::from_utf8(&buf) else {
             continue;
         };
+        if raw.contains('\0') {
+            continue;
+        }
         hash.update(file.as_bytes());
         hash.update([0]);
         hash.update(Sha256::digest(&buf));
@@ -327,6 +337,7 @@ fn inspect_folder(
             snippets[file] = json!(excerpt);
         } else if let Some(q) = query
             && !more
+            && redactor.redact(raw).finding_count() == 0
         {
             let lines = matches_in(raw, q);
             if !lines.is_empty() {
@@ -376,10 +387,23 @@ mod tests {
             "a:b.ts",
             "a\\b.rs",
             "var/credentials.json",
+            "private/level.tscn",
+            "token.gd",
+            "a.res",
+            "game.pck",
+            "../x.gd",
         ] {
             assert!(!super::source(path));
         }
-        assert!(super::source("src/订单.tsx"));
+        for path in [
+            "src/订单.tsx",
+            "chapter/main.gd",
+            "map.tscn",
+            "武器.tres",
+            "project.godot",
+        ] {
+            assert!(super::source(path));
+        }
     }
 
     #[test]
@@ -411,6 +435,33 @@ mod tests {
         let path = ["file-000.md".into()];
         assert_eq!(scan(&path, None, 0)["nextPage"], 1);
         assert_eq!(scan(&path, None, 1)["snippets"]["file-000.md"], "end");
+    }
+
+    #[test]
+    fn godot_text_search_and_reads_exclude_binary_and_hidden_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap().join("game");
+        std::fs::create_dir(&root).unwrap();
+        for file in [
+            "main.gd",
+            "battle.tscn",
+            "skill.tres",
+            "private_key.gd",
+            ".cache.gd",
+        ] {
+            std::fs::write(root.join(file), "battle").unwrap();
+        }
+        std::fs::write(root.join("binary.tres"), b"battle\0raw").unwrap();
+        let scan = |paths: &[String], q| {
+            super::inspect_folder(&root, paths, q, 0, &redaction::PassthroughRedactor)
+        };
+        let hits = scan(&[], Some("battle")).unwrap();
+        assert_eq!(hits["snippets"].as_object().unwrap().len(), 3);
+        assert_eq!(
+            scan(&["main.gd".into()], None).unwrap()["snippets"]["main.gd"],
+            "battle"
+        );
+        assert!(scan(&["binary.tres".into()], None).is_err());
     }
 
     #[test]

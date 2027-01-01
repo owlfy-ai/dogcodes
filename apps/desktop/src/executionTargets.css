@@ -55,12 +55,7 @@
 .project-dialog .target-form label { min-width: 0; }
 .project-dialog .target-form input:not([type="checkbox"]), .target-form select { width: 100%; box-sizing: border-box; }
 .target-hint { margin: 0; color: #888883; font-size: calc(12px * var(--ui-scale)); line-height: 1.5; }
-.target-form select { padding: 10px 11px; border: 1px solid #3c3c38; border-radius: 8px; color: inherit; background: transparent; font: inherit; }
 .target-row { display: grid; grid-template-columns: minmax(0, 1fr) 96px; gap: 10px; }
-.target-auth { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; font-size: calc(13px * var(--ui-scale)); }
-.target-auth > span { margin-right: 6px; color: #aaa9a4; }
-.target-auth button { padding: 7px 11px; border: 1px solid #3c3c38; border-radius: 8px; color: inherit; background: transparent; font: inherit; cursor: pointer; }
-.target-auth button.selected { border-color: #8d9181; background: #8d918122; }
 .target-secret { display: flex; gap: 6px; }
 .target-secret input { flex: 1; min-width: 0; }
 .target-secret button { flex: none; padding: 0 10px; border: 1px solid #3c3c38; border-radius: 8px; color: inherit; background: transparent; font: inherit; cursor: pointer; }
@@ -108,3 +103,6 @@
 .target-proxy { display: grid; grid-template-columns: 110px minmax(0, 1fr) 90px; gap: 8px; }
 .target-agents-page { display: flex; flex-direction: column; flex: 1; min-height: 0; overflow: auto; }
 .target-agents-page[hidden] { display: none; }
+
+.target-auth { display: grid; gap: 6px; font-size: calc(13px * var(--ui-scale)); color: var(--muted); }
+.target-auth + .target-hint { margin-top: -7px; }

@@ -719,6 +719,7 @@ export const uiDe: UiMessages = {
     unsupported: "Diese Version kann Review-Material nicht lesen. Den Desktop-Dienst aktualisieren.",
   },
   fork: {
+    startTurn: "Startrunde",
     creating: "Fork wird erstellt…",
     currentWorkspace: "aktueller Arbeitsbereich",
     discard: "Verwerfen",
@@ -1177,6 +1178,7 @@ export const uiDe: UiMessages = {
     addRemoteFolder: "Ordner auf einem Remote-Host hinzufügen",
     startConversation: "Neue Unterhaltung in einem Projekt",
     collapseHistory: "Unterhaltungen und Projekte einklappen",
+    projectTotal: "Projekte: {count}",
     expandHistory: "Unterhaltungen und Projekte ausklappen",
     filterProjects: "Projekte filtern",
     filterTitle: "Gespräche anzeigen aus",

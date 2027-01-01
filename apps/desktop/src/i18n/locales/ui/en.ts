@@ -719,6 +719,7 @@ export const uiEn = {
     unsupported: "This version can't read review materials. Update the desktop service.",
   },
   fork: {
+    startTurn: "Starting turn",
     creating: "Creating fork…",
     currentWorkspace: "current workspace",
     discard: "Discard",
@@ -1177,6 +1178,7 @@ export const uiEn = {
     addRemoteFolder: "Add folder on a remote host",
     startConversation: "Start a conversation in a project",
     collapseHistory: "Collapse conversations and projects",
+    projectTotal: "Projects: {count}",
     expandHistory: "Expand conversations and projects",
     filterProjects: "Filter projects",
     filterTitle: "Show conversations from",

@@ -20,6 +20,7 @@ pub(super) struct Resident {
     pub _directory: tempfile::TempDir,
     pub owner: Arc<dyn driver_api::AgentDriver>,
     pub binding: String,
+    pub reports: std::collections::BTreeSet<String>,
 }
 
 pub(super) fn binding(turn: &Turn<'_>, runtime: &OrchestratorRuntime, system: &str) -> String {

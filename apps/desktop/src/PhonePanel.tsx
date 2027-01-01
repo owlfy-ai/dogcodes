@@ -1,3 +1,4 @@
+import { SegmentedControl, SelectField } from "./ChoiceControls";
 import { projectHost } from "./projectRuntime";
 import { useWorkspaceStatus } from "./WorkspaceShell";
 import { useEffect, useRef, useState, type ComponentProps, type PointerEvent } from "react";
@@ -961,16 +962,21 @@ export function PhonePanel({ taskId, visible = true, onClose, onAttach, onBrowse
         : <>
           {tool === "push" && <input data-dialog-default aria-label={t("phoneUse.appId")} value={toolApp} placeholder="com.example.app"
             onChange={event => setToolApp(event.currentTarget.value)} />}
-          <input data-dialog-default={tool === "push" ? undefined : true} aria-label={tool === "push" ? t("phoneUse.message") : tool === "permission" || tool === "prepareInspector" ? t("phoneUse.appId") : title}
+          {tool === "permission" && <label htmlFor="phone-permission-app">{t("phoneUse.appId")}</label>}
+          <input id={tool === "permission" ? "phone-permission-app" : undefined} data-dialog-default={tool === "push" ? undefined : true} aria-label={tool === "push" ? t("phoneUse.message") : tool === "permission" || tool === "prepareInspector" ? t("phoneUse.appId") : title}
             value={toolValue} onChange={event => setToolValue(event.currentTarget.value)}
             placeholder={tool === "install" ? "build/MyApp.app" : tool === "launch" || tool === "permission" || tool === "prepareInspector" ? "com.example.app" : tool === "openUrl" ? "https://example.com" : tool === "location" ? "37.3349, -122.0090" : undefined} />
           {tool === "permission" && <div className="phone-tool-row">
-            <select aria-label={t("phoneUse.permissionKind")} value={permission} onChange={event => setPermission(event.currentTarget.value as Permission)}>
-              {devicePermissions.filter(item => ios || !iosOnlyPermissions.has(item)).map(item => <option key={item} value={item}>{t(`phoneUse.${permissionLabels[item]}`)}</option>)}
-            </select>
-            <select aria-label={t("phoneUse.decision")} value={decision} onChange={event => setDecision(event.currentTarget.value as typeof decision)}>
-              {(["grant", "revoke", "reset"] as const).map(item => <option key={item} value={item}>{t(`phoneUse.${item}`)}</option>)}
-            </select>
+            <label>{t("phoneUse.permissionKind")}
+              <SelectField aria-label={t("phoneUse.permissionKind")} value={permission} onChange={event => setPermission(event.currentTarget.value as Permission)}>
+                {devicePermissions.filter(item => ios || !iosOnlyPermissions.has(item)).map(item => <option key={item} value={item}>{t(`phoneUse.${permissionLabels[item]}`)}</option>)}
+              </SelectField>
+            </label>
+            <div className="phone-decision">
+              <span>{t("phoneUse.decision")}</span>
+              <SegmentedControl label={t("phoneUse.decision")} value={decision} onChange={setDecision}
+                options={(["grant", "revoke", "reset"] as const).map(value => ({ value, label: t(`phoneUse.${value}`) }))} />
+            </div>
           </div>}
         </>}
     </AppDialog>}

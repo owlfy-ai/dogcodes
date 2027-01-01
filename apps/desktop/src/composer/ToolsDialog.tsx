@@ -1,3 +1,4 @@
+import { SelectField, RadioOption } from "../ChoiceControls";
 import { lanCall } from "../lanApi";
 import { useState } from "react";
 import { ulid } from "ulid";
@@ -72,18 +73,19 @@ function Fork({ ctx, close, edit }: ActionProps) {
       }
     >
       <div className="composer-tool">
-        <select value={id ?? ""} onChange={(e) => set(e.target.value)} aria-label={commands().fork}>
-          {turns.map((t) => (
-            <option key={t.itemId} value={t.turnId!}>
-              {t.text.slice(0, 80)}
-            </option>
-          ))}
-        </select>
-        {(["workspace", "worktree"] as const).map((x) => (
-          <label key={x}>
-            <input type="radio" checked={environment === x} onChange={() => choose(x)} />
-            {translate(x === "workspace" ? "fork.workspace" : "fork.worktree")}
-          </label>
+        <label>{translate("fork.startTurn")}
+          <SelectField value={id ?? ""} disabled={!turns.length || busy} onChange={e => set(e.target.value)}>
+            {turns.map((turn, index) => <option key={turn.itemId} value={turn.turnId!}>
+              #{turns.length - index} · {turn.text.slice(0, 80)}
+            </option>)}
+          </SelectField>
+        </label>
+        {(["workspace", "worktree"] as const).map(x => (
+          <RadioOption key={x} name="fork-environment" value={x} checked={environment === x} disabled={busy}
+            description={translate(x === "workspace" ? "fork.workspaceDescription" : "fork.worktreeDescription")}
+            onChange={() => choose(x)}>
+            {translate(x === "workspace" ? "fork.currentWorkspace" : "fork.newWorktree")}
+          </RadioOption>
         ))}
         {(error || !id) && <div role="alert">{error || unavailable()}</div>}
       </div>

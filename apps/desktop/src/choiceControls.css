@@ -1,0 +1,46 @@
+/* Shared field and toolbar sizes. Keep intrinsic option widths for compact pickers. */
+:root select.choice-select {
+  appearance: none; -webkit-appearance: none; box-sizing: border-box; min-width: 0; max-width: 100%;
+  min-height: calc(38px * var(--ui-scale, 1)); padding: .5em 2.35em .5em .85em;
+  border-radius: 9px; border: 1px solid var(--line); font: inherit; line-height: 1.4;
+  background: var(--panel-raised) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23888884' stroke-linecap='round' stroke-linejoin='round' stroke-width='1.6'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E") no-repeat right .7em center / 1.1em;
+  color: var(--text, inherit); white-space: nowrap; text-overflow: ellipsis; cursor: pointer;
+}
+:root select.choice-select[data-compact] {
+  min-height: calc(30px * var(--ui-scale, 1)); padding: .25em 2em .25em .7em;
+  border-radius: 7px; background-position: right .5em center; background-color: color-mix(in srgb, currentColor 5%, transparent);
+  border-color: transparent; font-size: calc(12px * var(--ui-scale, 1)); font-weight: 500;
+}
+:root select.choice-select:not(:disabled):hover { border-color: color-mix(in srgb, currentColor 28%, transparent); }
+:root select.choice-select:disabled, .choice-radio:has(:disabled), .choice-segments button:disabled { opacity: .55; cursor: default; }
+.choice-segments {
+  display: flex; flex-wrap: wrap; gap: 3px; padding: 3px; background: color-mix(in srgb,currentColor 7%,transparent);
+  border-radius: 10px; min-width: 0; color: var(--text, inherit); font-size: calc(13px * var(--ui-scale, 1));
+}
+:root .choice-segments > button {
+  flex: 1 1 auto; min-height: 2.35em; border: 1px solid transparent; border-radius: 7px; padding: .3em .75em;
+  color: inherit; background: transparent; font: inherit; cursor: pointer;
+}
+:root .choice-segments > button:hover:not(:disabled, [aria-checked=true]) { background-color: color-mix(in srgb,currentColor 5%,transparent); }
+:root .choice-segments > button[aria-checked=true] {
+  background: var(--panel); font-weight: 600; border-color: var(--line); box-shadow: 0 1px 3px #0001;
+}
+:root label.choice-radio {
+  display: flex; align-items: center; cursor: pointer; gap: 10px; padding: 10px 12px; border: 1px solid var(--line);
+  border-radius: 10px; color: var(--text, inherit); font-weight: 500;
+}
+:root label.choice-radio:hover { background: color-mix(in srgb,currentColor 4%,transparent); }
+:root label.choice-radio:has(:checked) { border-color: color-mix(in srgb,var(--green) 65%,var(--line)); background: color-mix(in srgb,var(--green) 8%,transparent); }
+:root label.choice-radio input[type=radio] {
+  appearance: none; flex: none; width: 16px; height: 16px; border-radius: 50%; margin: 0; padding: 0;
+  border: 1px solid var(--muted); cursor: inherit; background: var(--panel);
+}
+:root label.choice-radio input[type=radio]:checked { border: 5px solid var(--green); }
+:root label.choice-radio small { display: block; color: var(--muted); margin-top: 2px; font-size: .92em; font-weight: 400; line-height: 1.45; }
+:root select.choice-select:focus-visible, :root .choice-segments button:focus-visible, :root label.choice-radio:has(:focus-visible) {
+  outline: 2px solid var(--green); outline-offset: 2px;
+}
+@media (forced-colors: active) {
+  :root select.choice-select, :root label.choice-radio input[type=radio] { appearance: auto; }
+  :root .choice-segments > button[aria-checked=true] { border-color: Highlight; }
+}

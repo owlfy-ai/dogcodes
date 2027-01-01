@@ -128,20 +128,13 @@
 .bot-settings .be-row .app-dialog-button { flex: none; min-height: 32px; padding: 5px 12px; white-space: nowrap; background: var(--panel); }
 .be-row + .be-row { border-top: 1px solid var(--line); }
 .be-row small { display: block; margin-top: 2px; }
-.bot-settings .be-row select {
-  appearance: none;
-  flex: none;
-  max-width: 50%;
-  min-height: 32px;
-  padding: 4px 28px 4px 11px;
-  text-overflow: ellipsis;
-  border-radius: 8px;
-  border: 1px solid var(--be-border);
-  background: var(--panel) var(--be-chevron) right 9px center / 13px no-repeat;
-  color: inherit;
-  font-weight: 400;
-  cursor: pointer;
+.bot-settings .be-row select.choice-select { flex: none; max-width: 55%; }
+.be-unavailable {
+  display: flex; align-items: center; gap: 12px; padding: 12px; border-radius: 10px;
+  background: var(--panel-raised); color: var(--muted); line-height: 1.5;
 }
+.be-unavailable > span { flex: 1; }
+.bot-settings .be-unavailable .app-dialog-button { flex: none; color: var(--text, inherit); background: var(--panel); }
 .bot-settings .be-warn { color: color-mix(in srgb, #eb9227 72%,currentColor); }
 .bot-settings .be-field { position: relative; display: grid; gap: 6px; grid-template-columns: minmax(0,1fr); }
 .be-field > span { justify-self: start; font-weight: 520; }

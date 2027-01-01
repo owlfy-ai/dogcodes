@@ -1,3 +1,4 @@
+import { RadioOption } from "../ChoiceControls";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { ulid } from "ulid";
 import type { ProjectSummary } from "@dogcodes/protocol";
@@ -214,11 +215,8 @@ export function MemoryPanel({ request, back, projects, projectId, onProject, onO
               <fieldset disabled={busy}>
                 <legend>{c.scope}</legend>
                 {kinds.map(([kind, label, hint]) => (
-                  <label key={kind}>
-                    <input type="radio" name="memory-scope" value={kind} checked={draft.kind === kind}
-                      onChange={() => setDraft({ ...draft, kind })} />
-                    <span><b>{label}</b><small>{hint}</small></span>
-                  </label>
+                  <RadioOption key={kind} name="memory-scope" value={kind} checked={draft.kind === kind}
+                    onChange={() => setDraft({ ...draft, kind })} description={hint}>{label}</RadioOption>
                 ))}
               </fieldset>
             )}

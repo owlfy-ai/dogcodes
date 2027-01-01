@@ -131,6 +131,7 @@ pub(super) struct GrokText {
     handle: SessionHandle,
     pending: Mutex<Option<agent_runtime::TargetCommand>>,
     profile: Mutex<Option<tempfile::TempDir>>,
+    directory: std::sync::OnceLock<std::path::PathBuf>,
     cancel: tokio::sync::watch::Sender<bool>,
     started: std::sync::atomic::AtomicBool,
 }
@@ -147,9 +148,39 @@ impl GrokText {
             handle: SessionHandle::scoped(uuid::Uuid::now_v7().to_string()),
             pending: Mutex::new(None),
             profile: Mutex::new(None),
+            directory: Default::default(),
             started: std::sync::atomic::AtomicBool::default(),
             cancel: tokio::sync::watch::channel(false).0,
         }
+    }
+}
+
+// The Bot has its own GROK_HOME. Never consult the account-wide session
+// directory, or treat account quota as the usage of this conversation.
+#[async_trait::async_trait]
+impl driver_api::QuotaProvider for GrokText {
+    fn executor(&self) -> &ExecutorRef {
+        &self.executor
+    }
+    async fn read_quota(&self, _: Option<&str>) -> Result<driver_api::QuotaSnapshot, DriverError> {
+        Err(unavailable())
+    }
+    async fn read_session_usage(
+        &self,
+        id: &str,
+    ) -> Option<driver_api::usage::SessionUsageSnapshot> {
+        if id != self.handle.native_session_id || !self.execution_target().is_local() {
+            return None;
+        }
+        let home = self.profile.lock().ok()?.as_ref()?.path().to_owned();
+        let directory = self.directory.get()?.clone();
+        let id = id.to_owned();
+        tokio::task::spawn_blocking(move || {
+            super::request_usage::read_native("grok", &directory, &id, Some(&home))
+        })
+        .await
+        .ok()
+        .flatten()
     }
 }
 
@@ -163,6 +194,11 @@ impl AgentDriver for GrokText {
     }
     fn execution_target(&self) -> agent_runtime::SharedTarget {
         self.executable.target.clone()
+    }
+    fn session_usage_provider(
+        self: std::sync::Arc<Self>,
+    ) -> Option<std::sync::Arc<dyn driver_api::QuotaProvider>> {
+        Some(self)
     }
     fn supports_orchestrator(&self) -> bool {
         self.execution_target().is_local()
@@ -214,6 +250,9 @@ impl AgentDriver for GrokText {
             );
             std::fs::write(config.path().join("config.toml"), text).map_err(|_| unavailable())?;
             command.env("GROK_HOME", config.path());
+            self.directory
+                .set(directory.into())
+                .map_err(|_| unavailable())?;
             *self.profile.lock().expect("Grok profile") = Some(config);
             command.args([
                 "--permission-mode",

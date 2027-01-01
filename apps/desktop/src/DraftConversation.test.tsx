@@ -530,8 +530,8 @@ it("collapses and restores the conversation area without losing the draft or his
   await click(button("收起对话和项目"));
   expect(history.hidden).toBe(true);
   const count = (await client.bootstrap()).projects.filter(project => project.displayName !== SCRATCH_PROJECT_NAME).length;
-  expect(element.querySelector(".sidebar-project-total")?.textContent).toBe(`项目 ${count}`);
-  expect(element.querySelectorAll(".sidebar-project-stack > span")).toHaveLength(Math.min(count, 6));
+  expect(element.querySelector(".sidebar-project-total")?.textContent).toBe(`共 ${count} 个项目`);
+  expect(button("展开对话和项目").querySelector(".workspace-folder")).toBeNull();
   expect(button("展开对话和项目").getAttribute("aria-expanded")).toBe("false");
   await click(button("展开对话和项目"));
   expect(element.querySelector(".conversation-list")).toBe(history);

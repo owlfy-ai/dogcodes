@@ -210,14 +210,22 @@ async fn main() -> Result<(), Error> {
             if flag == "--run"
                 && matches!(
                     case.as_str(),
-                    "linked" | "interleave" | "concurrent" | "session" | "worker" | "lead"
+                    "p52"
+                        | "p53"
+                        | "p54"
+                        | "linked"
+                        | "interleave"
+                        | "concurrent"
+                        | "session"
+                        | "worker"
+                        | "lead"
                 ) =>
         {
             case == "linked"
         }
         _ => {
             return Err(
-                "pass --run linked, concurrent, interleave, worker, lead or session to spend real model quota"
+                "pass --run p52, p53, p54, linked, concurrent, interleave, worker, lead or session to spend real model quota"
                     .into(),
             );
         }
@@ -235,6 +243,13 @@ async fn main() -> Result<(), Error> {
     );
     if std::env::args().nth(2).as_deref() == Some("interleave") {
         return tokio::time::timeout(Duration::from_mins(6), interleave::run(&core, &root)).await?;
+    }
+    if let Some(stage @ ("p52" | "p53" | "p54")) = std::env::args().nth(2).as_deref() {
+        return tokio::time::timeout(
+            Duration::from_mins(8),
+            interleave::joint(&core, &root, stage),
+        )
+        .await?;
     }
     let codex = register(&core, "codex").await?;
     register(&core, "claude-code").await?;

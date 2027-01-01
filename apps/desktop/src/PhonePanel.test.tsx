@@ -179,7 +179,7 @@ it("changes the text size and location from the device tools", async () => {
       select.dispatchEvent(new Event("change", { bubbles: true }));
     });
     await choose("Permission", "location");
-    await choose("Change", "revoke");
+    await press("Revoke");
     await press("Change app permission");
     acted({ type: "permission", app: "com.example.app", permission: "location", decision: "revoke" });
 

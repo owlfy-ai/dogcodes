@@ -719,6 +719,7 @@ export const uiIt: UiMessages = {
     unsupported: "Questa versione non può leggere i materiali della revisione. Aggiorna il servizio desktop.",
   },
   fork: {
+    startTurn: "Turno iniziale",
     creating: "Creazione del fork…",
     currentWorkspace: "area di lavoro corrente",
     discard: "Annulla",
@@ -1177,6 +1178,7 @@ export const uiIt: UiMessages = {
     addRemoteFolder: "Aggiungi cartella su un host remoto",
     startConversation: "Avvia una conversazione in un progetto",
     collapseHistory: "Comprimi conversazioni e progetti",
+    projectTotal: "Progetti: {count}",
     expandHistory: "Espandi conversazioni e progetti",
     filterProjects: "Filtra progetti",
     filterTitle: "Mostra conversazioni di",

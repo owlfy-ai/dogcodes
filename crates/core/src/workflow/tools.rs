@@ -1384,6 +1384,9 @@ impl Core {
             answer["planningTools"] = json!(draft.calls);
         }
         answer["inferences"] = json!(draft.inferences);
+        if !turn.paired && !draft.usage.is_empty() {
+            answer["leadUsage"] = json!(draft.usage);
+        }
         answer["reusedSession"] = json!(draft.reused);
         answer["tools"] = json!(reads.trace);
         if let Some(fault) = corrected {

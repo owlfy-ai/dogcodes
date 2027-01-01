@@ -17,10 +17,24 @@ export function FolderIcon({ open = true }: { open?: boolean }) {
     : "M2.5 5.5A1.5 1.5 0 0 1 4 4h4l2 2h6a1.5 1.5 0 0 1 1.5 1.5v7A1.5 1.5 0 0 1 16 16H4a1.5 1.5 0 0 1-1.5-1.5V5.5Z"} /></svg>;
 }
 
-/** The project's own app icon, favicon or logo when it has one, else a folder. */
+const projectColors = ["#087c72", "#6554bc", "#b14d32", "#2d69ad", "#af416b", "#57762c", "#975421", "#41648e", "#9248a3", "#b13844"];
+
+function projectColor(name: string) {
+  let hash = 0;
+  for (const char of name.toLowerCase()) hash = (Math.imul(hash, 31) + char.codePointAt(0)!) >>> 0;
+  return projectColors[hash % projectColors.length];
+}
+
 export function ProjectIcon({ project, open = true }: { project: ProjectSummary | undefined; open?: boolean }) {
   const icon = useProjectIcon(project);
-  return icon ? <img className="workspace-folder project-icon" src={icon} alt="" aria-hidden="true" draggable={false} /> : <FolderIcon open={open} />;
+  const [failed, setFailed] = useState<string>();
+  if (icon && failed !== icon) {
+    return <img className="workspace-folder project-icon" src={icon} alt="" aria-hidden="true" draggable={false} onError={() => setFailed(icon)} />;
+  }
+  const name = project?.displayName.trim();
+  if (!name || name === SCRATCH_PROJECT_NAME) return <FolderIcon open={open} />;
+  const initial = Array.from(name.match(/[\p{L}\p{N}]/u)?.[0].toUpperCase() ?? name)[0];
+  return <span className="workspace-folder project-initial" aria-hidden="true" data-initial={initial} style={{ backgroundColor: projectColor(name) }} />;
 }
 
 export function ProjectHoverCard({ machine, project, onEdit, dragProps, conversationList, attention, ...actions }: ProjectActionsProps & {

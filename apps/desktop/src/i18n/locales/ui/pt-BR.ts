@@ -719,6 +719,7 @@ export const uiPtBR: UiMessages = {
     unsupported: "Esta versão não consegue ler os materiais da revisão. Atualize o serviço desktop.",
   },
   fork: {
+    startTurn: "Turno inicial",
     creating: "Criando fork…",
     currentWorkspace: "workspace atual",
     discard: "Descartar",
@@ -1177,6 +1178,7 @@ export const uiPtBR: UiMessages = {
     addRemoteFolder: "Adicionar pasta em um host remoto",
     startConversation: "Iniciar uma conversa em um projeto",
     collapseHistory: "Recolher conversas e projetos",
+    projectTotal: "Projetos: {count}",
     expandHistory: "Expandir conversas e projetos",
     filterProjects: "Filtrar projetos",
     filterTitle: "Mostrar conversas de",

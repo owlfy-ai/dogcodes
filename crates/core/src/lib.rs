@@ -316,6 +316,17 @@ pub trait CoreRepository: Send + Sync {
     ) -> Result<Option<(u64, String)>, RepositoryError> {
         Ok(None)
     }
+    // A repository without this fast path can always replay the task log.
+    async fn may_have_worker_answers(&self, _task: &TaskId) -> Result<bool, RepositoryError> {
+        Ok(true)
+    }
+    async fn workflow_lead_usage(
+        &self,
+        _owner: Option<&str>,
+        _id: &agent_domain::WorkflowId,
+    ) -> Result<Vec<serde_json::Value>, RepositoryError> {
+        Ok(vec![])
+    }
     async fn pending_bot_returns(&self) -> Result<Vec<EventEnvelope>, RepositoryError> {
         Ok(Vec::new())
     }
@@ -1970,6 +1981,11 @@ impl Core {
                 json!("user_stop")
             };
         }
+        // Worker replies use the existing resolved event as the durable outbox.
+        // The scheduler claims it once, without persisting a second answer.
+        if let (Some(id), CoreCommand::RespondToApproval(_)) = (&workflow_id, &envelope.payload) {
+            events[0].payload["workerWorkflowId"] = json!(id);
+        }
         if let (Some(id), CoreCommand::CreateTask(task)) = (&workflow_id, &envelope.payload)
             && let Some((path, resume_tree)) = self.workflow_directory(id, &task.task_id).await?
         {
@@ -2119,7 +2135,7 @@ impl Core {
                 CoreCommand::SetAgentAccounts(accounts) => {
                     self.retire_removed_accounts(&accounts).await;
                 }
-                CoreCommand::RespondToApproval(command) => {
+                CoreCommand::RespondToApproval(command) if workflow_id.is_none() => {
                     let accepted_turn = outcome
                         .events
                         .iter()

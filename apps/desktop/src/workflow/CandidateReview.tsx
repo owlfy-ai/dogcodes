@@ -1,3 +1,4 @@
+import { SelectField } from "../ChoiceControls";
 import { useRef, useState, type PointerEvent } from "react";
 import { AppDialog, ConfirmDialog, DialogButton } from "../AppDialog";
 import { providerLabel } from "../agentPresentation";
@@ -131,13 +132,13 @@ export function useCandidateReview(flow?: Workflow, request?: WorkflowRequest) {
               />
               <label>
                 {a.owner}{" "}
-                <select value={draft.owner} onChange={(e) => setDraft({ ...draft, owner: e.target.value })}>
+                <SelectField compact value={draft.owner} onChange={(e) => setDraft({ ...draft, owner: e.target.value })}>
                   {owners.map((n) => (
                     <option key={n.id} value={n.id}>
                       {label(n.id)}
                     </option>
                   ))}
-                </select>
+                </SelectField>
               </label>
             </div>
           </AppDialog>

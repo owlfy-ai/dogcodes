@@ -1,9 +1,28 @@
 import { useEffect, useRef, useState } from "react";
+import { WorkerQuestions } from "./WorkerQuestions";
 import { botCopy } from "../i18n/bot";
 import { useI18n } from "../i18n";
 import type { Workflow, WorkflowRequest } from "./types";
 
+interface MeterRow {
+  usage: { inputTokens?: number | null; outputTokens?: number | null; completeness?: string; partial?: boolean } | null;
+}
+
+// A provider can report only a subset of calls. Never price missing usage as zero.
+export function observedTokens(rows: MeterRow[] | undefined, unknown: string) {
+  let sum = 0, count = 0, incomplete = false;
+  for (const { usage } of rows ?? []) {
+    if (usage?.inputTokens == null || usage.outputTokens == null) continue;
+    sum += usage.inputTokens + usage.outputTokens;
+    count++;
+    incomplete ||= !!usage.partial || usage.completeness !== "complete";
+  }
+  if (!count) return unknown;
+  return (incomplete || count !== rows?.length ? "≥" : "") + sum.toLocaleString();
+}
+
 interface Usage {
+  leadUsage?: MeterRow[]; workerUsage?: MeterRow[];
   attempts: number; switches: number; priced: number; workerCostUsd: number | null;
   waitMs: number | null; timed: number; automatic: number;
 }
@@ -46,11 +65,15 @@ export function RunHistorySummary({ flow, request }: { flow: Workflow; request: 
       <span>{[
         c.routedSteps(usage.automatic),
         c.switches(usage.switches),
+        (!!usage.leadUsage?.length || !!usage.workerUsage?.length) &&
+          `${c.observedTokens} · ${c.leadUsage} ${observedTokens(usage.leadUsage, c.unknownUsage)} · Worker ${observedTokens(usage.workerUsage, c.unknownUsage)}`,
         usage.waitMs != null && c.queueTime + " " + (usage.waitMs / 1000).toFixed(1) + " s",
         usage.workerCostUsd != null && c.workerCost + " $" +
           usage.workerCostUsd.toFixed(4) + " (" + usage.priced + "/" + usage.attempts + ")",
       ].filter(Boolean).join(" · ")}</span>
     </div>}
+    {(flow.status === "completed" || flow.status === "cancelled") &&
+      <WorkerQuestions key={id} id={id} request={request} active={false} />}
     {storage && <div className="br-storage">
       <span>{storage.archived ? c.archived : c.workspace} · {(storage.bytes / 1048576).toFixed(1)} MB</span>
       {storage.archived

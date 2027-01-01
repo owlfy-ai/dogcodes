@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, type RefObject } from "react";
+import { SelectField } from "../ChoiceControls";
+import { createContext, useContext, useEffect, useRef, useState, type RefObject } from "react";
 import type { CoreClient, ExecutorRef } from "@dogcodes/protocol";
 import { useI18n } from "../i18n";
 import { botCopy, botFailure } from "../i18n/bot";
@@ -13,6 +14,8 @@ import { AppDialog, ConfirmDialog, DialogButton } from "../AppDialog";
 import { BotAvatar, portraitOptions } from "./BotAvatar";
 import { BotIcon } from "./BotNavigation";
 import "./BotSettings.css";
+
+export const ManageAgentsContext = createContext<(() => void) | null>(null);
 
 export interface Settings {
   version: number;
@@ -89,7 +92,8 @@ export function BotSettings({ initial, client, request, onClose, section = "main
     showPortraits(false);
     avatarTrigger.current?.focus();
   };
-  const [discard, askDiscard] = useState(false);
+  const manageAgents = useContext(ManageAgentsContext);
+  const [discard, askDiscard] = useState<"close" | "manage" | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [opening, setOpening] = useState(false);
@@ -158,9 +162,13 @@ export function BotSettings({ initial, client, request, onClose, section = "main
   };
   const close = () => {
     if (busy) return;
-    if (dirty) askDiscard(true);
+    if (dirty) askDiscard("close");
     else onClose();
   };
+  function openManagement() {
+    onClose();
+    manageAgents?.();
+  }
   async function save() {
     if (!canSave || discard) return;
     setBusy(true);
@@ -232,8 +240,14 @@ export function BotSettings({ initial, client, request, onClose, section = "main
         <div className="be-field">
           <span data-tooltip={c.scope}>{c.mainAgent}</span>
           {loading ? <LoadingStatus>{a.loading}</LoadingStatus>
+            : noAgents ? <div className="be-unavailable">
+              <span>{c.noAgent}</span>
+              {manageAgents && <DialogButton disabled={busy} onClick={() => dirty ? askDiscard("manage") : openManagement()}>
+                {t("nav.agentManagement")}
+              </DialogButton>}
+            </div>
             : <BotModelPicker runtimes={runtimes} profile={profile} disabled={busy} choose={update} />}
-          {(needsChoice || noAgents) && <small className="be-warn">{needsChoice ? c.chooseHint : c.noAgent}</small>}
+          {needsChoice && <small className="be-warn">{c.chooseHint}</small>}
         </div>
         {/* A new bot only needs what has no safe default. The rest is in its settings. */}
         {!initial ? <>
@@ -256,12 +270,12 @@ export function BotSettings({ initial, client, request, onClose, section = "main
         </> : <div className="be-sections">
           <label className="be-row">
             <span>{c.quotaOut}{takeover === "enabled" && <small>{c.anyAgentHint}</small>}</span>
-            <select name="bot-takeover" value={takeover}
+            <SelectField compact disabled={noAgents || loading} name="bot-takeover" value={takeover}
               onChange={e => update({ takeover: e.target.value as Profile["takeover"] })}>
               <option value="same_provider">{c.sameProvider}</option>
               <option value="enabled">{c.anyAgent}</option>
               <option value="off">{c.noTakeover}</option>
-            </select>
+            </SelectField>
           </label>
           <label className="be-row">
             <span>{c.memory}<small>{c.memoryHint}</small></span>
@@ -296,6 +310,6 @@ export function BotSettings({ initial, client, request, onClose, section = "main
       </fieldset>
     </AppDialog>
     {discard && <ConfirmDialog title={c.discardTitle} tone="danger" confirmLabel={c.discard} cancelLabel={c.keepEditing}
-      onConfirm={() => onClose()} onCancel={() => askDiscard(false)} />}
+      onConfirm={() => discard === "manage" ? openManagement() : onClose()} onCancel={() => askDiscard(null)} />}
   </>;
 }

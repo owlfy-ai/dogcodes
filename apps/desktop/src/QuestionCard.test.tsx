@@ -72,3 +72,19 @@ it("shows only the questions, not the form's own title",async()=>{
  expect(node.textContent).not.toContain("backendText");
  expect(node.textContent).toContain("Color");
 });
+
+it("leaves required booleans unanswered until selected and submits false via arrow navigation", async () => {
+  const answer = vi.fn();
+  const question: QuestionForm = { title: "Confirm", schema: { type: "object", required: ["run"], properties: { run: { type: "boolean", title: "Run?" } } } };
+  await act(async () => root.render(<QuestionCard form={question} onAnswer={answer} />));
+  const submit = node.querySelector<HTMLButtonElement>('[type="submit"]')!;
+  expect(submit.disabled).toBe(true);
+  const [yes, no] = node.querySelectorAll<HTMLButtonElement>('[role="radio"]');
+  expect(yes.tabIndex).toBe(0);
+  expect(no.tabIndex).toBe(-1);
+  await act(async () => { yes.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true })); });
+  expect(document.activeElement).toBe(no);
+  expect(no.getAttribute("aria-checked")).toBe("true");
+  await act(async () => submit.click());
+  expect(answer).toHaveBeenCalledWith({ cancelled: false, values: { run: false } });
+});

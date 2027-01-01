@@ -26,6 +26,7 @@ mod planner;
 mod profile;
 pub mod project;
 mod publish;
+mod questions;
 mod review;
 pub use review::ReviewNote;
 mod resident;

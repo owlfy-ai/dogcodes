@@ -719,6 +719,7 @@ export const uiJa: UiMessages = {
     unsupported: "このバージョンではレビュー資料を読み取れません。デスクトップサービスを更新してください。",
   },
   fork: {
+    startTurn: "開始ターン",
     creating: "Fork を作成中…",
     currentWorkspace: "現在のワークスペース",
     discard: "破棄",
@@ -1177,6 +1178,7 @@ export const uiJa: UiMessages = {
     addRemoteFolder: "リモートホストのフォルダを追加",
     startConversation: "プロジェクトを選んで新しい会話を開始",
     collapseHistory: "会話とプロジェクトを折りたたむ",
+    projectTotal: "全 {count} プロジェクト",
     expandHistory: "会話とプロジェクトを展開",
     filterProjects: "プロジェクトを絞り込む",
     filterTitle: "表示する会話",

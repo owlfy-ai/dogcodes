@@ -7,6 +7,7 @@ import { assistantCopy } from "../i18n/workflowAssistant";
 import { pickCopy } from "../i18n/workflowDetail";
 import { useLoadingVisibility } from "../useLoadingVisibility";
 import { LoadingStatus } from "../LoadingStatus";
+import { WorkerQuestions } from "./WorkerQuestions";
 import { RunControls } from "./BotRun";
 import { BotIcon } from "./BotNavigation";
 import { analyzeWorkflow, pendingAction } from "./workflowGraph";
@@ -270,6 +271,9 @@ export function TaskCenter({
                                   <span>{progress}</span>
                                 </small>
                               </button>
+                              {active && w.status === "active" && (
+                                <WorkerQuestions id={w.id} request={request} active />
+                              )}
                               <RunControls
                                 key={w.version}
                                 busy={busy}

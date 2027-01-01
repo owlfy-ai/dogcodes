@@ -298,6 +298,9 @@ impl Core {
             }
             return Ok(None);
         }
+        if w.status == Status::Active {
+            Box::pin(self.resume_worker_answers(w)).await?;
+        }
         if self.route_message(w).await? {
             return Ok(Some(false));
         }

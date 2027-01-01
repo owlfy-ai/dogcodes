@@ -1,3 +1,4 @@
+import { SelectField } from "./ChoiceControls";
 import { focusDialogTitle } from "./dialogFocus";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -141,9 +142,9 @@ export function TurnCommitAction({ taskId, data, providerId, hidden = false }: {
         </button>
       </header>
       {targets.length > 1 && <label className="turn-commit-root">{t("turnCommit.repository")}
-        <select value={rootId} disabled={busy} onChange={event => void switchRoot(event.target.value)}>
+        <SelectField compact value={rootId} disabled={busy} onChange={event => void switchRoot(event.target.value)}>
           {targets.map(target => <option key={target.rootId} value={target.rootId}>{target.rootPath.split("/").pop() || target.rootPath}</option>)}
-        </select></label>}
+        </SelectField></label>}
       {phase === "empty" && !error && <p>{t("turnCommit.empty")}</p>}
       {staged && <p className="turn-undo-hint">{staged.extra ? t("turnCommit.stagedWithExtra", { count: staged.files.length, extra: staged.extra }) : t("turnCommit.staged", { count: staged.files.length })}</p>}
       {phase !== "empty" && <div className="turn-commit-editor">

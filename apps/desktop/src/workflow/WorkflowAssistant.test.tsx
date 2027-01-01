@@ -7,7 +7,7 @@ import type { AttachmentUploadRequest, CoreClient, ProjectSummary } from "@dogco
 import { setAgentEnabled } from "../agentPreferences";
 import { AgentQuotaContext } from "../AgentQuotaRing";
 import { AgentAccountsContext } from "../agentPickerOptions";
-import { BotSettings } from "./BotSettings";
+import { BotSettings, ManageAgentsContext } from "./BotSettings";
 import { BotPermissionPicker } from "./BotPermissionPicker";
 import { BotEntry } from "./BotNavigation";
 import { ContextMenuHost } from "../ContextMenu";
@@ -2655,4 +2655,21 @@ it("previews template instructions without accepting any embedded authority", as
   expect(request).toMatchObject({action:"import_template", profile:{name:"QA",executor,systemPrompt:"Check tests"}});
   expect(JSON.stringify(request)).not.toContain("fullAccess");
   expect(JSON.stringify(request)).not.toContain("shareProjectMemory");
+});
+
+it("opens Agent management from Bot settings only after unsaved edits are discarded", async () => {
+  const { client, workflow } = homeClient();
+  workflow.mockResolvedValue({ choices: [], automatic: null, skills: [], limited: false });
+  const manage = vi.fn(), close = vi.fn();
+  await act(async () => root.render(<ManageAgentsContext.Provider value={manage}>
+    <BotSettings client={client} request={client.workflow!} initial={mockProfile} onClose={close} />
+  </ManageAgentsContext.Provider>));
+  expect(document.querySelector<HTMLSelectElement>("[name=bot-takeover]")?.disabled).toBe(true);
+  await enterText("Changed", "[name=bot-name]");
+  await click(document.querySelector<HTMLButtonElement>(".be-unavailable button")!);
+  expect(manage).not.toHaveBeenCalled();
+  expect(close).not.toHaveBeenCalled();
+  await click(document.querySelector<HTMLButtonElement>(".app-dialog-button--danger")!);
+  expect(manage).toHaveBeenCalledOnce();
+  expect(close).toHaveBeenCalledOnce();
 });

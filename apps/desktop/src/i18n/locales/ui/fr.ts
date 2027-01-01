@@ -719,6 +719,7 @@ export const uiFr: UiMessages = {
     unsupported: "Cette version ne peut pas lire les éléments de revue. Mettez à jour le service de bureau.",
   },
   fork: {
+    startTurn: "Tour de départ",
     creating: "Création du Fork…",
     currentWorkspace: "espace de travail actuel",
     discard: "Abandonner",
@@ -1177,6 +1178,7 @@ export const uiFr: UiMessages = {
     addRemoteFolder: "Ajouter un dossier sur un hôte distant",
     startConversation: "Démarrer une conversation dans un projet",
     collapseHistory: "Réduire les conversations et les projets",
+    projectTotal: "Projets : {count}",
     expandHistory: "Développer les conversations et les projets",
     filterProjects: "Filtrer les projets",
     filterTitle: "Afficher les conversations de",

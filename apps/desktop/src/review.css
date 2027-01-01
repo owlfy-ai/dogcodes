@@ -22,7 +22,7 @@
 .review-panel button:not(:where(.composer-model-menu *)):disabled { opacity: .5; cursor: default; }
 .review-controls select { min-width: 0; max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .review-controls .review-directory-select { flex: 0 1 12em; width: 12em; }
-.review-controls .review-mode-select { flex: 0 0 auto; width: 8em; max-width: 45%; }
+.review-controls select.review-mode-select { flex: 0 0 auto; width: auto; max-width: 100%; }
 .review-controls .review-reference-select { flex: 1 1 12em; width: 0; max-width: 20em; }
 .review-controls .review-parent-select { flex: 0 1 7em; width: 7em; }
 .review-scope-note { font-size: calc(13px * var(--ui-scale, 1)); margin: 8px 0; overflow-wrap: anywhere; }

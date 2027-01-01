@@ -88,8 +88,38 @@ pub(in crate::workflow) fn checked_decision(
     }
 }
 
+// Preserve the opening conclusion and the final verification notes. The
+// authenticated full report remains available even after context compaction.
+fn report_excerpt(text: &str) -> (String, bool) {
+    let count = text.chars().count();
+    if count <= 800 {
+        return (text.to_owned(), false);
+    }
+    (
+        format!(
+            "{}\n…\n{}",
+            text.chars().take(597).collect::<String>(),
+            text.chars().skip(count - 200).collect::<String>()
+        ),
+        true,
+    )
+}
+
+#[test]
+fn report_excerpt_keeps_short_answers_and_both_ends_of_long_evidence() {
+    let text = "测".repeat(800);
+    assert_eq!(report_excerpt(&text), (text.clone(), false));
+    let (excerpt, cut) = report_excerpt(&format!("开头{text}结尾"));
+    assert!(cut && excerpt.starts_with("开头") && excerpt.ends_with("结尾"));
+    assert_eq!(excerpt.chars().count(), 800);
+}
+
 impl Core {
-    async fn consult(&self, w: &Workflow) -> Result<Option<Directive>> {
+    async fn consult(
+        &self,
+        w: &Workflow,
+        meter: &std::sync::Mutex<Vec<serde_json::Value>>,
+    ) -> Result<Option<Directive>> {
         let policy = w
             .plan
             .supervision
@@ -116,16 +146,13 @@ impl Core {
         let mut reports = vec![];
         for n in &w.plan.nodes {
             if let Some(a) = w.current(&n.id)
-                && matches!(a.phase, Phase::Succeeded { .. })
+                && let Phase::Succeeded { report } = &a.phase
             {
                 let body = self.workflow_report(&w.id, &n.id, a.number).await?;
                 let body = self.redactor.redact(&body).text;
-                let limit = if w.plan.delivery.is_none() {
-                    6000
-                } else {
-                    2000
-                };
-                reports.push(json!({"id":n.id,"attempt":a.number,"report":clip(&body,limit),"truncated":body.chars().count()>limit}));
+
+                let (excerpt, truncated) = report_excerpt(&body);
+                reports.push(json!({"id":n.id,"attempt":a.number,"sha256":report.sha256,"report":excerpt,"truncated":truncated}));
             }
         }
         let memory = if policy.recall {
@@ -213,7 +240,7 @@ impl Core {
             SYSTEM
         };
         let mut system = format!(
-            "{role}\nUse the current decisionRequired and latest task state. Read truncated reports via read_worker_report when needed. Each signal supersedes earlier ones."
+            "{role}\nUse the current decisionRequired and latest task state. Unchanged reports are references. Fetch missing evidence from unchanged or truncated reports via read_worker_report before concluding. Each signal supersedes earlier ones."
         );
         if let Some((version, _)) = origin {
             let (current, mut profile) = self.bot_profile(w.plan.bot_id.as_deref()).await?;
@@ -228,7 +255,9 @@ impl Core {
         }
         let reply = draft
             .invoke(self, &mut runtime, &payload, system, None, None)
-            .await?;
+            .await;
+        *meter.lock().expect("consult usage") = draft.usage;
+        let reply = reply?;
         let workflow::mcp::Outcome::Decision(decision) = reply else {
             return Ok(None);
         };
@@ -333,7 +362,8 @@ impl Core {
             });
             let timeout = Duration::from_millis(u64::try_from(limit).unwrap_or_default())
                 .min(Duration::from_mins(3));
-            let effort = tokio::time::timeout(timeout, Box::pin(core.consult(&snapshot)));
+            let meter = std::sync::Mutex::new(Vec::new());
+            let effort = tokio::time::timeout(timeout, Box::pin(core.consult(&snapshot, &meter)));
             tokio::pin!(effort);
             loop {
                 let Ok(current) = core.workflow(id).await else {
@@ -365,7 +395,17 @@ impl Core {
                         } else {
                             attention("coordinator_unavailable")
                         };
-                        let _ = core.record_workflow(id, now.version, change(event), None).await;
+                        // Atomically associate telemetry with this receipt. It never enters
+                        // the plan fingerprint, model context, or reducer state.
+                        let usage = std::mem::take(&mut *meter.lock().expect("consult usage"));
+                        if let Ok(mut request) = Self::workflow_request(id, now.version, change(event), None) {
+                            if !usage.is_empty() {
+                                request.events[0].vendor_extensions = Some(json!({"leadUsage":usage}));
+                            }
+                            if let Ok(outcome) = core.repository.append(request).await {
+                                core.publish(&outcome.events);
+                            }
+                        }
                         break
                     }
                     _=events.recv()=>{},

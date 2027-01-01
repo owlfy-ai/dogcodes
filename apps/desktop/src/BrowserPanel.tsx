@@ -1,3 +1,4 @@
+import { SelectField, SegmentedControl } from "./ChoiceControls";
 import { useWorkspaceStatus } from "./WorkspaceShell";
 import { invoke, projectHost } from "./projectRuntime";
 import { useEffect, useRef, useState, type FormEvent, type MouseEvent, type WheelEvent, type PointerEvent } from "react";
@@ -665,20 +666,15 @@ export function BrowserPanel({ projectId, timeline = [], taskId, open, running, 
       {onWorkspaceTab ? <WorkspaceTabs value="browser" onChange={onWorkspaceTab} onBrowser={() => {}} onPhone={onPhone} /> : <strong>{t("browserUse.title")}</strong>}
       {dock.controls}
     </header>}
-    {ssh && <div className="workspace-toolbar">
-      <label>{copy.source} <select value={localSource ? "local" : "host"} disabled={running || recording || pending}
-        onChange={() => setSwitchSource(true)}>
-        <option value="host">{copy.projectHost}</option><option value="local">{copy.local}</option>
-      </select></label>
-      {switchSource && <ConfirmDialog title={copy.source} onCancel={() => setSwitchSource(false)}
+    {ssh && switchSource && <ConfirmDialog title={copy.source} onCancel={() => setSwitchSource(false)}
         confirmLabel={t("common.confirm")} disabled={running || pending} onConfirm={() => {
           setSwitchSource(false);
           void invoke<boolean>("core_browser_use", { taskId, call: { type: "device_source", local: !localSource } })
             .then(value => { setLocalSource(value); setPage(emptyPage); setEngineMissing(false); setAddress(null); })
             .catch(reason => setError(showError(reason)));
         }}><p>{localSource ? copy.returnBrowser : copy.localBrowser}</p></ConfirmDialog>}
-    </div>}
-    {(page.tab || page.open) && <div className="preview-tabs workspace-toolbar">
+    {(ssh || page.tab || page.open) && <div className="preview-tabs workspace-toolbar">
+      {(page.tab || page.open) && <>
       <TabBar label={t("browserUse.title")} selected={page.tab} onSelect={id=>{if(!pending&&id!==page.tab)void command("switch_tab",{id});}}
         items={[...(page.tabs??[]),{id:page.tab??"",title:page.title||page.url,icon:page.icon}].sort((a,b)=>a.id.localeCompare(b.id)).map(tab=>({
           id:tab.id,label:tab.title||t("browserUse.newTab"), tooltip:tab.title || t("browserUse.newTab"),
@@ -688,6 +684,12 @@ export function BrowserPanel({ projectId, timeline = [], taskId, open, running, 
         }))}/>
       <BrowserButton icon="plus" label={t("browserUse.newTab")} tooltip={tabsFull ? t("browserUse.tabLimit") : undefined}
         disabled={pending || tabsFull} onClick={()=>void command("new_tab")} />
+      </>}
+      {ssh && !page.tab && !page.open && <span>{copy.source}</span>}
+      {ssh && <SelectField compact className="browser-source" aria-label={copy.source} data-tooltip={copy.source}
+        value={localSource ? "local" : "host"} disabled={running || recording || pending} onChange={() => setSwitchSource(true)}>
+        <option value="host">{copy.projectHost}</option><option value="local">{copy.local}</option>
+      </SelectField>}
     </div>}
     {page.dialog && canInput && open && !modal && !engineOpen && <AppDialog
       title={page.dialog.type === "beforeunload" ? t("browserUse.leaveTitle") : t("browserUse.dialogFrom", { site: dialogSite })}
@@ -787,13 +789,13 @@ export function BrowserPanel({ projectId, timeline = [], taskId, open, running, 
       </div>
     </div>
     {page.open ? options && <div className="preview-options">
-      <select aria-label={t("browserUse.viewport")} value={preset} onChange={e=>{ setPreset(e.target.value); if (!e.target.value) setRotated(false); }}>
+      <SelectField compact aria-label={t("browserUse.viewport")} value={preset} onChange={e=>{ setPreset(e.target.value); if (!e.target.value) setRotated(false); }}>
         <option value="">{t("browserUse.fit")}</option>{["390×844","412×915","768×1024","1440×900"].map(size=><option key={size}>{size}</option>)}
-      </select>
+      </SelectField>
       {/* A fitted viewport follows the panel, so only a device size can turn sideways. */}
       <BrowserButton icon="rotate" label={t("browserUse.rotate")} tooltip={preset ? undefined : t("browserUse.rotateNeedsSize")}
         aria-pressed={rotated} disabled={!preset} onClick={()=>setRotated(!rotated)} />
-      <select aria-label={t("browserUse.zoom")} data-tooltip={t("browserUse.zoom")} value={zoom} onChange={e=>setZoom(Number(e.target.value))}>{[75,90,100,110,125,150,200].map(z=><option key={z} value={z}>{z}%</option>)}</select>
+      <SelectField compact aria-label={t("browserUse.zoom")} data-tooltip={t("browserUse.zoom")} value={zoom} onChange={e=>setZoom(Number(e.target.value))}>{[75,90,100,110,125,150,200].map(z=><option key={z} value={z}>{z}%</option>)}</SelectField>
       <BrowserButton icon={appearance==="dark" ? "sun" : "moon"} label={t(appearance==="dark" ? "browserUse.lightPage" : "browserUse.darkPage")}
         onClick={()=>setAppearance(appearance==="dark"?"light":"dark")} />
     </div> : servers.length>0 && <div className="preview-options">{servers.map(url=><button key={url} type="button" disabled={pending} onClick={()=>void command("navigate",{url})}>{url}</button>)}</div>}
@@ -828,8 +830,8 @@ export function BrowserPanel({ projectId, timeline = [], taskId, open, running, 
           <p>{importSource} → {importSite}</p>
           <DialogButton disabled={pending} onClick={()=>setImportReview(false)}>{t("browserUse.back")}</DialogButton>
         </> : <>
-          <div className="preview-options">{(["Chrome","Safari","JSON"] as const).map(source=>
-            <label key={source}><input type="radio" name="source" checked={importSource===source} onChange={()=>setImportSource(source)}/>{source}</label>)}</div>
+          <SegmentedControl label={t("browserUse.import")} value={importSource} onChange={setImportSource}
+            options={(["Chrome", "Safari", "JSON"] as const).map(value => ({ value, label: value }))} />
           <p>{t("browserUse.importGuide")}</p>
         </>}
       </div>}

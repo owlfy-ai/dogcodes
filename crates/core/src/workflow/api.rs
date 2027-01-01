@@ -45,6 +45,15 @@ pub enum WorkflowCall {
         bot_id: String,
         call: Box<WorkflowCall>,
     },
+    WorkerQuestions {
+        id: WorkflowId,
+    },
+    AnswerWorker {
+        id: WorkflowId,
+        node: String,
+        attempt: u16,
+        response: agent_protocol::RespondToApproval,
+    },
     Metrics {
         id: WorkflowId,
     },
@@ -193,6 +202,15 @@ impl Core {
         actor: ActorRef,
         call: WorkflowCall,
     ) -> Result<Value, CoreError> {
+        // Keep the large dispatcher off the stack of nested desktop and RPC futures.
+        Box::pin(self.handle_workflow_call(actor, call)).await
+    }
+
+    async fn handle_workflow_call(
+        self: &Arc<Self>,
+        actor: ActorRef,
+        call: WorkflowCall,
+    ) -> Result<Value, CoreError> {
         if actor == ActorRef::SystemRecovery {
             return Err(invalid("workflow requires an authenticated user"));
         }
@@ -218,7 +236,9 @@ impl Core {
         };
         let owner = bot_id.as_deref();
         match &call {
-            WorkflowCall::Metrics { id, .. }
+            WorkflowCall::WorkerQuestions { id }
+            | WorkflowCall::AnswerWorker { id, .. }
+            | WorkflowCall::Metrics { id, .. }
             | WorkflowCall::Workspace { id, .. }
             | WorkflowCall::ResumeTest { id, .. }
             | WorkflowCall::Recheck { id, .. }
@@ -304,6 +324,24 @@ impl Core {
                     return Err(invalid("local action required"));
                 }
                 json!(self.search_bot_chats(&text).await?)
+            }
+            WorkflowCall::WorkerQuestions { id } => {
+                if actor != ActorRef::LocalUser {
+                    return Err(invalid("local questions required"));
+                }
+                self.worker_questions(&self.workflow(&id).await?).await?
+            }
+            WorkflowCall::AnswerWorker {
+                id,
+                node,
+                attempt,
+                response,
+            } => {
+                if actor != ActorRef::LocalUser {
+                    return Err(invalid("local answer required"));
+                }
+                Box::pin(self.answer_worker(&id, &node, attempt, response)).await?;
+                Value::Null
             }
             WorkflowCall::Metrics { id } => {
                 if actor != ActorRef::LocalUser {

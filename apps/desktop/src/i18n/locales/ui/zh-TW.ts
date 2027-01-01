@@ -719,6 +719,7 @@ export const uiZhTW: UiMessages = {
     unsupported: "當前版本無法讀取審查材料，請更新桌面服務。",
   },
   fork: {
+    startTurn: "起始回合",
     creating: "正在建立 Fork…",
     currentWorkspace: "當前工作區",
     discard: "放棄",
@@ -1177,6 +1178,7 @@ export const uiZhTW: UiMessages = {
     addRemoteFolder: "新增遠端主機目錄",
     startConversation: "選擇專案建立對話",
     collapseHistory: "收合對話和專案",
+    projectTotal: "共 {count} 個專案",
     expandHistory: "展開對話和專案",
     filterProjects: "篩選專案",
     filterTitle: "顯示哪些對話",

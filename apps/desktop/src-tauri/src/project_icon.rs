@@ -55,6 +55,9 @@ const APP_ICON_PATHS: &[&str] = &[
     "build/icon.png",
     "build/icons/512x512.png",
     "build/icons/256x256.png",
+    "build/icons/icon.png",
+    "build/icons/icon.ico",
+    "build/icon.ico",
     "buildResources/icon.png",
     "resources/icon.png",
     "assets/icon.png",
@@ -169,6 +172,8 @@ pub(crate) fn detect_project_icon(root: &Path) -> Option<PathBuf> {
 
 fn icon_in(dir: &Path) -> Option<PathBuf> {
     declared_icon(dir)
+        .or_else(|| godot_icon(dir))
+        .or_else(|| godot_icon(&dir.join("project")))
         .or_else(|| first_existing(dir, APP_ICON_PATHS))
         .or_else(|| apple_app_icon(dir))
         .or_else(|| html_icon(dir))
@@ -206,12 +211,50 @@ fn declared_icon(dir: &Path) -> Option<PathBuf> {
         }
     }
     if let Some(json) = read_json(&dir.join("package.json")) {
-        let icon = json.get("icon").or_else(|| json.pointer("/build/icon"));
-        if let Some(found) = icon
-            .and_then(|value| value.as_str())
-            .and_then(|value| image_at(dir, value))
-        {
-            return Some(found);
+        for key in [
+            "/icon",
+            "/build/icon",
+            "/build/mac/icon",
+            "/build/linux/icon",
+            "/build/win/icon",
+        ] {
+            let Some(value) = json.pointer(key).and_then(|value| value.as_str()) else {
+                continue;
+            };
+            // Webviews cannot render ICNS. Electron projects often ship the source PNG beside it.
+            if let Some(stem) = value.strip_suffix(".icns") {
+                if let Some(icon) = image_at(dir, &format!("{stem}.png")) {
+                    return Some(icon);
+                }
+            } else if let Some(icon) = image_at(dir, value) {
+                return Some(icon);
+            } else if key == "/build/linux/icon" {
+                for name in ["512x512.png", "256x256.png", "icon.png", "128x128.png"] {
+                    if let Some(icon) = image_at(dir, &format!("{value}/{name}")) {
+                        return Some(icon);
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+// Read only the application icon, never arbitrary game assets or editor icons.
+fn godot_icon(dir: &Path) -> Option<PathBuf> {
+    let config = fs::read_to_string(dir.join("project.godot")).ok()?;
+    let mut application = false;
+    for line in config.lines().map(str::trim) {
+        if line.starts_with('[') {
+            application = line == "[application]";
+        } else if application {
+            let Some((key, value)) = line.split_once('=') else {
+                continue;
+            };
+            if key.trim() == "config/icon" {
+                let path = value.trim().trim_matches('"').strip_prefix("res://")?;
+                return image_at(dir, path);
+            }
         }
     }
     None
@@ -346,7 +389,7 @@ fn attribute<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
 
 fn nested_directories(root: &Path) -> Vec<PathBuf> {
     let mut directories = Vec::new();
-    for group in ["apps", "packages", "clients", "projects"] {
+    for group in ["apps", "packages", "clients", "projects", "engine"] {
         directories.extend(child_directories(&root.join(group)));
     }
     directories.extend(child_directories(root));
@@ -447,6 +490,42 @@ mod tests {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(&path, contents).unwrap();
         path
+    }
+
+    #[test]
+    fn electron_uses_source_png_or_other_platform_icons() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path();
+        write(
+            dir,
+            "package.json",
+            r#"{"build":{"mac":{"icon":"branding/app.icns"},"linux":{"icon":"branding"},"win":{"icon":"branding/windows.ico"}}}"#,
+        );
+        let win = write(dir, "branding/windows.ico", "ico");
+        assert_eq!(detect_project_icon(dir), Some(win));
+        let linux = write(dir, "branding/256x256.png", "png");
+        assert_eq!(detect_project_icon(dir), Some(linux));
+        let png = write(dir, "branding/app.png", "png");
+        assert_eq!(detect_project_icon(dir), Some(png));
+    }
+
+    #[test]
+    fn godot_uses_only_the_application_resource() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("engine/demo/project");
+        let icon = write(&dir, "art/badge.svg", "<svg/>");
+        write(
+            &dir,
+            "project.godot",
+            "[editor]\nconfig/icon=\"res://art/badge.svg\"",
+        );
+        assert_eq!(detect_project_icon(root.path()), None);
+        write(
+            &dir,
+            "project.godot",
+            "[application]\nconfig/icon = \"res://art/badge.svg\"",
+        );
+        assert_eq!(detect_project_icon(root.path()), Some(icon));
     }
 
     #[test]

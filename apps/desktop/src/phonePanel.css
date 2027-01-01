@@ -250,16 +250,9 @@
 
 .phone-panel-header .workspace-tabs { flex: 1; }
 
-.phone-tool-row {
-  display: flex;
-  gap: 8px;
-  margin-top: 8px;
-}
-
-.phone-tool-row select {
-  flex: 1;
-  min-width: 0;
-}
+.phone-tool-row { display: grid; gap: 14px; margin-top: 14px; }
+.phone-decision { display: grid; gap: 8px; color: var(--text, inherit); }
+#phone-permission-app { margin-top: 8px; }
 
 /* Header and device-bar icon buttons, like the browser panel's. */
 .phone-panel :is(.phone-device-bar, .preview-tabs) .panel-toggle {

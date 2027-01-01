@@ -1,3 +1,4 @@
+import { SelectField, SegmentedControl } from "./ChoiceControls";
 import { WorkspaceControls } from "./WorkspaceControls";
 import { type FormEvent, type MouseEvent, type ReactNode, type RefObject, useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -386,19 +387,21 @@ export function TargetConnectionDialog({ api, entry, initialProgress = false, in
         : <form className="target-form" onSubmit={submit}>
           <label>{text("alias")}<input maxLength={120} disabled={busy} placeholder={destination || text("namePlaceholder")} value={name} onChange={event => setName(event.target.value)} /></label>
           {hosts.length > 0 && <label>{text("importConfig")}
-            <select disabled={busy} value="" onChange={event => importHost(event.target.value)}>
+            <SelectField disabled={busy} value="" onChange={event => importHost(event.target.value)}>
               <option value="">{text("importPlaceholder")}</option>
               {hosts.map(host => <option key={host} value={host}>{host}</option>)}
-            </select>
+            </SelectField>
           </label>}
           <div className="target-row">
             <label className="target-grow">{text("host")}<input autoFocus required maxLength={256} disabled={busy} placeholder={text("hostPlaceholder")} value={destination} onChange={event => { setDestination(event.target.value); setResolved(""); }} /></label>
             <label className="target-port">{text("port")}<input inputMode="numeric" pattern="[0-9]*" maxLength={5} disabled={busy} placeholder="22" value={port} onChange={event => setPort(event.target.value)} /></label>
           </div>
           <label>{text("user")}<input maxLength={256} disabled={busy} placeholder={text("userPlaceholder")} value={user} onChange={event => setUser(event.target.value)} /></label>
-          <div className="target-auth" role="radiogroup" aria-label={text("auth")}>
+          <div className="target-auth">
             <span>{text("auth")}</span>
-            {(["system", "password", "private_key"] as const).map(option => <button key={option} type="button" role="radio" aria-checked={auth === option} className={auth === option ? "selected" : ""} disabled={busy} onClick={() => { setAuth(option); setSecret(""); }}>{text(`auth_${option}`)}</button>)}
+            <SegmentedControl label={text("auth")} value={auth} disabled={busy}
+              options={(["system", "password", "private_key"] as const).map(value => ({ value, label: text(`auth_${value}`) })) }
+              onChange={option => { if (option !== auth) { setAuth(option); setSecret(""); setShowSecret(false); } }} />
           </div>
           {auth === "system" && <p className="target-hint">{text("authSystemHint")}</p>}
           {auth === "private_key" && <label>{text("keyFile")}<input required maxLength={1024} disabled={busy} placeholder="~/.ssh/id_ed25519" value={identityFile} onChange={event => setIdentityFile(event.target.value)} /></label>}
@@ -412,16 +415,16 @@ export function TargetConnectionDialog({ api, entry, initialProgress = false, in
             <summary>{text("advanced")}</summary>
             <label>{text("installDirectory")}<input maxLength={1024} disabled={busy} placeholder="~/.dogcodes" value={installDirectory} onChange={event => setInstallDirectory(event.target.value)} /></label>
             <p className="target-hint">{text("installDirectoryHint")}</p>
-            <label>{text("proxy")}<select disabled={busy} value={proxyMode} onChange={event => setProxyMode(event.target.value as ProxyChoice)}>
+            <label>{text("proxy")}<SelectField disabled={busy} value={proxyMode} onChange={event => setProxyMode(event.target.value as ProxyChoice)}>
               <option value="none">{text("proxyNone")}</option>
               <option value="system">{text("proxySystem")}</option>
               <option value="custom">{text("proxyCustom")}</option>
-            </select></label>
+            </SelectField></label>
             {proxyMode === "custom" && <div className="target-proxy">
-              <label>{text("proxyType")}<select disabled={busy} value={proxyKind} onChange={event => setProxyKind(event.target.value as SshProxyKind)}>
+              <label>{text("proxyType")}<SelectField disabled={busy} value={proxyKind} onChange={event => setProxyKind(event.target.value as SshProxyKind)}>
                 <option value="socks5">SOCKS5</option>
                 <option value="http">HTTP</option>
-              </select></label>
+              </SelectField></label>
               <label>{text("proxyHost")}<input maxLength={255} disabled={busy} autoCapitalize="off" spellCheck={false} placeholder="127.0.0.1" value={proxyHost} onChange={event => setProxyHost(event.target.value)} /></label>
               <label>{text("proxyPort")}<input inputMode="numeric" maxLength={5} disabled={busy} placeholder="7890" value={proxyPort} onChange={event => setProxyPort(event.target.value)} /></label>
             </div>}
