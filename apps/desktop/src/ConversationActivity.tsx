@@ -1,3 +1,4 @@
+import { TurnChangeScope } from "./TurnChangeScope";
 import { InlineError } from "./InlineError";
 import { LoadingStatus } from "./LoadingStatus";
 import { loadingShowDelayMs } from "./useLoadingVisibility";
@@ -756,20 +757,19 @@ export function ConversationContent({
       entry[0].kind !== "user_message" && entry[0].kind !== "turn_files"
       && !(entry.length === 1 && activityOf(entry[0])?.type === "status"));
     const plan = planFor(turnId);
-    const actions = client && <TurnActions key={`${turnId}-actions`} client={client} items={turnGroups.flat()} turnId={turnId} completedAt={completion.completedAt} startedAt={completion.startedAt} onReviewFile={onReviewFile} onForked={onForked}/>;
+    const actions = (hasChanges: boolean) => client && <TurnActions hasChanges={hasChanges} client={client} items={turnGroups.flat()} turnId={turnId} completedAt={completion.completedAt} startedAt={completion.startedAt} onReviewFile={onReviewFile} onForked={onForked}/>;
     // A turn without a final answer, or one that was steered, stays fully expanded.
-    if (finalIndex < 0 || turnGroups.some(group => group[0].itemId.startsWith("steer-") || group[0].kind.startsWith("followup_"))) return <Fragment key={turnId}>{turnGroups.map(entry => renderGroup(entry))}{plan}{actions}</Fragment>;
+    if (finalIndex < 0 || turnGroups.some(group => group[0].itemId.startsWith("steer-") || group[0].kind.startsWith("followup_"))) return <TurnChangeScope key={turnId} actions={actions}>{turnGroups.map(entry => renderGroup(entry))}{plan}</TurnChangeScope>;
     const provider = turnProviders.get(turnId);
     // A direct answer still gets the worked-for heading; only steps fold under it.
-    return <Fragment key={turnId}>
+    return <TurnChangeScope key={turnId} actions={actions}>
       {turnGroups.filter(entry => entry[0].kind === "user_message").map(entry => renderGroup(entry))}
       <TurnProcess key={`${turnId}-process`} turnId={turnId} startedAt={completion.startedAt} completedAt={completion.completedAt} agent={provider && renderAgent ? renderAgent(provider) : undefined}>
         {process.length || plan ? () => <>{process.map(entry => renderGroup(entry, true))}{plan}</> : undefined}
       </TurnProcess>
       {turnGroups.slice(finalIndex).filter(entry => entry[0].kind !== "turn_files" && entry[0].kind !== "user_message").map(entry => renderGroup(entry, true))}
       {turnGroups.filter(entry => entry[0].kind === "turn_files").map(entry => renderGroup(entry))}
-      {actions}
-    </Fragment>;
+    </TurnChangeScope>;
   })}
     {planFirst && renderAgent && <span className="response-agent-badge">{renderAgent(pendingAgent.providerId)}</span>}
     {activeTurnId && planFor(activeTurnId)}

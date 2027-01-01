@@ -1812,6 +1812,7 @@ export const uiZhTW: UiMessages = {
     unconfirmed: "無法確認輸入是否已送達終端機。",
   },
   turnActions: {
+    startReview: "開始審查",
     agentsFailed: "無法讀取可用審查 Agent",
     cancelFailed: "取消審查失敗，請稍後重試。",
     cancelReview: "取消審查",

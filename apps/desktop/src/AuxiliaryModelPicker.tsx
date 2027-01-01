@@ -14,7 +14,7 @@ export interface AgentModelChoice {
 
 const empty = { models: [], defaultModel: null };
 const emptyCache = new ModelCatalogCache(async () => empty, []);
-export function AuxiliaryModelPicker({ executors, choice, onChoose, taskId, cache, open, onOpenChange, label, disabled, placement }: {
+export function AuxiliaryModelPicker({ executors, choice, onChoose, taskId, cache, open, onOpenChange, label, disabled, placement, allowDefault = false }: {
   executors: ExecutorRef[];
   choice?: AgentModelChoice;
   onChoose: (choice: AgentModelChoice) => void;
@@ -25,6 +25,7 @@ export function AuxiliaryModelPicker({ executors, choice, onChoose, taskId, cach
   label: string;
   disabled?: boolean;
   placement?: "bottom";
+  allowDefault?: boolean;
 }) {
   const options = useAgentPickerOptions(executors);
   const [browse, setBrowse] = useState<ExecutorRef>();
@@ -37,6 +38,8 @@ export function AuxiliaryModelPicker({ executors, choice, onChoose, taskId, cach
     model={model} thinking={selection?.thinking ?? null} catalog={catalog.catalog}
     loading={!!cache && catalog.loading} refreshing={catalog.refreshing} error={catalog.error} disabled={!!disabled}
     modelCache={cache} versionOf={() => null} onRetry={catalog.refresh} onOpen={catalog.check} refreshDisabled={!cache}
+    onChooseDefault={allowDefault ? executor => onChoose({ executor }) : undefined}
+    defaultSelected={!!selection && !model}
     onDismiss={() => setBrowse(undefined)} disableUnavailable closeOnAgentSelect={!cache}
     onSelectAgent={executor => { if (cache) setBrowse(executor); else onChoose({ executor }); }}
     onChoose={(executor, model, thinking) => onChoose({ executor, model, thinking })} />;

@@ -211,13 +211,7 @@ export function ComposerModelPicker({
           setQuery(""); setFocus(null);
           if (option.key !== currentKey) onSelectAgent(option.executor);
         }}>
-        <div className="composer-model-list" data-popover-scroll="" onKeyDown={event => {
-          if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
-          const buttons = [...event.currentTarget.querySelectorAll<HTMLButtonElement>("button.composer-model-option:not(:disabled)")];
-          const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
-          const next = buttons[index + (event.key === "ArrowDown" ? 1 : -1)];
-          if (next) { event.preventDefault(); next.focus(); }
-        }}>
+        <div className="composer-model-list" data-popover-scroll="">
           {!searching && current && <PickerListHeader name={currentDetail ? agentName + " · " + currentDetail : agentName} reading={headerQuota}
             quotaFallback={showQuotaFallback ? t("quota.noReading") : undefined}
             actions={hasModels && <button type="button" className="model-refresh" aria-busy={loading || refreshing}
@@ -242,6 +236,7 @@ export function ComposerModelPicker({
               aria-pressed={chosen} aria-description={reading?.description} data-tooltip-rows={reading?.tooltip}
               data-tooltip={reason ? t(`modelPicker.unavailable.${reason}Hint`) : reading?.tooltip ? entry.label : undefined}
               aria-expanded={allowEffort && entry.thinkingOptions?.length ? isFocused : undefined}
+              onFocus={() => setFocus({ key: option.key, model: entry.id })}
               onClick={() => pickModel(option, entry)}>
               {searching && <AgentIcon providerId={option.executor.providerId} size="small" />}
               <span className="model-option-label">{entry.label}
@@ -261,7 +256,7 @@ export function ComposerModelPicker({
           <header><span>{t("modelPicker.effort.title")}</span>{focused && <small data-tooltip-overflow="">{focused.model.label}</small>}</header>
           {focusedEfforts.map(option => {
             const chosen = focusedThinking === option.id;
-            return <button type="button" key={option.id} className={chosen ? "selected" : ""} aria-pressed={chosen} disabled={disableUnavailable && !!focused?.model.unavailableReason} onClick={() => chooseEffort(option.id)}>
+            return <button type="button" key={option.id} className={chosen ? "selected" : ""} aria-pressed={chosen} data-default={option.id === focused?.model.defaultThinking || undefined} disabled={disableUnavailable && !!focused?.model.unavailableReason} onClick={() => chooseEffort(option.id)}>
               <span>{effortLabel(option.id, option.label)}</span>
               {chosen ? <PickerCheck />
                 : option.id === focused?.model.defaultThinking ? <small>{t("modelPicker.default")}</small> : null}

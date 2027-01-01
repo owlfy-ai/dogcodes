@@ -1812,6 +1812,7 @@ export const uiKo: UiMessages = {
     unconfirmed: "입력이 터미널에 전달되었는지 확인할 수 없습니다.",
   },
   turnActions: {
+    startReview: "검토 시작",
     agentsFailed: "사용 가능한 리뷰 Agent를 읽지 못했습니다",
     cancelFailed: "리뷰를 취소하지 못했습니다. 나중에 다시 시도하세요.",
     cancelReview: "리뷰 취소",

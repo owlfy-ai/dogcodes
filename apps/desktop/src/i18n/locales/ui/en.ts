@@ -1812,6 +1812,7 @@ export const uiEn = {
     unconfirmed: "Couldn't confirm the input reached the terminal.",
   },
   turnActions: {
+    startReview: "Start review",
     agentsFailed: "Couldn't read available review Agents",
     cancelFailed: "Couldn't cancel the review. Please try again later.",
     cancelReview: "Cancel review",

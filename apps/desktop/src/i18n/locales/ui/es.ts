@@ -1812,6 +1812,7 @@ export const uiEs: UiMessages = {
     unconfirmed: "No se pudo confirmar que la entrada llegó a la terminal.",
   },
   turnActions: {
+    startReview: "Iniciar revisión",
     agentsFailed: "No se pudieron leer los Agents de revisión disponibles",
     cancelFailed: "No se pudo cancelar la revisión. Inténtalo más tarde.",
     cancelReview: "Cancelar revisión",

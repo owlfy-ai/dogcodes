@@ -58,12 +58,13 @@ export function useReviewChoice(executors: ExecutorRef[]) {
   return { choice, executor, choose };
 }
 
-export function ReviewAgentPicker({ client, taskId, executors, choice, open, onOpenChange, onSelect, label = t("reviewActions.selectAgent") }: {
+export function ReviewAgentPicker({ client, taskId, executors, choice, open, onOpenChange, onSelect, showSelection = false, label = t("reviewActions.selectAgent") }: {
   client: CoreClient; taskId: TaskId; executors: ExecutorRef[]; choice?: AgentModelChoice;
+  showSelection?: boolean;
   open: boolean; onOpenChange: (open: boolean) => void; onSelect: (choice: AgentModelChoice) => void; label?: string;
 }) {
-  return <div className="turn-review-agent">
-    <AuxiliaryModelPicker taskId={taskId} cache={auxiliaryModelCache(client)} executors={executors} choice={choice}
+  return <div className="turn-review-agent" data-selection={showSelection || undefined}>
+    <AuxiliaryModelPicker allowDefault={showSelection} taskId={taskId} cache={auxiliaryModelCache(client)} executors={executors} choice={choice}
       label={label} open={open} onOpenChange={onOpenChange} onChoose={onSelect} />
   </div>;
 }

@@ -260,6 +260,25 @@ it("keeps an unfinished display formula readable until its delimiter closes", as
   );
   expect(container.querySelector(".katex")).not.toBeNull();
 });
+it("hides review for an empty turn artifact even when the turn has a saved snapshot", async () => {
+  const { webcrypto } = await import("node:crypto");
+  vi.stubGlobal("crypto", webcrypto);
+  const bytes = new TextEncoder().encode(JSON.stringify({ files: [], patch: "" }));
+  const payloadSha256 = Array.from(new Uint8Array(await webcrypto.subtle.digest("SHA-256", bytes)),
+    byte => byte.toString(16).padStart(2, "0")).join("");
+  const metadata = { artifactId: "art_empty", payloadSha256, byteLength: bytes.length };
+  const client = { readArtifact: vi.fn(async () => ({ metadata, offset: 0, bytes: Array.from(bytes), nextOffset: null })) } as unknown as import("@dogcodes/protocol").CoreClient;
+  const reply = item("reply", { type: "message", text: "你好" });
+  await act(async () => root.render(<ConversationContent client={client} onSubagent={() => {}} renderEntry={() => null}
+    items={[{ ...reply, turnCompletion: { startedAt: reply.occurredAt, completedAt: reply.occurredAt } },
+      { ...reply, itemId: "summary", kind: "turn_files", text: JSON.stringify(metadata) }]} />));
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
+  expect(client.readArtifact).toHaveBeenCalledTimes(1);
+  expect(container.querySelector('[role="alert"]')).toBeNull();
+  expect(container.querySelector(".turn-files, .turn-review-menu")).toBeNull();
+  expect(container.querySelector(".turn-fork")).not.toBeNull();
+});
+
 it("loads a collapsed turn summary and opens frozen history instead of the live sidebar", async () => {
   const { webcrypto } = await import("node:crypto");
   vi.stubGlobal("crypto", webcrypto);
@@ -295,13 +314,15 @@ it("loads a collapsed turn summary and opens frozen history instead of the live 
     root.render(
       <ConversationContent items={[
         item("edit", { type: "tool", name: "Edit", status: "completed", input: { file_path: "/project/src/example.ts" } }),
-        { ...item("summary", { type: "unused" }), kind: "turn_files", text: JSON.stringify(metadata) },
+        { ...item("summary", { type: "unused" }), kind: "turn_files", text: JSON.stringify(metadata),
+          turnCompletion: { startedAt: metadata.createdAt, completedAt: metadata.createdAt } },
       ]} client={client} onSubagent={() => {}} renderEntry={() => null} onReviewFile={onReviewFile} />,
     ),
   );
   await act(async () => {
     await new Promise((resolve) => setTimeout(resolve, 20));
   });
+  expect(container.querySelector('[aria-label="AI 审查"]')).not.toBeNull();
   expect(container.textContent).toContain("1 个文件已更改");
   expect(container.textContent).toContain("+1");
   const summary = container.querySelector<HTMLDetailsElement>(".turn-summary")!;

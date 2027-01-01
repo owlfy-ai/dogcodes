@@ -1812,6 +1812,7 @@ export const uiRu: UiMessages = {
     unconfirmed: "Не удалось подтвердить, что ввод дошёл до терминала.",
   },
   turnActions: {
+    startReview: "Начать проверку",
     agentsFailed: "Не удалось получить доступных Agent для проверки",
     cancelFailed: "Не удалось отменить проверку. Повторите позже.",
     cancelReview: "Отменить проверку",

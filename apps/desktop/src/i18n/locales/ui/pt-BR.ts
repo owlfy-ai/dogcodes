@@ -1812,6 +1812,7 @@ export const uiPtBR: UiMessages = {
     unconfirmed: "Não foi possível confirmar que a entrada chegou ao terminal.",
   },
   turnActions: {
+    startReview: "Iniciar revisão",
     agentsFailed: "Não foi possível ler os Agents de revisão disponíveis",
     cancelFailed: "Não foi possível cancelar a revisão. Tente novamente mais tarde.",
     cancelReview: "Cancelar revisão",

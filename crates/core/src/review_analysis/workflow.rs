@@ -84,10 +84,15 @@ pub(crate) fn parse_with_prose(text: &str) -> Option<(Value, bool)> {
         return value.is_object().then_some((value, false));
     }
     let lines: Vec<_> = text.lines().collect();
-    let Some(start) = lines
-        .iter()
-        .position(|line| matches!(line.trim(), "```json" | "```"))
-    else {
+    // Some drivers concatenate progress messages and the final fenced report
+    // without a newline. Validate any prefix just like the other prose.
+    let Some((start, prefix)) = lines.iter().enumerate().find_map(|(i, line)| {
+        let line = line.trim();
+        if line == "```" {
+            return Some((i, ""));
+        }
+        line.strip_suffix("```json").map(|prefix| (i, prefix))
+    }) else {
         return trailing_object(text);
     };
     let end = start
@@ -97,7 +102,7 @@ pub(crate) fn parse_with_prose(text: &str) -> Option<(Value, bool)> {
             .position(|line| line.trim() == "```")?;
     let outside = lines[..start].iter().chain(lines[end + 1..].iter());
     let mut prose = false;
-    for line in outside {
+    for line in outside.copied().chain(std::iter::once(prefix)) {
         if line.contains("```") || line.contains(['{', '}']) {
             return None;
         }

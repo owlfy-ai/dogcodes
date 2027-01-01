@@ -1812,6 +1812,7 @@ export const uiIt: UiMessages = {
     unconfirmed: "Impossibile confermare che l'input sia arrivato al terminale.",
   },
   turnActions: {
+    startReview: "Avvia revisione",
     agentsFailed: "Impossibile leggere gli Agent di revisione disponibili",
     cancelFailed: "Impossibile annullare la revisione. Riprova più tardi.",
     cancelReview: "Annulla revisione",

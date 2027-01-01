@@ -1812,6 +1812,7 @@ export const uiJa: UiMessages = {
     unconfirmed: "入力がターミナルに届いたか確認できません。",
   },
   turnActions: {
+    startReview: "レビュー開始",
     agentsFailed: "利用可能なレビュー用 Agent を読み取れませんでした",
     cancelFailed: "レビューをキャンセルできませんでした。しばらくしてからもう一度お試しください。",
     cancelReview: "レビューをキャンセル",

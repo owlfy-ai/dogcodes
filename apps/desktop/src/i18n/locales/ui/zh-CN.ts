@@ -1812,6 +1812,7 @@ export const uiZhCN: UiMessages = {
     unconfirmed: "无法确认输入是否已送达终端。",
   },
   turnActions: {
+    startReview: "开始审查",
     agentsFailed: "无法读取可用审查 Agent",
     cancelFailed: "取消审查失败，请稍后重试。",
     cancelReview: "取消审查",

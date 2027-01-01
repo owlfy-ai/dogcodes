@@ -7,4 +7,4 @@
 .turn-review-agent { position: relative; }
 .turn-review-agent .composer-model-trigger,
 .project-run-agent .composer-model-trigger { min-height: calc(28px * var(--ui-scale, 1)); padding-inline: calc(5px * var(--ui-scale, 1)); }
-:is(.turn-review-agent, .project-run-agent) .composer-model-trigger:has(.model-trigger-icon) > :is(.composer-model-name, .composer-model-effort) { display: none; }
+:is(.turn-review-agent:not([data-selection]), .project-run-agent) .composer-model-trigger:has(.model-trigger-icon) > :is(.composer-model-name, .composer-model-effort) { display: none; }

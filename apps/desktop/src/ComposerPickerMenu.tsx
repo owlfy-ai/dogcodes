@@ -1,4 +1,4 @@
-import type { ComponentProps, ReactNode } from "react";
+import type { ComponentProps, KeyboardEvent, ReactNode } from "react";
 import type { ComposerModelOption } from "./ComposerModelPicker";
 import { AgentMark } from "./AgentMark";
 import { providerLabel } from "./agentPresentation";
@@ -15,13 +15,50 @@ export function PickerCheck() {
   return <svg className="composer-model-check" viewBox="0 0 16 16" aria-hidden="true"><path d="m3.5 8.5 3 3 6-7" /></svg>;
 }
 
+// Arrow keys only move focus. Enter and Space retain native button activation.
+function navigatePicker(event: KeyboardEvent<HTMLDivElement>) {
+  const { key, target, currentTarget: menu } = event;
+  if (event.nativeEvent.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
+      !["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(key)) return;
+  const search = target instanceof HTMLInputElement;
+  if (search && (key === "ArrowUp" || (key !== "ArrowDown" && target.value))) return;
+  const columns = [".composer-model-rail > button", ".composer-model-list > button.composer-model-option", ".composer-model-efforts > button"];
+  const column = search ? 1 : columns.findIndex(selector => target instanceof HTMLButtonElement && target.matches(selector));
+  if (column < 0) return;
+  const buttons = (index: number) => Array.from(menu.querySelectorAll<HTMLButtonElement>(columns[index] + ":enabled"));
+  let next: HTMLButtonElement | undefined;
+  if (key === "ArrowLeft" || key === "ArrowRight") {
+    const destination = column + (key === "ArrowRight" ? 1 : -1);
+    if (!columns[destination]) return;
+    // The native default row doesn't own the efforts displayed for a named model.
+    if (destination === 2 && !search && !(target as HTMLElement).matches('[aria-expanded="true"]')) return;
+    const options = buttons(destination);
+    next = options.find(button => button.classList.contains("focused"))
+      ?? options.find(button => button.getAttribute("aria-pressed") === "true")
+      ?? options.find(button => button.hasAttribute("data-default"))
+      ?? options[0];
+  } else if (search) {
+    next = buttons(1)[0] ?? buttons(0)[0];
+  } else {
+    const options = buttons(column);
+    const index = options.indexOf(target as HTMLButtonElement);
+    if (index < 0) return;
+    const offset = key === "ArrowUp" ? -1 : 1;
+    next = options[(index + offset + options.length) % options.length];
+  }
+  if (!next) return;
+  event.preventDefault();
+  event.stopPropagation();
+  next.focus();
+}
+
 export function ComposerPickerMenu({ label, placeholder, query, onQuery, onEnter, children, agentOnly, placement, role = "dialog" }: {
   label: string; placeholder: string; query: string; onQuery: (value: string) => void;
   onEnter: () => void; children: ReactNode;
   agentOnly?: boolean; placement?: "bottom"; role?: "group" | "dialog";
 }) {
   return <FloatingPopover className="composer-model-menu" data-agent-only={agentOnly || undefined}
-    role={role} aria-label={label} placement={placement} layout="column">
+    role={role} aria-label={label} placement={placement} layout="column" onKeyDown={navigatePicker}>
     <label className="composer-model-search">
       <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.75" cy="8.75" r="5.5" /><path d="m13 13 4 4" /></svg>
       <input autoFocus type="search" value={query} placeholder={placeholder} aria-label={placeholder}
@@ -32,12 +69,6 @@ export function ComposerPickerMenu({ label, placeholder, query, onQuery, onEnter
             event.preventDefault();
             event.stopPropagation();
             onEnter();
-          } else if (event.key === "ArrowDown") {
-            event.preventDefault();
-            event.stopPropagation();
-            const menu = event.currentTarget.closest(".composer-model-menu");
-            (menu?.querySelector<HTMLButtonElement>(".composer-model-list > button.composer-model-option:not(:disabled)")
-              ?? menu?.querySelector<HTMLButtonElement>(".composer-model-rail > button:not(:disabled)"))?.focus();
           }
         }} />
     </label>
@@ -81,16 +112,7 @@ function PickerAgentRail({ agents, selectedKey, readingFor, onSelect, onPreview 
   };
 
   return <nav className="composer-model-rail" aria-label={t("composer.selectAgent")} data-popover-scroll=""
-    onMouseLeave={() => onPreview?.("")}
-    onKeyDown={event => {
-      if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
-      const buttons = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>("button:not(:disabled)"));
-      const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
-      if (index < 0) return;
-      event.preventDefault();
-      event.stopPropagation();
-      buttons[(index + (event.key === "ArrowUp" ? -1 : 1) + buttons.length) % buttons.length]?.focus();
-    }}>
+    onMouseLeave={() => onPreview?.("")}>
     {agents.map(option => {
       const active = option.key === selectedKey;
       const label = agentLabel(option);

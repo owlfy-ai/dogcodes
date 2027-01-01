@@ -1,3 +1,4 @@
+import { useTurnChangeSummary } from "./TurnChangeScope";
 import { InlineError } from "./InlineError";
 import { HistoricalTurnDiff } from "./HistoricalTurnDiff";
 import { TurnUndoAction } from "./TurnUndoAction";
@@ -54,6 +55,7 @@ export function TurnFiles({
     return () => { active = false; };
   }, [client, taskId, key, retry]);
   const paths = data?.files.map(file => file.path);
+  useTurnChangeSummary(!operation && !!paths?.length);
   const undo = useTurnUndoFiles(taskId, metadata, operation ? undefined : paths);
   const allReady = !!paths?.length && paths.every(path => undo.states?.[path] === "ready");
   const reasons = new Set(paths?.map(path => undo.states?.[path] ?? "unavailable"));

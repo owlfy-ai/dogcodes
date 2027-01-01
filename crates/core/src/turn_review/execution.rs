@@ -457,6 +457,20 @@ mod tests {
     }
 
     #[test]
+    fn review_fence_joined_to_progress_text_keeps_the_complete_report() {
+        let reply = "工作区没有改动。```json\n{\"summary\":\"无改动\",\"findings\":[]}\n```";
+        let mut output = ReviewOutput::default();
+        output
+            .push(&display(json!({"type":"message", "text":reply})), "root")
+            .unwrap();
+        assert_eq!(output.completed_result(true).unwrap(), reply);
+        assert!(output.report().unwrap().findings.is_empty());
+        assert!(super::workspace::report(reply.trim_end_matches('`')).is_none());
+        assert!(super::workspace::report(&format!("{{}}{reply}")).is_none());
+        assert!(super::workspace::report(&format!("{reply}\n{reply}")).is_none());
+    }
+
+    #[test]
     fn prose_followed_by_inline_json_is_a_complete_report_but_truncated_json_is_not() {
         let mut output = ReviewOutput::default();
         let reply = r#"我会先检查 Git 状态。{"summary":"未发现问题","findings":[]}"#;

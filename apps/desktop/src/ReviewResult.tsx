@@ -32,7 +32,7 @@ export function ReviewResult({ client, run: savedRun, executor, allowRepair = tr
   const selectable = allowRepair && !!run.report?.findings.length && !!client.reviewRepair && !["queued", "running", "cancelling"].includes(run.status);
   const [finding, setFinding] = useState<ReviewFinding | null>(null);
   const report = run.report;
-  const failure = <ReviewFailure error={run.error ?? (run.status === "interrupted" ? t("reviewResult.interrupted") : run.status === "failed" ? t("reviewResult.failed") : null)} onRetry={onRetry} retryDisabled={retryDisabled} retryTooltip={retryTooltip} onSwitchAgent={onSwitchAgent}/>;
+  const failure = run.status !== "cancelled" && <ReviewFailure error={run.error ?? (run.status === "interrupted" ? t("reviewResult.interrupted") : run.status === "failed" ? t("reviewResult.failed") : null)} onRetry={onRetry} retryDisabled={retryDisabled} retryTooltip={retryTooltip} onSwitchAgent={onSwitchAgent}/>;
   if (!report) return <>{failure}{activity}</>;
   const reported = report.files.filter(file => file.status === "reported").length;
   return <div className="review-report">

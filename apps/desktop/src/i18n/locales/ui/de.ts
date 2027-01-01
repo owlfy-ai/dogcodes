@@ -1812,6 +1812,7 @@ export const uiDe: UiMessages = {
     unconfirmed: "Es ließ sich nicht bestätigen, dass die Eingabe angekommen ist.",
   },
   turnActions: {
+    startReview: "Review starten",
     agentsFailed: "Verfügbare Review-Agents konnten nicht gelesen werden",
     cancelFailed: "Das Review konnte nicht abgebrochen werden. Bitte später erneut versuchen.",
     cancelReview: "Review abbrechen",

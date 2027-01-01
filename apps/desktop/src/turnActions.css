@@ -1,24 +1,62 @@
 .turn-actions-section { margin: 8px 0 20px; min-width: 0; }
 .turn-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; color: var(--text-muted, #999); font-size: calc(12px * var(--ui-scale, 1)); }
-.turn-actions-left, .turn-actions-right { display: flex; align-items: center; gap: 5px; }
-.turn-actions-right { margin-left: auto; }
+.turn-actions-left { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
+
 .turn-actions time { margin-left: 6px; white-space: nowrap; opacity: .75; }
 .turn-action-feedback, .turn-review-notice { color: var(--muted, #888); font-size: 12px; line-height: 1.6; }
 .turn-review-error { font-size: calc(13px * var(--ui-scale, 1)); }
-.turn-review-result { margin-top: 10px; padding: 10px 12px 8px; border: 1px solid #8883; border-radius: 10px; }
-.turn-review-result > summary { display: flex; align-items: center; gap: 8px; cursor: pointer; font-size: 13px; }
-.turn-review-result[open] > summary { margin-bottom: 8px; }
+.turn-review-menu { display: flex; }
+.turn-review-menu > button[aria-expanded="true"] { background: #8882; color: var(--muted); }
+.turn-review-options { width: calc(180px * var(--ui-scale)); padding: 5px; border: 1px solid var(--line); border-radius: 11px; background: var(--panel-raised); color: color-mix(in srgb, CanvasText 84%, transparent); box-shadow: 0 6px 24px #0002; }
+.turn-review-options button { display: flex; align-items: center; gap: 10px; width: 100%; padding: 9px 11px; border: 0; border-radius: 7px; font: inherit; font-size: calc(13px * var(--ui-scale)); color: inherit; background: transparent; cursor: pointer; }
+.turn-review-options button:is(:hover, :focus-visible):enabled { background: #8882; }
+.turn-review-options button:disabled { color: var(--muted); cursor: default; }
+.turn-review-options small { margin-left: auto; }
+.turn-review-options svg, .turn-review-heading > svg, .turn-review-result > summary > svg { flex: none; width: 1.3em; height: 1.3em; }
+.turn-review-draft, .turn-review-result {
+  margin-top: 10px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px;
+  background: color-mix(in srgb, var(--panel) 60%, transparent); font-size: calc(13px * var(--ui-scale)); line-height: 1.5;
+}
+.turn-review-draft:focus { outline: none; }
+.turn-review-draft:focus-within { border-color: color-mix(in srgb, currentColor 24%, transparent); }
+.turn-review-heading, .turn-review-result > summary, .turn-review-setup, .turn-review-result > footer {
+  display: flex; align-items: center; gap: 8px;
+}
+.turn-review-heading > strong, .turn-review-result > summary > strong { font-weight: 600; }
+.turn-review-heading > span, .turn-review-result > footer small, .turn-review-author, .turn-review-setup > span { color: var(--muted); font-size: .92em; }
+.turn-review-heading .turn-action { margin: -4px -5px -4px auto; color: var(--muted); font-size: 18px; }
+.turn-review-setup, .turn-review-result > footer { flex-wrap: wrap; margin-top: 12px; }
+.turn-review-setup .turn-review-agent { min-width: 0; max-width: 100%; }
+.turn-review-setup .composer-model-trigger { background: #8881; border: 1px solid var(--line); padding-inline: 9px; }
+.turn-review-setup .composer-model-trigger::after { content: ""; flex: none; width: 5px; height: 5px; border: solid currentColor; border-width: 0 1.4px 1.4px 0; transform: translateY(-1px) rotate(45deg); margin-inline: 2px; opacity: .7; }
+.turn-review-start {
+  display: inline-flex; align-items: center; gap: 5px; margin-left: auto; padding: 0 13px 0 10px;
+  min-height: calc(30px * var(--ui-scale)); border: 0; border-radius: 999px; font: inherit; font-size: .95em;
+  font-weight: 500; color: Canvas; background: color-mix(in srgb, CanvasText 85%, Canvas); cursor: pointer;
+}
+.turn-review-start svg { width: 1em; height: 1em; }
+.turn-review-start:hover:enabled { background: CanvasText; }
+.turn-review-start:disabled { opacity: .4; cursor: default; }
+.turn-action.turn-review-icon { color: var(--muted); border-radius: 50%; transition: color .12s, background-color .12s; }
+.turn-action.turn-review-icon:is(:hover, :focus-visible):enabled { color: CanvasText; background: #8882; }
+.turn-action.turn-review-stop:is(:hover, :focus-visible):enabled { color: light-dark(#b73630, #ff968d); background: #e8544918; }
+.turn-action.turn-review-icon > svg { width: calc(16px * var(--ui-scale)); height: calc(16px * var(--ui-scale)); }
+.turn-review-result > summary { cursor: pointer; list-style: none; }
+.turn-review-result > summary::-webkit-details-marker { display: none; }
+.turn-review-result[open] > summary { margin-bottom: 10px; }
 .turn-review-result .review-summary.is-clean { margin: 0; }
 .turn-review-result .review-execution { margin-block: 6px 0; }
-.turn-review-result > summary .agent-icon { width: calc(18px * var(--ui-scale, 1)); height: calc(18px * var(--ui-scale, 1)); }
-.turn-review-result > summary > span:last-child { margin-left: auto; opacity: .65; font-size: 12px; }
-.turn-review-result footer { display: flex; align-items: center; gap: 12px; justify-content: space-between; padding-top: 6px; }
-.turn-review-result footer .turn-review-recheck { display: grid; place-items: center; width: 26px; height: 26px; padding: 0; border: 0; border-radius: 6px; opacity: .65; }
-.turn-review-result footer .turn-review-recheck:hover:not(:disabled) { opacity: 1; background: #8882; }
-.turn-review-result footer .turn-review-recheck:disabled { opacity: .3; cursor: default; }
-.turn-review-result footer .turn-review-recheck svg { width: 15px; height: 15px; }
-.turn-review-result footer small { opacity: .55; font-size: 11px; }
-.turn-review-result footer button { font: inherit; font-size: 12px; border: 1px solid #8884; color: inherit; background: transparent; border-radius: 6px; padding: 4px 9px; cursor: pointer; }
+.turn-review-author { display: flex; align-items: center; gap: 5px; min-width: 0; overflow: hidden; white-space: nowrap; }
+.turn-review-author > span:last-child { overflow: hidden; text-overflow: ellipsis; }
+.turn-review-result > summary .agent-icon { flex: none; width: 1.45em; height: 1.45em; }
+.turn-review-status { flex: none; display: inline-flex; align-items: center; gap: 5px; margin-left: auto; padding: 2px 8px; border-radius: 20px; font-size: .88em; color: var(--muted); background: color-mix(in srgb, currentColor 9%, transparent); }
+.turn-review-status::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.turn-review-result:is([data-status="running"], [data-status="queued"]) .turn-review-status { color: light-dark(#235ca4, #91bfff); }
+.turn-review-result[data-status="completed"] .turn-review-status { color: light-dark(#22744d, #81d5a6); }
+.turn-review-result:is([data-status="failed"], [data-status="interrupted"]) .turn-review-status { color: light-dark(#a33f2c, #ffad97); }
+.turn-review-result > summary .turn-review-chevron { width: 14px; height: 14px; fill: none; stroke: var(--muted); stroke-width: 1.5; transform: rotate(-90deg); }
+.turn-review-result[open] > summary .turn-review-chevron { transform: none; }
+.turn-review-result > footer { justify-content: space-between; margin: 8px -5px -5px 0; }
 .historical-turn-diff { width: min(1100px, calc(100vw - 48px)); max-height: 85vh; overflow: auto; padding: 22px; border: 1px solid #8884; border-radius: 14px; color: var(--text, #ddd); background: var(--panel, #202120); }
 .historical-turn-diff::backdrop { background: #0006; }
 .historical-turn-diff > header { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
@@ -29,7 +67,7 @@
 .historical-turn-diff pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; }
 :root[data-theme="light"] .historical-turn-diff { background: #fff; color: #292d2b; }
 @media (prefers-color-scheme: light) { :root:not([data-theme="dark"]) .historical-turn-diff { background: #fff; color: #292d2b; } }
-@media (max-width: 520px) { .turn-actions { flex-wrap: wrap; gap: 6px; } .turn-actions-right { margin-left: auto; } }
+
 
 .turn-fork { position: relative; display: flex; align-items: center; gap: 6px; }
 .turn-fork-menu { position: absolute; bottom: calc(100% + 8px); left: 0; z-index: 20; width: min(390px, calc(100vw - 24px)); padding: 10px; border: 1px solid var(--line, #8883); border-radius: 12px; background: var(--panel); color: #e9ede4; box-shadow: 0 12px 36px #0003; }

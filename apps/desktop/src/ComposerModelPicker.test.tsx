@@ -185,3 +185,60 @@ it("uses live model pools for Antigravity without assigning unknown models a per
   await click(document.querySelector(".composer-model-option.selected")!);
   expect(choose).toHaveBeenCalledWith(executor, "claude-opus", null);
 });
+
+async function arrow(key: string, options: KeyboardEventInit = {}) {
+  const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...options });
+  await act(async () => { document.activeElement!.dispatchEvent(event); });
+  return event.defaultPrevented;
+}
+
+it("moves between Agent, model and effort without committing while navigating", async () => {
+  await render();
+  await click(container.querySelector(".composer-model-trigger")!);
+  const [opus, sonnet] = container.querySelectorAll(".composer-model-option");
+  await arrow("ArrowDown");
+  expect(document.activeElement).toBe(opus);
+  await arrow("ArrowLeft");
+  expect(document.activeElement).toBe(container.querySelector('.agent-picker-option[aria-label="Claude Code"]'));
+  await arrow("ArrowDown");
+  expect(document.activeElement).toBe(container.querySelector('.agent-picker-option[aria-label="Codex"]'));
+  await arrow("ArrowUp");
+  await arrow("ArrowRight");
+  expect(document.activeElement).toBe(opus);
+  await arrow("ArrowRight");
+  expect(document.activeElement?.textContent).toBe("高");
+  await arrow("ArrowUp");
+  expect(document.activeElement?.textContent).toContain("中");
+  await arrow("ArrowLeft");
+  expect(document.activeElement).toBe(opus);
+  await arrow("ArrowDown");
+  expect(document.activeElement).toBe(sonnet);
+  expect(container.querySelector(".composer-model-efforts header")?.textContent).toContain("Sonnet 5.5");
+  await arrow("ArrowRight");
+  expect(document.activeElement?.textContent).toContain("低");
+  await arrow("ArrowLeft");
+  expect(document.activeElement).toBe(sonnet);
+  expect(selectAgent).not.toHaveBeenCalled();
+  expect(choose).not.toHaveBeenCalled();
+  await arrow("ArrowRight");
+  await click(document.activeElement!);
+  expect(choose).toHaveBeenCalledWith(claude, "sonnet", "low");
+});
+
+it("preserves search caret movement and skips an absent effort column", async () => {
+  await render();
+  await click(container.querySelector(".composer-model-trigger")!);
+  const input = container.querySelector<HTMLInputElement>("input")!;
+  input.focus();
+  expect(await arrow("ArrowLeft", { isComposing: true })).toBe(false);
+  await type("codex");
+  expect(await arrow("ArrowLeft")).toBe(false);
+  expect(await arrow("ArrowRight")).toBe(false);
+  expect(document.activeElement).toBe(input);
+  await arrow("ArrowDown");
+  const result = document.activeElement;
+  expect(result?.textContent).toContain("GPT Codex");
+  await arrow("ArrowRight");
+  expect(document.activeElement).toBe(result);
+  expect(choose).not.toHaveBeenCalled();
+});

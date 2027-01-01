@@ -1812,6 +1812,7 @@ export const uiFr: UiMessages = {
     unconfirmed: "Impossible de confirmer que la saisie est arrivée au terminal.",
   },
   turnActions: {
+    startReview: "Lancer la revue",
     agentsFailed: "Impossible de lire les Agents de revue disponibles",
     cancelFailed: "Impossible d’annuler la revue. Réessayez plus tard.",
     cancelReview: "Annuler la revue",
