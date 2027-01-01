@@ -53,7 +53,7 @@
 .target-route { display: block; margin-top: 4px; color: #888883; font-family: ui-monospace, monospace; font-size: .6875rem; overflow-wrap: anywhere; }
 .target-form, .target-progress { display: grid; gap: 14px; min-width: 0; }
 .project-dialog .target-form label { min-width: 0; }
-.project-dialog .target-form input:not([type="checkbox"]), .target-form select { width: 100%; box-sizing: border-box; }
+.project-dialog .target-form input:not([type="checkbox"]), .target-form .choice-select { width: 100%; box-sizing: border-box; }
 .target-hint { margin: 0; color: #888883; font-size: calc(12px * var(--ui-scale)); line-height: 1.5; }
 .target-row { display: grid; grid-template-columns: minmax(0, 1fr) 96px; gap: 10px; }
 .target-secret { display: flex; gap: 6px; }

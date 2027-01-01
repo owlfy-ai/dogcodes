@@ -26,10 +26,11 @@ const snapshot: ReviewSnapshot = { id: "snapshot", taskId: "task", roots: [{ roo
 const file: ReviewFile = { binary: false, text: { before: [], after: ["new\n"], additions: 1, deletions: 0, blocks: [{ kind: "insert", oldStart: 0, oldEnd: 0, newStart: 0, newEnd: 1 }] } };
 const render = (running = false) => act(async () => root.render(<ReviewPanel taskId="task" running={running} onClose={() => {}} api={api} />));
 const click = async (element: Element) => act(async () => { (element as HTMLElement).click(); });
-const select = async (label: string, value: string) => act(async () => {
-  const element = container.querySelector(`[aria-label="${label}"]`) as HTMLSelectElement;
-  element.value = value; element.dispatchEvent(new Event("change", { bubbles: true }));
-});
+const select = async (label: string, value: string) => {
+  const element = container.querySelector<HTMLButtonElement>(`[role=combobox][aria-label="${label}"]`)!;
+  await act(async () => element.click());
+  await act(async () => container.querySelector<HTMLElement>(`[role=option][data-value="${value}"]`)!.click());
+};
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -432,7 +433,7 @@ it("keeps the all-directory scope when selecting a file or changing aggregate mo
   const second = { ...snapshot.roots[0], root: { ...snapshot.roots[0].root, id: "second", path: "/private/work/second" }, base: "9e597f6b58f9dbc662c284f18b62fa4f1fd408" };
   api.query.mockResolvedValue({ ...snapshot, roots: [snapshot.roots[0], second] });
   await render();
-  expect(container.querySelector<HTMLSelectElement>('[aria-label="比较目录"]')?.value).toBe("");
+  expect(container.querySelector<HTMLButtonElement>('[aria-label="比较目录"]')?.value).toBe("");
   expect(container.textContent).not.toContain("/private/work");
   expect(container.textContent).not.toContain(second.base);
   await click(container.querySelector('[data-root-id="second"] [aria-label="a"]')!);
@@ -703,7 +704,14 @@ function directoryFixture(git = true) {
   }));
   return all;
 }
-const modeOptions = () => Array.from(container.querySelectorAll<HTMLOptionElement>('[aria-label="比较模式"] option'), o => o.value);
+async function menuOptions(label: string) {
+  const field = container.querySelector<HTMLButtonElement>(`[role=combobox][aria-label="${label}"]`)!;
+  await act(async () => field.click());
+  const options = [...container.querySelectorAll<HTMLElement>('[role=option]')];
+  await act(async () => field.click());
+  return options;
+}
+const modeOptions = async () => (await menuOptions("比较模式")).map(option => option.dataset.value);
 
 it("scopes files, counts and review input to the selected directory without cached roots leaking back", async () => {
   directoryFixture();
@@ -713,9 +721,9 @@ it("scopes files, counts and review input to the selected directory without cach
     reviewExecutors: async () => [{ providerId: "kimi", installationId: "k" }], turnReviews: async () => [], startProjectReview,
   } as unknown as import("@dogcodes/protocol").CoreClient;
   await act(async () => root.render(<ReviewPanel taskId="task" running={false} onClose={() => {}} api={api} analysisClient={analysisClient}/>));
-  expect(modeOptions()).toEqual(["uncommitted", "unstaged", "staged"]);
+  expect(await modeOptions()).toEqual(["uncommitted", "unstaged", "staged"]);
   await select("比较目录", "second");
-  expect(modeOptions()).toEqual(["uncommitted", "unstaged", "staged", "committed", "branch"]);
+  expect(await modeOptions()).toEqual(["uncommitted", "unstaged", "staged", "committed", "branch"]);
   expect(container.querySelectorAll('[data-root-id="repo"]')).toHaveLength(0);
   expect(container.querySelector(".review-total")?.textContent).toContain("+7");
   await click(container.querySelector('[aria-label="审查代码"]')!);
@@ -734,8 +742,8 @@ it("cascades mixed and unmanaged directories without offering unsupported Git co
   directoryFixture(false);
   await render();
   expect(container.querySelector('[aria-label="比较模式"]')?.textContent).toContain("当前改动");
-  expect(container.querySelector('[aria-label="比较模式"]')?.textContent).toContain("已暂存（仅 Git）");
-  expect(container.querySelector('[aria-label="比较目录"]')?.textContent).toContain("second（未使用 Git）");
+  expect((await menuOptions("比较模式")).map(item => item.textContent)).toContain("已暂存（仅 Git）");
+  expect((await menuOptions("比较目录")).map(item => item.textContent)).toContain("second（未使用 Git）");
   await select("比较模式", "staged");
   expect(container.querySelector('[data-root-id="second"]')).toBeNull();
   // The catalog must still include unmanaged directories after a Git-only query.
@@ -745,8 +753,8 @@ it("cascades mixed and unmanaged directories without offering unsupported Git co
   expect(api.query).toHaveBeenLastCalledWith(expect.objectContaining({ rootId: "second", mode: "uncommitted" }));
   expect(container.querySelector('[data-root-id="repo"]')).toBeNull();
   await select("比较目录", "repo");
-  expect(modeOptions()).toContain("branch");
-  expect((container.querySelector('[aria-label="比较模式"]') as HTMLSelectElement).value).toBe("uncommitted");
+  expect(await modeOptions()).toContain("branch");
+  expect((container.querySelector('[aria-label="比较模式"]') as HTMLButtonElement).value).toBe("uncommitted");
 });
 
 it("keeps histories and branches repository-specific and discards late metadata from the previous directory", async () => {
@@ -766,10 +774,10 @@ it("keeps histories and branches repository-specific and discards late metadata 
   await select("比较模式", "branch"); await select("目标分支", "main");
   await select("比较目录", "repo");
   expect(api.branches).toHaveBeenLastCalledWith("task", "repo");
-  expect((container.querySelector('[aria-label="目标分支"]') as HTMLSelectElement).value).toBe("");
+  expect((container.querySelector('[aria-label="目标分支"]') as HTMLButtonElement).value).toBe("");
   expect(container.querySelector(".review-root")).toBeNull();
   await select("比较目录", "");
-  expect(modeOptions()).not.toContain("branch");
+  expect(await modeOptions()).not.toContain("branch");
   expect(api.query).toHaveBeenLastCalledWith(expect.objectContaining({ rootId: undefined, mode: "uncommitted", reference: undefined }));
 });
 
@@ -789,7 +797,7 @@ it("shows only session comparisons when every directory is unmanaged", async () 
   api.query.mockImplementation(async q => ({ ...snapshot, roots: all.filter(r => !q.rootId || r.root.id === q.rootId) }));
   await render();
   expect(container.querySelector('[aria-label="比较模式"]')).toBeNull();
-  expect(container.querySelectorAll('[aria-label="比较目录"] option')).toHaveLength(3);
+  expect(await menuOptions("比较目录")).toHaveLength(3);
   await select("比较目录", "second");
   expect(container.querySelectorAll(".review-root")).toHaveLength(1);
   expect(api.query).toHaveBeenLastCalledWith(expect.objectContaining({ rootId: "second", mode: "uncommitted" }));
@@ -806,11 +814,11 @@ it("preserves an explicit directory scope when detaching and restores all direct
   await click(container.querySelector('[aria-label="分离为独立窗口"]')!);
   expect(detach.mock.calls[0][0]).toMatchObject({ directoryId: "second", mode: "staged" });
   await show("/repo/b");
-  expect((container.querySelector('[aria-label="比较目录"]') as HTMLSelectElement).value).toBe("");
+  expect((container.querySelector('[aria-label="比较目录"]') as HTMLButtonElement).value).toBe("");
   expect(api.file).toHaveBeenLastCalledWith("task", "all-uncommitted-", "repo", "b");
   const view = detach.mock.calls[0][0];
   await act(async () => root.render(<ReviewPanel key="detached" taskId="task" running={false} initialView={view} onClose={() => {}} api={api} standalone/>));
-  expect((container.querySelector('[aria-label="比较目录"]') as HTMLSelectElement).value).toBe("second");
+  expect((container.querySelector('[aria-label="比较目录"]') as HTMLButtonElement).value).toBe("second");
   expect(container.querySelector('[data-root-id="repo"]')).toBeNull();
   expect(api.query).toHaveBeenLastCalledWith(expect.objectContaining({ rootId: "second", mode: "staged" }));
 });
@@ -841,7 +849,7 @@ it("opens a review finding in the correct repository without changing the compar
     await click(location);
     expect(api.file).toHaveBeenLastCalledWith("task", "snapshot", "two", sharedPath);
     expect(container.querySelector(".review-file-heading")?.textContent).toContain(`two/${sharedPath}`);
-    expect(container.querySelector<HTMLSelectElement>('[aria-label="比较模式"]')?.value).toBe("staged");
+    expect(container.querySelector<HTMLButtonElement>('[aria-label="比较模式"]')?.value).toBe("staged");
     expect(container.querySelector('[aria-label="筛选文件"]')).toBeNull();
     expect(container.querySelector('[aria-label="提交说明"]')).not.toBeNull();
     expect(scroll).toHaveBeenCalled();

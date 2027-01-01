@@ -142,7 +142,7 @@ export function TurnCommitAction({ taskId, data, providerId, hidden = false }: {
         </button>
       </header>
       {targets.length > 1 && <label className="turn-commit-root">{t("turnCommit.repository")}
-        <SelectField compact value={rootId} disabled={busy} onChange={event => void switchRoot(event.target.value)}>
+        <SelectField compact value={rootId} disabled={busy} onChange={value => void switchRoot(value)}>
           {targets.map(target => <option key={target.rootId} value={target.rootId}>{target.rootPath.split("/").pop() || target.rootPath}</option>)}
         </SelectField></label>}
       {phase === "empty" && !error && <p>{t("turnCommit.empty")}</p>}

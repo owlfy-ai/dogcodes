@@ -387,7 +387,7 @@ export function TargetConnectionDialog({ api, entry, initialProgress = false, in
         : <form className="target-form" onSubmit={submit}>
           <label>{text("alias")}<input maxLength={120} disabled={busy} placeholder={destination || text("namePlaceholder")} value={name} onChange={event => setName(event.target.value)} /></label>
           {hosts.length > 0 && <label>{text("importConfig")}
-            <SelectField disabled={busy} value="" onChange={event => importHost(event.target.value)}>
+            <SelectField disabled={busy} value="" onChange={value => importHost(value)}>
               <option value="">{text("importPlaceholder")}</option>
               {hosts.map(host => <option key={host} value={host}>{host}</option>)}
             </SelectField>
@@ -415,13 +415,13 @@ export function TargetConnectionDialog({ api, entry, initialProgress = false, in
             <summary>{text("advanced")}</summary>
             <label>{text("installDirectory")}<input maxLength={1024} disabled={busy} placeholder="~/.dogcodes" value={installDirectory} onChange={event => setInstallDirectory(event.target.value)} /></label>
             <p className="target-hint">{text("installDirectoryHint")}</p>
-            <label>{text("proxy")}<SelectField disabled={busy} value={proxyMode} onChange={event => setProxyMode(event.target.value as ProxyChoice)}>
+            <label>{text("proxy")}<SelectField disabled={busy} value={proxyMode} onChange={value => setProxyMode(value as ProxyChoice)}>
               <option value="none">{text("proxyNone")}</option>
               <option value="system">{text("proxySystem")}</option>
               <option value="custom">{text("proxyCustom")}</option>
             </SelectField></label>
             {proxyMode === "custom" && <div className="target-proxy">
-              <label>{text("proxyType")}<SelectField disabled={busy} value={proxyKind} onChange={event => setProxyKind(event.target.value as SshProxyKind)}>
+              <label>{text("proxyType")}<SelectField disabled={busy} value={proxyKind} onChange={value => setProxyKind(value as SshProxyKind)}>
                 <option value="socks5">SOCKS5</option>
                 <option value="http">HTTP</option>
               </SelectField></label>

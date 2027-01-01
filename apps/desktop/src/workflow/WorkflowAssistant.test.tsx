@@ -44,11 +44,10 @@ function state(plan: Plan): Workflow {
   return { id: "draft", version: 1, status: "active", actor: { kind: "local" }, attempts: {}, updatedAt: 1, plan };
 }
 const click = async (el: HTMLElement) => act(async () => el.click());
-const change = async (el: HTMLSelectElement, value: string) =>
-  act(async () => {
-    el.value = value;
-    el.dispatchEvent(new Event("change", { bubbles: true }));
-  });
+const change = async (el: HTMLButtonElement, value: string) => {
+  await click(el);
+  await click(el.parentElement!.querySelector<HTMLElement>(`[role=option][data-value="${value}"]`)!);
+};
 let menuHost: HTMLElement, menuRoot: Root;
 beforeEach(async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -257,7 +256,7 @@ it("starts globally, asks about a linked workflow, and renders a report without 
   const { client, workflow } = homeClient();
   await act(async () => root.render(<WorkflowAssistant client={client} projects={projects} onOpenTask={vi.fn()} />));
   const project = host.querySelector(".bot-selects .project-picker-trigger")!;
-  const topic = host.querySelector<HTMLSelectElement>(".bot-selects select");
+  const topic = host.querySelector<HTMLButtonElement>(".bot-selects [role=combobox]");
   expect(project.textContent).toContain("由助手识别项目");
   expect(host.querySelector('.bot-composer [aria-label="上下文与记忆"]')).toBeNull();
   await change(topic!, "draft");
@@ -274,7 +273,7 @@ it("starts globally, asks about a linked workflow, and renders a report without 
       text: "现在进度怎么样？",
     }),
   });
-  expect(host.querySelector<HTMLSelectElement>(".bot-topic select")?.value).toBe("");
+  expect(host.querySelector<HTMLButtonElement>(".bot-topic [role=combobox]")?.value).toBe("");
   expect(project.textContent).toContain("由助手识别项目");
   expect(host.querySelector(".bot-reply")?.textContent).toContain("正在执行");
   expect(host.querySelector(".bot-event")?.textContent).toContain("取消工作流");
@@ -367,7 +366,7 @@ it("confirms a natural language amendment against the exact step and workflow ve
     },
   });
   await act(async () => root.render(<WorkflowAssistant client={client} projects={projects} onOpenTask={vi.fn()} />));
-  await change(host.querySelectorAll<HTMLSelectElement>(".bot-selects select")[0]!, "draft");
+  await change(host.querySelectorAll<HTMLButtonElement>(".bot-selects [role=combobox]")[0]!, "draft");
   await enterText("给做方案的同学捎句话，退款口径也核对下");
   await click(host.querySelector(".bot-composer .composer-submit")!);
   const payload = {
@@ -464,7 +463,7 @@ it("confirms pause for the linked workflow and returns to global scope on a new 
   const { client, workflow } = homeClient({ decision: { id: "draft", version: 1, control: { action: "pause" } } });
   await act(async () => root.render(<WorkflowAssistant client={client} projects={projects} onOpenTask={vi.fn()} />));
   const project = host.querySelector(".bot-selects .project-picker-trigger")!;
-  const topic = host.querySelector<HTMLSelectElement>(".bot-selects select");
+  const topic = host.querySelector<HTMLButtonElement>(".bot-selects [role=combobox]");
   await change(topic!, "draft");
   await enterText("先让他们歇会儿，等我说继续");
   await click(host.querySelector(".bot-composer .composer-submit")!);
@@ -666,7 +665,7 @@ it("keeps one primary model picker and does not submit a picker search", async (
   expect(document.querySelector("dialog .composer-model-menu")).toBeNull();
   expect(document.querySelectorAll(".bot-settings .composer-model-trigger")).toHaveLength(1);
   expect(document.querySelector("dialog")?.textContent).not.toContain("备用助手");
-  const takeover = document.querySelector<HTMLSelectElement>("[name=bot-takeover]")!;
+  const takeover = document.querySelector<HTMLButtonElement>("[name=bot-takeover]")!;
   expect(takeover.value).toBe("same_provider");
   expect(document.querySelector(".bot-settings")?.textContent).not.toContain("会交给接手的助手");
   await change(takeover, "enabled");
@@ -687,7 +686,7 @@ it("withdraws cross-provider consent when switching agents is turned off", async
   await act(async () => root.render(
     <BotSettings initial={initial} client={client} request={client.workflow!} onClose={vi.fn()} />
   ));
-  const takeover = document.querySelector<HTMLSelectElement>("[name=bot-takeover]")!;
+  const takeover = document.querySelector<HTMLButtonElement>("[name=bot-takeover]")!;
   expect(takeover.value).toBe("enabled");
   await change(takeover, "off");
   await click(document.querySelector("dialog button[type=submit]")!);
@@ -1324,7 +1323,7 @@ it("does not silently pin new messages to the last dispatched workflow", async (
   await act(async () => root.render(<WorkflowAssistant client={client} projects={projects} onOpenTask={vi.fn()} />));
   await enterText("出一份方案");
   await click(host.querySelector(".bot-composer .composer-submit")!);
-  expect(host.querySelector<HTMLSelectElement>(".bot-topic select")?.value).toBe("");
+  expect(host.querySelector<HTMLButtonElement>(".bot-topic [role=combobox]")?.value).toBe("");
   expect(workflow.mock.calls.some(([call]) => call.type === "start")).toBe(false);
 });
 
@@ -1333,7 +1332,7 @@ it.each([true, false])("controls only the clicked card while another Bot request
   add("workflow.started", { workflowId: "other" });
   add("workflow.started", { workflowId: flow.id });
   await render();
-  const topic = host.querySelector<HTMLSelectElement>(".bot-topic select")!;
+  const topic = host.querySelector<HTMLButtonElement>(".bot-topic [role=combobox]")!;
   await change(topic, "other");
   const bar = host.querySelector('[data-bot-run="draft"] .br-bar')!;
   const button = (text: string) => Array.from(bar.querySelectorAll("button"))
@@ -1632,7 +1631,7 @@ it("keeps independent results together and only drafts a request for synthesis",
   expect(host.querySelector(".bot-dispatch .wf-primary")).toBeNull();
   await click(buttonNamed("请助手汇总"));
   expect(host.querySelector<HTMLTextAreaElement>(".bot-composer textarea")?.value).toContain("所有最终报告");
-  expect(host.querySelector<HTMLSelectElement>(".bot-topic select")?.value).toBe(flow.id);
+  expect(host.querySelector<HTMLButtonElement>(".bot-topic [role=combobox]")?.value).toBe(flow.id);
   expect(
     api.mock.calls.some(([c]) => c.type === "start" || (c.request as { action?: string })?.action === "send")
   ).toBe(false);
@@ -2207,7 +2206,7 @@ it("targets the chosen live task without automatically sending or rebinding a dr
   await click(buttonNamed("任务中心"));
   await click(host.querySelector(".bot-center .br-adjust")!);
   expect(host.querySelector(".bot-center")).toBeNull();
-  expect(host.querySelector<HTMLSelectElement>(".bot-topic select")?.value).toBe("draft");
+  expect(host.querySelector<HTMLButtonElement>(".bot-topic [role=combobox]")?.value).toBe("draft");
   expect(workflow.mock.calls.some(([c]) => (c.request as {action?:string})?.action === "send")).toBe(false);
   await enterText("补上边界测试");
   await click(buttonNamed("任务中心"));
@@ -2258,7 +2257,7 @@ it("keeps only task center and new chat in the toolbar and controls the selected
   expect(host.querySelector(".bot-center")).toBeNull();
   expect(host.querySelector(".wf-main")).toBeTruthy();
   await click(host.querySelector(".wf-main .wf-back")!);
-  expect(host.querySelector<HTMLSelectElement>(".bot-topic select")?.value).toBe("");
+  expect(host.querySelector<HTMLButtonElement>(".bot-topic [role=combobox]")?.value).toBe("");
   expect(host.querySelector<HTMLTextAreaElement>(".bot-composer textarea")?.value).toBe("另一个独立需求");
   await click(buttonNamed("任务中心"));
   await click(host.querySelector(".bot-center-row")!);
@@ -2664,7 +2663,7 @@ it("opens Agent management from Bot settings only after unsaved edits are discar
   await act(async () => root.render(<ManageAgentsContext.Provider value={manage}>
     <BotSettings client={client} request={client.workflow!} initial={mockProfile} onClose={close} />
   </ManageAgentsContext.Provider>));
-  expect(document.querySelector<HTMLSelectElement>("[name=bot-takeover]")?.disabled).toBe(true);
+  expect(document.querySelector<HTMLButtonElement>("[name=bot-takeover]")?.disabled).toBe(true);
   await enterText("Changed", "[name=bot-name]");
   await click(document.querySelector<HTMLButtonElement>(".be-unavailable button")!);
   expect(manage).not.toHaveBeenCalled();

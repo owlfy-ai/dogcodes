@@ -194,7 +194,7 @@
 }
 .composer-tool input:not([type="checkbox"], [type="radio"]),
 .composer-tool textarea,
-.composer-tool select {
+.composer-tool .choice-select {
   width: 100%;
   box-sizing: border-box;
   min-width: 0;

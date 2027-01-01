@@ -1,3 +1,4 @@
+import { SelectField } from "../ChoiceControls";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { isTauri } from "@tauri-apps/api/core";
 import type { CoreClient, ProjectSummary, PromptAttachment, TaskSummary } from "@dogcodes/protocol";
@@ -996,11 +997,11 @@ export function BotHome({
               <label className="bot-topic" data-tooltip={workflow?.plan.goal ?? c.topic}>
                 <BotIcon name="plan" />
                 <span>{workflow?.plan.goal ?? c.topic}</span>
-                <select
+                <SelectField overlay
                   disabled={busy}
                   aria-label={c.topic}
                   value={workflow?.id ?? ""}
-                  onChange={(e) => connect(e.target.value || null)}
+                  onChange={value => connect(value || null)}
                 >
                   <option value="">{c.noFlow}</option>
                   {workflows
@@ -1010,7 +1011,7 @@ export function BotHome({
                         {w.plan.goal} · {detail.statusLabel[w.status]}
                       </option>
                     ))}
-                </select>
+                </SelectField>
               </label>
             )}
             {workflow && <>

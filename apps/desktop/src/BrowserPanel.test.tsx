@@ -380,9 +380,9 @@ it("explains the tab limit, keeps screenshots in the toolbar and lets a failure 
     expect([...host.querySelectorAll(".browser-panel-header .review-window-controls button")]
       .map(button => button.getAttribute("aria-label"))).toEqual(["Float panel", "Close sidebar"]);
     expect(host.querySelector('.browser-panel-header [aria-label="Browser access for Agent"]')).toBeNull();
-    expect(host.querySelector('select[aria-label="Zoom"]')).toBeNull();
+    expect(host.querySelector('[role=combobox][aria-label="Zoom"]')).toBeNull();
     await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Browser page"]')!.click());
-    expect(host.querySelector('select[aria-label="Zoom"]')).not.toBeNull();
+    expect(host.querySelector('[role=combobox][aria-label="Zoom"]')).not.toBeNull();
 
     await act(async () => {
       host.querySelector<HTMLButtonElement>('[aria-label="Save screenshot"]')!.click();

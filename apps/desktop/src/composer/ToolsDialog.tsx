@@ -74,7 +74,7 @@ function Fork({ ctx, close, edit }: ActionProps) {
     >
       <div className="composer-tool">
         <label>{translate("fork.startTurn")}
-          <SelectField value={id ?? ""} disabled={!turns.length || busy} onChange={e => set(e.target.value)}>
+          <SelectField value={id ?? ""} disabled={!turns.length || busy} onChange={value => set(value)}>
             {turns.map((turn, index) => <option key={turn.itemId} value={turn.turnId!}>
               #{turns.length - index} · {turn.text.slice(0, 80)}
             </option>)}

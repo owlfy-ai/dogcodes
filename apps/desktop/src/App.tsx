@@ -2196,7 +2196,7 @@ function LanDevice({ device, onClose }: { device: "phone" | "browser"; onClose: 
   return <>
     <div className="workspace-toolbar">
       <label>{copy.source} <SelectField compact value={local ? "local" : "host"}
-        onChange={e => select(e.target.value === "local")}>
+        onChange={value => select(value === "local")}>
         <option value="host">{machine}</option><option value="local">{copy.local}</option>
       </SelectField></label>
       {local && status === "ready" && <small data-tooltip={copy.lendDevice}>{copy.sharingDevice}</small>}

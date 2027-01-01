@@ -170,15 +170,11 @@ it("changes the text size and location from the device tools", async () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(app, "com.example.app");
       app.dispatchEvent(new Event("input", { bubbles: true }));
     });
-    const options = [...document.querySelectorAll<HTMLOptionElement>('select[aria-label="Permission"] option')].map(option => option.value);
+    await press("Permission");
+    const options = [...document.querySelectorAll<HTMLElement>('[role=option]')].map(option => option.dataset.value);
     expect(options).toContain("notifications");
     expect(options).not.toContain("faceid");
-    const choose = (label: string, value: string) => act(async () => {
-      const select = document.querySelector<HTMLSelectElement>(`select[aria-label="${label}"]`)!;
-      select.value = value;
-      select.dispatchEvent(new Event("change", { bubbles: true }));
-    });
-    await choose("Permission", "location");
+    await act(async () => document.querySelector<HTMLElement>('[role=option][data-value=location]')!.click());
     await press("Revoke");
     await press("Change app permission");
     acted({ type: "permission", app: "com.example.app", permission: "location", decision: "revoke" });

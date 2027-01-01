@@ -968,7 +968,7 @@ export function PhonePanel({ taskId, visible = true, onClose, onAttach, onBrowse
             placeholder={tool === "install" ? "build/MyApp.app" : tool === "launch" || tool === "permission" || tool === "prepareInspector" ? "com.example.app" : tool === "openUrl" ? "https://example.com" : tool === "location" ? "37.3349, -122.0090" : undefined} />
           {tool === "permission" && <div className="phone-tool-row">
             <label>{t("phoneUse.permissionKind")}
-              <SelectField aria-label={t("phoneUse.permissionKind")} value={permission} onChange={event => setPermission(event.currentTarget.value as Permission)}>
+              <SelectField aria-label={t("phoneUse.permissionKind")} value={permission} onChange={value => setPermission(value as Permission)}>
                 {devicePermissions.filter(item => ios || !iosOnlyPermissions.has(item)).map(item => <option key={item} value={item}>{t(`phoneUse.${permissionLabels[item]}`)}</option>)}
               </SelectField>
             </label>

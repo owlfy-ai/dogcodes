@@ -17,12 +17,10 @@
 .review-no-newline { grid-column: 4; color: #888; font-style: italic; }
 .review-split-row .review-no-newline { grid-column: 2; }
 .review-panel :is(button, select, input):not(:where(.composer-model-menu *)) { font: inherit; color: inherit; background: transparent; border: 1px solid #8885; border-radius: 5px; padding: 5px 8px; }
-.review-panel select option { background: #191919; color: #ddd; }
 .review-panel button { cursor: pointer; }
 .review-panel button:not(:where(.composer-model-menu *)):disabled { opacity: .5; cursor: default; }
-.review-controls select { min-width: 0; max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .review-controls .review-directory-select { flex: 0 1 12em; width: 12em; }
-.review-controls select.review-mode-select { flex: 0 0 auto; width: auto; max-width: 100%; }
+.review-controls button.review-mode-select { flex: 0 0 auto; width: auto; max-width: 100%; }
 .review-controls .review-reference-select { flex: 1 1 12em; width: 0; max-width: 20em; }
 .review-controls .review-parent-select { flex: 0 1 7em; width: 7em; }
 .review-scope-note { font-size: calc(13px * var(--ui-scale, 1)); margin: 8px 0; overflow-wrap: anywhere; }
@@ -36,8 +34,7 @@
 .review-title-icon { color: #7ca6e5; font-size: calc(22px * var(--ui-scale, 1)); }
 .review-title-caption { color: var(--review-muted); font-size: calc(13px * var(--ui-scale, 1)); margin-left: 2px; }
 .review-panel > header button { border: 0; font-size: calc(20px * var(--ui-scale, 1)); width: 30px; height: 30px; padding: 0; }
-.review-panel select { background: var(--review-sidebar); padding: 6px 10px; border-color: var(--review-border); border-radius: 6px; }
-.review-controls button { margin-left: auto; border-color: var(--review-border); }
+.review-controls button:not(.choice-select) { margin-left: auto; border-color: var(--review-border); }
 .review-panel button:not(:disabled):not(:where(.composer-model-menu *)):hover { background: var(--review-hover); }
 .review-panel :is(button, input, select):not(:where(.composer-model-menu *)):focus-visible { outline: 2px solid #6d9cdc; outline-offset: -2px; }
 .review-total { display: flex; gap: 8px; align-items: center; padding: 9px 20px 0; font: calc(12px * var(--ui-scale, 1)) ui-monospace, monospace; }
@@ -218,13 +215,6 @@
 .review-panel :is(button, select, input, textarea):not(:where(.composer-model-menu *)) { border-radius: 8px; }
 .review-panel button:not(:where(.composer-model-menu *)):disabled { opacity: .35; }
 .review-panel :is(button, input, select, textarea):not(:where(.composer-model-menu *)):focus-visible { outline: 2px solid var(--muted); outline-offset: 1px; }
-.review-panel select {
-  appearance: none; -webkit-appearance: none; min-height: 28px;
-  padding: 4px calc(26px * var(--ui-scale, 1)) 4px 9px; border: 1px solid var(--review-border);
-  background: var(--review-hover) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' fill='none' stroke='%23888884' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m3 4.5 3 3 3-3'/%3E%3C/svg%3E") no-repeat right 8px center;
-  background-size: calc(12px * var(--ui-scale, 1)) calc(12px * var(--ui-scale, 1));
-}
-.review-panel select option { background: var(--review-bg); color: inherit; }
 .review-controls button { border: 0; padding: 5px 8px; color: var(--review-muted); }
 .review-total { padding: 10px 14px 0; gap: 6px; }
 .review-body > nav { padding: 8px 0; }
@@ -396,8 +386,6 @@
 
 /* Panel polish: the mode picker and file toolbar read as one block, the list shares the
    panel surface, and quiet controls only gain weight on hover. */
-.review-panel .review-controls select { min-height: 30px; border-color: transparent; background-color: color-mix(in srgb, currentColor 6%, transparent); font-weight: 500; transition: background-color .12s, border-color .12s; }
-.review-panel .review-controls select:hover:not(:disabled) { background-color: color-mix(in srgb, currentColor 10%, transparent); }
 .review-panel .review-sidebar-header { min-height: 36px; padding: 4px 8px 6px 14px; border-bottom: 1px solid var(--review-border); }
 .review-panel .review-sidebar-title { color: var(--review-muted); font-weight: 500; }
 .review-panel .review-sidebar-header .review-total { padding: 1px 7px; border-radius: 999px; background: color-mix(in srgb, currentColor 6%, transparent); font-variant-numeric: tabular-nums; }
@@ -417,6 +405,5 @@
 @container workspace-content (max-width: 520px) {
   .review-panel .review-file-heading { padding: 6px 10px; min-height: 34px; }
   .review-panel .review-controls { flex-wrap: wrap; }
-  .review-panel .review-controls select { min-width: 0; max-width: 100%; }
   .review-panel .review-sidebar-header { flex-wrap: wrap; row-gap: 3px; }
 }

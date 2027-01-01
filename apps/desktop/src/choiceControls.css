@@ -1,18 +1,21 @@
-/* Shared field and toolbar sizes. Keep intrinsic option widths for compact pickers. */
-:root select.choice-select {
+/* The anchor keeps the field in its parent layout while the menu uses the top layer. */
+.choice-anchor { display: contents; }
+.choice-overlay { border: 0; padding: 0; }
+:root button.choice-select { display: block; text-align: start; overflow: hidden; }
+:root button.choice-select {
   appearance: none; -webkit-appearance: none; box-sizing: border-box; min-width: 0; max-width: 100%;
   min-height: calc(38px * var(--ui-scale, 1)); padding: .5em 2.35em .5em .85em;
   border-radius: 9px; border: 1px solid var(--line); font: inherit; line-height: 1.4;
   background: var(--panel-raised) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23888884' stroke-linecap='round' stroke-linejoin='round' stroke-width='1.6'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E") no-repeat right .7em center / 1.1em;
   color: var(--text, inherit); white-space: nowrap; text-overflow: ellipsis; cursor: pointer;
 }
-:root select.choice-select[data-compact] {
+:root button.choice-select[data-compact] {
   min-height: calc(30px * var(--ui-scale, 1)); padding: .25em 2em .25em .7em;
   border-radius: 7px; background-position: right .5em center; background-color: color-mix(in srgb, currentColor 5%, transparent);
   border-color: transparent; font-size: calc(12px * var(--ui-scale, 1)); font-weight: 500;
 }
-:root select.choice-select:not(:disabled):hover { border-color: color-mix(in srgb, currentColor 28%, transparent); }
-:root select.choice-select:disabled, .choice-radio:has(:disabled), .choice-segments button:disabled { opacity: .55; cursor: default; }
+:root button.choice-select:not(:disabled):hover { border-color: color-mix(in srgb, currentColor 28%, transparent); }
+:root button.choice-select:disabled, .choice-radio:has(:disabled), .choice-segments button:disabled { opacity: .55; cursor: default; }
 .choice-segments {
   display: flex; flex-wrap: wrap; gap: 3px; padding: 3px; background: color-mix(in srgb,currentColor 7%,transparent);
   border-radius: 10px; min-width: 0; color: var(--text, inherit); font-size: calc(13px * var(--ui-scale, 1));
@@ -37,10 +40,24 @@
 }
 :root label.choice-radio input[type=radio]:checked { border: 5px solid var(--green); }
 :root label.choice-radio small { display: block; color: var(--muted); margin-top: 2px; font-size: .92em; font-weight: 400; line-height: 1.45; }
-:root select.choice-select:focus-visible, :root .choice-segments button:focus-visible, :root label.choice-radio:has(:focus-visible) {
+:root button.choice-select:focus-visible, :root .choice-segments button:focus-visible, :root label.choice-radio:has(:focus-visible) {
   outline: 2px solid var(--green); outline-offset: 2px;
 }
 @media (forced-colors: active) {
-  :root select.choice-select, :root label.choice-radio input[type=radio] { appearance: auto; }
+  :root label.choice-radio input[type=radio] { appearance: auto; }
   :root .choice-segments > button[aria-checked=true] { border-color: Highlight; }
+}
+
+.project-picker-menu.choice-menu { padding: 0; color: var(--text, inherit); font-weight: 400; }
+.choice-menu .project-picker-list { max-height: min(320px, 45vh); min-height: 0; overscroll-behavior: contain; }
+.choice-menu [role=option] {
+  display: flex; align-items: center; gap: 10px; cursor: pointer; border-radius: 6px; padding: 8px 10px;
+  font: 400 calc(13px * var(--ui-scale, 1))/1.5 system-ui, sans-serif; text-align: start;
+}
+.choice-menu [role=option] > span:first-child { min-width: 0; overflow-wrap: anywhere; }
+.choice-menu [role=option][data-active] { background: #8882; }
+.choice-menu [role=option][aria-disabled=true] { opacity: .45; cursor: default; }
+.choice-menu .project-picker-check { color: inherit; }
+@media (forced-colors: active) {
+  .choice-menu [role=option][data-active] { outline: 1px solid Highlight; outline-offset: -1px; }
 }

@@ -132,7 +132,7 @@ export function useCandidateReview(flow?: Workflow, request?: WorkflowRequest) {
               />
               <label>
                 {a.owner}{" "}
-                <SelectField compact value={draft.owner} onChange={(e) => setDraft({ ...draft, owner: e.target.value })}>
+                <SelectField compact value={draft.owner} onChange={value => setDraft({ ...draft, owner: value })}>
                   {owners.map((n) => (
                     <option key={n.id} value={n.id}>
                       {label(n.id)}

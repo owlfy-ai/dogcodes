@@ -271,7 +271,7 @@ export function BotSettings({ initial, client, request, onClose, section = "main
           <label className="be-row">
             <span>{c.quotaOut}{takeover === "enabled" && <small>{c.anyAgentHint}</small>}</span>
             <SelectField compact disabled={noAgents || loading} name="bot-takeover" value={takeover}
-              onChange={e => update({ takeover: e.target.value as Profile["takeover"] })}>
+              onChange={value => update({ takeover: value as Profile["takeover"] })}>
               <option value="same_provider">{c.sameProvider}</option>
               <option value="enabled">{c.anyAgent}</option>
               <option value="off">{c.noTakeover}</option>

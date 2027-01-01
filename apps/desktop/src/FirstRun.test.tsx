@@ -27,11 +27,8 @@ it("starts a local draft with the selected agent, then remembers completion and 
     await act(async () => root.render(<App />));
     await click('[aria-label="WorkBuddy"] input');
     await click('.welcome-theme button[aria-label="深色"]');
-    const language = host.querySelector("select")!;
-    await act(async () => {
-      language.value = "en";
-      language.dispatchEvent(new Event("change", { bubbles: true }));
-    });
+    await click('.welcome-language [role=combobox]');
+    await click('[role=option][data-value=en]');
     expect(host.querySelector(".welcome-primary")?.textContent).toContain("WorkBuddy");
     await click(".welcome-primary");
     expect(host.querySelector(".welcome-stage")?.textContent).toContain("WorkBuddy");

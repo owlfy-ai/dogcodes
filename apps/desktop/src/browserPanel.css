@@ -463,4 +463,4 @@
   .browser-tab-loading { animation: browser-tab-spin .8s linear infinite; }
 }
 
-.browser-panel > .preview-tabs select.browser-source { flex: 0 0 auto; margin-inline-start: auto; max-width: 42%; }
+.browser-panel > .preview-tabs button.browser-source { flex: 0 0 auto; margin-inline-start: auto; max-width: 42%; }

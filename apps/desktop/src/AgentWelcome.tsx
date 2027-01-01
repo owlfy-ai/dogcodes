@@ -1,3 +1,4 @@
+import { SelectField } from "./ChoiceControls";
 import { t, useI18n, type ResolvedLanguage, type UiLanguage } from "./i18n";
 import { shownFigure, shownPercent, useQuotaDisplay } from "./quotaDisplay";
 import { invoke, isTauri } from "@tauri-apps/api/core";
@@ -497,9 +498,9 @@ export function AgentWelcome({ client, onContinue, renderIcon, onDetected, onLan
         <WelcomeIcon kind="globe" />
         <span>{supportedLanguages.find(item => item.id === lang)?.nativeLabel}</span>
         <WelcomeIcon kind="down" />
-        <select aria-label={tr("preferences.language")} value={language} onChange={event => onLanguage(event.target.value as UiLanguage)}>
+        <SelectField overlay aria-label={tr("preferences.language")} value={language} onChange={value => onLanguage(value as UiLanguage)}>
           {supportedLanguages.map(item => <option key={item.id} value={item.id}>{item.id === "system" ? tr("preferences.system") : item.nativeLabel}</option>)}
-        </select>
+        </SelectField>
       </label>}
       {onTheme && <div className="welcome-theme" role="group" aria-label={tr("preferences.theme")}>
         {(["system", "light", "dark"] as const).map(kind => {

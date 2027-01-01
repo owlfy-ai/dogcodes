@@ -278,8 +278,7 @@
   gap: 14px;
   overflow-wrap: anywhere;
 }
-.br-note-form textarea,
-.br-note-form select {
+.br-note-form textarea {
   color: inherit;
   font: inherit;
   background: var(--panel);

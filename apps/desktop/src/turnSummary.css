@@ -70,7 +70,6 @@ button.turn-summary-counts:focus-visible { outline: 2px solid #7e9eca; outline-o
 .turn-commit-dialog footer button:not(:disabled):hover { background: #8882; }
 .turn-commit-dialog :is(.turn-commit-close, .turn-commit-generate, footer button):focus-visible { outline: 2px solid var(--accent, #78a91f); outline-offset: 1px; }
 .turn-commit-dialog .turn-commit-root { display: flex; align-items: center; gap: 8px; margin: 6px 0; }
-.turn-commit-dialog .turn-commit-root select { font: inherit; color: inherit; background: transparent; border: 1px solid #8884; border-radius: 6px; padding: 3px 6px; }
 .turn-commit-dialog footer .turn-commit-confirm, .turn-commit-dialog footer .turn-commit-confirm:not(:disabled):hover { background: var(--accent, #78a91f); color: white; border-color: transparent; }
 .turn-commit-dialog footer .turn-commit-confirm:not(:disabled):hover { filter: brightness(1.06); }
 

@@ -789,13 +789,13 @@ export function BrowserPanel({ projectId, timeline = [], taskId, open, running, 
       </div>
     </div>
     {page.open ? options && <div className="preview-options">
-      <SelectField compact aria-label={t("browserUse.viewport")} value={preset} onChange={e=>{ setPreset(e.target.value); if (!e.target.value) setRotated(false); }}>
+      <SelectField compact aria-label={t("browserUse.viewport")} value={preset} onChange={value => { setPreset(value); if (!value) setRotated(false); }}>
         <option value="">{t("browserUse.fit")}</option>{["390×844","412×915","768×1024","1440×900"].map(size=><option key={size}>{size}</option>)}
       </SelectField>
       {/* A fitted viewport follows the panel, so only a device size can turn sideways. */}
       <BrowserButton icon="rotate" label={t("browserUse.rotate")} tooltip={preset ? undefined : t("browserUse.rotateNeedsSize")}
         aria-pressed={rotated} disabled={!preset} onClick={()=>setRotated(!rotated)} />
-      <SelectField compact aria-label={t("browserUse.zoom")} data-tooltip={t("browserUse.zoom")} value={zoom} onChange={e=>setZoom(Number(e.target.value))}>{[75,90,100,110,125,150,200].map(z=><option key={z} value={z}>{z}%</option>)}</SelectField>
+      <SelectField compact aria-label={t("browserUse.zoom")} data-tooltip={t("browserUse.zoom")} value={zoom} onChange={value => setZoom(Number(value))}>{[75,90,100,110,125,150,200].map(z=><option key={z} value={z}>{z}%</option>)}</SelectField>
       <BrowserButton icon={appearance==="dark" ? "sun" : "moon"} label={t(appearance==="dark" ? "browserUse.lightPage" : "browserUse.darkPage")}
         onClick={()=>setAppearance(appearance==="dark"?"light":"dark")} />
     </div> : servers.length>0 && <div className="preview-options">{servers.map(url=><button key={url} type="button" disabled={pending} onClick={()=>void command("navigate",{url})}>{url}</button>)}</div>}

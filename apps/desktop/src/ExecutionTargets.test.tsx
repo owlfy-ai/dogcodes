@@ -167,11 +167,8 @@ describe("connection form", () => {
   it("imports an SSH config host as an alias, leaving its values to ssh", async () => {
     const api = fakeApi(idle, { configHosts: vi.fn(async () => ["gpu"]), resolveHost: vi.fn(async () => ({ host: "10.0.0.2", user: "dev", port: 22 })) });
     await renderDialog(api, false, null);
-    const select = document.querySelector("select")!;
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!.call(select, "gpu");
-      select.dispatchEvent(new Event("change", { bubbles: true }));
-    });
+    await act(async () => document.querySelector<HTMLButtonElement>('[role=combobox]')!.click());
+    await act(async () => document.querySelector<HTMLElement>('[role=option][data-value=gpu]')!.click());
     expect(document.querySelector<HTMLInputElement>("input[required]")!.value).toBe("gpu");
     expect(document.querySelector(".target-route")?.textContent).toBe("dev@10.0.0.2:22");
     await act(async () => { document.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); });
