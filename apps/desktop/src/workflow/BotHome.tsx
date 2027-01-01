@@ -24,7 +24,7 @@ import { MarkdownMessage } from "../MarkdownMessage";
 import { useLoadingVisibility } from "../useLoadingVisibility";
 import { revealTimelineItem } from "../ConversationSearch";
 import { useI18n } from "../i18n";
-import { runCopy } from "../i18n/botRun";
+import { continuationFailure, runCopy } from "../i18n/botRun";
 import { botCopy, botFailure, botReplyError } from "../i18n/bot";
 import { assistantCopy } from "../i18n/workflowAssistant";
 import { pickCopy } from "../i18n/workflowDetail";
@@ -108,7 +108,7 @@ type ReplyStream = { revision?: number; requestId: string; orchestrator: string;
 type Page = { activeRequests?: string[]; streams?: ReplyStream[]; stream?: ReplyStream; context?:Item[]; cursor: number; pending: boolean; items: Item[]; more: boolean };
 type Decision = {
   flow: Workflow;
-  control: WorkflowControl | { action: "instruct"; nodeId: string; text: string; requestId: string };
+  control: Exclude<WorkflowControl, { action: "continue" }> | { action: "instruct"; nodeId: string; text: string; requestId: string };
 };
 const commandId = () => "cmd_" + ulid();
 const botItemId = (sequence: number) => "bot:" + sequence;
@@ -419,14 +419,16 @@ export function BotHome({
       setBusy(false);
     }
   }
-  async function apply(decision: Decision) {
-    if (busy) return;
+  const applying = useRef(false);
+  async function apply(decision: Decision | { flow: Workflow; control: WorkflowControl }) {
+    if (busy || applying.current) return;
     const { flow, control } = decision;
     if (byId.get(flow.id)?.version !== flow.version) {
       setError(c.changed);
       setConfirm(null);
       return;
     }
+    applying.current = true;
     setBusy(true);
     setError("");
     try {
@@ -437,8 +439,9 @@ export function BotHome({
       );
       merge([next]);
     } catch (e) {
-      setError(botFailure(resolvedLanguage, e, c.actionFailed));
+      setError(control.action === "continue" ? continuationFailure(resolvedLanguage, e) : botFailure(resolvedLanguage, e, c.actionFailed));
     } finally {
+      applying.current = false;
       setBusy(false);
       setConfirm(null);
       reload((r) => r + 1);

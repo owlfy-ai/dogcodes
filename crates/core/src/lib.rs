@@ -895,6 +895,7 @@ pub struct Core {
     lead_sessions: workflow::WorkflowSessions,
     bot_returns: std::sync::atomic::AtomicBool,
     bot_turn: tokio::sync::Mutex<std::collections::BTreeMap<Option<String>, workflow::BotTurn>>,
+    workflow_resources: workflow::recovery::Resources,
     workflow_launch: tokio::sync::Mutex<()>,
     workflow_devices: workflow::devices::Pool,
     workflow_adoption: tokio::sync::Mutex<()>,
@@ -1173,6 +1174,7 @@ impl Core {
             lead_sessions: workflow::WorkflowSessions::default(),
             bot_returns: std::sync::atomic::AtomicBool::new(true),
             bot_turn: tokio::sync::Mutex::default(),
+            workflow_resources: Default::default(),
             workflow_launch: tokio::sync::Mutex::default(),
             workflow_devices: workflow::devices::Pool::default(),
             workflow_adoption: tokio::sync::Mutex::default(),
@@ -5363,7 +5365,11 @@ impl Core {
         for event in events {
             if matches!(
                 event.event_type.as_str(),
-                "workflow.settled" | "workflow.coordinated" | "workflow.resumed" | "bot.reply"
+                "workflow.settled"
+                    | "workflow.coordinated"
+                    | "workflow.resumed"
+                    | "workflow.continued"
+                    | "bot.reply"
             ) {
                 self.bot_returns
                     .store(true, std::sync::atomic::Ordering::Release);

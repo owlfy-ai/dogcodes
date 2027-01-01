@@ -683,7 +683,9 @@ impl Core {
                 version,
                 control,
             } => {
-                if actor != ActorRef::LocalUser && matches!(control, Control::Retry { .. }) {
+                if actor != ActorRef::LocalUser
+                    && matches!(control, Control::Retry { .. } | Control::Continue)
+                {
                     return Err(invalid("retry on desktop"));
                 }
                 json!(self.control_workflow(&id, version, control).await?)

@@ -2,6 +2,7 @@ import { createPortal } from "react-dom";
 import { useEffect, useRef, useState } from "react";
 import type { ProjectSummary, TaskSummary } from "@dogcodes/protocol";
 import { useI18n } from "../i18n";
+import { recoveryLabel } from "../i18n/botRun";
 import { botCopy } from "../i18n/bot";
 import { assistantCopy } from "../i18n/workflowAssistant";
 import { pickCopy } from "../i18n/workflowDetail";
@@ -39,6 +40,7 @@ function taskState(w: Workflow, tasks: TaskSummary[] | undefined, now: number) {
     if (w.status === "cancelled") return "cancelled";
     if (w.status === "needs_attention" || action) return "attention";
     if (w.status === "paused") return "paused";
+    if (w.status === "active" && w.recovery?.retryAt != null) return "waiting";
     if (nodes.some((n) => n.state === "running") || w.delivery?.checking || w.status === "cancelling")
       return "active";
     if (
@@ -302,7 +304,7 @@ export function TaskCenter({
                                 d.kind[focus.node.specialty ?? focus.node.kind] +
                                 (!action && parallel > 1 ? " +" + (parallel - 1) : "")
                               : null;
-                          const hint = action
+                          const hint = recoveryLabel(lang, w) ?? (action
                             ? d[action]
                             : group === "waiting" && scheduled
                               ? new Date(scheduled).toLocaleString(lang)
@@ -310,7 +312,7 @@ export function TaskCenter({
                                 ? d.statusLabel.cancelling
                                 : w.delivery?.checking
                                   ? deliveryCopy(lang).checking
-                                  : null;
+                                  : null);
                           return (
                             <article key={w.id}>
                               <button

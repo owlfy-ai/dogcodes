@@ -76,7 +76,7 @@ impl Core {
         let root = self.workflow(parent).await?;
         match root.status {
             Status::Cancelled | Status::Cancelling => {
-                self.record_workflow(&w.id, w.version, Change::CancelRequested, None)
+                self.record_workflow(&w.id, w.version, Change::ParentCancelled, None)
                     .await?;
                 Ok(Some(true))
             }
@@ -161,10 +161,30 @@ impl Core {
                 .and_then(|s| s.parent.as_ref())
                 != Some(&w.id)
                 || child.plan.project_id != c.plan.project_id
-                || child.status == Status::Cancelled
+                || (child.status == Status::Cancelled && !child.cancelled_by_parent)
             {
                 self.record_coordination(w, blocked("companion_cancelled"))
                     .await?;
+                return Ok(Some(true));
+            }
+            // A continued parent may release only its own propagated stop.
+            // An independent child cancellation always requires a separate user action.
+            if child.status == Status::Cancelled {
+                if self.workflow(&w.id).await?.version != w.version {
+                    return Ok(Some(false));
+                }
+                if self
+                    .control_workflow(
+                        &child.id,
+                        child.version,
+                        agent_protocol::workflow::Control::Continue,
+                    )
+                    .await
+                    .is_err()
+                {
+                    self.record_coordination(w, blocked("companion_unavailable"))
+                        .await?;
+                }
                 return Ok(Some(true));
             }
             if child.status != Status::Completed {

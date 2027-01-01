@@ -6,6 +6,7 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+fs2 = "0.4.3"
 tar = "0.4.46"
 ignore = "0.4"
 flate2 = "1"

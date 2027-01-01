@@ -158,7 +158,10 @@ export function TeamLimits({ plan, flow }: { plan: Plan; flow?: Workflow }) {
   const s = plan.supervision;
   const desk = flow?.desk;
   if (!s) return null;
-  const starts = Object.values(flow?.attempts ?? {}).reduce((n, h) => n + h.length, 0);
+  const starts = Object.entries(flow?.attempts ?? {}).reduce((n, [id, history]) => {
+    const released = flow?.continuedAfter?.[id] ?? 0;
+    return n + history.filter((a) => a.number > released || a.phase.state !== "cancelled").length;
+  }, 0);
   return (
     <>
       <div className="br-gate-heading">

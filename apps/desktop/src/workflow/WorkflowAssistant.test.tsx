@@ -14,6 +14,7 @@ import { ContextMenuHost } from "../ContextMenu";
 import { WorkflowAssistant } from "./WorkflowAssistant";
 import { DeliveryPanel } from "./DeliveryPanel";
 import { MemoryPanel } from "./MemoryPanel";
+import { analyzeWorkflow } from "./workflowGraph";
 import { WorkflowDetail } from "./WorkflowDetail";
 import type { Plan, Workflow, WorkflowRequest } from "./types";
 
@@ -173,7 +174,7 @@ function homeClient(response: Record<string, unknown> = { text: "正在执行" }
   const items: unknown[] = [];
   const workflow = vi.fn(async (call: Record<string, unknown>): Promise<unknown> => {
     if (call.type === "changes") return { cursor: 1, rows: [flow], more: false };
-    if (call.type === "control") return { ...flow, version: 2, status: "paused" };
+    if (call.type === "control") return { ...flow, version: 2, status: (call.control as { action: string }).action === "continue" ? "active" : "paused" };
     if (call.type !== "bot") return [];
     const req = call.request as { action: string; profile: typeof settings.profile; text: string; requestId: string };
     switch (req.action) {
@@ -209,8 +210,67 @@ function homeClient(response: Record<string, unknown> = { text: "正在执行" }
         return { ...flow, version: 2 };
     }
   });
-  return { workflow, client: { workflow } as unknown as CoreClient };
+  return { workflow, flow, items, client: { workflow } as unknown as CoreClient };
 }
+
+it("keeps cancelled attempts in history while the continued step awaits a worker", () => {
+  const { flow } = homeClient();
+  const first = {
+    number: 1, taskId: "old", inputs: [], createFingerprint: "old",
+    phase: { state: "cancelled" as const }, binding: null, terminalSequence: 1,
+  };
+  flow.attempts.proposal = [first];
+  expect(analyzeWorkflow(flow)[0].state).toBe("cancelled");
+  flow.continuedAfter = { proposal: 1 };
+  expect(analyzeWorkflow(flow)[0].state).toBe("waiting");
+  flow.attempts.proposal.push({ ...first, number: 2, taskId: "new", phase: { state: "running" }, terminalSequence: null });
+  expect(analyzeWorkflow(flow)[0].state).toBe("running");
+  expect(flow.attempts.proposal[0]).toEqual(first);
+});
+
+it("continues the same cancelled run without consuming the current draft", async () => {
+  const { client, workflow, flow, items } = homeClient();
+  flow.status = "cancelled";
+  items.push(
+    { sequence: 1, at: 10, event: "bot.user", data: { requestId: "old", text: "统计近七天订单" } },
+    { sequence: 2, at: 11, event: "bot.reply", data: { requestId: "old", response: { started: flow.id } } }
+  );
+  await act(async () => root.render(<WorkflowAssistant client={client} projects={projects} onOpenTask={vi.fn()} />));
+  await enterText("尚未发送的消息");
+  const button = buttonNamed("继续执行");
+  expect(button.closest(".br-bar")?.textContent).toContain("已取消");
+  await act(async () => { button.click(); button.click(); });
+  expect(workflow.mock.calls.filter(([c]) => c.type === "control")).toEqual([
+    [{ type: "control", id: flow.id, version: 1, control: { action: "continue" } }],
+  ]);
+  expect(workflow.mock.calls.some(([c]) => (c.request as any)?.action === "send")).toBe(false);
+  expect(host.querySelector<HTMLTextAreaElement>(".bot-composer textarea")?.value).toBe("尚未发送的消息");
+});
+
+it("continues the original task from the task center when the chat is not loaded", async () => {
+  const { client, workflow, flow } = homeClient();
+  flow.status = "cancelled";
+  const tools = document.createElement("div");
+  document.body.append(tools);
+  try {
+    await act(async () => root.render(<WorkflowAssistant client={client} projects={projects} tools={tools} onOpenTask={vi.fn()} />));
+    await click(buttonNamed("任务中心"));
+    await click(host.querySelector("[data-group=cancelled] .bot-center-row")!);
+    await click(buttonNamed("继续执行"));
+    expect(host.querySelector(".workflow-detail")).not.toBeNull();
+    expect(workflow).toHaveBeenCalledWith({ type: "control", id: flow.id, version: 1, control: { action: "continue" } });
+    expect(workflow.mock.calls.some(([c]) => (c.request as any)?.action === "send")).toBe(false);
+  } finally { tools.remove(); }
+});
+
+it("shows the disk wait in the chat card without offering a cancelled-run action", async () => {
+  const { client, flow, items } = homeClient();
+  flow.recovery = { reason: "low_disk", retryAt: 1000, count: 0 };
+  items.push({ sequence: 1, at: 11, event: "bot.reply", data: { response: { started: flow.id } } });
+  await act(async () => root.render(<WorkflowAssistant client={client} projects={projects} onOpenTask={vi.fn()} />));
+  expect(host.querySelector(".br-bar")?.textContent).toContain("等待磁盘空间释放");
+  expect(host.querySelector(".br-rerun")).toBeNull();
+});
 
 it("renders an invited Bot in the host chat and returns the next ordinary turn to the host", async () => {
   const home = homeClient();

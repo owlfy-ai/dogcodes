@@ -10,6 +10,12 @@ const zh = {
   stopped: "已手动停止",
   stopNote: "已停止，点击重试后才会继续。",
   resumed: "已恢复上次改动",
+  rerun: "继续执行",
+  rerunHint: "保留已完成的步骤和工作区，从中断处继续",
+  continueFailed: "暂时无法继续，原进度已保留。请检查项目、工作区、权限和执行者是否可用。",
+  diskWait: "等待磁盘空间释放",
+  networkWait: "等待网络恢复",
+  setupWait: "正在重试环境准备",
   retrying: "中断后重试",
   rework: (n: number) => `第 ${n} 次返工`,
   acceptance: "自动验收",
@@ -66,6 +72,12 @@ const en: typeof zh = {
   stopped: "Stopped manually",
   stopNote: "Stopped. Choose Retry to continue.",
   resumed: "Edits restored",
+  rerun: "Continue task",
+  rerunHint: "Keep completed steps and the workspace, and continue where the task stopped",
+  continueFailed: "Couldn’t continue. Progress is saved. Check the project, workspace, permissions and agents.",
+  diskWait: "Waiting for disk space",
+  networkWait: "Waiting for network",
+  setupWait: "Retrying setup",
   retrying: "Retry after interruption",
   rework: (n: number) => `Rework ${n}`,
   acceptance: "Automatic checks",
@@ -112,3 +124,29 @@ const en: typeof zh = {
     "Compare all final reports for this task. Summarize agreements, differences and next steps, citing the evidence for each.",
 };
 export const runCopy = (language: string) => (language.startsWith("zh") ? zh : en);
+
+export function recoveryLabel(language: string, flow?: import("../workflow/types").Workflow) {
+  if (flow?.status !== "active" || flow.recovery?.retryAt == null) return null;
+  const c = runCopy(language);
+  const reason = flow.recovery.reason;
+  if (reason === "low_disk" || reason === "disk_full") return c.diskWait;
+  return reason === "dependency_network" ? c.networkWait : c.setupWait;
+}
+
+export function continuationFailure(language: string, cause: unknown) {
+  const zh = language.startsWith("zh");
+  const error = String(cause);
+  if (/workspace_missing|workspace_changed/.test(error)) {
+    return zh ? "原工作区已移动或发生变化。请恢复原工作区后再继续。" : "Restore the original workspace before continuing.";
+  }
+  if (/unresolved worker outcome/.test(error)) {
+    return zh ? "有步骤的执行结果尚未确认。为避免重复操作，任务仍保持取消状态。" : "A step has an unknown outcome. The task remains cancelled to prevent duplicate work.";
+  }
+  if (/continue the parent first/.test(error)) {
+    return zh ? "请先继续执行主任务。" : "Continue the parent task first.";
+  }
+  if (/workflow not ready to continue/.test(error)) {
+    return zh ? "上次执行仍在收尾，请稍后再试。" : "The last run is still winding down. Try again shortly.";
+  }
+  return runCopy(language).continueFailed;
+}

@@ -87,6 +87,12 @@ pub(in crate::workflow) async fn run_with(
         return Err(
             if args.first() == Some(&"merge-tree") && out.status.code() == Some(1) {
                 "merge_conflict"
+            } else if let Some(reason) =
+                crate::workflow::recovery::environment_error(&String::from_utf8_lossy(&out.stderr))
+            {
+                reason
+            } else if args.starts_with(&["worktree", "add"]) {
+                "worktree_setup_failed"
             } else {
                 "git_failed"
             },
@@ -182,7 +188,7 @@ pub(in crate::workflow) fn candidate(d: &Delivery) -> PathBuf {
     Path::new(&d.directory).join(format!("integration-{}", d.head))
 }
 
-async fn verify_tree(d: &Delivery, path: &Path, base: &str) -> Result<()> {
+pub(super) async fn verify_tree(d: &Delivery, path: &Path, base: &str) -> Result<()> {
     let canonical = |p: &Path| p.canonicalize().map_err(|_| "workspace_missing");
     let root = Path::new(&d.directory);
     if path.is_symlink()
@@ -205,17 +211,14 @@ async fn verify_tree(d: &Delivery, path: &Path, base: &str) -> Result<()> {
 
 pub(in crate::workflow) async fn checkout(d: &Delivery, path: &Path, base: &str) -> Result<()> {
     if !path.exists() {
-        let branch = path
-            .file_name()
-            .and_then(|p| p.to_str())
-            .ok_or("workspace_missing")?;
+        // Private checkouts are addressed by path and base. A failed checkout
+        // must not reserve a branch name that blocks the next attempt.
         run(
             &db(d),
             &[
                 "worktree",
                 "add",
-                "-b",
-                branch,
+                "--detach",
                 "--",
                 path.to_str().ok_or("workspace_missing")?,
                 base,

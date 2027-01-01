@@ -137,7 +137,23 @@ export function pickCopy(language: string): Copy {
   return language === "zh-CN" || language === "zh-TW" ? ZH : EN;
 }
 
+export const workspaceIssues: Record<string, [string, string]> = {
+  disk_full: ["磁盘空间不足，请释放空间后重试", "Free up disk space and retry"],
+  workspace_permission_denied: ["没有工作区访问权限，请检查目录权限", "Check workspace directory permissions"],
+  worktree_setup_failed: ["无法创建隔离工作区，请检查磁盘空间和目录权限", "Could not create an isolated workspace. Check disk space and permissions"],
+  git_timeout: ["Git 操作超时", "Git operation timed out"],
+  git_unavailable: ["无法启动 Git", "Git could not start"],
+  dependency_network: ["下载依赖时连接中断，请检查网络", "Check the network connection to the dependency registry"],
+};
 const ISSUES: Record<string, [zh: string, en: string]> = {
+  ...workspaceIssues,
+  git_failed: ["无法核实 Git 版本或工作区", "Git revision or workspace unavailable"],
+  workspace_missing: ["工作区不可用", "Workspace unavailable"],
+  workspace_changed: ["工作区已变化，请核对改动", "Check the changes in the workspace"],
+  agent_connection_failed: ["无法连接 Agent", "Agent connection failed"],
+  driver_disconnected: ["Agent 进程已断开", "Agent disconnected"],
+  driver_stream_ended: ["Agent 响应意外中断", "Agent response interrupted"],
+  agent_timeout: ["Agent 响应超时", "Agent timed out"],
   quota_exhausted: ["额度已用完", "Quota used up"],
   interrupted: ["执行中断", "Interrupted"],
   user_stopped: ["已手动停止", "Stopped manually"],

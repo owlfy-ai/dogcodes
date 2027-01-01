@@ -180,18 +180,67 @@ impl Core {
         Ok(())
     }
 
+    async fn validate_continuation(&self, w: &Workflow) -> Result<(), CoreError> {
+        if w.status != Status::Cancelled
+            || self.workflow_checks.lock().await.contains(&w.id)
+            || self.coordinating.lock().await.contains(&w.id)
+        {
+            return Err(invalid("workflow not ready to continue"));
+        }
+        let plan = &w.plan;
+        let (version, profile) = self.bot_profile(plan.bot_id.as_deref()).await?;
+        if plan.bot_id.is_some() && version == 0 {
+            return Err(invalid("bot unavailable"));
+        }
+        if plan.full_access && (w.actor != ActorRef::LocalUser || !profile.full_access) {
+            return Err(invalid("full access requires local opt-in"));
+        }
+        if let Some(parent) = plan.supervision.as_ref().and_then(|s| s.parent.as_ref())
+            && self.workflow(parent).await?.status != Status::Active
+        {
+            return Err(invalid("continue the parent first"));
+        }
+        super::attachments::check(plan).await?;
+        if !plan.upstream.is_empty() && w.accepted_inputs.is_empty() {
+            self.validate_sources(&w.id, &w.actor, plan).await?;
+        }
+        if plan.delivery.is_some() {
+            self.validate_continuation_workspace(w).await?;
+        }
+        for n in &plan.nodes {
+            if let Some(Phase::Succeeded { report }) = w.current(&n.id).map(|a| &a.phase) {
+                self.read_workflow_report(report).await?;
+                continue;
+            }
+            self.require_available_executor(&n.executor).await?;
+            self.require_executor_on_project_target(&plan.project_id, &n.executor)
+                .await?;
+            self.validate_node_settings(n, None, plan.full_access)
+                .await?;
+        }
+        Ok(())
+    }
+
     pub async fn control_workflow(
         &self,
         id: &WorkflowId,
         version: u64,
         action: Control,
     ) -> Result<Workflow, CoreError> {
+        if matches!(action, Control::Continue) {
+            let w = self.workflow(id).await?;
+            if w.version != version {
+                return Err(CoreError::Conflict("workflow changed".into()));
+            }
+            self.validate_continuation(&w).await?;
+        }
         let _order = self.workflow_launch.lock().await;
         let w = self.workflow(id).await?;
         if w.version != version {
             return Err(CoreError::Conflict("workflow changed".into()));
         }
         let change = match action {
+            Control::Continue => Change::Continued,
             Control::Pause => Change::Paused,
             Control::Resume => Change::Resumed,
             Control::Cancel => Change::CancelRequested,
@@ -295,7 +344,17 @@ impl Core {
         w: &Workflow,
         available: usize,
     ) -> Result<Option<bool>, CoreError> {
-        if w.status != Status::Cancelling && self.dispatch_paused(w.plan.bot_id.as_deref()).await? {
+        let paused = w.status != Status::Cancelling
+            && self.dispatch_paused(w.plan.bot_id.as_deref()).await?;
+        let gate = if paused {
+            Some(false)
+        } else {
+            self.environment_gate(w).await?
+        };
+        if gate == Some(true) {
+            return Ok(Some(false));
+        }
+        if gate == Some(false) {
             // Drain only attempts already handed to native sessions. Never
             // run wakeups, coordinator decisions, retries or new checks here.
             for n in &w.plan.nodes {
@@ -468,59 +527,83 @@ impl Core {
                         command_identity::verify(&ack, expected)?;
                         ack
                     } else {
-                        let outcome = match error {
-                            CoreError::Repository(RepositoryError::Unavailable(ref message))
-                                if message == "workflow memory changed" =>
-                            {
-                                Outcome::Failed {
+                        let outcome =
+                            match error {
+                                CoreError::Repository(RepositoryError::Unavailable(
+                                    ref message,
+                                )) if message == "workflow memory changed" => Outcome::Failed {
                                     reason: "memory_changed".into(),
+                                },
+                                CoreError::Repository(RepositoryError::Unavailable(_)) => {
+                                    // Reconcile changed authorization/cancellation against a
+                                    // fresh stream. A storage error is not proof of refusal.
+                                    let latest = self.workflow(&w.id).await?;
+                                    if latest.version != w.version {
+                                        return Ok(None);
+                                    }
+                                    let project = self
+                                        .repository
+                                        .bootstrap()
+                                        .await?
+                                        .projects
+                                        .into_iter()
+                                        .find(|p| p.project_id == w.plan.project_id);
+                                    if project.is_some_and(|p| {
+                                        p.stream_version == w.plan.project_version
+                                            && p.target_id == w.plan.target_id
+                                    }) {
+                                        return Err(error);
+                                    }
+                                    Outcome::Failed {
+                                        reason: "project_changed".into(),
+                                    }
                                 }
-                            }
-                            CoreError::Repository(RepositoryError::Unavailable(_)) => {
-                                // Reconcile changed authorization/cancellation against a
-                                // fresh stream. A storage error is not proof of refusal.
-                                let latest = self.workflow(&w.id).await?;
-                                if latest.version != w.version {
-                                    return Ok(None);
+                                CoreError::InvalidArgument(reason)
+                                    if action == "create"
+                                        && matches!(
+                                            reason.as_str(),
+                                            "disk_full"
+                                                | "worktree_setup_failed"
+                                                | "git_timeout"
+                                                | "git_unavailable"
+                                        ) =>
+                                {
+                                    if number.saturating_sub(w.attempt_offset(&node.id)) <= 2 {
+                                        Outcome::Refused { reason }
+                                    } else {
+                                        Outcome::Failed { reason }
+                                    }
                                 }
-                                let project = self
-                                    .repository
-                                    .bootstrap()
-                                    .await?
-                                    .projects
-                                    .into_iter()
-                                    .find(|p| p.project_id == w.plan.project_id);
-                                if project.is_some_and(|p| {
-                                    p.stream_version == w.plan.project_version
-                                        && p.target_id == w.plan.target_id
-                                }) {
-                                    return Err(error);
+                                CoreError::InvalidArgument(reason)
+                                    if matches!(
+                                        reason.as_str(),
+                                        "resume_conflict"
+                                            | "workspace_permission_denied"
+                                            | "workspace_changed"
+                                            | "workspace_missing"
+                                            | "git_failed"
+                                    ) =>
+                                {
+                                    Outcome::Failed { reason }
                                 }
-                                Outcome::Failed {
-                                    reason: "project_changed".into(),
+                                CoreError::DriverUnavailable(_) => Outcome::Refused {
+                                    reason: "executor_unavailable".into(),
+                                },
+                                CoreError::Driver(_) | CoreError::CapabilityUnavailable(_) => {
+                                    Outcome::Failed {
+                                        reason: "capability_unavailable".into(),
+                                    }
                                 }
-                            }
-                            CoreError::InvalidArgument(reason) if reason == "resume_conflict" => {
-                                Outcome::Failed { reason }
-                            }
-                            CoreError::DriverUnavailable(_) => Outcome::Refused {
-                                reason: "executor_unavailable".into(),
-                            },
-                            CoreError::Driver(_) | CoreError::CapabilityUnavailable(_) => {
-                                Outcome::Failed {
-                                    reason: "capability_unavailable".into(),
+                                CoreError::Conflict(_)
+                                | CoreError::Repository(RepositoryError::Conflict { .. }) => {
+                                    Outcome::Failed {
+                                        reason: "child_changed".into(),
+                                    }
                                 }
-                            }
-                            CoreError::Conflict(_)
-                            | CoreError::Repository(RepositoryError::Conflict { .. }) => {
-                                Outcome::Failed {
-                                    reason: "child_changed".into(),
-                                }
-                            }
-                            _ => Outcome::Failed {
-                                reason: "dispatch_not_accepted".into(),
-                            },
-                        };
+                                _ => Outcome::Failed {
+                                    reason: "dispatch_not_accepted".into(),
+                                },
+                            };
                         return Ok(settled(outcome));
                     }
                 }

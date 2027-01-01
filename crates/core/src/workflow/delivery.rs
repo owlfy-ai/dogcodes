@@ -393,9 +393,11 @@ pub(super) fn apply(w: &mut Workflow, step: Step) -> Result<(), CoreError> {
                 }
             }
             if owners.iter().any(|id| {
-                w.attempts
-                    .get(id)
-                    .is_some_and(|h| h.len() >= usize::from(w.plan.max_attempts))
+                w.attempts.get(id).is_some_and(|h| {
+                    h.len().saturating_sub(usize::from(
+                        w.continued_after.get(id).copied().unwrap_or(0),
+                    )) >= usize::from(w.plan.max_attempts)
+                })
             }) {
                 return Err(bad());
             }
@@ -524,6 +526,45 @@ impl Core {
             .ok_or_else(|| invalid("project_changed"))
     }
 
+    pub(super) async fn validate_continuation_workspace(
+        &self,
+        w: &Workflow,
+    ) -> Result<(), CoreError> {
+        let Some(d) = &w.delivery else {
+            self.delivery_project(&w.plan).await?;
+            return Ok(());
+        };
+        self.delivery_target(&w.plan).await?;
+        let db = git::db(d);
+        if tokio::fs::canonicalize(&db).await.ok().as_ref() != Some(&db)
+            || git::run(
+                &db,
+                &["rev-parse", "--verify", &format!("{}^{{commit}}", d.head)],
+            )
+            .await
+            .as_ref()
+            .ok()
+                != Some(&d.head)
+        {
+            return Err(invalid("workspace_missing"));
+        }
+        for node in w.plan.nodes.iter().filter(|n| n.access == Access::Write) {
+            if let Some(old) = w.current(&node.id)
+                && matches!(old.phase, Phase::Cancelled)
+                && old.binding.is_some()
+            {
+                let base = old
+                    .base
+                    .as_deref()
+                    .ok_or_else(|| invalid("workspace_missing"))?;
+                git::verify_tree(d, &git::task(d, old), base)
+                    .await
+                    .map_err(invalid)?;
+            }
+        }
+        Ok(())
+    }
+
     pub(super) async fn delivery_project(&self, plan: &Plan) -> Result<String, CoreError> {
         let project = self.bound_project(plan).await?;
         let policy = plan
@@ -609,12 +650,12 @@ impl Core {
             let root = parent.join("deliveries");
             tokio::fs::create_dir_all(&root)
                 .await
-                .map_err(|_| "workspace_missing")?;
+                .map_err(super::recovery::workspace_io)?;
             builder.tempdir_in(root)
         } else {
             builder.tempdir()
         }
-        .map_err(|_| "workspace_missing")?;
+        .map_err(super::recovery::workspace_io)?;
         let parent = policy.source_head.as_ref().unwrap_or(&policy.base);
         if let Some(kind) = &policy.shadow {
             let db = git::private_db(dir.path(), &policy.base).await?;
@@ -676,7 +717,16 @@ impl Core {
         {
             git::resume(d, previous, &path, base, node)
                 .await
-                .map_err(|_| invalid("resume_conflict"))?
+                .map_err(|reason| {
+                    invalid(match reason {
+                        "disk_full"
+                        | "worktree_setup_failed"
+                        | "workspace_permission_denied"
+                        | "git_unavailable"
+                        | "git_timeout" => reason,
+                        _ => "resume_conflict",
+                    })
+                })?
         } else {
             git::checkout(d, &path, base).await.map_err(invalid)?;
             None
@@ -942,8 +992,13 @@ impl Core {
             return Ok(true);
         }
         if !matches!(step, Step::Checking) {
-            self.record_workflow(&w.id, w.version, Change::Delivery { step }, None)
-                .await?;
+            self.record_workflow(
+                &w.id,
+                w.version,
+                super::recovery::delivery_change(w, step),
+                None,
+            )
+            .await?;
             return Ok(true);
         }
         let Some(mut d) = w.delivery.clone() else {
@@ -1012,7 +1067,16 @@ impl Core {
                     && current.status != Status::Cancelling
                 {
                     let _ = core
-                        .record_workflow(&id, current.version, Change::Delivery { step }, None)
+                        .record_workflow(
+                            &id,
+                            current.version,
+                            if check == agent_protocol::workflow::Check::Acceptance {
+                                Change::Delivery { step }
+                            } else {
+                                super::recovery::delivery_change(&current, step)
+                            },
+                            None,
+                        )
                         .await;
                 }
             }
@@ -1032,9 +1096,11 @@ fn rework(
     if owners.is_empty()
         || d.round > policy.max_reworks
         || owners.iter().any(|id| {
-            w.attempts
-                .get(id)
-                .is_some_and(|h| h.len() >= usize::from(w.plan.max_attempts))
+            w.attempts.get(id).is_some_and(|h| {
+                h.len()
+                    .saturating_sub(usize::from(w.continued_after.get(id).copied().unwrap_or(0)))
+                    >= usize::from(w.plan.max_attempts)
+            })
         })
     {
         return blocked("rework_limit");

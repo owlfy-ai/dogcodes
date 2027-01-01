@@ -535,7 +535,7 @@ fn decide(w: &mut Workflow, wake: &Wake, decision: &Directive) -> Result<()> {
                     &a.task_id == task
                         && matches!(a.phase, Phase::Failed { retry_at: None, .. })
                         && !a.phase.requires_manual_retry()
-                        && a.number < w.plan.max_attempts
+                        && a.number.saturating_sub(w.attempt_offset(node)) < w.plan.max_attempts
                 })
                 .ok_or_else(bad)?;
             if w.plan.delivery.is_none() {
@@ -805,9 +805,11 @@ pub(super) fn apply(w: &mut Workflow, event: Event, at: i64) -> Result<()> {
                 .map(|n| n.id.clone())
                 .collect::<Vec<_>>();
             if reviews.iter().any(|id| {
-                w.attempts
-                    .get(id)
-                    .is_some_and(|h| h.len() >= usize::from(w.plan.max_attempts))
+                w.attempts.get(id).is_some_and(|h| {
+                    h.len().saturating_sub(usize::from(
+                        w.continued_after.get(id).copied().unwrap_or(0),
+                    )) >= usize::from(w.plan.max_attempts)
+                })
             }) {
                 return Err(bad());
             }

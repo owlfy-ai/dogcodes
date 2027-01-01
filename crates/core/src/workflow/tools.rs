@@ -1343,6 +1343,7 @@ impl Core {
                         || self.workflow(&w.id).await?.version != w.version
                         || !match &control {
                             Control::Pause => w.status == Status::Active,
+                            Control::Continue => false,
                             Control::Resume => w.status == Status::Paused,
                             Control::Cancel => true,
                             Control::Retry { node_id } => w.current(node_id).is_some_and(|a| {

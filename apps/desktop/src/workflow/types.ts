@@ -85,6 +85,8 @@ interface Wake {
 }
 export type MessageState = "queued" | "native" | "accepted" | "mailbox" | "handoff" | "expired" | "rejected" | "unconfirmed";
 export interface Workflow {
+  continuedAfter?: Record<string, number>;
+  recovery?: { reason: string; retryAt: number | null; count: number };
   acceptedInputs?: {nodeId:string; attempt:number; report:{sha256:string}}[];
   clock?: {nextAt:number|null;slot:number;runs:number;offsets:Record<string,number>};
   messages?: {id:string;ticket:number|null;node:string;attempt:number;task:string|null;text:string;status:MessageState;at:number}[];
@@ -122,7 +124,7 @@ export interface Workflow {
   attempts: Record<string, Attempt[]>;
   updatedAt: number;
 }
-export type WorkflowControl = { action: "pause" | "resume" | "cancel" } | { action: "retry"; nodeId: string };
+export type WorkflowControl = { action: "continue" } | { action: "pause" | "resume" | "cancel" } | { action: "retry"; nodeId: string };
 export interface MemoryEntry {
   meta?: { source: "inferred" | "manual" | "conversation" | "verified"; expiresAt: number | null; requestId?: string };
   id: string;

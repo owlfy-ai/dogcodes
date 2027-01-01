@@ -1,3 +1,4 @@
+import { workspaceIssues } from "./workflowDetail";
 import type { Plan } from "../workflow/types";
 export function deliveryLabel(lang: string, plan: Plan, adopted?: string) {
   if (adopted) return deliveryCopy(lang).adopted;
@@ -12,6 +13,7 @@ export function deliveryLabel(lang: string, plan: Plan, adopted?: string) {
 
 export function deliveryIssue(lang: string, reason?: string) {
   const labels: Record<string, [string, string]> = {
+    ...workspaceIssues,
     computer_unavailable: ["无法操作验收窗口，请检查 Electron、辅助功能和录屏权限后重试", "Check Electron, Accessibility and screen recording permissions, then retry."],
     phone_unavailable: ["无法启动移动端验收，请检查 SDK、模拟器和设备权限后重试", "Check the SDK, simulator and device access, then retry."],
     explorer_needs_user: ["探索遇到登录、权限或其他人工操作，请检查验收记录和测试环境后重试", "Exploration needs human input. Check the test environment and evidence before retrying."],

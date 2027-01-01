@@ -18,6 +18,7 @@ mod folders;
 mod github;
 mod handoff;
 mod home;
+pub(crate) mod recovery;
 pub use github::GithubCall;
 pub mod intent;
 pub(crate) mod journey;
@@ -140,9 +141,16 @@ pub enum Change {
         node: String,
         instruction: String,
     },
+    Deferred {
+        reason: String,
+        check: bool,
+    },
+    Recovered,
+    Continued,
     Paused,
     Resumed,
     CancelRequested,
+    ParentCancelled,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -161,6 +169,9 @@ pub enum Outcome {
     },
     Quota {
         resets_at_unix: Option<i64>,
+    },
+    Transient {
+        reason: String,
     },
     /// Only a proven pre-dispatch failure can enter automatic backoff.
     Refused {
@@ -191,9 +202,12 @@ impl Change {
             Self::Settled { .. } => "workflow.settled",
             Self::Message { .. } | Self::Receipt { .. } => "workflow.message",
             Self::Amended { .. } => "workflow.amended",
+            Self::Deferred { .. } => "workflow.deferred",
+            Self::Recovered => "workflow.recovered",
+            Self::Continued => "workflow.continued",
             Self::Paused => "workflow.paused",
             Self::Resumed => "workflow.resumed",
-            Self::CancelRequested => "workflow.cancel_requested",
+            Self::CancelRequested | Self::ParentCancelled => "workflow.cancel_requested",
         }
     }
 }
@@ -218,6 +232,9 @@ pub fn apply(
             return Err(invalid("workflow requires a user"));
         }
         return Ok(Workflow {
+            continued_after: Default::default(),
+            cancelled_by_parent: false,
+            recovery: None,
             accepted_inputs: vec![],
             clock: schedule::initial(&plan)?,
             messages: vec![],
@@ -302,7 +319,10 @@ pub fn apply(
         state.version += 1;
         return Ok(state);
     }
-    if state.id != id || state.finished() {
+    if state.id != id
+        || (state.finished()
+            && !(state.status == Status::Cancelled && matches!(change, Change::Continued)))
+    {
         return Err(invalid("inactive workflow"));
     }
     let cancelling = state.status == Status::Cancelling;
@@ -331,6 +351,9 @@ pub fn apply(
                 && !coordinator::can_prepare(&state, at)
             {
                 return Err(invalid("delivery prerequisites not satisfied"));
+            }
+            if !matches!(step, delivery::Step::Checking) {
+                state.recovery = None;
             }
             delivery::apply(&mut state, step)?;
         }
@@ -380,15 +403,41 @@ pub fn apply(
             spec.instruction.push_str(instruction.trim());
             scheduler::validate(&state.plan)?;
         }
+        Change::Deferred { reason, check } => recovery::defer(&mut state, reason, check, at)?,
+        Change::Recovered if state.status == Status::Active => {
+            let r = state
+                .recovery
+                .as_mut()
+                .filter(|r| r.retry_at.is_some_and(|t| t <= at))
+                .ok_or_else(|| invalid("unexpected recovery"))?;
+            r.retry_at = None;
+            if r.count == 0 {
+                state.recovery = None;
+            }
+        }
+        Change::Recovered => return Err(invalid("inactive recovery")),
+        Change::Continued => recovery::continue_cancelled(&mut state, at)?,
         Change::Paused if matches!(state.status, Status::Active | Status::NeedsAttention) => {
             state.status = Status::Paused;
         }
         Change::Resumed if state.status == Status::Paused => state.status = Status::Active,
-        Change::CancelRequested if !cancelling => {
+        Change::CancelRequested | Change::ParentCancelled if !cancelling => {
+            state.cancelled_by_parent = matches!(change, Change::ParentCancelled);
+            if state.cancelled_by_parent
+                && state
+                    .plan
+                    .supervision
+                    .as_ref()
+                    .and_then(|s| s.parent.as_ref())
+                    .is_none()
+            {
+                return Err(invalid("missing parent"));
+            }
+            state.recovery = None;
             state.status = Status::Cancelling;
             state.messages.iter_mut().for_each(messaging::expire);
         }
-        Change::Paused | Change::Resumed | Change::CancelRequested => {
+        Change::Paused | Change::Resumed | Change::CancelRequested | Change::ParentCancelled => {
             return Err(invalid("invalid workflow control"));
         }
         Change::Claimed {
@@ -415,12 +464,17 @@ pub fn apply(
                 scheduler::decide(&state, at, usize::MAX).get(&node)
                     == Some(&scheduler::Decision::Claim)
             };
-            if !eligible
+            if state
+                .recovery
+                .as_ref()
+                .is_some_and(|r| r.retry_at.is_some())
+                || !eligible
                 || coordinator::held(&state)
-                || state.plan.supervision.as_ref().is_some_and(|s| {
-                    state.attempts.values().map(Vec::len).sum::<usize>()
-                        >= usize::from(s.max_starts)
-                })
+                || state
+                    .plan
+                    .supervision
+                    .as_ref()
+                    .is_some_and(|s| state.starts_used() >= usize::from(s.max_starts))
                 || cancelling
                 || state.status == Status::Paused
                 || number
@@ -543,6 +597,15 @@ pub fn apply(
                     reason: "quota_exhausted".into(),
                     retry_at: wait_until,
                 },
+                Outcome::Transient { reason }
+                    if attempt.binding.is_some() && recovery::transient_worker(&reason) =>
+                {
+                    Phase::Failed {
+                        reason,
+                        retry_at: (retry && (1..=2).contains(&in_round))
+                            .then(|| at.saturating_add(if in_round == 1 { 2000 } else { 8000 })),
+                    }
+                }
                 Outcome::Failed { reason } => Phase::Failed {
                     reason,
                     retry_at: None,
@@ -563,6 +626,10 @@ pub fn apply(
     state.version += 1;
     state.updated_at = at;
     refresh(&mut state);
+    // A bound sibling can finish or request intervention while dispatch is held.
+    if !matches!(state.status, Status::Active | Status::Paused) {
+        state.recovery = None;
+    }
     Ok(state)
 }
 
@@ -579,7 +646,11 @@ fn retry_source<'a>(
         .iter()
         .rev()
         .find(|old| old.number < a.number && old.binding.is_some())?;
-    matches!(prev.phase, Phase::Failed { .. } | Phase::Unknown { .. }).then_some(prev)
+    matches!(
+        prev.phase,
+        Phase::Cancelled | Phase::Failed { .. } | Phase::Unknown { .. }
+    )
+    .then_some(prev)
 }
 
 fn active<'a>(w: &'a mut Workflow, node: &str, number: u16) -> Result<&'a mut Attempt, CoreError> {

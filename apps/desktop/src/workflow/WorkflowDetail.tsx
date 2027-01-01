@@ -6,7 +6,7 @@ import { AgentIcon, providerLabel } from "../agentPresentation";
 import { ConfirmDialog } from "../AppDialog";
 import { DropdownChevron } from "../DropdownChevron";
 import { useI18n } from "../i18n";
-import { runCopy } from "../i18n/botRun";
+import { continuationFailure, recoveryLabel, runCopy } from "../i18n/botRun";
 import { assistantCopy } from "../i18n/workflowAssistant";
 import { pickCopy, stepIssue } from "../i18n/workflowDetail";
 import { InlineError } from "../InlineError";
@@ -262,7 +262,7 @@ function Detail({
     const action = pendingAction(latest, tasks);
     if (action) return [{ info, taskId: latest.taskId, action, text: null }];
     if (state !== "failed" && state !== "unknown") return [];
-    const used = latest.number - (workflow.clock?.offsets[node.id] ?? 0);
+    const used = latest.number - Math.max(workflow.clock?.offsets[node.id] ?? 0, workflow.continuedAfter?.[node.id] ?? 0);
     const retry = used < plan.maxAttempts && (status === "active" || status === "needs_attention");
     return [{ info, taskId: latest.taskId, action: retry ? "retry" : null, text: stepIssue(lang, issueOf(latest) ?? "") }];
   });
@@ -274,14 +274,14 @@ function Detail({
     setBusy(true);
     setError("");
     onControl(next)
-      .catch((reason: unknown) => setError(fill(copy.controlError, { message: messageOf(reason) })))
+      .catch((reason: unknown) => setError(next.action === "continue" ? continuationFailure(lang, reason) : fill(copy.controlError, { message: messageOf(reason) })))
       .finally(() => setBusy(false));
   }
   const ask = (next: WorkflowControl) => (event: { currentTarget: HTMLElement }) => {
     trigger.current = event.currentTarget;
     setConfirm({ control: next, version: workflow.version });
   };
-  const confirmation = confirm && {
+  const confirmation = confirm && confirm.action !== "continue" && {
     pause: { title: copy.pauseTitle, body: copy.pauseBody, label: copy.pause, tone: "primary" as const, icon: "stop" as const },
     resume: { title: copy.resumeTitle, body: copy.resumeBody, label: copy.resume, tone: "primary" as const, icon: "refresh" as const },
     cancel: { title: copy.cancelTitle, body: copy.cancelBody, label: copy.cancel, tone: "danger" as const, icon: "cancel" as const },
@@ -327,6 +327,9 @@ function Detail({
         <div className="wf-page-heading">
           <h2 id={headingId}>{plan.goal}</h2>
           <div className="wd-buttons" role="group" aria-label={copy.controls}>
+            {status === "cancelled" && (
+              <PageButton icon="refresh" disabled={busy} onClick={() => control({ action: "continue" })}>{run.rerun}</PageButton>
+            )}
             {(status === "active" || status === "paused" || status === "needs_attention") && (
               <PageButton icon="close" tone="danger" disabled={busy} onClick={ask({ action: "cancel" })}>
                 {copy.cancel}
@@ -341,7 +344,7 @@ function Detail({
           </div>
         </div>
         <div className="wd-meta">
-          <span className="page-status" data-tone={STATUS_TONES[status]} role="status">{copy.statusLabel[status]}</span>
+          <span className="page-status" data-tone={STATUS_TONES[status]} role="status">{recoveryLabel(lang, workflow) ?? copy.statusLabel[status]}</span>
           <span>{projectName ?? plan.projectId}</span>
           <span className="wd-progress">
             <progress aria-label={run.status} max={infos.length || 1} value={finished} />

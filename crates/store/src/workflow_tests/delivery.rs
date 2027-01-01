@@ -759,6 +759,28 @@ impl AgentDriver for Worker {
                     json!({"verdict":"approved","head":"obsolete"}).to_string()
                 }
                 _ if r.prompt.contains("gate fixture") => {
+                    if r.prompt.contains("transport fixture") {
+                        if !dir.join("feature.js").exists() {
+                            fs::write(dir.join("feature.js"), "// partial").unwrap();
+                            return Ok(Box::pin(futures::stream::iter([
+                                Ok(DriverEvent::TurnStarted {
+                                    native_turn_id: None,
+                                }),
+                                Ok(DriverEvent::TextDelta {
+                                    item_id: "partial".into(),
+                                    text: "saved feature draft".into(),
+                                }),
+                                Ok(DriverEvent::TurnFailed {
+                                    reason: "agent_connection_failed".into(),
+                                }),
+                            ])));
+                        }
+                        assert_eq!(
+                            fs::read_to_string(dir.join("feature.js")).unwrap(),
+                            "// partial"
+                        );
+                        assert!(r.prompt.contains("saved feature draft"));
+                    }
                     fs::write(dir.join("feature.js"), "module.exports = 1;").unwrap();
                     "done".into()
                 }
@@ -1117,6 +1139,29 @@ async fn points(group: bool, dirty: bool, folder: bool, review: bool) {
             assert_eq!(result["started"], id.as_str());
         }
         assert_eq!(core.workflow(&id).await.unwrap().actor, phone);
+        let child_id = &plan.supervision.as_ref().unwrap().companions[0].id;
+        for _ in 0..10 {
+            core.reconcile_workflows().await.unwrap();
+            if core.workflow(child_id).await.is_ok() {
+                break;
+            }
+        }
+        let current = core.workflow(&id).await.unwrap();
+        let stopped = core
+            .control_workflow(&id, current.version, Control::Cancel)
+            .await
+            .unwrap();
+        assert_eq!(stopped.status, Status::Cancelled);
+        let child = finish(&core, child_id).await;
+        assert!(child.cancelled_by_parent);
+        assert_eq!(child.status, Status::Cancelled);
+        core.control_workflow(&id, stopped.version, Control::Continue)
+            .await
+            .unwrap();
+        core.reconcile_workflows().await.unwrap();
+        let child = core.workflow(child_id).await.unwrap();
+        assert!(!child.cancelled_by_parent);
+        assert_eq!(child.status, Status::Active);
     } else {
         if review {
             plan.delivery.as_mut().unwrap().max_reworks = 3;
@@ -1802,15 +1847,45 @@ async fn passing_claims_empty_tests_stale_reviews_and_exhaustion_never_notify_re
     plan.nodes[0].permission_mode = "default".into();
     plan.nodes[1].kind = NodeKind::Review;
     plan.nodes[1].inputs = vec!["a".into()];
-    for (test, issue, rounds) in [
-        (None, "missing_test_evidence", 1),
-        (Some("throw Error('failed')"), "rework_limit", 2),
+    for (test, issue, rounds, interrupted) in [
+        (None, "missing_test_evidence", 1, false),
+        // Fail the first real Node check inside the private checkout only.
+        // A successful retry must reach review with the original contribution.
+        (
+            Some(
+                r#"const fs = require('node:fs');
+            const sentinel = require('node:path').resolve('..', 'first-check');
+            if (!fs.existsSync(sentinel)) {
+                fs.writeFileSync(sentinel, 'once', {flag:'wx'});
+                throw Error('ENOSPC: no space left on device');
+            }
+            fs.unlinkSync(sentinel);
+            require('node:assert').equal(require('./feature'),1)"#,
+            ),
+            "review_unverified",
+            1,
+            false,
+        ),
+        (Some("throw Error('failed')"), "rework_limit", 2, false),
+        (
+            Some("require('node:assert').strictEqual(require('./feature'),1)"),
+            "review_unverified",
+            1,
+            true,
+        ),
         (
             Some("require('node:assert').equal(require('./feature'),1)"),
             "review_unverified",
             1,
+            false,
         ),
     ] {
+        plan.nodes[0].instruction = if interrupted {
+            "transport fixture"
+        } else {
+            "implement"
+        }
+        .into();
         if let Some(test) = test {
             fs::write(dir.join("gate.test.js"), test).unwrap();
         }
@@ -1834,7 +1909,16 @@ async fn passing_claims_empty_tests_stale_reviews_and_exhaustion_never_notify_re
         assert_eq!(w.status, Status::NeedsAttention, "{w:?}");
         assert_eq!(d.issue.as_deref(), Some(issue), "{w:?}");
         assert_eq!(d.round, rounds);
-        assert_eq!(w.attempts["a"].len(), usize::from(rounds));
+        assert_eq!(
+            w.attempts["a"].len(),
+            usize::from(rounds) + usize::from(interrupted)
+        );
+        if interrupted {
+            assert!(
+                matches!(&w.attempts["a"][0].phase,Phase::Failed{reason,retry_at:Some(_)} if reason=="agent_connection_failed")
+            );
+            assert!(w.attempts["a"][1].resume_tree.is_some());
+        }
         assert_eq!(w.current("b").is_some(), issue == "review_unverified");
         assert!(!d.ready && !dir.join("feature.js").exists());
         store.rebuild_projections().unwrap();
@@ -1852,6 +1936,15 @@ async fn passing_claims_empty_tests_stale_reviews_and_exhaustion_never_notify_re
 
 #[tokio::test]
 async fn workflow_stop_requires_manual_retry_and_restores_work_and_context() {
+    stopped_worker(false).await;
+}
+
+#[tokio::test]
+async fn cancelled_flow_restores_workspace() {
+    stopped_worker(true).await;
+}
+
+async fn stopped_worker(cancel_flow: bool) {
     use agent_protocol::workflow::{Check, DeliveryPolicy};
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
@@ -1951,6 +2044,10 @@ async fn workflow_stop_requires_manual_retry_and_restores_work_and_context() {
                     MailStatus::Accepted=>(),
                     status=>panic!("unexpected receipt {status:?}"),
                 }
+                if cancel_flow {
+                    core.control_workflow(&id,live.version,Control::Cancel).await.unwrap();
+                    break;
+                }
                 let mut cmd =
                     CommandEnvelope::local(CoreCommand::CancelTurn(agent_protocol::CancelTurn {
                         task_id: task.task_id,
@@ -1968,22 +2065,73 @@ async fn workflow_stop_requires_manual_retry_and_restores_work_and_context() {
     .await
     .unwrap();
     let stopped = finish(&core, &id).await;
-    assert!(
-        matches!(&stopped.current("a").unwrap().phase,Phase::Failed{reason,retry_at:None} if reason=="user_stopped")
-    );
-    assert_eq!(core.reconcile_workflows().await.unwrap(), 0);
-    core.control_workflow(
-        &id,
-        stopped.version,
-        Control::Retry {
-            node_id: "a".into(),
-        },
-    )
-    .await
-    .unwrap();
+    if cancel_flow {
+        assert_eq!(stopped.status, Status::Cancelled);
+        assert!(matches!(
+            stopped.current("a").unwrap().phase,
+            Phase::Cancelled
+        ));
+        assert_eq!(core.reconcile_workflows().await.unwrap(), 0);
+        store.rebuild_projections().unwrap();
+        assert_eq!(stopped, core.workflow(&id).await.unwrap());
+        let request = || WorkflowCall::Control {
+            id: id.clone(),
+            version: stopped.version,
+            control: Control::Continue,
+        };
+        assert!(
+            core.workflow_call(
+                ActorRef::PairedDevice(agent_domain::DeviceId::new()),
+                request()
+            )
+            .await
+            .is_err()
+        );
+        let root = Path::new(&stopped.delivery.as_ref().unwrap().directory);
+        let old = root.join(stopped.current("a").unwrap().task_id.as_str());
+        let moved = root.join("temporarily-offline");
+        fs::rename(&old, &moved).unwrap();
+        assert!(
+            core.workflow_call(ActorRef::LocalUser, request())
+                .await
+                .is_err()
+        );
+        assert_eq!(stopped, core.workflow(&id).await.unwrap());
+        fs::rename(&moved, &old).unwrap();
+        let continued = core
+            .control_workflow(&id, stopped.version, Control::Continue)
+            .await
+            .unwrap();
+        assert_eq!(continued.plan, stopped.plan);
+        assert_eq!(continued.status, Status::Active);
+        assert!(
+            core.control_workflow(&id, stopped.version, Control::Continue)
+                .await
+                .is_err()
+        );
+    } else {
+        assert!(
+            matches!(&stopped.current("a").unwrap().phase,Phase::Failed{reason,retry_at:None} if reason=="user_stopped")
+        );
+        assert_eq!(core.reconcile_workflows().await.unwrap(), 0);
+        core.control_workflow(
+            &id,
+            stopped.version,
+            Control::Retry {
+                node_id: "a".into(),
+            },
+        )
+        .await
+        .unwrap();
+    }
     let (done, _) = wait_delivery(&core, &id).await;
     assert_eq!(done.status, Status::Completed, "{:?}", done.current("a"));
     assert!(done.current("a").unwrap().resume_tree.is_some());
+    assert_eq!(
+        done.delivery.as_ref().unwrap().directory,
+        stopped.delivery.as_ref().unwrap().directory
+    );
+    assert_eq!(done.attempts["a"].len(), 2);
     assert!(!dir.join("draft.js").exists());
     store.rebuild_projections().unwrap();
     assert_eq!(done, core.workflow(&id).await.unwrap());

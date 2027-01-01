@@ -199,6 +199,14 @@
     display: none;
   }
 }
+.bot-dispatch .br-rerun {
+  position: relative;
+  flex: none;
+  gap: 4px;
+  min-height: 26px;
+  padding: 0 6px;
+  color: var(--br-live);
+}
 .br-bar > .br-controls {
   position: relative;
   display: flex;

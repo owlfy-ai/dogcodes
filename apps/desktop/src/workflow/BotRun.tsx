@@ -7,7 +7,7 @@ import { executorKey } from "../agentOptions";
 import { AgentIcon, providerLabel } from "../agentPresentation";
 import { t, useI18n } from "../i18n";
 import { botCopy } from "../i18n/bot";
-import { runCopy } from "../i18n/botRun";
+import { recoveryLabel, runCopy } from "../i18n/botRun";
 import { assistantCopy } from "../i18n/workflowAssistant";
 import { pickCopy, stepIssue } from "../i18n/workflowDetail";
 import { LoadingStatus } from "../LoadingStatus";
@@ -31,6 +31,7 @@ const paths = {
   down: "m6 9 6 6 6-6",
   next: "m9 6 6 6-6 6",
   alert: "M12 6v7m0 4v.5",
+  rerun: "M3 11a9 9 0 1 1 2.6 7.4M3 4v7h7",
   pause: "M8 5v14M16 5v14",
   resume: "M6 4l13 8-13 8Z",
   cancel: "M6 5h12a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1Z",
@@ -140,7 +141,7 @@ function isSimpleResearch(plan: Plan) {
     !supervision?.watchPr && !supervision?.patrolMinutes && !supervision?.delayMinutes;
 }
 
-type RunAction = Exclude<WorkflowControl["action"], "retry">;
+type RunAction = Exclude<WorkflowControl["action"], "retry" | "continue">;
 
 export function RunControls({
   status,
@@ -252,7 +253,7 @@ interface RunProps {
   onAsk: (summarize?: boolean) => void;
   onOpen: () => void;
   onOpenTask: (id: string) => void;
-  onControl: (action: RunAction) => void;
+  onControl: (action: RunAction | "continue") => void;
   onRetry: (id: string) => void;
 }
 export function BotRun({
@@ -298,7 +299,7 @@ export function BotRun({
     return () => { disposed = true; };
   }, [historyOpen, flow?.id, flow?.version]);
   const effortLabel = useEffortLabel();
-  const infos = useMemo(() => analyzeWorkflow({ plan, delivery: flow?.delivery, attempts: flow?.attempts ?? {}, clock: flow?.clock }), [plan, flow]);
+  const infos = useMemo(() => analyzeWorkflow({ plan, delivery: flow?.delivery, attempts: flow?.attempts ?? {}, clock: flow?.clock, continuedAfter: flow?.continuedAfter }), [plan, flow]);
   const repair = latestRework(flow);
   const stages: NodeInfo[][] = [];
   for (const info of infos) (stages[info.depth] ??= []).push(info);
@@ -337,8 +338,10 @@ export function BotRun({
     : null;
   const hubProvider = coordinatorLabel ? (coordinating ?? latestBlock?.executor)?.providerId : planner;
   const needsInput = infos.some((info) => pendingAction(info.latest, tasks));
+  const recoveryStatus = recoveryLabel(lang, flow);
   const status = needsInput
     ? d.statusLabel.needs_attention
+    : recoveryStatus ? recoveryStatus
     : flow?.delivery?.ready ? deliveryLabel(lang,plan,flow.delivery.adopted)
     : flow
     ? d.statusLabel[flow.status]
@@ -447,13 +450,15 @@ export function BotRun({
     const error = waiting == null && (latest?.phase.state === "failed" || latest?.phase.state === "unknown")
       ? latest.phase.reason : null;
     const canRetry = error !== null && !!latest &&
-      latest.number - (flow?.clock?.offsets[node.id] ?? 0) < plan.maxAttempts &&
+      latest.number - Math.max(flow?.clock?.offsets[node.id] ?? 0, flow?.continuedAfter?.[node.id] ?? 0) < plan.maxAttempts &&
       (live || flow?.status === "needs_attention");
     return { action, waiting, error, canRetry };
   }
   function resumesAt({ latest }: NodeInfo, at: number) {
     const quota = latest?.phase.state === "failed" && latest.phase.reason === "quota_exhausted";
-    return (quota ? b.quotaWait + " · " : "") + b.resumeAt + " " + retryTime(at);
+    const reason = latest?.phase.state === "failed" ? latest.phase.reason : undefined;
+    const cause = quota ? b.quotaWait : reason ? stepIssue(lang, reason) : "";
+    return [cause, b.resumeAt + " " + retryTime(at)].filter(Boolean).join(" · ");
   }
 
   function renderChip(info: NodeInfo) {
@@ -484,7 +489,7 @@ export function BotRun({
   function renderAlert(info: NodeInfo) {
     const { node, latest } = info;
     const { action, waiting, error, canRetry } = troubleOf(info);
-    if (!latest || (!action && error === null && (waiting == null || !live))) return null;
+    if (flow?.status === "cancelled" || !latest || (!action && error === null && (waiting == null || !live))) return null;
     if (error === "user_stopped" && !canRetry) return null;
     const provider = (latest.executor ?? node.executor).providerId;
     return (
@@ -689,6 +694,7 @@ export function BotRun({
   const researcherName = researcher && providerLabel(researcher, lang);
   const researchTask = research?.latest?.phase.state !== "claimed" && research?.latest?.taskId;
   const researchStatus = flow?.status === "completed" ? c.researched
+    : recoveryStatus ? recoveryStatus
     : live ? (finished ? c.synthesizing : c.researching) : c.research + " · " + status;
 
   return (
@@ -715,6 +721,12 @@ export function BotRun({
             <strong>{plan.goal}</strong>
           </>}
         </button>
+        {flow?.status === "cancelled" && (
+          <button type="button" className="br-rerun" disabled={busy || !ready}
+            onClick={() => onControl("continue")} data-tooltip={c.rerunHint}>
+            <Icon name="rerun" />{c.rerun}
+          </button>
+        )}
         {!research && <span className="br-status" role="status">{status}</span>}
         {flow && infos.length > 1 && (
           <span className="br-count" aria-label={c.progress(finished, infos.length)}>{finished}/{infos.length}</span>

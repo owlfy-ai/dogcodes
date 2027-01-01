@@ -167,6 +167,20 @@ fn signal_contract(signal: &Signal) -> &'static str {
         Signal::Question { .. } | Signal::Stalled { .. } => {
             "proceed with messages answering the sender, or ask_user"
         }
+        Signal::Failed { reason, .. }
+            if matches!(
+                reason.as_str(),
+                "disk_full"
+                    | "worktree_setup_failed"
+                    | "workspace_permission_denied"
+                    | "workspace_missing"
+                    | "git_failed"
+                    | "git_unavailable"
+                    | "git_timeout"
+            ) =>
+        {
+            "ask_user with the workspace failure and a concrete remedy. Switching models cannot fix the workspace. Do not blame a worker for a failed launch."
+        }
         Signal::Failed { .. } => "retry or ask_user",
         Signal::Repair { .. } => "repair with owners, or ask_user",
         Signal::Acceptance { .. } => "accept with evidence, repair with owners, or ask_user",
@@ -197,7 +211,7 @@ pub(in crate::workflow) fn checked_decision(
         if let Ok(next) = workflow::apply(Some(w.clone()), w.id.clone(), change(event.clone()), at)
             && (next.plan.nodes.len() == w.plan.nodes.len()
                 || next.plan.supervision.as_ref().is_some_and(|policy| {
-                    let used = next.attempts.values().map(Vec::len).sum::<usize>();
+                    let used = next.starts_used();
                     let remaining = next
                         .plan
                         .nodes
@@ -605,9 +619,11 @@ impl Core {
                 .iter()
                 .filter(|n| n.kind == agent_protocol::workflow::NodeKind::Review)
                 .any(|n| {
-                    w.attempts
-                        .get(&n.id)
-                        .is_some_and(|h| h.len() >= usize::from(w.plan.max_attempts))
+                    w.attempts.get(&n.id).is_some_and(|h| {
+                        h.len().saturating_sub(usize::from(
+                            w.continued_after.get(&n.id).copied().unwrap_or(0),
+                        )) >= usize::from(w.plan.max_attempts)
+                    })
                 });
             self.record_coordination(
                 w,
@@ -702,7 +718,9 @@ impl Core {
                 Phase::Failed {
                     reason,
                     retry_at: None,
-                } if a.number < w.plan.max_attempts && !a.phase.requires_manual_retry() => {
+                } if a.number.saturating_sub(w.attempt_offset(&node.id)) < w.plan.max_attempts
+                    && !a.phase.requires_manual_retry() =>
+                {
                     self.record_coordination(
                         w,
                         Event::Wake {
@@ -751,7 +769,7 @@ impl Core {
         if w.plan.nodes.iter().any(|n| {
             w.current(&n.id)
                 .is_none_or(|a| matches!(a.phase, Phase::Failed { .. }))
-        }) && w.attempts.values().map(Vec::len).sum::<usize>() >= usize::from(policy.max_starts)
+        }) && w.starts_used() >= usize::from(policy.max_starts)
         {
             self.record_coordination(w, attention("worker_budget"))
                 .await?;

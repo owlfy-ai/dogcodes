@@ -101,6 +101,10 @@ fn claim(w: &Workflow, id: &str) -> Change {
 
 fn launch(w: &mut Workflow, id: &str) {
     step(w, claim(w, id));
+    bind_claim(w, id);
+}
+
+fn bind_claim(w: &mut Workflow, id: &str) {
     let number = w.current(id).unwrap().number;
     step(
         w,
@@ -291,6 +295,7 @@ fn interrupted_execution_never_auto_retries() {
     ));
     step(&mut w, Change::CancelRequested);
     assert_eq!(w.status, Status::Cancelled);
+    assert!(apply(Some(w.clone()), w.id.clone(), Change::Continued, 2).is_err());
     assert!(matches!(
         w.current("a").unwrap().phase,
         Phase::Unknown { .. }
@@ -1805,4 +1810,169 @@ fn research_quota_switch_requires_authorized_peer_and_keeps_prior_attempt() {
     assert_eq!(decide(&w, 3, 3)["a"], Decision::Claim);
     launch(&mut w, "a");
     assert_eq!(w.current("a").unwrap().number, 2);
+}
+
+#[test]
+fn recovery_persists_and_respects_pause_and_cancellation() {
+    let mut w = start(plan());
+    step(
+        &mut w,
+        Change::Deferred {
+            reason: "low_disk".into(),
+            check: false,
+        },
+    );
+    let mut w: Workflow = serde_json::from_slice(&serde_json::to_vec(&w).unwrap()).unwrap();
+    assert_eq!(decide(&w, 6000, 3)["b"], Decision::Backoff(3001));
+    assert!(apply(Some(w.clone()), w.id.clone(), Change::Recovered, 2999).is_err());
+    step(&mut w, Change::Paused);
+    assert!(apply(Some(w.clone()), w.id.clone(), Change::Recovered, 6000).is_err());
+    let mut cancelled = w.clone();
+    step(&mut cancelled, Change::CancelRequested);
+    assert_eq!(cancelled.status, Status::Cancelled);
+    assert!(cancelled.recovery.is_none());
+    assert!(
+        apply(
+            Some(cancelled.clone()),
+            cancelled.id.clone(),
+            Change::Recovered,
+            6000
+        )
+        .is_err()
+    );
+    step(&mut w, Change::Resumed);
+    let w = apply(Some(w.clone()), w.id.clone(), Change::Recovered, 6000).unwrap();
+    assert_eq!(decide(&w, 6000, 3)["b"], Decision::Claim);
+}
+
+#[test]
+fn recovery_classifies_environment_and_caps_baseline_retries() {
+    use delivery::Step;
+    assert_eq!(
+        recovery::environment_error("permission denied; No space left on device (os error 28)"),
+        Some("disk_full")
+    );
+    assert_eq!(
+        recovery::environment_error("npm ERR! EAI_AGAIN"),
+        Some("dependency_network")
+    );
+    assert_eq!(
+        recovery::environment_error("fatal: Permission denied"),
+        Some("workspace_permission_denied")
+    );
+    assert_eq!(
+        recovery::environment_error("assertion failed: expected true"),
+        None
+    );
+    let mut p = supervised();
+    p.supervision = None;
+    p.delivery
+        .as_mut()
+        .unwrap()
+        .checks
+        .push(agent_protocol::workflow::Check::Acceptance);
+    let mut w = start(p);
+    step(
+        &mut w,
+        Change::Delivery {
+            step: Step::Prepared {
+                directory: std::env::temp_dir().to_string_lossy().into_owned(),
+            },
+        },
+    );
+    for attempt in 1..=3 {
+        step(
+            &mut w,
+            Change::Delivery {
+                step: Step::Checking,
+            },
+        );
+        let event = recovery::delivery_change(
+            &w,
+            Step::Blocked {
+                reason: "dependency_network".into(),
+            },
+        );
+        step(&mut w, event);
+        assert!(!w.delivery.as_ref().unwrap().checking);
+        assert!(w.delivery.as_ref().unwrap().checks.is_empty() && w.attempts.is_empty());
+        if attempt <= 2 {
+            let wait = w.recovery.as_ref().unwrap();
+            assert_eq!(wait.count, attempt);
+            let at = wait.retry_at.unwrap();
+            w = apply(Some(w.clone()), w.id.clone(), Change::Recovered, at).unwrap();
+        }
+    }
+    assert_eq!(w.status, Status::NeedsAttention);
+    assert_eq!(
+        w.delivery.unwrap().issue.as_deref(),
+        Some("dependency_network")
+    );
+}
+
+#[test]
+fn recovery_only_retries_terminal_transients_within_budget() {
+    let mut p = plan();
+    p.max_attempts = 5;
+    let mut w = start(p);
+    for number in 1..=3 {
+        w = apply(Some(w.clone()), w.id.clone(), claim(&w, "b"), 9000).unwrap();
+        bind_claim(&mut w, "b");
+        let mut event = success(&w, "b");
+        let Change::Settled { outcome, .. } = &mut event else {
+            unreachable!()
+        };
+        *outcome = Outcome::Transient {
+            reason: "agent_connection_failed".into(),
+        };
+        step(&mut w, event);
+        if number < 3 {
+            assert_eq!(
+                decide(&w, 1, 3)["b"],
+                Decision::Backoff(if number == 1 { 2001 } else { 8001 })
+            );
+            assert_eq!(decide(&w, 9000, 3)["b"], Decision::Claim);
+        }
+    }
+    assert_eq!(w.status, Status::NeedsAttention);
+    assert_eq!(decide(&w, 10000, 3)["b"], Decision::NeedsAttention);
+}
+
+#[test]
+fn continue_is_explicit_and_only_releases_cancelled_attempts() {
+    let mut p = plan();
+    p.max_attempts = 1;
+    let mut w = start(p);
+    launch(&mut w, "a");
+    let event = success(&w, "a");
+    step(&mut w, event);
+    let done = w.attempts["a"].clone();
+    launch(&mut w, "b");
+    step(&mut w, Change::CancelRequested);
+    assert!(apply(Some(w.clone()), w.id.clone(), Change::Continued, 2).is_err());
+    let sequence = w.version * 10 + 1;
+    step(
+        &mut w,
+        Change::Settled {
+            node: "b".into(),
+            number: 1,
+            source_sequence: Some(sequence),
+            outcome: Outcome::Cancelled,
+        },
+    );
+    assert_eq!(w.status, Status::Cancelled);
+    assert!(apply(Some(w.clone()), w.id.clone(), Change::Resumed, 2).is_err());
+    step(&mut w, Change::Continued);
+    assert_eq!(w.attempts["a"], done);
+    assert_eq!(w.status, Status::Active);
+    assert_eq!(w.starts_used(), 1);
+    assert_eq!(decide(&w, 10, 3)["b"], Decision::Claim);
+    assert!(w.current("b").is_none());
+    launch(&mut w, "b");
+    assert_eq!(w.current("b").unwrap().number, 2);
+    assert_eq!(
+        retry_source(&w, &w.plan.nodes[1], w.current("b").unwrap()),
+        Some(&w.attempts["b"][0])
+    );
+    assert_eq!(w.attempts["a"], done);
 }

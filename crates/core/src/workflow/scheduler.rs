@@ -222,9 +222,15 @@ fn candidate(workflow: &Workflow, node: &Node, now: i64) -> Decision {
     if workflow.status == Status::Paused {
         return Decision::Paused;
     }
-    if workflow.plan.supervision.as_ref().is_some_and(|s| {
-        workflow.attempts.values().map(Vec::len).sum::<usize>() >= usize::from(s.max_starts)
-    }) {
+    if let Some(at) = workflow.recovery.as_ref().and_then(|r| r.retry_at) {
+        return Decision::Backoff(at);
+    }
+    if workflow
+        .plan
+        .supervision
+        .as_ref()
+        .is_some_and(|s| workflow.starts_used() >= usize::from(s.max_starts))
+    {
         return Decision::NeedsAttention;
     }
     if super::coordinator::held(workflow) || super::delivery::held(workflow, node) {

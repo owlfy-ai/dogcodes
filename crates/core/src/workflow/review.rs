@@ -189,14 +189,14 @@ pub(super) fn apply(
     let d = w.delivery.as_mut().ok_or_else(bad)?;
     d.ready = false;
     delivery::apply(w, delivery::Step::Rework { owners, feedback })?;
+    let used = w.starts_used();
     if let Some(desk) = w.desk.as_mut() {
         let policy = w.plan.supervision.as_ref().ok_or_else(bad)?;
         if desk.approved.as_deref() != Some(head)
             || desk.publication.is_some()
             || desk.deadline <= at
             || desk.turns >= policy.max_turns
-            || w.attempts.values().map(Vec::len).sum::<usize>()
-                + w.delivery.as_ref().ok_or_else(bad)?.pending.len()
+            || used + w.delivery.as_ref().ok_or_else(bad)?.pending.len()
                 > usize::from(policy.max_starts)
         {
             return Err(bad());

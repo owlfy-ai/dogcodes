@@ -275,7 +275,22 @@ pub enum Status {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct Recovery {
+    pub reason: String,
+    pub retry_at: Option<i64>,
+    pub count: u8,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Workflow {
+    /// Last interrupted attempt explicitly released by the local user, by node.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub continued_after: BTreeMap<String, u16>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cancelled_by_parent: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recovery: Option<Recovery>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub accepted_inputs: Vec<Input>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -303,7 +318,23 @@ impl Workflow {
             .and_then(|s| s.offsets.get(node))
             .copied()
             .unwrap_or(0)
+            .max(self.continued_after.get(node).copied().unwrap_or(0))
     }
+
+    #[must_use]
+    pub fn starts_used(&self) -> usize {
+        self.attempts
+            .iter()
+            .map(|(id, history)| {
+                let released = self.continued_after.get(id).copied().unwrap_or(0);
+                history
+                    .iter()
+                    .filter(|a| a.number > released || !matches!(a.phase, Phase::Cancelled))
+                    .count()
+            })
+            .sum()
+    }
+
     #[must_use]
     pub fn current(&self, node: &str) -> Option<&Attempt> {
         if self
@@ -344,6 +375,7 @@ impl Workflow {
 pub enum Control {
     Pause,
     Resume,
+    Continue,
     Cancel,
     Retry { node_id: String },
 }

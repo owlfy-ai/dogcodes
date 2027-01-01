@@ -166,12 +166,17 @@ pub(super) async fn execute(d: &Delivery, check: Check) -> Result<Verification, 
     .map_err(|_| "test_timeout")?
     .map_err(|_| "test_interrupted")?;
     let exit = output.status.code().ok_or("test_interrupted")?;
-    git::checkout(d, &dir, &d.head).await?;
     let text = format!(
         "{}\n{}",
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
+    if exit != 0
+        && let Some(reason) = crate::workflow::recovery::environment_error(&text)
+    {
+        return Err(reason);
+    }
+    git::checkout(d, &dir, &d.head).await?;
     let text = if check == Check::Flutter {
         flutter_results(&text)
     } else {

@@ -33,7 +33,7 @@ impl Core {
         self.read_workflow_report(report).await
     }
 
-    async fn read_workflow_report(&self, report: &Report) -> Result<String, CoreError> {
+    pub(super) async fn read_workflow_report(&self, report: &Report) -> Result<String, CoreError> {
         let artifact = self
             .repository
             .artifact(&report.artifact_id)
@@ -466,6 +466,23 @@ impl Core {
             _ if end.payload["failureKind"] == "quota_exhausted" => Outcome::Quota {
                 resets_at_unix: end.payload["resetsAtUnix"].as_i64(),
             },
+            "turn.failed"
+                if w.status != Status::Cancelling
+                    && !w.plan.full_access
+                    && node.devices.is_empty()
+                    && (node.access == agent_protocol::workflow::Access::ReadOnly
+                        || w.plan.delivery.is_some())
+                    && end.payload["failureKind"]
+                        .as_str()
+                        .is_some_and(super::recovery::transient_worker) =>
+            {
+                Outcome::Transient {
+                    reason: end.payload["failureKind"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .into(),
+                }
+            }
             _ => Outcome::Failed {
                 reason: end.payload["failureKind"]
                     .as_str()
