@@ -66,6 +66,15 @@
   border: 1px solid var(--line);
   border-radius: 10px;
 }
+.br-team-answer {
+  overflow-wrap: anywhere;
+}
+.br-coordinator-name {
+  display: block;
+  margin-bottom: 3px;
+  color: var(--muted);
+  font-weight: 500;
+}
 .br-team-answer form {
   display: flex;
   gap: 8px;

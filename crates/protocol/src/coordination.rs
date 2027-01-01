@@ -136,6 +136,8 @@ pub struct Desk {
     pub retry_consult_at: Option<i64>,
     #[serde(default)]
     pub consult_failures: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub consult_error: Option<ConsultError>,
     #[serde(default)]
     pub recovered_check: Option<u16>,
     pub resumed_round: Option<u16>,
@@ -153,6 +155,13 @@ pub struct Desk {
     pub replies: Vec<String>,
     pub discarded_checks: Vec<Verification>,
     pub approved: Option<String>,
+}
+
+/// Failure of the current ticket. Its executor is recorded on the pending wake.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct ConsultError {
+    pub model: Option<String>,
+    pub reason: String,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]

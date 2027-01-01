@@ -1,6 +1,8 @@
 import { useState } from "react";
 import type { ProjectSummary } from "@dogcodes/protocol";
 import { providerLabel } from "../agentPresentation";
+import { sameExecutor } from "../agentOptions";
+import { displayBackendText } from "../backendText";
 import { useI18n, type ResolvedLanguage } from "../i18n";
 import { teamLabel } from "../i18n/team";
 import { pickCopy } from "../i18n/workflowDetail";
@@ -39,6 +41,20 @@ export function stepName(plan: Plan, id: string, lang: ResolvedLanguage) {
   return node ? providerLabel(node.executor.providerId, lang) + " · " + pickCopy(lang).kind[node.kind] : id;
 }
 
+function coordinatorProblem(flow: Workflow, lang: ResolvedLanguage, code: string) {
+  const policy = flow.plan.supervision;
+  const desk = flow.desk;
+  const executor = desk?.pending?.coordinator ?? policy?.executor;
+  const failure = desk?.consultError;
+  const selected = sameExecutor(executor, policy?.executor) ? policy?.model : null;
+  const model = failure?.model || selected || pickCopy(lang).defaultModel;
+  const reason = code === "coordinator_unavailable" && failure ? failure.reason : code;
+  return <>
+    {executor && <span className="br-coordinator-name">{teamLabel(lang, "coordinator")} · {providerLabel(executor.providerId, lang)} · {model}</span>}
+    {displayBackendText(teamLabel(lang, reason), lang)}
+  </>;
+}
+
 /** The question or check a stopped task needs answered. */
 export function Respond({ flow, request }: { flow: Workflow; request: WorkflowRequest }) {
   const { resolvedLanguage: lang } = useI18n();
@@ -69,12 +85,21 @@ export function Respond({ flow, request }: { flow: Workflow; request: WorkflowRe
       setBusy(false);
     }
   }
+  if (flow.status === "active" && flow.desk?.retryConsultAt && flow.desk.consultError) {
+    return <div className="br-team-answer" role="status">
+      <div>{coordinatorProblem(flow, lang, "coordinator_unavailable")}</div>
+      <span>{t("retryConsult")} · {new Date(flow.desk.retryConsultAt).toLocaleString(lang)}</span>
+    </div>;
+  }
   if (!active || (!question && !recoverable.has(check ?? ""))) return null;
   return (
     <div className="br-team-answer br-adopt">
       {question ? (
         <>
-          <strong role="alert">{t(question)}</strong>
+          <strong role="alert">
+            {["coordinator_unavailable", "coordinator_quota_exhausted", "decision_invalid"].includes(question)
+              ? coordinatorProblem(flow, lang, question) : t(question)}
+          </strong>
           {!terminal.has(question) &&
             flow.desk &&
             flow.desk.turns < (flow.plan.supervision?.maxTurns ?? 0) &&
@@ -174,6 +199,7 @@ export function TeamPanel({
   const answer = flow && request && <Respond flow={flow} request={request} />;
   if (!s) return answer ?? null;
   if (!plan.delivery) {
+    if (desk?.retryConsultAt && desk.consultError) return answer ?? null;
     if (!desk?.attention && (!desk?.pending?.signal?.kind || flow?.status !== "active" || desk.retryConsultAt)) return null;
     return <div className="br-gate">
       {desk.attention ? answer : desk.pending && <LoadingStatus>{t(desk.pending.signal.kind)}</LoadingStatus>}
@@ -188,7 +214,7 @@ export function TeamPanel({
     <div className="br-team">
       {!!s.patrolCount && <p>{t("patrol")} · {desk?.patrols ?? 0}/{s.patrolCount} · {s.patrolMinutes} {t("minutes")}
         {desk?.patrolAt && <> · {new Date(desk.patrolAt).toLocaleString(lang)}</>}</p>}
-      {!!desk?.retryConsultAt && <p>{t("retryConsult")} · {new Date(desk.retryConsultAt).toLocaleString(lang)}</p>}
+      {!!desk?.retryConsultAt && !desk.consultError && <p>{t("retryConsult")} · {new Date(desk.retryConsultAt).toLocaleString(lang)}</p>}
       {s.criteria.some(c => c.kind === "explore") && s.companions.some(c => c.plan.delivery?.uiRuntime === "node_start") && <p>{t("scenario")}</p>}
       {s.delayMinutes > 0 && (
         <p>
@@ -295,7 +321,7 @@ export function TeamPanel({
           ))}</ol>
         </details>
       )}
-      {desk?.pending && !desk.attention && flow?.status === "active" && (
+      {desk?.pending && !desk.attention && !desk.retryConsultAt && flow?.status === "active" && (
         <LoadingStatus>{t(desk.pending.signal.kind)}</LoadingStatus>
       )}
       {answer}

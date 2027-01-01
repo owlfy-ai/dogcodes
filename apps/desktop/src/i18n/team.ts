@@ -29,7 +29,10 @@ const labels: Record<string, [string, string]> = {
   scheduled: ["启动时间", "Scheduled for"],
   delay: ["延迟启动", "Start delay"],
   patrol:["周期复验","Scheduled verification"],
-  retryConsult:["协调 Agent 暂不可用，自动重试时间","Coordinator unavailable. Retrying at"],
+  retryConsult:["自动重试时间","Retrying at"],
+  coordinator: ["协调 Agent", "Coordinator"],
+  coordination_tool_denied: ["协调时请求了未获授权的工具或权限，调用已中止。", "The coordinator requested a tool or permission outside its allowed scope."],
+  coordination_model_unavailable: ["所选模型或推理强度不可用。请检查 Agent 的模型设置。", "The selected model or reasoning effort is unavailable. Check the agent’s model settings."],
   scenario:["将重启已验收的关联 Node 服务，各端共享临时测试数据。","Approved Node services will restart with shared temporary test data."],
   waiting: ["等待中", "Waiting"],
   linked: [
@@ -55,8 +58,8 @@ const labels: Record<string, [string, string]> = {
   failed: ["分析失败原因", "Diagnosing failure"],
   acceptance: ["核验验收证据", "Verifying acceptance"],
   coordinator_unavailable: [
-    "协调助手暂时不可用，请检查登录状态后回复重试。",
-    "Check the coordinator login, then reply to retry.",
+    "协调失败，未记录具体原因。可回复重试。",
+    "Coordination failed without a recorded reason. Reply to retry.",
   ],
   coordinator_quota_exhausted: [
     "编排助手额度已用尽，无法自动续跑。",

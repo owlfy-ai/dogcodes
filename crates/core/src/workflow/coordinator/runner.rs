@@ -3,7 +3,7 @@ use crate::{
     Core,
     workflow::{self, BotProfile, Change, bot::clip, delivery::Step, runtime::OrchestratorRuntime},
 };
-use agent_protocol::workflow::{Action, Directive, Phase, Signal, Status, Workflow};
+use agent_protocol::workflow::{Action, ConsultError, Directive, Phase, Signal, Status, Workflow};
 use chrono::Utc;
 use serde_json::json;
 use std::{sync::Arc, time::Duration};
@@ -17,6 +17,139 @@ fn change(event: Event) -> Change {
 fn attention(reason: &str) -> Event {
     Event::Escalate {
         reason: reason.to_owned(),
+    }
+}
+
+fn consult_reason(error: &crate::CoreError) -> String {
+    use crate::CoreError;
+    use driver_api::failure;
+    use redaction::{DeterministicRedactor, SecretRedactor};
+
+    let raw = match error {
+        CoreError::CapabilityUnavailable(reason)
+        | CoreError::InvalidArgument(reason)
+        | CoreError::ResourceExhausted(reason) => reason.clone(),
+        CoreError::DriverUnavailable(_) => {
+            return failure::user_message("driver_unavailable").into();
+        }
+        CoreError::Driver(driver) => failure::turn_failed_reason(driver),
+        _ => error.to_string(),
+    };
+    let lower = raw.to_lowercase();
+    if [
+        "enospc",
+        "no space left on device",
+        "disk full",
+        "disk is full",
+        "diskfull",
+        "os error 28",
+        "磁盘空间不足",
+    ]
+    .iter()
+    .any(|marker| lower.contains(marker))
+    {
+        return "backendText.installDiskFull".into();
+    }
+    match raw.as_str() {
+        "backendText.m8d6fff46" => return "coordination_tool_denied".into(),
+        "backendText.m3a5af778" => return failure::user_message("interrupted").into(),
+        "orchestrator model or effort unavailable" => {
+            return "coordination_model_unavailable".into();
+        }
+        code if code
+            .strip_prefix("backendText.")
+            .is_some_and(|key| key.bytes().all(|b| b.is_ascii_alphanumeric())) =>
+        {
+            return raw;
+        }
+        _ => {}
+    }
+    let (kind, detail) = failure::split_turn_failure(&raw);
+    // Persist only a bounded, redacted diagnostic, never a prompt or a worker report.
+    let detail = detail.map(|text| {
+        // A driver can append request headers or query parameters to its error.
+        let lower = text.to_ascii_lowercase();
+        let end = ["token=", "token:", "cookie:", "authorization:"]
+            .iter()
+            .filter_map(|key| lower.find(key))
+            .min()
+            .unwrap_or(text.len());
+        clip(&DeterministicRedactor.redact(text[..end].trim()).text, 384)
+    });
+    failure::turn_failure_text(kind.unwrap_or("unknown"), detail.as_deref())
+}
+
+#[test]
+fn consultation_diagnostics_distinguish_disk_auth_and_transport_and_redact_secrets() {
+    use crate::CoreError::CapabilityUnavailable;
+    let reason = |message: &str| consult_reason(&CapabilityUnavailable(message.into()));
+    for message in [
+        "ENOSPC",
+        "database or disk is full",
+        "No space left on device (os error 28)",
+    ] {
+        assert_eq!(reason(message), "backendText.installDiskFull");
+    }
+    assert_eq!(
+        reason("authentication_failed"),
+        "backendText.authenticationFailed"
+    );
+    let problem = reason(&driver_api::failure::with_detail(
+        "agent_connection_failed",
+        "connection reset, token=privateValue123",
+    ));
+    assert!(problem.contains("agentConnectionLost") && problem.contains("connection reset"));
+    assert!(!problem.contains("privateValue123"));
+    assert_eq!(reason("backendText.m8d6fff46"), "coordination_tool_denied");
+    assert_eq!(reason("backendText.m83f9c5d0"), "backendText.m83f9c5d0");
+}
+
+fn consultation_result(
+    w: &Workflow,
+    ticket: u64,
+    at: i64,
+    answer: std::result::Result<Result<Option<Directive>>, tokio::time::error::Elapsed>,
+    usage: &[serde_json::Value],
+) -> Event {
+    let desk = w.desk.as_ref().expect("leased coordinator");
+    if at >= desk.deadline {
+        return attention("coordination_deadline");
+    }
+    let (reason, transient) = match answer {
+        Ok(Ok(decision)) => return checked_decision(w, ticket, decision, at),
+        Ok(Err(crate::CoreError::Driver(driver_api::DriverError::QuotaExhausted {
+            resets_at_unix,
+        }))) => {
+            return Event::CoordinatorQuota {
+                ticket,
+                resets_at_unix,
+            };
+        }
+        Ok(Err(error)) => (
+            consult_reason(&error),
+            matches!(error, crate::CoreError::CapabilityUnavailable(_)),
+        ),
+        Err(_) => (
+            driver_api::failure::user_message("agent_timeout").into(),
+            true,
+        ),
+    };
+    let model = usage
+        .last()
+        .and_then(|row| row["usage"]["models"].as_array())
+        .and_then(|models| models.last())
+        .and_then(|model| model.as_str())
+        .filter(|model| super::valid(model, 512))
+        .map(str::to_owned);
+    Event::ConsultFailed {
+        ticket,
+        error: ConsultError { reason, model },
+        retry: transient
+            && desk.consult_failures < 2
+            && w.plan
+                .supervision
+                .as_ref()
+                .is_some_and(|p| desk.turns < p.max_turns),
     }
 }
 
@@ -384,20 +517,9 @@ impl Core {
                         let Ok(now)=core.workflow(id).await else{break};
                         if now.version!=snapshot.version {break}
                         let at = Utc::now().timestamp_millis();
-                        let event = if now.desk.as_ref().is_some_and(|d| at >= d.deadline) {
-                            attention("coordination_deadline")
-                        } else if let Ok(Ok(decision)) = answer {
-                            checked_decision(&now, ticket, decision, at)
-                        } else if let Ok(Err(crate::CoreError::Driver(driver_api::DriverError::QuotaExhausted{resets_at_unix})))=answer {
-                            Event::CoordinatorQuota{ticket,resets_at_unix}
-                        } else if matches!(answer,Err(_)|Ok(Err(crate::CoreError::CapabilityUnavailable(_)))) && now.desk.as_ref().is_some_and(|s|s.consult_failures<2 && now.plan.supervision.as_ref().is_some_and(|p|s.turns<p.max_turns)) {
-                            Event::RetryConsult
-                        } else {
-                            attention("coordinator_unavailable")
-                        };
-                        // Atomically associate telemetry with this receipt. It never enters
-                        // the plan fingerprint, model context, or reducer state.
+                        // Keep usage off the plan and out of subsequent model prompts.
                         let usage = std::mem::take(&mut *meter.lock().expect("consult usage"));
+                        let event = consultation_result(&now, ticket, at, answer, &usage);
                         if let Ok(mut request) = Self::workflow_request(id, now.version, change(event), None) {
                             if !usage.is_empty() {
                                 request.events[0].vendor_extensions = Some(json!({"leadUsage":usage}));
@@ -445,6 +567,12 @@ impl Core {
         };
         if w.finished() || matches!(w.status, Status::Paused | Status::Cancelling) {
             return Ok(None);
+        }
+        // Reconcile old snapshots too, without changing the meaning of historical Settled events.
+        if let Some(ticket) = super::obsolete_ticket(w) {
+            self.record_coordination(w, Event::ExpireWake { ticket })
+                .await?;
+            return Ok(Some(true));
         }
         // Leave unrelated reports queued until the user resumes the stopped step.
         if w.occupied() == 0

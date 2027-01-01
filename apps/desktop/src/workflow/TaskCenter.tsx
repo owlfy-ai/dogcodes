@@ -99,7 +99,6 @@ export function TaskCenter({
   const [open, setOpen] = useState(false);
   type Gate = { paused: boolean; version: number };
   const [gate, setGate] = useState<Gate>();
-  const zh = lang.startsWith("zh");
   useEffect(() => setGate(undefined), [request]);
   useEffect(() => {
     if (!open) return;
@@ -134,16 +133,16 @@ export function TaskCenter({
   }
   function upstreamLabel(w: Workflow) {
     if (!w.plan.upstream?.length) return;
-    if (w.acceptedInputs?.length) return zh ? "已收到上游成果" : "Inputs received";
+    if (w.acceptedInputs?.length) return a.inputsReceived;
     for (const s of w.plan.upstream) {
       const source = rows.find((r) => r.id === s.source);
       if (!source) continue;
       if (source.status === "cancelled" || source.status === "cancelling")
-        return zh ? "上游已停止" : "Source stopped";
-      if (source.plan.revision !== s.revision) return zh ? "上游版本已变化" : "Source revision changed";
-      if (source.status === "needs_attention") return zh ? "上游需要处理" : "Source needs attention";
+        return a.sourceStopped;
+      if (source.plan.revision !== s.revision) return a.sourceChanged;
+      if (source.status === "needs_attention") return a.sourceNeedsAttention;
     }
-    return zh ? "等待上游验收" : "Waiting for verification";
+    return a.waitingForVerification;
   }
   const [query, search] = useState("");
   const [busy, setBusy] = useState(false);
@@ -245,13 +244,9 @@ export function TaskCenter({
                   className="bot-plain"
                   disabled={busy}
                   onClick={toggleDispatch}
-                  data-tooltip={
-                    zh
-                      ? "仅影响此 Bot。运行中的步骤会继续，已停止的任务不会重启。"
-                      : "Only this Bot. Running steps continue. Stopped tasks stay stopped."
-                  }
+                  data-tooltip={a.dispatchHint}
                 >
-                  {gate.paused ? (zh ? "恢复派发" : "Resume dispatch") : zh ? "暂停派发" : "Pause dispatch"}
+                  {gate.paused ? a.resumeDispatch : a.pauseDispatch}
                 </button>
               )}
               <button className="bot-plain" aria-label={a.dismiss} onClick={close}>
@@ -260,7 +255,7 @@ export function TaskCenter({
             </header>
             {gate?.paused && (
               <small className="bot-gate-note" role="status">
-                {zh ? "已暂停新派发，运行中的步骤会继续。" : "New dispatches paused. Running steps continue."}
+                {a.dispatchPaused}
               </small>
             )}
             <input

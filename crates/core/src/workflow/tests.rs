@@ -866,6 +866,109 @@ fn device_grants_are_explicit_and_old_plan_wire_format_is_stable() {
 }
 
 #[test]
+fn coordinator_expires_only_the_finished_workers_pending_request() {
+    use agent_protocol::workflow::{ConsultError, Signal};
+    use coordinator::Event;
+    let change = |event| Change::Coordination { event };
+    let mut running = start(supervised());
+    step(
+        &mut running,
+        Change::Delivery {
+            step: delivery::Step::Prepared {
+                directory: std::env::temp_dir().to_string_lossy().into_owned(),
+            },
+        },
+    );
+    launch(&mut running, "a");
+    let task = running.current("a").unwrap().task_id.clone();
+    for signal in [
+        Signal::Question {
+            node: "a".into(),
+            task: task.clone(),
+            serial: 1,
+            text: "disk full".into(),
+            purpose: None,
+            to: None,
+        },
+        Signal::Stalled {
+            node: "a".into(),
+            task: task.clone(),
+            sequence: 10,
+        },
+    ] {
+        let mut w = running.clone();
+        step(&mut w, change(Event::Wake { signal }));
+        let ticket = w.version;
+        step(&mut w, change(Event::Lease));
+        let expire = change(Event::ExpireWake { ticket });
+        let error = ConsultError {
+            model: Some("model".into()),
+            reason: "backendText.installDiskFull".into(),
+        };
+        for event in [
+            Event::ConsultFailed {
+                ticket,
+                retry: true,
+                error: error.clone(),
+            },
+            Event::ConsultFailed {
+                ticket,
+                retry: false,
+                error,
+            },
+            Event::Escalate {
+                reason: "coordinator_unavailable".into(),
+            },
+            Event::Decide {
+                ticket,
+                decision: serde_json::from_value(
+                    serde_json::json!({"action":"ask_user","summary":"Free disk space"}),
+                )
+                .unwrap(),
+                message_ids: Default::default(),
+            },
+        ] {
+            let mut pending = w.clone();
+            step(&mut pending, change(event));
+            assert!(apply(Some(pending.clone()), pending.id.clone(), expire.clone(), 2).is_err());
+            let done = success(&pending, "a");
+            step(&mut pending, done);
+            let mut saved: Workflow =
+                serde_json::from_slice(&serde_json::to_vec(&pending).unwrap()).unwrap();
+            assert!(
+                apply(
+                    Some(saved.clone()),
+                    saved.id.clone(),
+                    change(Event::ExpireWake { ticket: ticket + 1 }),
+                    2
+                )
+                .is_err()
+            );
+            step(&mut saved, expire.clone());
+            let desk = saved.desk.as_ref().unwrap();
+            assert_eq!(saved.status, Status::Active);
+            assert!(!coordinator::held(&saved));
+            assert!(
+                !desk.leased && desk.retry_consult_at.is_none() && desk.consult_error.is_none()
+            );
+            assert_eq!(desk.consult_failures, 0);
+            assert_eq!(desk.turns, 1);
+            assert!(!desk.seen.contains(&task));
+            assert_eq!(pending.attempts, saved.attempts);
+        }
+        step(
+            &mut w,
+            change(Event::Escalate {
+                reason: "coordination_deadline".into(),
+            }),
+        );
+        let done = success(&w, "a");
+        step(&mut w, done);
+        assert!(apply(Some(w.clone()), w.id, expire, 2).is_err());
+    }
+}
+
+#[test]
 fn coordinator_backoff_survives_replay_and_rejects_stale_leases() {
     use agent_protocol::workflow::Signal;
     use coordinator::Event;

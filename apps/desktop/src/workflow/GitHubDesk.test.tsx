@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { beforeEach, afterEach, it, expect, vi } from "vitest";
 import type { CoreClient } from "@dogcodes/protocol";
 import { GitHubDesk } from "./GitHubDesk";
-import { setGlobalResolvedLanguage } from "../i18n";
+import { I18nProvider, setGlobalResolvedLanguage } from "../i18n";
 
 let root: Root;
 let host: HTMLDivElement;
@@ -112,6 +112,21 @@ it("hides merge for drafts and opens linked work from the queue", async () => {
   await click("我的待办");
   await click("Ship");
   expect(open).toHaveBeenCalledWith(null, "wf");
+});
+
+it("shows localized check results and actions in English", async () => {
+  const { client, open } = fixture();
+  await act(async () =>
+    root.render(
+      <I18nProvider language="en">
+        <GitHubDesk client={client} openBot={open} />
+      </I18nProvider>,
+    ),
+  );
+  await click("Pull Requests");
+  await click("Draft");
+  expect(host.textContent).toContain("CI Passed");
+  expect(host.textContent).toContain("Back to list");
 });
 
 it("pins both revisions for a confirmed merge and never merges just by opening the dialog", async () => {

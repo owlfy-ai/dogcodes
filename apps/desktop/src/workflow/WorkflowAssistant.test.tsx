@@ -1234,6 +1234,55 @@ it.each([false, true])("keeps quota wait and recovery in the graph (restored=%s)
   if (restored) expect(history?.textContent).toMatch(/额度已用尽.*Claude Code → Codex.*已恢复主助手/);
 });
 
+it.each([true, false])("shows the actual coordinator and disk failure on the task card (expanded %s)", async expanded => {
+  const { flow, add, render, brief } = inlineRun(true);
+  flow.status = "needs_attention";
+  flow.plan.supervision = { executor: flow.plan.nodes[0].executor, model: "primary-only", maxTurns: 24 } as Plan["supervision"];
+  flow.desk = {
+    pending: { ticket: 3, revision: 1, coordinator: flow.plan.nodes[2].executor, signal: { kind: "question" } },
+    consultError: { model: "gpt-6.3-astra", reason: "backendText.installDiskFull" },
+    attention: "coordinator_unavailable", deadline: Date.now() + 60000, startAt: 1, turns: 3, approved: null, imports: [], history: [],
+  };
+  add("workflow.started", { workflowId: flow.id });
+  await (expanded ? render() : brief());
+  const alert = host.querySelector('.br-team-answer [role="alert"]')?.textContent;
+  expect(alert).toContain("协调 Agent · Codex · gpt-6.3-astra");
+  expect(alert).toContain("磁盘空间不足");
+  expect(alert).not.toContain("primary-only");
+  expect(alert).not.toContain("登录");
+  expect(host.querySelector('.br-team-answer input')).not.toBeNull();
+});
+
+it("shows a localized retry reason without borrowing the primary model for a takeover", async () => {
+  const { flow, add, brief } = inlineRun(true);
+  flow.plan.supervision = { executor: flow.plan.nodes[0].executor, model: "primary-only" } as Plan["supervision"];
+  flow.desk = {
+    pending: { ticket: 3, revision: 1, coordinator: flow.plan.nodes[2].executor, signal: { kind: "reports" } },
+    consultError: { model: null, reason: "backendText.m83f9c5d0" }, retryConsultAt: Date.now() + 30000,
+    attention: null, deadline: Date.now() + 60000, startAt: 1, turns: 3, approved: null, imports: [], history: [],
+  };
+  add("workflow.started", { workflowId: flow.id });
+  await brief();
+  const status = host.querySelector('.br-team-answer[role="status"]')?.textContent;
+  expect(status).toContain("Codex · 默认模型");
+  expect(status).toContain("尚未就绪");
+  expect(status).toContain("自动重试时间");
+  expect(host.querySelector(".br-team-answer form")).toBeNull();
+});
+
+it("uses the configured model for older failures without guessing a login problem", async () => {
+  const { flow, add, brief } = inlineRun(true);
+  flow.status = "needs_attention";
+  flow.plan.supervision = { executor: flow.plan.nodes[2].executor, model: "lead-model" } as Plan["supervision"];
+  flow.desk = { pending: null, attention: "coordinator_unavailable", deadline: 100, startAt: 1, turns: 2, approved: null, imports: [], history: [] };
+  add("workflow.started", { workflowId: flow.id });
+  await brief();
+  const alert = host.querySelector('.br-team-answer [role="alert"]')?.textContent;
+  expect(alert).toContain("Codex · lead-model");
+  expect(alert).toContain("未记录具体原因");
+  expect(alert).not.toContain("登录");
+});
+
 it("does not report a later consultation retry as another quota wait", async () => {
   const { flow, add, render } = inlineRun(true);
   const primary = flow.plan.nodes[0].executor;

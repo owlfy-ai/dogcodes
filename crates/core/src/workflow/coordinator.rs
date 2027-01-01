@@ -4,8 +4,8 @@
 use super::{delivery, invalid, scheduler};
 use crate::CoreError;
 use agent_protocol::workflow::{
-    Access, Action, Desk, Directive, Edit, Node, NodeKind, Phase, Plan, Receipt, Signal, Status,
-    Supervision, Wake, Workflow,
+    Access, Action, ConsultError, Desk, Directive, Edit, Node, NodeKind, Phase, Plan, Receipt,
+    Signal, Status, Supervision, Wake, Workflow,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -55,6 +55,14 @@ pub enum Event {
     },
     Patrol,
     RetryConsult,
+    ConsultFailed {
+        ticket: u64,
+        error: ConsultError,
+        retry: bool,
+    },
+    ExpireWake {
+        ticket: u64,
+    },
     CoordinatorQuota {
         ticket: u64,
         resets_at_unix: Option<i64>,
@@ -81,13 +89,16 @@ impl Event {
             Self::Decide { decision, .. } if decision.action == Action::AskUser => {
                 "workflow.question"
             }
-            Self::Decide { .. } => "workflow.coordinated",
-            Self::Escalate { .. } => "workflow.escalated",
+            Self::Decide { .. } | Self::ExpireWake { .. } => "workflow.coordinated",
+            Self::Escalate { .. } | Self::ConsultFailed { retry: false, .. } => {
+                "workflow.escalated"
+            }
             Self::Resolve { .. } => "workflow.answered",
             Self::Patrol => "workflow.patrol",
-            Self::AwaitQuota { .. } | Self::CoordinatorQuota { .. } | Self::RetryConsult => {
-                "workflow.retry_consult"
-            }
+            Self::AwaitQuota { .. }
+            | Self::CoordinatorQuota { .. }
+            | Self::RetryConsult
+            | Self::ConsultFailed { retry: true, .. } => "workflow.retry_consult",
             Self::RecoverCheck | Self::Recheck | Self::ResumeTest { .. } => "workflow.recheck",
         }
     }
@@ -109,6 +120,7 @@ pub(super) fn create(s: &Supervision, at: i64) -> Desk {
         worker_returns: BTreeMap::new(),
         quota_blocks: vec![],
         consult_failures: 0,
+        consult_error: None,
         recovered_check: None,
         resumed_round: None,
         failures: 0,
@@ -656,10 +668,52 @@ fn next_coordinator<'a>(
         .expect("primary coordinator")
 }
 
+// Only requests for a live worker expire. Reports and failure decisions are
+// deliberately about finished attempts. Keep independent limits and holds.
+fn obsolete_ticket(w: &Workflow) -> Option<u64> {
+    let desk = w.desk.as_ref()?;
+    let wake = desk.pending.as_ref()?;
+    let (node, task) = match &wake.signal {
+        Signal::Question { node, task, .. } | Signal::Stalled { node, task, .. } => (node, task),
+        _ => return None,
+    };
+    if let Some(reason) = desk.attention.as_deref()
+        && !matches!(
+            reason,
+            "coordinator_unavailable" | "coordinator_quota_exhausted" | "decision_invalid"
+        )
+        && !desk.history.last().is_some_and(|receipt| {
+            receipt.wake.ticket == wake.ticket
+                && receipt.decision.action == Action::AskUser
+                && receipt.decision.summary == reason
+        })
+    {
+        return None;
+    }
+    w.attempts
+        .get(node)?
+        .iter()
+        .any(|a| &a.task_id == task && !a.phase.active())
+        .then_some(wake.ticket)
+}
+
 pub(super) fn apply(w: &mut Workflow, event: Event, at: i64) -> Result<()> {
     let bad = || invalid("stale coordination event");
     if matches!(w.status, Status::Paused | Status::Cancelling) {
         return Err(bad());
+    }
+    if let Event::ExpireWake { ticket } = event {
+        if obsolete_ticket(w) != Some(ticket) {
+            return Err(bad());
+        }
+        let desk = w.desk.as_mut().ok_or_else(bad)?;
+        desk.pending = None;
+        desk.attention = None;
+        desk.leased = false;
+        desk.retry_consult_at = None;
+        desk.consult_failures = 0;
+        desk.consult_error = None;
+        return Ok(());
     }
     // On restart only the check is repeatable. Never infer whether a worker
     // wrote files, granted permission, or finished a remote operation.
@@ -790,6 +844,23 @@ pub(super) fn apply(w: &mut Workflow, event: Event, at: i64) -> Result<()> {
                 desk.retry_consult_at = Some(next);
             }
         }
+        Event::ConsultFailed {
+            ticket,
+            error,
+            retry,
+        } if desk.leased
+            && desk.pending.as_ref().is_some_and(|p| p.ticket == ticket)
+            && desk.attention.is_none()
+            && desk.retry_consult_at.is_none()
+            && valid(&error.reason, 4096)
+            && error.model.as_deref().is_none_or(|model| valid(model, 512)) =>
+        {
+            desk.consult_error = Some(error);
+            if retry {
+                return apply(w, Event::RetryConsult, at);
+            }
+            desk.attention = Some("coordinator_unavailable".into());
+        }
         Event::RetryConsult
             if desk.pending.is_some()
                 && desk.leased
@@ -872,6 +943,7 @@ pub(super) fn apply(w: &mut Workflow, event: Event, at: i64) -> Result<()> {
                 return Err(bad());
             }
             desk.retry_consult_at = None;
+            desk.consult_error = None;
             let wake = desk.pending.as_mut().ok_or_else(bad)?;
             if desk.leased {
                 if desk.turns >= policy.max_turns {
@@ -1005,6 +1077,7 @@ pub(super) fn apply(w: &mut Workflow, event: Event, at: i64) -> Result<()> {
             }
             desk.consult_failures = 0;
             desk.retry_consult_at = None;
+            desk.consult_error = None;
             desk.replies.push(reply);
             desk.attention = None;
             desk.leased = false;

@@ -89,6 +89,7 @@ export interface Workflow {
     quotaBlocks?: {executor: ExecutorRef; at: number; until: number; ticket: number}[];
     publication?: {head:string;branch:string;repository?:string|null;pullRequest?:number|null};
     patrolAt?: number | null; patrols?: number; retryConsultAt?: number | null;
+    consultError?: { model: string | null; reason: string };
     deadline:number; startAt:number; pending:Wake|null; attention:string|null; turns:number; approved:string|null;
     imports:{id:string; head:string; summary:string}[]; observation?:{state:string; details:string}|null;
     history:{at:number; wake:Wake; decision:{

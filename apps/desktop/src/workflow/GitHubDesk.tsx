@@ -6,6 +6,7 @@ import type { CoreClient } from "@dogcodes/protocol";
 import { TabBar } from "../TabBar";
 import { LoadingStatus } from "../LoadingStatus";
 import { useLoadingVisibility } from "../useLoadingVisibility";
+import { githubDeskCopy } from "../i18n/githubDesk";
 import { useI18n } from "../i18n";
 import { botRequest } from "./BotNavigation";
 import Markdown from "react-markdown";
@@ -81,39 +82,10 @@ type Props = {
 };
 
 export function GitHubDesk({ client, project, openBot }: Props) {
-  const zh = useI18n().resolvedLanguage.startsWith("zh");
+  const copy = githubDeskCopy(useI18n().resolvedLanguage);
   function state(value?: string) {
-    if (!value || !zh) return value;
-    const names: Record<string, string> = {
-      active: "执行中",
-      paused: "已暂停",
-      needs_attention: "待处理",
-      needsAttention: "待处理",
-      cancelling: "停止中",
-      cancelled: "已停止",
-      completed: "已完成",
-      pending: "等待检查",
-      feedback: "收到反馈",
-      handled: "已交给 Bot",
-      limit: "已达返工上限",
-      green: "检查通过",
-      changed: "版本或授权已变化",
-      closed: "已关闭",
-      stopped: "已停止",
-      attention: "需要处理",
-      OPEN: "进行中",
-      CLOSED: "已关闭",
-      MERGED: "已合并",
-      CHANGES_REQUESTED: "需要修改",
-      APPROVED: "已批准",
-      REVIEW_REQUIRED: "等待审查",
-      SUCCESS: "通过",
-      FAILURE: "失败",
-      ERROR: "出错",
-      EXPECTED: "等待运行",
-      PENDING: "进行中",
-    };
-    return names[value] ?? value;
+    const names: Record<string, string> = copy.status;
+    return value && Object.hasOwn(names, value) ? names[value] : value;
   }
   const [connection, connect] = useState<Connection>();
   const [repoId, setRepo] = useState(project);
@@ -127,7 +99,7 @@ export function GitHubDesk({ client, project, openBot }: Props) {
   const [patch, setPatch] = useState<string>();
   const [busy, wait] = useState(false);
   const [loading, load] = useState(true);
-  const [error, fail] = useState("");
+  const [error, fail] = useState<"" | "unavailable" | "unconfirmed">("");
   const [revision, refresh] = useState(0);
   const [bots, setBots] = useState<Bot[]>([]);
   const [bot, setBot] = useState<string | null>(null);
@@ -138,9 +110,6 @@ export function GitHubDesk({ client, project, openBot }: Props) {
   const todo = tab === "todo";
   const spinner = useLoadingVisibility(loading);
   const detailsLoading = useLoadingVisibility(Boolean(selected && !detail && !error));
-  const unavailable = zh
-    ? "未能读取 GitHub，请检查账号和仓库权限。"
-    : "GitHub unavailable. Check your account and repository access.";
   function request<T>(request: object) {
     return botRequest(client, bot)<T>({ type: "github", request });
   }
@@ -168,7 +137,7 @@ export function GitHubDesk({ client, project, openBot }: Props) {
         setRepo((old) => old ?? data.projects[0]?.projectId);
       })
       .catch(() => {
-        if (live) fail(unavailable);
+        if (live) fail("unavailable");
       })
       .finally(() => {
         if (live) load(false);
@@ -208,7 +177,7 @@ export function GitHubDesk({ client, project, openBot }: Props) {
     ).then((results) => {
       if (!live) return;
       const pages = results.flatMap((r) => (r.status === "fulfilled" ? [r.value] : []));
-      if (pages.length !== results.length) fail(unavailable);
+      if (pages.length !== results.length) fail("unavailable");
       show(pages.flatMap((p) => p.items));
       next(pages.some((p) => p.more));
       load(false);
@@ -228,7 +197,7 @@ export function GitHubDesk({ client, project, openBot }: Props) {
         if (live) view(v);
       })
       .catch(() => {
-        if (live) fail(unavailable);
+        if (live) fail("unavailable");
       });
     return () => {
       live = false;
@@ -245,7 +214,7 @@ export function GitHubDesk({ client, project, openBot }: Props) {
         const current = await request<Item>({ action: "item", projectId, repository, number });
         if (live) view(current);
       } catch {
-        if (live) fail(unavailable);
+        if (live) fail("unavailable");
       }
     }, 90000);
     return () => {
@@ -262,7 +231,7 @@ export function GitHubDesk({ client, project, openBot }: Props) {
         if (live) setQueue(q);
       })
       .catch(() => {
-        if (live) fail(unavailable);
+        if (live) fail("unavailable");
       });
     return () => {
       live = false;
@@ -280,16 +249,16 @@ export function GitHubDesk({ client, project, openBot }: Props) {
     try {
       await run();
     } catch {
-      fail(zh ? "操作未确认，请刷新后核对最新状态。" : "Action not confirmed. Refresh to check status.");
+      fail("unconfirmed");
     } finally {
       wait(false);
     }
   }
   const labels = {
-    handoff: zh ? "交给 Bot" : "Send to Bot",
-    watch: zh ? "监听并自动修复" : "Watch and repair",
-    merge: zh ? "合并 PR" : "Merge PR",
-    update_pr: zh ? "推送修复" : "Push fix",
+    handoff: copy.handoff,
+    watch: copy.watch,
+    merge: copy.merge,
+    update_pr: copy.update_pr,
   };
   function ask(button: HTMLElement, kind: NonNullable<typeof confirm>) {
     trigger.current = button;
@@ -345,11 +314,7 @@ export function GitHubDesk({ client, project, openBot }: Props) {
     <section className="workspace remote-page gh-desk" aria-label="GitHub">
       <div className="remote-page-content">
         <div className="page-intro">
-          <p>
-            {zh
-              ? "查看项目的 Issue 和 PR，交给 Bot 处理并跟进结果。"
-              : "Browse issues and pull requests, delegate to a Bot and follow delivery."}
-          </p>
+          <p>{copy.intro}</p>
           <div className="page-intro-actions">
             {connection?.login && <span className="page-row-meta">@{connection.login}</span>}
             <PageButton icon="refresh"
@@ -360,7 +325,7 @@ export function GitHubDesk({ client, project, openBot }: Props) {
                 refresh((v) => v + 1);
               }}
             >
-              {zh ? "刷新" : "Refresh"}
+              {copy.refresh}
             </PageButton>
           </div>
         </div>
@@ -369,9 +334,9 @@ export function GitHubDesk({ client, project, openBot }: Props) {
           <TabBar
             label="GitHub"
             items={[
-              { id: "issues", label: "Issues" },
-              { id: "pulls", label: "Pull Requests" },
-              { id: "todo", label: zh ? "我的待办" : "My work" },
+              { id: "issues", label: copy.issues },
+              { id: "pulls", label: copy.pulls },
+              { id: "todo", label: copy.myWork },
             ]}
             selected={tab}
             onSelect={(id) => {
@@ -389,7 +354,7 @@ export function GitHubDesk({ client, project, openBot }: Props) {
                 <SelectField
                   compact
                   disabled={busy || todo}
-                  aria-label={zh ? "仓库" : "Repository"}
+                  aria-label={copy.repository}
                   value={repoId ?? ""}
                   onChange={(id) => {
                     reset();
@@ -397,7 +362,7 @@ export function GitHubDesk({ client, project, openBot }: Props) {
                     go(1);
                   }}
                 >
-                  {!repo && <option value={repoId ?? ""}>{zh ? "选择仓库" : "Select repository"}</option>}
+                  {!repo && <option value={repoId ?? ""}>{copy.chooseRepository}</option>}
                   {connection?.projects.map((p) => (
                     <option key={p.projectId} value={p.projectId}>
                       {p.repository} · {p.name}
@@ -411,7 +376,7 @@ export function GitHubDesk({ client, project, openBot }: Props) {
         </div>
         {error && !confirm && (
           <p role="alert" className="page-alert">
-            {error}
+            {copy[error]}
           </p>
         )}
         {!connection?.login && connection ? (
@@ -419,24 +384,16 @@ export function GitHubDesk({ client, project, openBot }: Props) {
             <span className="page-empty-icon">
               <SidebarNavIcon kind="github" />
             </span>
-            <strong>{zh ? "连接 GitHub 账号" : "Connect GitHub"}</strong>
-            <p>
-              {zh
-                ? "在终端运行 gh auth login 登录后，点击刷新。"
-                : "Run gh auth login in Terminal, then refresh."}
-            </p>
+            <strong>{copy.connect}</strong>
+            <p>{copy.loginHint}</p>
           </div>
         ) : connection && !repo && !todo ? (
           <div className="page-empty">
             <span className="page-empty-icon">
               <SidebarNavIcon kind="github" />
             </span>
-            <strong>{zh ? "未关联 GitHub 仓库" : "No linked repository"}</strong>
-            <p>
-              {zh
-                ? "添加一个 GitHub 项目，或选择已配置 GitHub origin 的本地项目。"
-                : "Add a GitHub project or select one with a GitHub origin."}
-            </p>
+            <strong>{copy.noRepository}</strong>
+            <p>{copy.repositoryHint}</p>
           </div>
         ) : (
           <div className="gh-grid" data-detail={!!selected}>
@@ -444,7 +401,7 @@ export function GitHubDesk({ client, project, openBot }: Props) {
               {todo && page === 1 && queue.length > 0 && (
                 <div className="page-section">
                   <div className="page-section-header">
-                    <h2>{zh ? "Bot 任务" : "Bot tasks"}</h2>
+                    <h2>{copy.botTasks}</h2>
                     <span className="page-count">{queue.length}</span>
                   </div>
                   <div className="page-list">
@@ -459,7 +416,7 @@ export function GitHubDesk({ client, project, openBot }: Props) {
                           <span className="page-row-title">{j.goal}</span>
                           <span className="page-row-meta">
                             {j.repository} #{j.number} ·{" "}
-                            {j.ready ? (zh ? "待确认交付" : "Review delivery") : state(j.state)}
+                            {j.ready ? copy.reviewDelivery : state(j.state)}
                           </span>
                         </span>
                       </button>
@@ -469,19 +426,7 @@ export function GitHubDesk({ client, project, openBot }: Props) {
               )}
               <div className="page-section">
                 <div className="page-section-header">
-                  <h2>
-                    {todo
-                      ? zh
-                        ? "需要关注"
-                        : "For you"
-                      : closed
-                        ? zh
-                          ? "已关闭"
-                          : "Closed"
-                        : zh
-                          ? "进行中"
-                          : "Open"}
-                  </h2>
+                  <h2>{todo ? copy.forYou : closed ? copy.closed : copy.open}</h2>
                   {!loading && list.length > 0 && (
                     <span className="page-count">
                       {list.length}
@@ -499,7 +444,7 @@ export function GitHubDesk({ client, project, openBot }: Props) {
                         setClosed(!closed);
                       }}
                     >
-                      {closed ? (zh ? "查看进行中" : "Show open") : zh ? "查看已关闭" : "Show closed"}
+                      {closed ? copy.showOpen : copy.showClosed}
                     </PageButton>
                   )}
                 </div>
@@ -510,26 +455,8 @@ export function GitHubDesk({ client, project, openBot }: Props) {
                     <span className="page-empty-icon">
                       <SidebarNavIcon kind="github" />
                     </span>
-                    <strong>
-                      {todo
-                        ? zh
-                          ? "暂无待办"
-                          : "Nothing to review"
-                        : more
-                          ? zh
-                            ? "本页暂无事项"
-                            : "Nothing on this page"
-                          : zh
-                            ? "暂无匹配项"
-                            : "No matching items"}
-                    </strong>
-                    {todo && (
-                      <p>
-                        {zh
-                          ? "这里显示分配给你的事项、你发起的 PR 和审查请求。"
-                          : "Assigned issues, authored pull requests and review requests appear here."}
-                      </p>
-                    )}
+                    <strong>{todo ? copy.emptyTodo : more ? copy.emptyPage : copy.noMatches}</strong>
+                    {todo && <p>{copy.todoHint}</p>}
                   </div>
                 ) : (
                   list.length > 0 && (
@@ -604,7 +531,7 @@ export function GitHubDesk({ client, project, openBot }: Props) {
                           go(page - 1);
                         }}
                       >
-                        {zh ? "上一页" : "Previous"}
+                        {copy.previous}
                       </PageButton>
                     )}
                     {more && (
@@ -615,7 +542,7 @@ export function GitHubDesk({ client, project, openBot }: Props) {
                           go(page + 1);
                         }}
                       >
-                        {zh ? "下一页" : "Next"}
+                        {copy.next}
                       </PageButton>
                     )}
                   </footer>
@@ -636,7 +563,7 @@ export function GitHubDesk({ client, project, openBot }: Props) {
                       fail("");
                     }}
                   >
-                    {zh ? "返回列表" : "Back to list"}
+                    {copy.back}
                   </PageButton>
                 </div>
                 {!detail ? (
@@ -645,16 +572,16 @@ export function GitHubDesk({ client, project, openBot }: Props) {
                   <>
                     <span className="page-badge" data-tone={detail.state === "OPEN" ? "ok" : undefined}>
                       {state(detail.state)}
-                      {detail.isDraft ? (zh ? " · 草稿" : " · Draft") : ""}
+                      {detail.isDraft ? copy.draft : ""}
                     </span>
                     <h2>{detail.title}</h2>
                     {detail.headRefOid && (
                       <div className="page-row-meta gh-review-meta">
-                        <span>CI {state(detail.ci) ?? (zh ? "暂无结果" : "No results")}</span>
+                        <span>CI {state(detail.ci) ?? copy.noResults}</span>
                         {detail.reviewDecision && <span>{state(detail.reviewDecision)}</span>}
                         {!!detail.unresolved && (
                           <span>
-                            {zh ? `${detail.unresolved} 条讨论待处理` : `Unresolved threads · ${detail.unresolved}`}
+                            {copy.unresolved(detail.unresolved)}
                           </span>
                         )}
                         <span>
@@ -668,7 +595,7 @@ export function GitHubDesk({ client, project, openBot }: Props) {
                           disabled={busy}
                           onClick={() => openBot(bot, detail.job?.workflowId)}
                         >
-                          {zh ? "查看 Bot 任务" : "Open Bot task"} {state(detail.job.state)}
+                          {copy.openBotTask} {state(detail.job.state)}
                         </PageButton>
                       ) : (
                         detail.state === "OPEN" && (
@@ -698,7 +625,7 @@ export function GitHubDesk({ client, project, openBot }: Props) {
                                 })
                               }
                             >
-                              {zh ? "停止监听" : "Stop watching"}
+                              {copy.stopWatching}
                             </PageButton>
                           ) : (
                             <PageButton
@@ -743,13 +670,13 @@ export function GitHubDesk({ client, project, openBot }: Props) {
                             )
                           }
                         >
-                          {patch !== undefined ? (zh ? "收起" : "Hide") : zh ? "查看改动" : "View diff"}
+                          {patch !== undefined ? copy.hide : copy.viewDiff}
                         </PageButton>
                       )}
                     </footer>
                     {detail.watch?.state && (
                       <small>
-                        {zh ? "监听" : "Watch"} · {state(detail.watch.state)} · {zh ? "返工" : "Repairs"}{" "}
+                        {copy.watching} · {state(detail.watch.state)} · {copy.repairs}{" "}
                         {detail.watch.round}/3
                       </small>
                     )}
@@ -768,7 +695,7 @@ export function GitHubDesk({ client, project, openBot }: Props) {
                     {detail.files && (
                       <details>
                         <summary>
-                          {zh ? "改动文件" : "Changed files"} · {detail.files.totalCount}
+                          {copy.changedFiles} · {detail.files.totalCount}
                         </summary>
                         {detail.files.nodes.map((f) => (
                           <p key={f.path}>
@@ -794,7 +721,7 @@ export function GitHubDesk({ client, project, openBot }: Props) {
                       c.author?.__typename === "Bot" ? (
                         <details key={i} className="gh-automation">
                           <summary>
-                            {c.author.login} · {zh ? "自动更新" : "Automated update"}
+                            {c.author.login} · {copy.automatedUpdate}
                           </summary>
                           <p>{c.body.replace(/\s+/g, " ").trim()}</p>
                         </details>
@@ -837,25 +764,17 @@ export function GitHubDesk({ client, project, openBot }: Props) {
               <p>
                 {bots.find((b) => b.id === bot)?.name} · {selected.name}
               </p>
-              <p>
-                {confirm === "watch"
-                  ? zh
-                    ? "每 90 秒检查此提交的 CI 和审查意见，最多自动返工 3 次。提交变化后停止。"
-                    : "Check CI and reviews every 90 seconds. Up to three repairs, until the commit changes."
-                  : zh
-                    ? "将需求和近期讨论交给 Bot，按其执行权限开发和测试。"
-                    : "Share the task and recent discussion with this Bot for implementation and testing under its permissions."}
-              </p>
+              <p>{confirm === "watch" ? copy.watchHint : copy.handoffHint}</p>
               {detail.headRefOid && (
                 <p>
-                  {zh ? "请先在本地项目检出此提交" : "Check out this commit locally first"} ·{" "}
+                  {copy.checkoutFirst} ·{" "}
                   {detail.headRefOid}
                 </p>
               )}
-              <p>{zh ? "推送与合并需另行确认。" : "Push and merge require separate confirmation."}</p>
+              <p>{copy.separateConfirmation}</p>
             </>
           )}
-          {error && <p role="alert">{error}</p>}
+          {error && <p role="alert">{copy[error]}</p>}
         </ConfirmDialog>
       )}
     </section>
