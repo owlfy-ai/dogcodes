@@ -190,7 +190,7 @@ Téléchargez l’installateur pour macOS (Apple silicon / Intel) ou Windows x64
 
 ```bash
 pnpm install
-pnpm desktop:dev
+npm run dev
 ```
 
 1. Installez au moins un agent compatible et connectez-vous selon sa procédure officielle.
@@ -208,7 +208,7 @@ cargo test --workspace
 pnpm check
 ```
 
-`pnpm dev` ouvre une démo de l’interface dans le navigateur avec des données simulées. Utilisez `pnpm desktop:dev` pour les agents et commandes réels.
+`npm run dev` et `pnpm dev` lancent l’application de bureau en développement. Pour n’ouvrir que l’interface dans le navigateur, utilisez `npm run dev:web`.
 
 </details>
 

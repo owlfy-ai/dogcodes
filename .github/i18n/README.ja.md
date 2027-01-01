@@ -190,7 +190,7 @@ Antigravity が Web、Claude Code が PC のプレーヤー、OpenCode がスマ
 
 ```bash
 pnpm install
-pnpm desktop:dev
+npm run dev
 ```
 
 1. 対応エージェントをひとつ以上、公式の手順でインストールしてログインします。
@@ -208,7 +208,7 @@ cargo test --workspace
 pnpm check
 ```
 
-`pnpm dev` は模擬データを使うブラウザ版 UI です。実際のエージェントやコマンドを使う場合は `pnpm desktop:dev` を実行してください。
+`npm run dev` と `pnpm dev` はデスクトップの開発アプリを起動します。ブラウザ版 UI だけを見る場合は `npm run dev:web` を使います。
 
 </details>
 

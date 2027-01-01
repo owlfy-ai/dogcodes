@@ -190,7 +190,7 @@ Antigravity 負責官網互動，Claude Code 串接桌面播放器，OpenCode �
 
 ```bash
 pnpm install
-pnpm desktop:dev
+npm run dev
 ```
 
 1. 依官方方式安裝至少一個支援的 Agent 並登入。
@@ -208,7 +208,7 @@ cargo test --workspace
 pnpm check
 ```
 
-`pnpm dev` 啟動使用模擬資料的瀏覽器介面。使用真實 Agent 與執行專案指令，請執行 `pnpm desktop:dev`。
+`npm run dev` 和 `pnpm dev` 啟動桌面開發應用。只看瀏覽器介面時使用 `npm run dev:web`。
 
 </details>
 

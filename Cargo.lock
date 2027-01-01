@@ -184,6 +184,7 @@ dependencies = [
  "futures",
  "hex",
  "plist",
+ "portable-pty",
  "quick-xml",
  "reqwest",
  "semver",

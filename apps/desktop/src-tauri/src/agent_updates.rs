@@ -248,7 +248,7 @@ pub async fn core_upgrade_agent(
                     return Err("backendText.updateKimiManual".into());
                 }
             }
-            command(command_spec).await?;
+            run_install(&i, &p, command_spec).await?;
             managed_cli::activate(&i, &p, &target, crate::terminal_installation::npm_runtime)
                 .await?;
             value.message = Some("backendText.updateVerifying".into());

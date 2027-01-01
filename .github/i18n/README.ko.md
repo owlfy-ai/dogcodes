@@ -190,7 +190,7 @@ Antigravity는 웹, Claude Code는 PC 플레이어, OpenCode는 휴대폰 동기
 
 ```bash
 pnpm install
-pnpm desktop:dev
+npm run dev
 ```
 
 1. 지원 에이전트를 하나 이상 공식 절차로 설치하고 로그인합니다.
@@ -208,7 +208,7 @@ cargo test --workspace
 pnpm check
 ```
 
-`pnpm dev`는 모의 데이터를 쓰는 브라우저 UI를 엽니다. 실제 에이전트와 프로젝트 명령에는 `pnpm desktop:dev`를 사용하세요.
+`npm run dev`와 `pnpm dev`는 데스크톱 개발 앱을 시작합니다. 브라우저 UI만 보려면 `npm run dev:web`를 사용하세요.
 
 </details>
 

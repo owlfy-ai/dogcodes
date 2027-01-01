@@ -192,7 +192,7 @@ Codex 汇总三份调研，定下统一的进度同步规则。Antigravity 负�
 
 ```bash
 pnpm install
-pnpm desktop:dev
+npm run dev
 ```
 
 1. 通过官方方式安装至少一个支持的 Agent，并完成登录。
@@ -210,7 +210,7 @@ cargo test --workspace
 pnpm check
 ```
 
-`pnpm dev` 启动使用模拟数据的浏览器界面。连接真实 Agent 和运行项目命令请使用 `pnpm desktop:dev`。
+`npm run dev` 和 `pnpm dev` 启动桌面开发应用。只看浏览器界面时使用 `npm run dev:web`。
 
 </details>
 

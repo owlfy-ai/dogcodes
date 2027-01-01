@@ -19,10 +19,11 @@ in `package.json`) and the [Tauri platform prerequisites](https://v2.tauri.app/s
 
 ```bash
 pnpm install --frozen-lockfile
-pnpm desktop:dev
+npm run dev
 ```
 
-`pnpm dev` starts a browser-only UI demo with an in-memory fake client; it does not
+`npm run dev` and `pnpm dev` start the desktop development app. `npm run dev:web`
+starts a browser-only UI demo with an in-memory fake client; it does not
 run real agents, terminals or Git.
 
 ## Checks to run before a pull request

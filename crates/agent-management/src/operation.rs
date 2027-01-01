@@ -117,7 +117,9 @@ async fn upgrade(mut i: InstallationSummary) -> Result<Upgraded, Failure> {
             return Err(Failure::other("backendText.updateKimiManual"));
         }
     }
-    updates::command(install).await.map_err(Failure::other)?;
+    updates::run_install(&i, &plan, install)
+        .await
+        .map_err(Failure::other)?;
     updates::managed_cli::activate(&i, &plan, &goal, npm)
         .await
         .map_err(Failure::other)?;

@@ -12,6 +12,7 @@ pub mod desktop_host;
 pub mod electron_host;
 pub mod kiro;
 pub mod managed_cli;
+mod minimax;
 pub mod new_agents;
 pub mod windows;
 pub mod zcode_host;
@@ -484,6 +485,17 @@ pub fn spec(executable: &Path, args: Vec<String>, updating: bool) -> ProcessSpec
         .insert("AGY_CLI_DISABLE_AUTO_UPDATE".into(), "true".into());
     p
 }
+pub async fn run_install(
+    installation: &InstallationSummary,
+    plan: &Plan,
+    spec: ProcessSpec,
+) -> Result<(), String> {
+    if installation.provider_id == "minimax-code" && matches!(plan, Plan::Native(_)) {
+        return minimax::update(&spec).await;
+    }
+    command(spec).await.map(drop)
+}
+
 pub async fn command(p: ProcessSpec) -> Result<String, String> {
     let out = run_bounded(&p).await.map_err(|error| match error {
         ProcessError::TimedOut { .. } => "backendText.updateCommandTimeout".to_string(),
