@@ -97,6 +97,8 @@ fn node(
     Node {
         pinned: false,
         routing: None,
+        specialty: None,
+        thinking: None,
         id: id.into(),
         kind,
         executor: executor.clone(),
@@ -274,6 +276,7 @@ async fn plan(
             checks: vec![Check::Node, Check::Acceptance],
         }),
         supervision: Some(Box::new(Supervision {
+            assessment: None,
             backup_executor: None,
             takeover_executors: vec![],
             executor: codex.clone(),

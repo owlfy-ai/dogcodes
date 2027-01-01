@@ -1,4 +1,4 @@
-//! Local, per-dispatch ranking. Never send account identities, usage or historical prompts to the planner.
+//! Share only aggregate routing advice with the lead. Keep account identities, raw usage and historical prompts local.
 use super::{
     directory::AgentEntry, intent::IntentNode, orchestrate::worker_mode, project::BotProject,
 };
@@ -56,7 +56,68 @@ fn score(e: &RouteEvidence) -> i64 {
         - i64::from(e.active) * 28
 }
 
+fn evidence(
+    c: &Candidate<'_>,
+    kind: NodeKind,
+    model: Option<&str>,
+    free: Option<u8>,
+) -> RouteEvidence {
+    let mut e = RouteEvidence {
+        candidates: 0,
+        active: c.active,
+        successes: 0,
+        failures: 0,
+        remaining_percent: free,
+        mean_cost_micros: None,
+        same_project: !c.history.is_empty(),
+    };
+    let mut costs = 0u64;
+    let mut priced = 0;
+    for sample in &c.history {
+        if sample.role != kind || (model.is_some() && sample.model.as_deref() != model) {
+            continue;
+        }
+        if sample.ok {
+            e.successes += 1;
+        } else {
+            e.failures += 1;
+        }
+        if let Some(cost) = sample.micros {
+            costs = costs.saturating_add(cost);
+            priced += 1;
+        }
+    }
+    e.mean_cost_micros = costs.checked_div(priced);
+    e
+}
 impl<'a> Pool<'a> {
+    pub(super) fn advice(&self, key: &str, model: &str, full: bool) -> serde_json::Value {
+        use NodeKind::{Evaluate, Implement, Plan, Propose, Research, Review, Test};
+        let Some(c) = self.0.iter().find(|c| c.agent.key == key) else {
+            return serde_json::Value::Null;
+        };
+        let free = c
+            .quota
+            .as_ref()
+            .and_then(|q| remaining(q, Some(model), chrono::Utc::now().timestamp_millis()));
+        let scores = [Research, Propose, Evaluate, Plan, Implement, Test, Review]
+            .into_iter()
+            .filter(|kind| {
+                free != Some(0)
+                    && worker_mode(
+                        &c.agent.provider,
+                        &c.permissions,
+                        matches!(kind, Implement | Test),
+                        false,
+                        full,
+                    )
+                    .is_some()
+            })
+            .map(|kind| (kind, score(&evidence(c, kind, Some(model), free))))
+            .collect::<std::collections::BTreeMap<_, _>>();
+        serde_json::json!({"scores": scores, "remainingPercent":free, "active":c.active})
+    }
+
     pub(super) fn pick(
         &self,
         step: &IntentNode,
@@ -99,34 +160,7 @@ impl<'a> Pool<'a> {
                     continue;
                 }
                 eligible = true;
-                let mut e = RouteEvidence {
-                    candidates: 0,
-                    active: c.active,
-                    successes: 0,
-                    failures: 0,
-                    remaining_percent: free,
-                    mean_cost_micros: None,
-                    same_project: !c.history.is_empty(),
-                };
-                let mut costs = 0u64;
-                let mut priced = 0;
-                for sample in &c.history {
-                    if sample.role != step.kind
-                        || (model.is_some() && sample.model.as_deref() != model)
-                    {
-                        continue;
-                    }
-                    if sample.ok {
-                        e.successes += 1;
-                    } else {
-                        e.failures += 1;
-                    }
-                    if let Some(cost) = sample.micros {
-                        costs = costs.saturating_add(cost);
-                        priced += 1;
-                    }
-                }
-                e.mean_cost_micros = costs.checked_div(priced);
+                let e = evidence(c, step.kind, model, free);
                 let mut rank = score(&e);
                 for node in prior {
                     if node.executor.provider_id == c.agent.executor.provider_id {
@@ -175,7 +209,13 @@ impl Core {
                     Duration::from_secs(8),
                     self.cached_permission_catalog(&a.executor, None, false)
                 ),
-                timeout(cap, self.bot_models(a)),
+                timeout(cap, async {
+                    if a.catalog.is_some() {
+                        a.catalog.clone()
+                    } else {
+                        self.bot_models(a).await
+                    }
+                }),
                 timeout(
                     cap,
                     self.quota_snapshots_for(None, a.executor.installation_id.as_deref())
@@ -312,6 +352,88 @@ mod tests {
     }
 
     #[test]
+    fn assignment_priority_and_model_handles_are_scoped() {
+        let mut profile = super::super::BotProfile::default();
+        let nodes = super::super::tests::plan().nodes;
+        let mut agent = entry(&nodes[0]);
+        let mut model = ModelOption::new("actual", "Example");
+        model.thinking_options.push(driver_api::ThinkingOption {
+            id: "high".into(),
+            label: "High".into(),
+        });
+        agent.catalog = Some(ModelCatalog {
+            models: vec![model],
+            default_model: None,
+        });
+        let mut task:IntentNode=serde_json::from_value(serde_json::json!({"id":"x","kind":"research","agent":"a1","model":"m1","thinking":"high","inputs":[],"instruction":"read"})).unwrap();
+        assert!(profile.assignment(&task).is_none());
+        assert_eq!(agent.worker_model("m1", Some("high")), Some("actual"));
+        assert_eq!(agent.worker_model("m2", None), None);
+        assert_eq!(agent.worker_model("m1", Some("low")), None);
+        assert_eq!(entry(&nodes[1]).worker_model("m1", None), None);
+        profile.assignments.insert(
+            NodeKind::Research.into(),
+            super::super::WorkerChoice {
+                executor: nodes[1].executor.clone(),
+                model: None,
+                thinking: None,
+            },
+        );
+        assert_eq!(
+            profile.assignment(&task).unwrap().executor,
+            nodes[1].executor
+        );
+        task.user_specified = true;
+        assert!(profile.assignment(&task).is_none());
+        task.user_specified = false;
+        task.kind = NodeKind::Review;
+        assert!(profile.assignment(&task).is_none());
+    }
+
+    #[test]
+    fn specialties_round_trip_and_override_only_their_stage() {
+        use super::super::{AssignmentRole, BotProfile, WorkerChoice};
+        use agent_protocol::workflow::Specialty;
+        let mut profile = BotProfile::default();
+        let nodes = super::super::tests::plan().nodes;
+        let choice = |i: usize| WorkerChoice {
+            executor: nodes[i].executor.clone(),
+            model: None,
+            thinking: None,
+        };
+        profile
+            .assignments
+            .insert(NodeKind::Implement.into(), choice(1));
+        profile
+            .assignments
+            .insert(AssignmentRole::Specialty(Specialty::Frontend), choice(2));
+        let json = serde_json::to_value(&profile).unwrap();
+        assert!(json["assignments"]["implement"].is_object());
+        assert!(json["assignments"]["frontend"].is_object());
+        let profile: BotProfile = serde_json::from_str(&json.to_string()).unwrap();
+        let mut task: IntentNode = serde_json::from_value(serde_json::json!({
+            "id":"ui","kind":"implement","specialty":"frontend","agent":"a1","inputs":[],"instruction":"UI"
+        })).unwrap();
+        assert_eq!(
+            profile.assignment(&task).unwrap().executor,
+            nodes[2].executor
+        );
+        task.user_specified = true;
+        assert!(profile.assignment(&task).is_none());
+        task.user_specified = false;
+        task.specialty = Some(Specialty::Backend);
+        assert_eq!(
+            profile.assignment(&task).unwrap().executor,
+            nodes[1].executor
+        );
+        task.specialty = None;
+        assert_eq!(
+            profile.assignment(&task).unwrap().executor,
+            nodes[1].executor
+        );
+    }
+
+    #[test]
     fn auto_testing_prefers_an_independent_available_provider() {
         let mut nodes = super::super::tests::plan().nodes;
         nodes[0].kind = NodeKind::Implement;
@@ -344,7 +466,16 @@ mod tests {
                 .map(|(a, m, e)| (a.key.clone(), m, e))
         };
         assert_eq!(choice(&pool, &step).unwrap().0, first.key);
+        let advice = pool.advice(&first.key, "example", false);
+        assert!(advice["scores"]["propose"].is_number());
+        assert_eq!(advice["active"], 0);
+        assert!(advice.get("executor").is_none());
+        assert!(pool.advice("missing", "example", false).is_null());
         pool.0[0].active = 2;
+        assert!(
+            pool.advice(&first.key, "example", false)["scores"]["propose"].as_i64()
+                < advice["scores"]["propose"].as_i64()
+        );
         assert_eq!(choice(&pool, &step).unwrap().0, second.key);
         step.devices.insert(Device::Phone);
         assert_eq!(choice(&pool, &step).unwrap().0, first.key);

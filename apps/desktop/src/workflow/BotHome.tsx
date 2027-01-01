@@ -44,7 +44,7 @@ type MemoryChange = { projectId: string | null } & (
   | { action: "forget"; id: string; version: number }
 );
 
-type DraftNode = Pick<WorkflowNode, "id" | "kind" | "inputs">;
+type DraftNode = Pick<WorkflowNode, "id" | "kind" | "specialty" | "inputs">;
 
 function draftStages(nodes: DraftNode[]) {
   const levels = new Map<string, number>();
@@ -871,7 +871,7 @@ export function BotHome({
           <ol className="br-draft" aria-live="polite" aria-label={run.planning}>
             {stages.map((stage, index) => (
               <li key={index}>
-                {stage.map(node => <span key={node.id}>{detail.kind[node.kind]}</span>)}
+                {stage.map(node => <span key={node.id}>{detail.kind[node.specialty ?? node.kind]}</span>)}
               </li>
             ))}
           </ol>

@@ -75,6 +75,7 @@ pub(super) enum Tool {
     },
     ListModels {
         agents: Vec<String>,
+        project_key: Option<String>,
     },
     ListWorkflows {
         project_key: String,
@@ -140,6 +141,53 @@ pub(super) struct DeliveryRequest {
     pub stall_minutes: Option<u16>,
     pub max_starts: Option<u16>,
 }
+impl BotProfile {
+    // Reuse the lead's existing coordination turn for a final synthesis. Keep real
+    // dependencies (including mid-plan comparisons), device work and named checks.
+    fn prepare_assessment<'a>(
+        &'a self,
+        intent: &mut Intent,
+        primary: &agent_domain::ExecutorRef,
+        supervision: Option<&mut agent_protocol::workflow::Supervision>,
+        text: &str,
+    ) -> std::borrow::Cow<'a, Self> {
+        use agent_protocol::workflow::NodeKind;
+        use std::borrow::Cow;
+        let role = NodeKind::Evaluate.into();
+        let default_evaluation = |n: &IntentNode| n.kind == NodeKind::Evaluate && !n.user_specified;
+        if self.assignments.contains_key(&role) || !intent.nodes.iter().any(default_evaluation) {
+            return Cow::Borrowed(self);
+        }
+        if let Some(policy) = supervision
+            && let Some(last) = intent.nodes.last()
+            && default_evaluation(last)
+            && !last.inputs.is_empty()
+            && last.devices.is_empty()
+            && super::planner::validate(intent.clone(), text, true).is_ok()
+        {
+            let mut reduced = intent.clone();
+            let assessment = reduced.nodes.pop().expect("checked last node");
+            if let Ok(valid) = super::planner::validate(reduced, text, true) {
+                policy.assessment = Some(assessment.instruction);
+                *intent = valid;
+            }
+        }
+        if !intent.nodes.iter().any(default_evaluation) {
+            return Cow::Borrowed(self);
+        }
+        let mut effective = self.clone();
+        effective.assignments.insert(
+            role,
+            super::WorkerChoice {
+                executor: primary.clone(),
+                model: self.model.clone(),
+                thinking: self.thinking.clone(),
+            },
+        );
+        Cow::Owned(effective)
+    }
+}
+
 impl DeliveryRequest {
     fn supervision(
         &self,
@@ -148,6 +196,7 @@ impl DeliveryRequest {
     ) -> agent_protocol::workflow::Supervision {
         let d = self;
         agent_protocol::workflow::Supervision {
+            assessment: None,
             backup_executor: None,
             takeover_executors: vec![],
             executor: primary.clone(),
@@ -292,6 +341,7 @@ pub(super) fn summary(w: &Workflow, key: &str) -> Value {
                 .map(|a| json!(a.phase)["state"].clone())
                 .unwrap_or(json!("pending"));
             json!({"id":node.id,"kind":node.kind,"provider":node.executor.provider_id,
+            "pinned":node.pinned,"thinking":node.thinking,"specialty":node.specialty,
             "instruction":clip(&node.instruction,320),"devices":node.devices,"state":state})
         })
         .collect::<Vec<_>>();
@@ -384,6 +434,33 @@ pub(super) struct QueryContext<'q, 'a> {
 }
 
 impl QueryContext<'_, '_> {
+    // Let the lead correct stale model handles and unsupported efforts before sealing.
+    pub(super) fn check_worker_models(&self, draft: &Value) -> Result<(), &'static str> {
+        let nodes: Vec<IntentNode> =
+            serde_json::from_value(draft["nodes"].clone()).map_err(|_| "Invalid worker tasks")?;
+        for node in &nodes {
+            if self.profile.assignment(node).is_some()
+                || node.kind == agent_protocol::workflow::NodeKind::Evaluate && !node.user_specified
+            {
+                continue;
+            }
+            if let Some(key) = &node.model
+                && self
+                    .turn
+                    .agents
+                    .iter()
+                    .find(|a| a.key == node.agent)
+                    .and_then(|a| a.worker_model(key, node.thinking.as_deref()))
+                    .is_none()
+            {
+                return Err(
+                    "Call list_models for this agent and use its current model key and a supported thinking ID.",
+                );
+            }
+        }
+        Ok(())
+    }
+
     // Match the replay exclusions in bot::conversation. A warm session
     // must never smuggle project-scoped reads into a later global chat.
     pub(super) fn can_retain(&self) -> bool {
@@ -583,7 +660,10 @@ impl Core {
                         Err(error) => json!({"error":error}),
                     }
                 }
-                Tool::ListModels { agents } => {
+                Tool::ListModels {
+                    agents,
+                    project_key,
+                } => {
                     if agents.is_empty()
                         || agents
                             .iter()
@@ -591,19 +671,43 @@ impl Core {
                     {
                         break 'query json!({"error":"invalid_dispatch"});
                     }
+                    futures::future::join_all(
+                        turn.agents
+                            .iter_mut()
+                            .filter(|a| agents.contains(&a.key) && a.catalog.is_none())
+                            .map(|agent| async move {
+                                agent.catalog = self.bot_models(agent).await;
+                            }),
+                    )
+                    .await;
+                    let selected = turn.agents.iter().filter(|a| agents.contains(&a.key));
+                    let pool = if let Some(key) = project_key {
+                        let Some(p) = turn.projects.iter().find(|p| p.key == key) else {
+                            break 'query json!({"error":"project_required"});
+                        };
+                        let allowed = selected
+                            .clone()
+                            .map(|a| a.executor.clone())
+                            .collect::<Vec<_>>();
+                        Some(
+                            self.routing_pool(p, &turn.agents, &allowed, profile.bot_id.as_deref())
+                                .await,
+                        )
+                    } else {
+                        None
+                    };
                     let mut models = json!({});
-                    for agent in turn
-                        .agents
-                        .iter_mut()
-                        .filter(|entry| agents.contains(&entry.key))
-                    {
-                        if agent.catalog.is_none() {
-                            agent.catalog = self.bot_models(agent).await;
-                        }
+                    for agent in selected {
                         models[&agent.key] = match &agent.catalog {
                             None => json!({"error":"catalog_unavailable"}),
                             Some(c) => json!(c.models.iter().enumerate().map(|(i,m)|
-                                json!({"key":format!("m{}",i+1),"name":m.label,"id":m.id,"default":Some(&m.id)==c.default_model.as_ref()})
+                                json!({
+                                    "key":format!("m{}",i+1), "name":m.label, "id":m.id,
+                                    "default":Some(&m.id)==c.default_model.as_ref(),
+                                    "thinking":m.thinking_options.iter().map(|t|&t.id).collect::<Vec<_>>(),
+                                    "defaultThinking":m.default_thinking,
+                                    "advice":pool.as_ref().map(|p|p.advice(&agent.key,&m.id,profile.full_access))
+                                })
                             ).collect::<Vec<_>>()),
                         };
                     }
@@ -912,6 +1016,9 @@ impl Core {
                 Outcome::Action(tool, call) => (*tool, call),
                 Outcome::Unavailable => break json!({"error":"mcp_unavailable"}),
                 Outcome::Stalled => break json!({"error":"tool_limit"}),
+                Outcome::Invalid if draft.worker_choice_rejected => {
+                    break json!({"error":"agent_required"});
+                }
                 Outcome::Invalid => break json!({"error":"invalid_dispatch"}),
                 Outcome::Decision(_) => {
                     return Err(super::invalid("unexpected coordinator decision"));
@@ -996,7 +1103,7 @@ impl Core {
                     {
                         break json!({"error":"project_required"});
                     }
-                    let intent = Intent {
+                    let mut intent = Intent {
                         project_mention: None,
                         goal,
                         nodes,
@@ -1088,7 +1195,8 @@ impl Core {
                                 goal: partner.goal,
                                 nodes: partner.nodes,
                             };
-                            let Ok(child) = super::planner::validate(child, turn.user, true) else {
+                            let Ok(mut child) = super::planner::validate(child, turn.user, true)
+                            else {
                                 return Ok(json!({"error":"invalid_dispatch"}));
                             };
                             let request = DeliveryRequest {
@@ -1096,13 +1204,28 @@ impl Core {
                                 criteria: partner.criteria.clone(),
                                 ..Default::default()
                             };
+                            let mut child_policy = agent_protocol::workflow::Supervision {
+                                criteria: partner.criteria,
+                                watch_pr: None,
+                                delay_minutes: 0,
+                                patrol_minutes: 0,
+                                patrol_count: 0,
+                                companions: vec![],
+                                ..s.clone()
+                            };
+                            let effective = profile.prepare_assessment(
+                                &mut child,
+                                &primary,
+                                Some(&mut child_policy),
+                                turn.user,
+                            );
                             let mut plan = match self
                                 .bind_dispatch(
                                     &child,
                                     target,
                                     &turn.agents,
                                     Some(request),
-                                    profile,
+                                    &effective,
                                     false,
                                 )
                                 .await
@@ -1110,16 +1233,7 @@ impl Core {
                                 Ok(p) => p,
                                 Err(e) => return Ok(e),
                             };
-                            plan.supervision =
-                                Some(Box::new(agent_protocol::workflow::Supervision {
-                                    criteria: partner.criteria,
-                                    watch_pr: None,
-                                    delay_minutes: 0,
-                                    patrol_minutes: 0,
-                                    patrol_count: 0,
-                                    companions: vec![],
-                                    ..s.clone()
-                                }));
+                            plan.supervision = Some(Box::new(child_policy));
                             s.companions.push(agent_protocol::workflow::Companion {
                                 id: agent_domain::WorkflowId::new(),
                                 plan,
@@ -1135,13 +1249,25 @@ impl Core {
                     {
                         break json!({"error":"project_changed"});
                     }
+                    let effective = profile.prepare_assessment(
+                        &mut intent,
+                        &primary,
+                        supervision.as_mut(),
+                        turn.user,
+                    );
                     let mut result = self
                         .dispatch_bot_work(
                             turn.user,
                             project,
                             &turn.agents,
                             intent,
-                            (delivery, supervision, profile, schedule, &turn.attachments),
+                            (
+                                delivery,
+                                supervision,
+                                &effective,
+                                schedule,
+                                &turn.attachments,
+                            ),
                         )
                         .await;
                     if !upstream.is_empty() && result["dispatch"].is_object() {
@@ -1312,10 +1438,13 @@ impl Core {
                             project_mention: None,
                             goal: text.clone(),
                             nodes: vec![IntentNode {
+                                specialty: None,
                                 id: "followup".into(),
                                 kind: agent_protocol::workflow::NodeKind::Research,
                                 agent: agent.key.clone(),
                                 model,
+                                thinking: node.thinking.clone(),
+                                user_specified: true,
                                 instruction: text,
                                 devices: std::collections::BTreeSet::default(),
                                 inputs: vec![],
@@ -1545,5 +1674,61 @@ impl Core {
         }
         answer["orchestrator"] = json!(runtime.executor.provider_id);
         Ok(answer)
+    }
+}
+
+#[cfg(test)]
+mod assessment_tests {
+    use super::*;
+    use agent_protocol::workflow::NodeKind;
+
+    #[test]
+    fn lead_synthesizes_once_but_keeps_custom_and_intermediate_assessments() {
+        let nodes = super::super::tests::plan().nodes;
+        let primary = &nodes[1].executor;
+        let mut profile = BotProfile::default();
+        profile.model = Some("lead".into());
+        let mut policy = DeliveryRequest::default().supervision(primary, &profile);
+        let draft: Intent = serde_json::from_value(json!({"goal":"compare", "nodes":[
+            {"id":"a","kind":"research","inputs":[],"agent":"a1","instruction":"read"},
+            {"id":"b","kind":"propose","inputs":[],"agent":"a2","instruction":"design"},
+            {"id":"end","kind":"evaluate","inputs":["a","b"],"agent":"a2","instruction":"compare costs"}
+        ]})).unwrap();
+        let mut reduced = draft.clone();
+        profile.prepare_assessment(&mut reduced, primary, Some(&mut policy), "compare");
+        assert_eq!(reduced.nodes.len(), 2);
+        assert_eq!(policy.assessment.as_deref(), Some("compare costs"));
+        let mut intermediate = draft.clone();
+        intermediate.nodes.push(serde_json::from_value(json!({"id":"plan","kind":"plan","inputs":["end"],"agent":"a2","instruction":"plan"})).unwrap());
+        let effective =
+            profile.prepare_assessment(&mut intermediate, primary, Some(&mut policy), "compare");
+        let selected = effective.assignment(&intermediate.nodes[2]).unwrap();
+        assert_eq!(&selected.executor, primary);
+        assert_eq!(selected.model.as_deref(), Some("lead"));
+        assert!(profile.assignments.is_empty());
+        let mut standalone = draft.clone();
+        let effective = profile.prepare_assessment(&mut standalone, primary, None, "compare");
+        assert_eq!(standalone, draft);
+        assert_eq!(
+            &effective.assignment(&standalone.nodes[2]).unwrap().executor,
+            primary
+        );
+        profile.assignments.insert(
+            NodeKind::Evaluate.into(),
+            super::super::WorkerChoice {
+                executor: nodes[2].executor.clone(),
+                model: None,
+                thinking: None,
+            },
+        );
+        let mut policy = DeliveryRequest::default().supervision(primary, &profile);
+        let effective =
+            profile.prepare_assessment(&mut standalone, primary, Some(&mut policy), "compare");
+        assert!(policy.assessment.is_none());
+        assert_eq!(standalone, draft);
+        assert_eq!(
+            effective.assignment(&standalone.nodes[2]).unwrap().executor,
+            nodes[2].executor
+        );
     }
 }

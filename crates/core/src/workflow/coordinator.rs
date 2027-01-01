@@ -192,6 +192,9 @@ pub(super) fn validate(p: &Plan) -> Result<()> {
                     d.checks
                         .contains(&agent_protocol::workflow::Check::Acceptance)
                 })))
+        || s.assessment
+            .as_ref()
+            .is_some_and(|brief| !valid(brief, 16_384))
         || s.criteria.len() > 12
         || s.criteria.iter().any(|c| !valid(&c.label, 512))
         || s.criteria
@@ -307,6 +310,7 @@ pub(super) fn restore_workers(w: &mut Workflow, at: i64) {
             node.executor = role.executor;
             node.permission_mode = role.permission_mode;
             node.model = role.model;
+            node.thinking = role.thinking;
             changed = true;
         }
     }
@@ -403,11 +407,17 @@ fn edit(w: &mut Workflow, edits: &[Edit], follow_up: bool) -> Result<()> {
                 .iter_mut()
                 .find(|old| old.id == e.id)
                 .ok_or_else(|| invalid("unknown task"))?;
-            if old.pinned && (old.executor != n.executor || old.model != n.model) {
+            if old.pinned
+                && (old.executor != n.executor
+                    || old.model != n.model
+                    || old.thinking != n.thinking)
+            {
                 return Err(invalid("explicit agent or model required"));
             }
             n.pinned = old.pinned;
             n.routing.clone_from(&old.routing);
+            // A replacement borrows an executor, not the template's work area.
+            n.specialty = old.specialty;
             if old.kind != n.kind || old.access != n.access {
                 return Err(invalid("role escalation"));
             }
@@ -424,11 +434,13 @@ fn edit(w: &mut Workflow, edits: &[Edit], follow_up: bool) -> Result<()> {
                             executor: old.executor.clone(),
                             permission_mode: old.permission_mode.clone(),
                             model: old.model.clone(),
+                            thinking: old.thinking.clone(),
                             until,
                         }
                     });
                 } else if old.executor != n.executor
                     || old.model != n.model
+                    || old.thinking != n.thinking
                     || old.permission_mode != n.permission_mode
                 {
                     desk.worker_returns.remove(&e.id);
@@ -544,6 +556,7 @@ fn decide(w: &mut Workflow, wake: &Wake, decision: &Directive) -> Result<()> {
                     target.executor = role.executor;
                     target.permission_mode = role.permission_mode;
                     target.model = role.model;
+                    target.thinking = role.thinking;
                     w.plan.revision += 1;
                     scheduler::validate(&w.plan)?;
                 } else if !decision.edits.is_empty() || w.current(node).is_some_and(|a| matches!(&a.phase, Phase::Failed {reason,..} if reason=="quota_exhausted")) {

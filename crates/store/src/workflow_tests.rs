@@ -34,6 +34,8 @@ async fn test_plan(core: &Arc<Core>, path: &str) -> Plan {
     let nodes = ["a", "b", "c", "judge"].map(|id| Node {
         pinned: false,
         routing: None,
+        specialty: None,
+        thinking: None,
         devices: std::collections::BTreeSet::new(),
         id: id.into(),
         kind: if id == "judge" {

@@ -210,7 +210,9 @@ async fn main() -> Result<(), Error> {
             if flag == "--run"
                 && matches!(
                     case.as_str(),
-                    "p52"
+                    "dispatch-auto"
+                        | "dispatch-custom"
+                        | "p52"
                         | "p53"
                         | "p54"
                         | "p55"
@@ -233,7 +235,7 @@ async fn main() -> Result<(), Error> {
         }
         _ => {
             return Err(
-                "pass --run p52, p53, p54, linked, concurrent, interleave, worker, lead or session to spend real model quota"
+                "pass --run dispatch-auto, dispatch-custom, p52, p53, p54, linked, concurrent, interleave, worker, lead or session to spend real model quota"
                     .into(),
             );
         }
@@ -259,8 +261,8 @@ async fn main() -> Result<(), Error> {
         return tokio::time::timeout(Duration::from_mins(6), interleave::run(&core, &root)).await?;
     }
     if let Some(
-        stage @ ("p52" | "p53" | "p54" | "p55" | "p56" | "p57.1" | "p57.2" | "p57.3" | "p57.4"
-        | "p57.5" | "p57.6"),
+        stage @ ("dispatch-auto" | "dispatch-custom" | "p52" | "p53" | "p54" | "p55" | "p56"
+        | "p57.1" | "p57.2" | "p57.3" | "p57.4" | "p57.5" | "p57.6"),
     ) = std::env::args().nth(2).as_deref()
     {
         return tokio::time::timeout(

@@ -1,5 +1,6 @@
 import type { ExecutorRef, PromptAttachment } from "@dogcodes/protocol";
 
+export type Specialty = "product_design" | "ui_design" | "technical_design" | "frontend" | "backend" | "desktop" | "mobile";
 export type NodeKind = "research" | "propose" | "evaluate" | "plan" | "implement" | "test" | "review";
 export type WorkflowAccess = "read_only" | "supervised" | "write";
 export interface WorkflowNode {
@@ -8,9 +9,11 @@ export interface WorkflowNode {
   devices?: ("browser" | "computer" | "phone")[];
   id: string;
   kind: NodeKind;
+  specialty?: Specialty;
   instruction: string;
   executor: ExecutorRef;
   model: string | null;
+  thinking?: string | null;
   permissionMode: string;
   access: WorkflowAccess;
   after: string[];

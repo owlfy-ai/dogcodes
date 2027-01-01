@@ -84,7 +84,8 @@ impl Core {
                         let a = old.current(&step.id)?;
                         (&a.task_id == parent
                             && a.executor.as_ref().unwrap_or(&step.executor) == &node.executor
-                            && step.model == node.model)
+                            && step.model == node.model
+                            && step.thinking == node.thinking)
                             .then_some((old, step, a))
                     })
                 })
@@ -163,7 +164,7 @@ impl Core {
         prompt.push_str(match node.kind {
             NodeKind::Research => "列出可核查的依据、限制和未确认的信息。\n",
             NodeKind::Propose => "独立提出一个方案，说明假设、边界、代价和验证办法。不要署名。\n",
-            NodeKind::Evaluate => "对所有候选采用同一评价标准，按方案编号列出取舍、建议和待验证项。到评选为止。\n",
+            NodeKind::Evaluate => "按目标核对各项证据，列出结论、分歧和待验证项。若有候选方案，按同一标准逐项比较并说明取舍。评估意见不能代替实际验收。\n",
             NodeKind::Plan => "基于输入给出实施步骤、风险和验收条件，保留有依据的分歧。\n",
             NodeKind::Implement => "只在授权项目和任务范围内修改。报告实际改动、执行过的检查及其结果和未验证项。\n",
             NodeKind::Test => "在当前集成版本中补充并运行覆盖需求和边界情况的自动化测试。不得削弱已有断言、跳过失败测试或修改业务实现。报告测试内容和结果，系统会独立重跑。\n",

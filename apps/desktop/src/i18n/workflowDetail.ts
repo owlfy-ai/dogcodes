@@ -1,3 +1,4 @@
+import { specialtiesEn, specialtiesZh } from "./specialties";
 const ZH = {
   approval: "处理审批",
   question: "回答问题",
@@ -21,7 +22,7 @@ const ZH = {
     unknown: "状态未知",
     cancelled: "已取消",
   },
-  kind: { research: "调研", propose: "提案", evaluate: "评估", plan: "规划", implement: "实现", test: "测试", review: "审查" },
+  kind: { ...specialtiesZh, research: "调研", propose: "提案", evaluate: "评估", plan: "规划", implement: "实现", test: "测试", review: "审查" },
   accessLabel: { read_only: "只读", supervised: "受监督", write: "可写" },
   controls: "任务操作",
   pause: "暂停",
@@ -85,6 +86,7 @@ const EN: Copy = {
     cancelled: "Cancelled",
   },
   kind: {
+    ...specialtiesEn,
     research: "Research",
     propose: "Propose",
     evaluate: "Evaluate",

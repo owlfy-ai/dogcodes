@@ -893,7 +893,10 @@ impl AgentDriver for Worker {
                         .unwrap();
                     let records = proof["contributors"].as_array().unwrap();
                     assert!(r.prompt.contains("\"reviewDiff\":"));
-                    assert!(r.prompt.contains("diff --git a/points.test.js b/points.test.js"));
+                    assert!(
+                        r.prompt
+                            .contains("diff --git a/points.test.js b/points.test.js")
+                    );
                     assert!(!r.prompt.contains("使用 git diff"));
                     for (id, provider) in [
                         ("api", "claude-code"),
@@ -2027,6 +2030,7 @@ require('http').createServer((req,res)=>{
     let mut plan = test_plan(&core, dir.to_str().unwrap()).await;
     plan.supervision = Some(Box::new(Supervision {
         executor: executor("fake"),
+        assessment: None,
         backup_executor: None,
         takeover_executors: vec![],
         model: None,

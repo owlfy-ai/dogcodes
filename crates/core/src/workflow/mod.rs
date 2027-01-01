@@ -5,7 +5,7 @@ mod bot;
 pub(crate) use bot::BotTurn;
 pub mod coordinator;
 pub use api::WorkflowCall;
-pub use bot::{Autonomy, BotCall, BotListing, BotProfile};
+pub use bot::{AssignmentRole, Autonomy, BotCall, BotListing, BotProfile, WorkerChoice};
 pub mod delivery;
 pub(crate) mod devices;
 pub use devices::matches_device_tool;

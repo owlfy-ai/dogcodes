@@ -1,6 +1,6 @@
 //! The Bot interprets the turn. Only Core can bind an intent to local resources.
 use super::{intent::Intent, planner, project::BotProject, scheduler};
-use crate::Core;
+use crate::{Core, CoreError};
 use agent_domain::WorkflowId;
 use agent_protocol::workflow::{Access, Node, NodeKind, Plan};
 use serde_json::{Value, json};
@@ -61,7 +61,76 @@ pub(super) fn worker_mode(
     mode.ok().flatten().filter(|id| safe(id))
 }
 
+impl super::BotProfile {
+    pub(super) fn assignment(
+        &self,
+        step: &super::intent::IntentNode,
+    ) -> Option<&super::WorkerChoice> {
+        if step.user_specified {
+            return None;
+        }
+        step.specialty
+            .and_then(|role| {
+                self.assignments
+                    .get(&super::AssignmentRole::Specialty(role))
+            })
+            .or_else(|| self.assignments.get(&step.kind.into()))
+    }
+}
+
+impl AgentEntry {
+    // An mN handle belongs to this exact account's catalog in this turn.
+    pub(super) fn worker_model(&self, key: &str, thinking: Option<&str>) -> Option<&str> {
+        let index = key
+            .strip_prefix('m')?
+            .parse::<usize>()
+            .ok()?
+            .checked_sub(1)?;
+        let m = self.catalog.as_ref()?.models.get(index)?;
+        (key == format!("m{}", index + 1)
+            && m.unavailable_reason.is_none()
+            && thinking.is_none_or(|id| m.thinking_options.iter().any(|t| t.id == id)))
+        .then_some(&m.id)
+    }
+}
+
 impl Core {
+    pub(super) async fn validate_worker_choice(
+        &self,
+        executor: &agent_domain::ExecutorRef,
+        model: Option<&str>,
+        thinking: Option<&str>,
+    ) -> Result<(), CoreError> {
+        let bad = || super::invalid("worker model or effort unavailable");
+        let Some(id) = model else {
+            return if thinking.is_none() {
+                Ok(())
+            } else {
+                Err(bad())
+            };
+        };
+        if id.trim().is_empty()
+            || id.len() > 256
+            || self.redactor.redact(id).finding_count() > 0
+            || thinking.is_some_and(|t| {
+                t.trim().is_empty() || t.len() > 128 || self.redactor.redact(t).finding_count() > 0
+            })
+        {
+            return Err(bad());
+        }
+        let catalog = self
+            .cached_model_catalog(executor, Some(id), None, false)
+            .await?;
+        if !catalog.models.iter().any(|m| {
+            m.id == id
+                && m.unavailable_reason.is_none()
+                && thinking.is_none_or(|t| m.thinking_options.iter().any(|v| v.id == t))
+        }) {
+            return Err(bad());
+        }
+        Ok(())
+    }
+
     pub(super) async fn dispatch_bot_work(
         &self,
         text: &str,
@@ -154,7 +223,11 @@ impl Core {
             .await
             .map_err(|_| unavailable())?;
         let mut nodes = Vec::new();
-        let routing = if intent.nodes.iter().any(|n| n.agent == "auto") {
+        let routing = if intent
+            .nodes
+            .iter()
+            .any(|n| n.agent == "auto" && profile.assignment(n).is_none())
+        {
             Some(
                 self.routing_pool(selected, agents, &candidates, profile.bot_id.as_deref())
                     .await,
@@ -163,7 +236,16 @@ impl Core {
             None
         };
         for step in &intent.nodes {
-            let (agent, automatic_model, evidence) = if step.agent == "auto" {
+            // Explicit requests override saved role bindings. Only an unbound fallback
+            // is ranked locally. Never transplant an mN key across different accounts.
+            let assigned = profile.assignment(step);
+            let (agent, automatic_model, evidence) = if let Some(choice) = assigned {
+                let agent = agents
+                    .iter()
+                    .find(|a| a.executor == choice.executor)
+                    .ok_or_else(|| json!({"error":"agent_required","role":step.kind}))?;
+                (agent, choice.model.clone(), None)
+            } else if step.agent == "auto" {
                 let (agent, model, evidence) = routing
                     .as_ref()
                     .and_then(|pool| {
@@ -215,35 +297,31 @@ impl Core {
             } else {
                 Access::Supervised
             };
-            let model = if let Some(key) = &step.model {
-                let chosen = agent
-                    .catalog
-                    .as_ref()
-                    .and_then(|c| {
-                        c.models
-                            .iter()
-                            .enumerate()
-                            .find(|(i, _)| key == &format!("m{}", i + 1))
-                            .map(|(_, m)| &m.id)
-                    })
-                    .ok_or_else(problem)?;
-                if !self
-                    .bot_models(agent)
-                    .await
-                    .is_some_and(|catalog| catalog.models.iter().any(|m| m.id == *chosen))
-                {
-                    return Err(problem());
-                }
-                Some(chosen.clone())
+            let thinking = match assigned {
+                Some(choice) => choice.thinking.clone(),
+                None => step.thinking.clone(),
+            };
+            let model = if let Some(key) = step.model.as_ref().filter(|_| assigned.is_none()) {
+                Some(
+                    agent
+                        .worker_model(key, thinking.as_deref())
+                        .ok_or_else(problem)?
+                        .to_owned(),
+                )
             } else {
                 automatic_model
             };
+            self.validate_worker_choice(executor, model.as_deref(), thinking.as_deref())
+                .await
+                .map_err(|_| problem())?;
             nodes.push(Node {
-                pinned: evidence.is_none(),
+                pinned: assigned.is_some() || step.user_specified,
+                thinking,
                 routing: evidence,
                 devices: step.devices.clone(),
                 id: step.id.clone(),
                 kind: step.kind,
+                specialty: step.specialty,
                 executor: executor.clone(),
                 instruction: step.instruction.clone(),
                 permission_mode: mode,

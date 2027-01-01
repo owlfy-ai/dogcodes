@@ -25,9 +25,15 @@ pub struct IntentNode {
     pub devices: std::collections::BTreeSet<agent_protocol::workflow::Device>,
     pub id: String,
     pub kind: NodeKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub specialty: Option<agent_protocol::workflow::Specialty>,
     pub agent: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thinking: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub user_specified: bool,
     pub instruction: String,
     pub inputs: Vec<String>,
 }
@@ -495,11 +501,14 @@ impl Builder {
             let id = self.next_id(kind);
             group.push(id.clone());
             self.nodes.push(IntentNode {
+                specialty: None,
                 devices: std::collections::BTreeSet::new(),
                 id,
                 kind,
                 agent: String::from(agent),
                 model: None,
+                thinking: None,
+                user_specified: true,
                 instruction: String::new(),
                 inputs: inputs.clone(),
             });

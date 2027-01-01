@@ -101,6 +101,8 @@ async fn run() -> Result<(), Error> {
                 nodes: vec![Node {
                     pinned: false,
                     routing: None,
+                    specialty: None,
+                    thinking: None,
                     id: "probe".into(),
                     kind: NodeKind::Research,
                     devices: [Device::Browser, Device::Phone, Device::Computer].into(),

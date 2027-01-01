@@ -20,7 +20,8 @@ pub(super) fn validate(draft: Intent, text: &str, allow_write: bool) -> Result<I
     let mut leaves = BTreeSet::new();
 
     for node in &draft.nodes {
-        if node.id.is_empty()
+        if node.specialty.is_some_and(|s| s.kind() != node.kind)
+            || node.id.is_empty()
             || node.id.len() > 64
             || !node
                 .id
@@ -28,6 +29,11 @@ pub(super) fn validate(draft: Intent, text: &str, allow_write: bool) -> Result<I
                 .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
             || node.agent.trim().is_empty()
             || node.agent.len() > 64
+            || node.agent == "auto" && (node.model.is_some() || node.user_specified)
+            || node
+                .thinking
+                .as_ref()
+                .is_some_and(|t| node.model.is_none() || t.trim().is_empty() || t.len() > 128)
             || node.instruction.trim().is_empty()
             || node
                 .model
@@ -79,6 +85,20 @@ pub(super) fn validate(draft: Intent, text: &str, allow_write: bool) -> Result<I
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn specialties_require_the_matching_kind() {
+        let mut draft = serde_json::json!({"goal":"UI","nodes":[
+            {"id":"ui","kind":"propose","specialty":"product_design","agent":"a1","inputs":[],"instruction":"flow"}
+        ]});
+        assert!(check(&draft, "UI", true).is_ok());
+        draft["nodes"][0]["specialty"] = "frontend".into();
+        assert!(check(&draft, "UI", true).is_err());
+        draft["nodes"][0]["kind"] = "implement".into();
+        assert!(check(&draft, "UI", true).is_ok());
+        draft["nodes"][0]["specialty"] = "ui_design".into();
+        assert!(check(&draft, "UI", true).is_err());
+    }
+
     fn check(
         input: &serde_json::Value,
         text: &str,
@@ -105,6 +125,21 @@ mod tests {
         illegal["nodes"][0]["permissionMode"] = json!("full-access");
         assert!(check(&illegal, prompt, true).is_err());
     }
+    #[test]
+    fn worker_effort_requires_a_concrete_model_and_agent() {
+        let mut request = json!({"goal":"evaluate","nodes":[{"id":"a","kind":"research","agent":"a1","instruction":"inspect","inputs":[],"thinking":"high"}]});
+        assert!(check(&request, "evaluate", false).is_err());
+        request["nodes"][0]["model"] = json!("m1");
+        assert!(check(&request, "evaluate", false).is_ok());
+        request["nodes"][0]["agent"] = json!("auto");
+        assert!(check(&request, "evaluate", false).is_err());
+        request["nodes"][0]["model"] = json!(null);
+        request["nodes"][0]["thinking"] = json!(null);
+        assert!(check(&request, "evaluate", false).is_ok());
+        request["nodes"][0]["userSpecified"] = json!(true);
+        assert!(check(&request, "evaluate", false).is_err());
+    }
+
     #[test]
     fn draft_requires_ordered_connected_graph() {
         let mut raw = json!({"goal":"研究","nodes":[{"id":"a","kind":"research","instruction":"A","agent":"claude","inputs":[]},{"id":"b","kind":"plan","instruction":"B","agent":"codex","inputs":["a"]}]});

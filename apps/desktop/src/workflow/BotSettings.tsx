@@ -1,4 +1,4 @@
-import { SelectField } from "../ChoiceControls";
+import { SegmentedControl, SelectField } from "../ChoiceControls";
 import { createContext, useContext, useEffect, useRef, useState, type RefObject } from "react";
 import type { CoreClient, ExecutorRef } from "@dogcodes/protocol";
 import { useI18n } from "../i18n";
@@ -8,7 +8,7 @@ import { BotModelPicker, useBotRuntimes } from "./BotModelPicker";
 import { executorKey } from "../agentOptions";
 import { LoadingStatus } from "../LoadingStatus";
 import { useModelCatalog } from "../useModelCatalog";
-import type { WorkflowRequest } from "./types";
+import type { NodeKind, Specialty, WorkflowRequest } from "./types";
 
 import { AppDialog, ConfirmDialog, DialogButton } from "../AppDialog";
 import { BotAvatar, portraitOptions } from "./BotAvatar";
@@ -16,6 +16,12 @@ import { BotIcon } from "./BotNavigation";
 import "./BotSettings.css";
 
 export const ManageAgentsContext = createContext<(() => void) | null>(null);
+
+type AssignmentRole = NodeKind | Specialty;
+const specialties: Partial<Record<NodeKind, Specialty[]>> = {
+  propose: ["product_design", "ui_design", "technical_design"],
+  implement: ["frontend", "backend", "desktop", "mobile"],
+};
 
 export interface Settings {
   version: number;
@@ -25,6 +31,7 @@ export interface Settings {
     persona: string;
     systemPrompt: string;
     executor: ExecutorRef | null;
+    assignments?: Partial<Record<AssignmentRole, { executor: ExecutorRef; model: string | null; thinking?: string | null }>>;
     takeover?: "same_provider" | "enabled" | "off";
     model: string | null;
     thinking?: string | null;
@@ -86,6 +93,10 @@ export function BotSettings({ initial, client, request, onClose, section = "main
   const c = botCopy(resolvedLanguage), a = assistantCopy(resolvedLanguage);
   const [base] = useState(() => onePrompt(initial ?? blank));
   const [profile, set] = useState(base.profile);
+  const [custom, setCustom] = useState(() => !!Object.keys(base.profile.assignments ?? {}).length);
+  const [expanded, setExpanded] = useState<Partial<Record<NodeKind, boolean>>>(() =>
+    Object.fromEntries(Object.entries(specialties).map(([kind, items]) =>
+      [kind, items.some(role => !!base.profile.assignments?.[role])])));
   const avatarTrigger = useRef<HTMLButtonElement>(null);
   const [portraits, showPortraits] = useState(false);
   const dismissPortraits = () => {
@@ -151,11 +162,38 @@ export function BotSettings({ initial, client, request, onClose, section = "main
     systemPrompt: bytes(profile.systemPrompt) > 8192,
   };
   const overflow = Object.values(tooLong).some(Boolean);
-  const dirty = !!template || (Object.keys(profile) as (keyof Profile)[]).some(field =>
-    JSON.stringify(profile[field] ?? null) !== JSON.stringify(base.profile[field] ?? null));
-  const canSave = !busy && !!profile.name.trim() && !overflow && !invalidAgent && !(needsChoice && !initial) &&
+  const assignments = custom && Object.keys(profile.assignments ?? {}).length ? profile.assignments : undefined;
+  const invalidWorker = !loading && Object.values(assignments ?? {}).some(choice =>
+    choice && !runtimes.workers.some(e => executorKey(e) === executorKey(choice.executor)));
+  const draft = { ...profile, assignments };
+  const dirty = !!template || (Object.keys(draft) as (keyof Profile)[]).some(field =>
+    JSON.stringify(draft[field] ?? null) !== JSON.stringify(base.profile[field] ?? null));
+  const canSave = !busy && !!profile.name.trim() && !overflow && !invalidAgent && !invalidWorker && !(needsChoice && !initial) &&
     !(loading && (!initial || key)) && !(profile.model && !models);
 
+  const labels = { ...c.roles, ...c.specialties };
+  const renderRole = (kind: AssignmentRole, toggle?: React.ReactNode, parent?: NodeKind) => {
+    const choice = assignments?.[kind];
+    const label = labels[kind];
+    const fallback = kind === "evaluate" ? c.mainAgent
+      : parent && assignments?.[parent] ? c.inheritRole.replace("{role}", c.roles[parent]) : c.dispatchAuto;
+    return <div className="be-role" key={kind} data-auto={!choice}>
+      {toggle ?? <span data-tooltip={kind === "evaluate" ? c.evaluationHint : undefined}>{label}</span>}
+      <div className="be-field">
+        <BotModelPicker runtimes={runtimes} disabled={busy} roleLabel={label} fallbackLabel={fallback}
+          profile={{ ...profile, executor: choice?.executor ?? null, model: choice?.model ?? null, thinking: choice?.thinking }}
+          choose={({ executor, model, thinking }) => {
+            if (executor) update({ assignments: { ...assignments, [kind]: { executor, model, thinking } } });
+          }} />
+      </div>
+      {choice && <button type="button" className="be-reset" disabled={busy} aria-label={[label, c.resetRole].join(" · ")}
+        data-tooltip={c.resetRole} onClick={() => {
+          const next = { ...assignments };
+          delete next[kind];
+          update({ assignments: Object.keys(next).length ? next : undefined });
+        }}><BotIcon name="close" /></button>}
+    </div>;
+  };
   const update = (patch: Partial<Profile>) => {
     setError("");
     set(previous => ({ ...previous, ...patch }));
@@ -176,13 +214,13 @@ export function BotSettings({ initial, client, request, onClose, section = "main
     try {
       const saved = await request<Settings>({ type: "bot", request: {
         ...(template ? {action: "import_template", ...template} : {action: "save", version: base.version}),
-        profile: { ...profile, name: profile.name.trim(), executor: profile.executor ?? automatic },
+        profile: { ...draft, name: profile.name.trim(), executor: profile.executor ?? automatic },
       } });
       window.dispatchEvent(new Event("dogcodes:bot-profile"));
       onClose(saved);
     } catch (e) {
       const reason = String(e);
-      setError(/sensitive/i.test(reason) ? c.noSecrets : /version|conflict/i.test(reason) ? c.saveConflict : /bot busy/i.test(reason) ? c.botBusy : c.saveFailed);
+      setError(/worker model or effort unavailable/i.test(reason) ? c.workerInvalid : /sensitive/i.test(reason) ? c.noSecrets : /version|conflict/i.test(reason) ? c.saveConflict : /bot busy/i.test(reason) ? c.botBusy : c.saveFailed);
       setBusy(false);
     }
   }
@@ -249,6 +287,30 @@ export function BotSettings({ initial, client, request, onClose, section = "main
             : <BotModelPicker runtimes={runtimes} profile={profile} disabled={busy} choose={update} />}
           {needsChoice && <small className="be-warn">{c.chooseHint}</small>}
         </div>
+        <div className="be-dispatch">
+          <div className="be-row">
+            <span>{c.dispatchMode}</span>
+            <SegmentedControl label={c.dispatchMode} disabled={busy} value={custom ? "custom" : "auto"}
+              options={[{ value: "auto", label: c.dispatchAuto }, { value: "custom", label: c.dispatchCustom }]}
+              onChange={mode => { setCustom(mode === "custom"); setError(""); }} />
+          </div>
+          <small>{custom ? c.rolesHint : c.dispatchHint}</small>
+          {custom && (Object.keys(c.roles) as NodeKind[]).map(kind => {
+            const areas = specialties[kind];
+            return <div key={kind}>
+              {renderRole(kind, areas && <button type="button" className="be-expand"
+                aria-expanded={!!expanded[kind]} disabled={busy}
+                data-tooltip={kind === "propose" ? c.designHint : c.developmentHint}
+                onClick={() => setExpanded(prev => ({ ...prev, [kind]: !prev[kind] }))}>
+                {c.roles[kind]}<BotIcon name="next" />
+              </button>)}
+              {areas && expanded[kind] && <div className="be-specialties">
+                {areas.map(area => renderRole(area, undefined, kind))}
+              </div>}
+            </div>;
+          })}
+          {invalidWorker && <small className="be-warn">{c.workerInvalid}</small>}
+        </div>
         {/* A new bot only needs what has no safe default. The rest is in its settings. */}
         {!initial ? <>
           <small>{c.createHint}</small>
@@ -265,7 +327,7 @@ export function BotSettings({ initial, client, request, onClose, section = "main
                 <summary>{name}</summary><pre>{text}</pre>
               </details>)}
             </details>
-            <DialogButton onClick={() => { setTemplate(undefined); set(base.profile); setError(""); }}>{c.clearTemplate}</DialogButton>
+            <DialogButton onClick={() => { setTemplate(undefined); set(base.profile); setCustom(false); setError(""); }}>{c.clearTemplate}</DialogButton>
           </> : <DialogButton disabled={!!profile.name || !!profile.systemPrompt} onClick={() => fileInput.current?.click()}>{c.importBot}</DialogButton>}
         </> : <div className="be-sections">
           <label className="be-row">

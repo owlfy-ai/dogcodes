@@ -6,6 +6,8 @@ use agent_domain::{CommandId, ExecutorRef, RunState};
 use agent_protocol::workflow::{Access, MailStatus};
 use serde_json::{Value, json};
 use std::time::Instant;
+#[path = "assignments.rs"]
+mod assignments;
 #[path = "installation.rs"]
 mod installation;
 #[path = "native.rs"]
@@ -418,6 +420,9 @@ pub(super) async fn run(core: &Arc<Core>, root: &Path) -> Result<(), Error> {
 // Run via live_p40 --run p52|p53|p54. Only the native providers explicitly
 // allowlisted by register_worker are reachable. No manual dispatch or fallback.
 pub(super) async fn joint(core: &Arc<Core>, root: &Path, stage: &str) -> Result<(), Error> {
+    if matches!(stage, "dispatch-auto" | "dispatch-custom") {
+        return assignments::run(core, root, stage == "dispatch-custom").await;
+    }
     if matches!(stage, "p57.4" | "p57.5") && std::env::var("DC_CI_LIVE").as_deref() == Ok("1") {
         return github_live::run(core, root, stage == "p57.5").await;
     }

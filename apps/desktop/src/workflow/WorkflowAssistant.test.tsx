@@ -766,6 +766,59 @@ it("keeps chat and unsaved changes intact until discard is confirmed", async () 
   expect(document.activeElement).toBe(host.querySelector(".bot-composer textarea"));
 });
 
+it("uses the shared picker for partial role assignments on creation and restores automatic dispatch on edit", async () => {
+  const { client, workflow } = homeClient();
+  const worker = { providerId: "kimi", installationId: "worker" };
+  const api = workflow.getMockImplementation()!;
+  workflow.mockImplementation(async call => (call.request as { action?: string })?.action === "runtimes"
+    ? { automatic: executor, choices: [executor], workers: [executor, worker] } : api(call));
+  client.availableModels = vi.fn(async () => ({
+    defaultModel: "one",
+    models: [{ id: "one", label: "Model One", thinkingOptions: [{ id: "low", label: "Low" }], defaultThinking: null }],
+  }));
+  await act(async () => root.render(<BotSettings client={client} request={client.workflow!} onClose={vi.fn()} />));
+  await enterText("Team", "[name=bot-name]");
+  const pick = (selector: string) => click(document.querySelector<HTMLButtonElement>(selector)!);
+  const trigger = '.be-role .composer-model-trigger[aria-label="开发"]';
+  expect(document.querySelector(".be-role")).toBeNull();
+  await click(buttonNamed("自定义"));
+  expect(document.querySelectorAll(".be-role .composer-model-trigger")).toHaveLength(7);
+  expect(document.querySelector('.be-role [aria-label="综合评估"]')?.textContent).toBe("主助手");
+  await click(buttonNamed("方案设计"));
+  expect(document.querySelectorAll(".be-specialties .be-role")).toHaveLength(3);
+  await click(buttonNamed("开发"));
+  expect(document.querySelectorAll(".be-specialties .be-role")).toHaveLength(7);
+  await pick(trigger);
+  await pick(".composer-model-rail button:last-child");
+  await click(buttonNamed("Model One"));
+  await pick(".composer-model-efforts button");
+  expect(document.querySelector(trigger)?.textContent).toContain("低");
+  expect(document.querySelector('.be-role [aria-label="前端开发"]')?.textContent).toBe("沿用开发");
+  await pick("dialog button[type=submit]");
+  const assignments = { implement: { executor: worker, model: "one", thinking: "low" } };
+  expect(workflow).toHaveBeenCalledWith({ type: "bot", request: { action: "save", version: 0,
+    profile: expect.objectContaining({ executor, assignments }) } });
+  const initial = { version: 1, profile: { ...mockProfile.profile, executor, assignments } };
+  await act(async () => root.render(<BotSettings key="edit" initial={initial} client={client} request={client.workflow!} onClose={vi.fn()} />));
+  expect(document.querySelector(trigger)?.textContent).toContain("Model One");
+  await click(buttonNamed("自动"));
+  expect(document.querySelector(trigger)).toBeNull();
+  await click(buttonNamed("自定义"));
+  expect(document.querySelector(trigger)?.textContent).toContain("Model One");
+  await pick(".be-role .be-reset");
+  expect(document.querySelector(trigger)?.textContent).toBe("自动");
+  await pick("dialog button[type=submit]");
+  expect(workflow).toHaveBeenCalledWith({ type: "bot", request: { action: "save", version: 1,
+    profile: expect.objectContaining({ executor, assignments: undefined }) } });
+  const specific = { ...initial, profile: { ...initial.profile, assignments: { frontend: assignments.implement } } };
+  await act(async () => root.render(<BotSettings key="specialty" initial={specific} client={client} request={client.workflow!} onClose={vi.fn()} />));
+  expect(document.querySelector('.be-role [aria-label="前端开发"]')?.textContent).toContain("Model One");
+  expect(document.querySelector('.be-role [aria-label="后端开发"]')?.textContent).toBe("自动");
+  await pick("dialog button[type=submit]");
+  expect(workflow).toHaveBeenCalledWith({ type: "bot", request: { action: "save", version: 1,
+    profile: expect.objectContaining({ assignments: specific.profile.assignments }) } });
+});
+
 it("offers native default instead of automatic routing and keeps the chosen agent", async () => {
   const { client, workflow } = homeClient();
   client.availableModels = vi.fn(async () => ({

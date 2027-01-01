@@ -120,6 +120,8 @@ fn node(
     Node {
         pinned: false,
         routing: None,
+        specialty: None,
+        thinking: None,
         id: id.into(),
         kind,
         executor: executor.clone(),
@@ -332,7 +334,8 @@ async fn main() -> Result<(), Error> {
             checks: vec![Check::Node, Check::Acceptance],
         }),
         supervision: Some(Box::new(Supervision {
-            backup_executor:None,
+            assessment: None,
+        backup_executor:None,
             takeover_executors:coordinator.then(||codex.clone()).into_iter().collect(),
             executor: lead,
             model: None,

@@ -185,10 +185,36 @@ impl Autonomy {
     }
 }
 
+/// Flat keys keep the original seven role bindings readable by newer versions.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum AssignmentRole {
+    Stage(agent_protocol::workflow::NodeKind),
+    Specialty(agent_protocol::workflow::Specialty),
+}
+
+impl From<agent_protocol::workflow::NodeKind> for AssignmentRole {
+    fn from(kind: agent_protocol::workflow::NodeKind) -> Self {
+        Self::Stage(kind)
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorkerChoice {
+    pub executor: ExecutorRef,
+    pub model: Option<String>,
+    #[serde(default)]
+    pub thinking: Option<String>,
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[allow(clippy::struct_excessive_bools)] // Independent settings in the persisted profile.
 pub struct BotProfile {
+    /// Missing roles are delegated to the lead. Never export installation/account bindings.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub assignments: std::collections::BTreeMap<AssignmentRole, WorkerChoice>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bot_id: Option<String>,
     /// Only a local user can opt into unrestricted native worker modes.
@@ -221,6 +247,7 @@ impl Default for BotProfile {
     fn default() -> Self {
         Self {
             bot_id: None,
+            assignments: std::collections::BTreeMap::new(),
             full_access: false,
             avatar: None,
             name: "DogCodes".into(),
@@ -875,7 +902,9 @@ impl Core {
             }
             BotCall::Runtimes {} => {
                 let choices = self.orchestrator_candidates().await?;
-                Ok(json!({"automatic":super::runtime::automatic(&choices),"choices":choices}))
+                Ok(
+                    json!({"automatic":super::runtime::automatic(&choices),"choices":choices,"workers":self.available_execution_candidates().await?}),
+                )
             }
             BotCall::VoiceVocabulary {} => Ok(json!(self.voice_vocabulary(owner).await)),
             BotCall::Home {} => {
@@ -922,6 +951,18 @@ impl Core {
                 }
                 if profile.executor.is_some() {
                     super::runtime::OrchestratorRuntime::resolve(self, &profile).await?;
+                }
+                for choice in profile.assignments.values() {
+                    self.require_available_executor(&choice.executor)
+                        .await
+                        .map_err(|_| invalid("worker model or effort unavailable"))?;
+                    self.validate_worker_choice(
+                        &choice.executor,
+                        choice.model.as_deref(),
+                        choice.thinking.as_deref(),
+                    )
+                    .await
+                    .map_err(|_| invalid("worker model or effort unavailable"))?;
                 }
                 if let Some((soul, skills)) = template {
                     if self.bot_profile(owner).await?.0 != 0 {
@@ -1876,6 +1917,10 @@ impl Core {
             "unavailablePaths":missing, "previousQuestion":previous_question,
             "canRememberDirectory":local && profile.learn && profile.recall,
             "agents": agents,
+            "assignments": profile.assignments.iter().map(|(kind,choice)| {
+                let agent = agents.iter().find(|a| a.executor == choice.executor);
+                (kind, json!({"agent":agent.map(|a| &a.key),"fixedModel":choice.model.is_some(),"fixedEffort":choice.thinking.is_some()}))
+            }).collect::<std::collections::BTreeMap<_,_>>(),
             "referenceNotes": memory,
             "canLearn":local && profile.learn && paths.is_empty() && eligible_fact(text),
             "canRecall":profile.recall,

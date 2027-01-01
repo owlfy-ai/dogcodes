@@ -171,7 +171,7 @@ export function TaskCenter({
         labels[group],
         ...w.plan.nodes.flatMap((n) => {
           const agent = w.attempts[n.id]?.at(-1)?.executor ?? n.executor;
-          return [providerLabel(agent.providerId, lang), agent.providerId, d.kind[n.kind]];
+          return [providerLabel(agent.providerId, lang), agent.providerId, d.kind[n.specialty ?? n.kind]];
         }),
       ]),
     )
@@ -299,7 +299,7 @@ export function TaskCenter({
                             active && actor && focus
                               ? providerLabel(actor.providerId, lang) +
                                 " · " +
-                                d.kind[focus.node.kind] +
+                                d.kind[focus.node.specialty ?? focus.node.kind] +
                                 (!action && parallel > 1 ? " +" + (parallel - 1) : "")
                               : null;
                           const hint = action

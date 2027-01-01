@@ -117,9 +117,14 @@ pub struct Node {
     pub devices: std::collections::BTreeSet<Device>,
     pub id: String,
     pub kind: NodeKind,
+    /// A routing preference within a stage. Access is always derived from kind.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub specialty: Option<Specialty>,
     pub instruction: String,
     pub executor: ExecutorRef,
     pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thinking: Option<String>,
     pub permission_mode: String,
     pub access: Access,
     /// Order-only dependencies. Each requires a successful terminal result.
@@ -130,7 +135,7 @@ pub struct Node {
     pub inputs: Vec<String>,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum NodeKind {
     Research,
@@ -140,6 +145,28 @@ pub enum NodeKind {
     Implement,
     Test,
     Review,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Specialty {
+    ProductDesign,
+    UiDesign,
+    TechnicalDesign,
+    Frontend,
+    Backend,
+    Desktop,
+    Mobile,
+}
+
+impl Specialty {
+    #[must_use]
+    pub const fn kind(self) -> NodeKind {
+        match self {
+            Self::ProductDesign | Self::UiDesign | Self::TechnicalDesign => NodeKind::Propose,
+            Self::Frontend | Self::Backend | Self::Desktop | Self::Mobile => NodeKind::Implement,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]

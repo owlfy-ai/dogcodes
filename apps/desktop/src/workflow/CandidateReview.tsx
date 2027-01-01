@@ -55,7 +55,7 @@ export function useCandidateReview(flow?: Workflow, request?: WorkflowRequest) {
     return (
       providerLabel(flow.attempts[id]?.at(-1)?.executor?.providerId ?? node.executor.providerId, lang) +
       " · " +
-      d.kind[node.kind] +
+      d.kind[node.specialty ?? node.kind] +
       " · " +
       id
     );

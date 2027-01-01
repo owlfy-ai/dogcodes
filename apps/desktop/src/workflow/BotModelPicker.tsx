@@ -12,7 +12,7 @@ import { botCopy } from "../i18n/bot";
 import type { Settings } from "./BotSettings";
 import type { WorkflowRequest } from "./types";
 
-type Runtimes = { choices: ExecutorRef[]; automatic: ExecutorRef | null };
+type Runtimes = { workers?: ExecutorRef[]; choices: ExecutorRef[]; automatic: ExecutorRef | null };
 const noVersion = () => null;
 
 export function useBotRuntimes(request: WorkflowRequest, client: CoreClient) {
@@ -47,7 +47,9 @@ export function useBotRuntimes(request: WorkflowRequest, client: CoreClient) {
     [client]
   );
   const options = useAgentPickerOptions(enabled);
-  return { enabled, options, cache, loading: data === null, automatic: enabled.find(e => executorKey(e) === executorKey(data?.automatic)) ?? null };
+  const workers = useEnabledAgents(data?.workers ?? data?.choices ?? []);
+  const workerOptions = useAgentPickerOptions(workers);
+  return { workers, workerOptions, enabled, options, cache, loading: data === null, automatic: enabled.find(e => executorKey(e) === executorKey(data?.automatic)) ?? null };
 }
 
 export function BotModelPicker({
@@ -55,6 +57,8 @@ export function BotModelPicker({
   profile,
   disabled,
   edit,
+  roleLabel,
+  fallbackLabel,
   choose,
 }: {
   runtimes: ReturnType<typeof useBotRuntimes>;
@@ -62,11 +66,16 @@ export function BotModelPicker({
   disabled: boolean;
   /** Outside settings, a missing selection opens the editor. */
   edit?: () => void;
+  roleLabel?: string;
+  fallbackLabel?: string;
   choose: (profile: Settings["profile"]) => void;
 }) {
   const { resolvedLanguage } = useI18n();
   const c = botCopy(resolvedLanguage);
-  const { enabled, options, cache, automatic, loading } = runtimes;
+  const { cache, loading } = runtimes;
+  const enabled = roleLabel ? runtimes.workers : runtimes.enabled;
+  const options = roleLabel ? runtimes.workerOptions : runtimes.options;
+  const automatic = roleLabel ? null : runtimes.automatic;
   const [browse, setBrowse] = useState<ExecutorRef | null>(null);
   const selected = profile.executor ?? automatic;
   const target = browse ?? selected;
@@ -78,7 +87,7 @@ export function BotModelPicker({
   }, [disabled, match?.key]);
   const same = !!current && !!selected && executorKey(current) === executorKey(selected);
   const model = same ? profile.model : null;
-  const catalog = useModelCatalog(cache, current, null, undefined, model, !!current, disabled);
+  const catalog = useModelCatalog(cache, current, null, undefined, model, !!current && (!roleLabel || !!match), disabled);
   if (!current)
     return (
       <button
@@ -98,7 +107,8 @@ export function BotModelPicker({
       options={options}
       current={current}
       currentDetail={option?.detail}
-      triggerLabel={!edit && !browse && !match ? c.chooseAccount : undefined}
+      label={roleLabel}
+      triggerLabel={!edit && !browse && !match ? (roleLabel && !selected ? fallbackLabel ?? c.dispatchAuto : c.chooseAccount) : undefined}
       defaultLabel={assistantCopy(resolvedLanguage).defaultModel}
       defaultSelected={same && !model}
       catalog={catalog.catalog}
@@ -112,7 +122,10 @@ export function BotModelPicker({
       modelCache={cache}
       versionOf={noVersion}
       onRetry={catalog.refresh}
-      onOpen={catalog.check}
+      onOpen={() => {
+        if (roleLabel && !match) setBrowse(current);
+        catalog.check();
+      }}
       onDismiss={() => setBrowse(null)}
       onSelectAgent={setBrowse}
       onChoose={save}

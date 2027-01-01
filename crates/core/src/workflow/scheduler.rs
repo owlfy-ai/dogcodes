@@ -56,7 +56,12 @@ pub fn validate(plan: &Plan) -> Result<(), CoreError> {
                 .installation_id
                 .as_deref()
                 .is_none_or(|id| id.trim().is_empty())
+            || node.specialty.is_some_and(|s| s.kind() != node.kind)
             || node.model.as_ref().is_some_and(|id| id.trim().is_empty())
+            || node
+                .thinking
+                .as_ref()
+                .is_some_and(|t| node.model.is_none() || t.trim().is_empty() || t.len() > 128)
             || node.permission_mode.trim().is_empty()
         {
             return Err(invalid("invalid workflow node or executor"));

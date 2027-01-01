@@ -108,6 +108,7 @@ impl Core {
                 &node.executor.installation_id,
                 &node.executor.account_id,
                 &node.model,
+                &node.thinking,
                 &node.permission_mode,
                 node.access == Access::Write,
                 &node.devices,
@@ -165,11 +166,14 @@ impl Core {
             let catalog = self
                 .model_catalog_for_task(&node.executor, Some(requested), task)
                 .await?;
-            if !catalog
-                .models
-                .iter()
-                .any(|m| m.id == *requested && m.unavailable_reason.is_none())
-            {
+            if !catalog.models.iter().any(|m| {
+                m.id == *requested
+                    && m.unavailable_reason.is_none()
+                    && node
+                        .thinking
+                        .as_ref()
+                        .is_none_or(|t| m.thinking_options.iter().any(|v| &v.id == t))
+            }) {
                 return Err(invalid("workflow model unavailable"));
             }
         }
@@ -602,7 +606,7 @@ impl Core {
             attachments,
             permission_mode: Some(node.permission_mode.clone()),
             model: node.model.clone(),
-            thinking: None,
+            thinking: node.thinking.clone(),
             executor_override: Some(node.executor.clone()),
             prompt,
         }));

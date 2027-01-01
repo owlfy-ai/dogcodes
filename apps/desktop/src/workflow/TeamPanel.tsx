@@ -38,7 +38,7 @@ const terminal = new Set([
 /** What people call a step: who runs it and what it is for. */
 export function stepName(plan: Plan, id: string, lang: ResolvedLanguage) {
   const node = plan.nodes.find((n) => n.id === id);
-  return node ? providerLabel(node.executor.providerId, lang) + " · " + pickCopy(lang).kind[node.kind] : id;
+  return node ? providerLabel(node.executor.providerId, lang) + " · " + pickCopy(lang).kind[node.specialty ?? node.kind] : id;
 }
 
 function coordinatorProblem(flow: Workflow, lang: ResolvedLanguage, code: string) {

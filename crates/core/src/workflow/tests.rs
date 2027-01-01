@@ -15,6 +15,8 @@ pub(super) fn plan() -> Plan {
         nodes.push(Node {
             pinned: false,
             routing: None,
+            specialty: None,
+            thinking: None,
             devices: std::collections::BTreeSet::new(),
             id: id.into(),
             kind: if judge {
@@ -429,6 +431,7 @@ fn supervised() -> Plan {
         checks: vec![Check::Node],
     });
     p.supervision = Some(Box::new(Supervision {
+        assessment: None,
         backup_executor: None,
         takeover_executors: vec![],
         executor: p.nodes[0].executor.clone(),

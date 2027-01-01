@@ -1,3 +1,4 @@
+import { useEffortLabel } from "../ComposerModelPicker";
 import { InlineError } from "../InlineError";
 import { Fragment, useEffect, useId, useMemo, useRef, useState } from "react";
 import type { ProjectSummary, TaskSummary } from "@dogcodes/protocol";
@@ -296,6 +297,7 @@ export function BotRun({
       .catch(() => { if (!disposed) setApprovals(null); });
     return () => { disposed = true; };
   }, [historyOpen, flow?.id, flow?.version]);
+  const effortLabel = useEffortLabel();
   const infos = useMemo(() => analyzeWorkflow({ plan, delivery: flow?.delivery, attempts: flow?.attempts ?? {}, clock: flow?.clock }), [plan, flow]);
   const repair = latestRework(flow);
   const stages: NodeInfo[][] = [];
@@ -466,11 +468,11 @@ export function BotRun({
       : error === "user_stopped"
       ? c.stopped
       : flow ? d.nodeState[state === "attention" ? info.state : state] : "";
-    const name = [providerLabel(provider, lang), d.kind[node.kind], label].filter(Boolean).join(" · ");
+    const name = [providerLabel(provider, lang), d.kind[node.specialty ?? node.kind], label].filter(Boolean).join(" · ");
     const instruction = node.instruction.length > 160 ? node.instruction.slice(0, 160) + "…" : node.instruction;
     const content = <>
       <AgentIcon providerId={provider} size="small" />
-      {d.kind[node.kind]}
+      {d.kind[node.specialty ?? node.kind]}
       {state === "succeeded" ? <Icon name="check" /> : state === "attention" || error ? <Icon name="alert" /> : <i />}
     </>;
     const shared = { className: "br-chip", "data-chip": node.id, "data-state": state, "data-tooltip": name + "\n" + instruction, "aria-label": name };
@@ -489,7 +491,7 @@ export function BotRun({
       <li key={node.id} data-alert={node.id}>
         <Icon name="alert" />
         <span>
-          <strong>{providerLabel(provider, lang)} · {d.kind[node.kind]}</strong>{" "}
+          <strong>{providerLabel(provider, lang)} · {d.kind[node.specialty ?? node.kind]}</strong>{" "}
           {action ? d[action === "question" ? "waitingAnswer" : "waitingApproval"]
             : waiting != null ? resumesAt(info, waiting)
             : error === "user_stopped" ? c.stopNote : stepIssue(lang, error!)}
@@ -519,7 +521,7 @@ export function BotRun({
     const inputs = node.inputs ?? [];
     const received =
       latest?.inputs?.length ?? inputs.filter((id) => byId.get(id)?.state === "succeeded").length;
-    const kind = node.kind === "evaluate" && inputs.length > 1 ? c.merge : d.kind[node.kind];
+    const kind = node.kind === "evaluate" && inputs.length > 1 ? c.merge : d.kind[node.specialty ?? node.kind];
     const sources = dependencies.map((id) => byId.get(id)!);
     const carried = sources.filter((source) => source.depth < info.depth - 1);
     const direct = sources.filter((source) => source.depth === info.depth - 1).map((source) => source.node.id);
@@ -602,7 +604,7 @@ export function BotRun({
                 {carried.map(({ node: source, depth }) => (
                   <span key={source.id}>
                     {inputs.includes(source.id) ? c.carry : c.after} {sequence(depth)} ·{" "}
-                    {providerLabel(source.executor.providerId, lang)} {d.kind[source.kind]}
+                    {providerLabel(source.executor.providerId, lang)} {d.kind[source.specialty ?? source.kind]}
                   </span>
                 ))}
               </span>
@@ -626,7 +628,7 @@ export function BotRun({
           ))}
           {node.model && (
             <div className="br-meta">
-              {d.model} · {node.model}
+              {d.model} · {[node.model, effortLabel(node.thinking ?? null, node.thinking ?? undefined)].filter(Boolean).join(" · ")}
             </div>
           )}
           {latest && (

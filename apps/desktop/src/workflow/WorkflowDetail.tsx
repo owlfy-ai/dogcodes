@@ -1,3 +1,4 @@
+import { useEffortLabel } from "../ComposerModelPicker";
 import { PageButton } from "../PageButton";
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import type { ProjectSummary, TaskSummary } from "@dogcodes/protocol";
@@ -162,6 +163,7 @@ function Step({ info, names, delivers, projectTasks, onOpenTask, readReport }: {
 }) {
   const { resolvedLanguage: lang } = useI18n();
   const copy = pickCopy(lang);
+  const effortLabel = useEffortLabel();
   const { node, state, latest, attempts } = info;
   const provider = agentOf(info);
   const action = pendingAction(latest, projectTasks);
@@ -173,7 +175,7 @@ function Step({ info, names, delivers, projectTasks, onOpenTask, readReport }: {
     : null;
   const facts: [string, ReactNode][] = [
     [copy.dependencies, names(info.dependencies)],
-    [copy.model, node.model ?? copy.defaultModel],
+    [copy.model, [node.model ?? copy.defaultModel, effortLabel(node.thinking ?? null, node.thinking ?? undefined)].filter(Boolean).join(" · ")],
     [copy.permission, copy.accessLabel[node.access] + " · " + permissionPresentation(node.executor.providerId, {
       id: node.permissionMode, dangerous: false, label: node.permissionMode, description: "",
     }).label],
@@ -186,7 +188,7 @@ function Step({ info, names, delivers, projectTasks, onOpenTask, readReport }: {
         <span className="wd-step-main">
           <span className="wd-step-name">
             <strong>{providerLabel(provider, lang)}</strong>
-            <span>{copy.kind[node.kind]}</span>
+            <span>{copy.kind[node.specialty ?? node.kind]}</span>
             {delivers && <span className="page-badge">{copy.deliverable}</span>}
           </span>
           <span className="wd-step-text">{node.instruction}</span>
@@ -248,7 +250,7 @@ function Detail({
   const byId = new Map(infos.map((info) => [info.node.id, info]));
   const stages: NodeInfo[][] = [];
   for (const info of infos) (stages[info.depth] ??= []).push(info);
-  const titleOf = (info: NodeInfo) => providerLabel(agentOf(info), lang) + " · " + copy.kind[info.node.kind];
+  const titleOf = (info: NodeInfo) => providerLabel(agentOf(info), lang) + " · " + copy.kind[info.node.specialty ?? info.node.kind];
   const names = (ids: string[]) =>
     [...new Set(ids.map((id) => (byId.has(id) ? titleOf(byId.get(id)!) : id)))].join(lang.startsWith("zh") ? "、" : ", ");
   const outputs = infos.filter(({ node }) => node.id === plan.deliverable || plan.additionalDeliverables?.includes(node.id));

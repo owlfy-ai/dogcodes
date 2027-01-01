@@ -1,3 +1,4 @@
+import { specialtiesEn, specialtiesZh } from "./specialties";
 import { deliveryIssue } from "./delivery";
 import { userFacingError } from "../userFacingError";
 import type { ResolvedLanguage } from "./types";
@@ -61,6 +62,15 @@ const zh = {
   chooseAccount: "请选择主助手", noAgentShort: "暂无可用助手",
   chooseHint: "无法自动确定要使用的账号，请指定主助手。",
   mainAgent: "主助手",
+  dispatchMode: "派活方式", dispatchAuto: "自动", dispatchCustom: "自定义", resetRole: "恢复默认",
+  dispatchHint: "主助手按任务选择 Agent、模型和推理强度。",
+  rolesHint: "展开方案设计或开发可细分职责。未单独指定时，沿用上级设置。",
+  specialties: specialtiesZh, inheritRole: "沿用{role}",
+  evaluationHint: "主助手默认负责综合评估。可以指定其他 Agent 独立评估，交付仍需验收。",
+  designHint: "产品设计确定用户需求和流程，界面设计确定布局和交互，技术方案确定实现方式。",
+  developmentHint: "可按前端、后端、桌面端和移动端分工。",
+  workerInvalid: "指定的 Agent、模型或推理强度不可用，请重新选择或恢复自动。",
+  roles: { research: "调研", propose: "方案设计", plan: "实施规划", implement: "开发", test: "测试", review: "代码审查", evaluate: "综合评估" },
   previous: "保留原有限制", retryLoad: "重新加载",
   modelFailed: "无法读取模型列表。可以重试或选择默认模型。",
   discardTitle: "放弃未保存的更改？", discard: "放弃更改", keepEditing: "继续编辑",
@@ -222,6 +232,15 @@ const en: typeof zh = {
   chooseAccount: "Choose primary agent", noAgentShort: "No agents available",
   chooseHint: "Select the primary agent and account to use for this bot.",
   mainAgent: "Primary agent",
+  dispatchMode: "Task assignment", dispatchAuto: "Automatic", dispatchCustom: "Custom", resetRole: "Reset to default",
+  dispatchHint: "The lead chooses an agent, model and reasoning effort for each task.",
+  rolesHint: "Expand design or development to override the assignment for a specialty.",
+  specialties: specialtiesEn, inheritRole: "Same as {role}",
+  evaluationHint: "The lead assesses results by default. An independent assessment still requires verification before delivery.",
+  designHint: "Product design covers needs and flows, UI design covers layout and interaction, technical design covers implementation choices.",
+  developmentHint: "Assign frontend, backend, desktop and mobile work separately.",
+  workerInvalid: "A selected agent, model or reasoning effort is unavailable. Choose another or reset to automatic.",
+  roles: { research: "Research", propose: "Solution design", plan: "Planning", implement: "Development", test: "Testing", review: "Code review", evaluate: "Evaluation" },
   previous: "Previous limits", retryLoad: "Retry",
   modelFailed: "Could not load models. Retry or use the default model.",
   discardTitle: "Discard unsaved changes?", discard: "Discard", keepEditing: "Keep editing",

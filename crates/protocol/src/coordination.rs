@@ -13,6 +13,9 @@ fn zero(n: &u16) -> bool {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Supervision {
+    /// Optional synthesis brief for the lead, separate from the acceptance criteria.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assessment: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub backup_executor: Option<ExecutorRef>, // Only for replaying pre-takeover plans.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -108,6 +111,8 @@ pub struct WorkerReturn {
     pub executor: ExecutorRef,
     pub permission_mode: String,
     pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thinking: Option<String>,
     pub until: i64,
 }
 
