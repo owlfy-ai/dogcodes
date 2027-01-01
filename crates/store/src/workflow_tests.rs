@@ -475,6 +475,54 @@ async fn workflow_corrupt_required_report_never_reaches_the_judge() {
 }
 
 #[tokio::test]
+async fn workflow_instruction_waits_for_prompt_acceptance() {
+    use agent_protocol::workflow::MailStatus;
+
+    let store = Arc::new(SqliteStore::open_in_memory().unwrap());
+    let (core, driver, mut plan) = setup(&store).await;
+    plan.nodes.truncate(1);
+    plan.deliverable = "a".into();
+    let gate = Arc::new(tokio::sync::Barrier::new(2));
+    driver.wait_for_peers(gate.clone()).await;
+    let id = WorkflowId::new();
+    core.start_workflow(&id, ActorRef::LocalUser, plan)
+        .await
+        .unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        loop {
+            core.reconcile_workflows().await.unwrap();
+            let w = core.workflow(&id).await.unwrap();
+            if !driver.received_requests().await.is_empty()
+                && w.current("a").is_some_and(|a| a.binding.is_some())
+            {
+                let task = core.bootstrap().await.unwrap().tasks.remove(0);
+                let run = task.active_primary_run.unwrap();
+                assert_eq!(run.state, agent_domain::RunState::Running);
+                assert!(!run.supports_steering);
+                bot(
+                    &core,
+                    serde_json::json!({
+                        "action":"instruct","id":id,"version":w.version,"nodeId":"a",
+                        "text":"Also check empty input","requestId":agent_domain::CommandId::new()
+                    }),
+                )
+                .await
+                .unwrap();
+                core.reconcile_workflows().await.unwrap();
+                let pending = core.workflow(&id).await.unwrap();
+                assert_eq!(pending.messages[0].status, MailStatus::Queued);
+                gate.wait().await;
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(finish(&core, &id).await.status, Status::Completed);
+}
+
+#[tokio::test]
 async fn workflow_parallel_installations_reach_barrier_before_fan_in() {
     let store = Arc::new(SqliteStore::open_in_memory().unwrap());
     let (core, _, mut plan) = setup(&store).await;

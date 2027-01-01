@@ -81,6 +81,7 @@ pub(super) enum Tool {
         workflow: String,
         control: Control,
     },
+    SupplementRequest { key: String },
     WorkerFollowUp {
         workflow: String,
         node_id: String,
@@ -187,6 +188,7 @@ impl PlanFault {
 }
 
 pub(super) struct Turn<'a> {
+    pub recent: Vec<Workflow>,
     pub independent: bool,
     pub resident: Option<super::resident::Slot>,
     pub returns: Vec<(u64, u64)>,
@@ -703,7 +705,7 @@ impl Core {
         mut turn: Turn<'_>,
         home: super::home::Home,
     ) -> Result<Value, CoreError> {
-        let mut reads = Reads::default();
+        let mut reads = Reads { recent: std::mem::take(&mut turn.recent), ..Default::default() };
         let mut saved = None;
         let Ok(mut runtime) = super::runtime::OrchestratorRuntime::resolve(self, profile).await
         else {
@@ -826,6 +828,13 @@ impl Core {
                 break json!({"text":"当前仅提供建议，未派发任务。 / Suggestions only. No tasks started."});
             }
             let result = match tool {
+                Tool::SupplementRequest { key } => {
+                    if turn.paired || !turn.prompt["pendingRequests"].as_array()
+                        .is_some_and(|rows| rows.iter().any(|r| r["key"] == key)) {
+                        break changed();
+                    }
+                    break json!({"supplement":key});
+                }
                 Tool::ProposeRemoteTask {
                     destination,
                     agent,

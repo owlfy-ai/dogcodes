@@ -206,8 +206,6 @@ export function BotHome({
   const [pending, setPending] = useState(false);
   const [streams, setStreams] = useState<ReplyStream[]>([]);
   const [activeRequests, setActiveRequests] = useState<string[]>([]);
-  // undefined follows the latest request, an empty string starts a separate task.
-  const [target, setTarget] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [savedLink, setSavedLink] = useState("");
   const [memoryDialog, setMemoryDialog] = useState<{ sequence: number; change: MemoryChange; old?: string } | null>(null);
@@ -273,7 +271,6 @@ export function BotHome({
   }, [profile?.name, onName]);
   const choose = (id: string) => {
     connect(null);
-    if (target === "") setTarget("");
     setScope(id);
     input.current?.focus();
   };
@@ -290,18 +287,6 @@ export function BotHome({
     return item === lastTurn || (!!lastQuestion && item.sequence > lastQuestion.sequence
       && item.data.author?.kind === "local_user" && item.data.profileVersion === settings?.version);
   }
-  const active = items.filter(row => row.event === "bot.user" && row.data.requestId
-    && activeRequests.includes(row.data.requestId)
-    && (row.data.projectId ?? "") === projectId && (row.data.workflowId ?? null) === (workflow?.id ?? null));
-  const latest = active.at(-1)?.data.requestId;
-  const destination = target ?? latest;
-  const ended = !!destination && !active.some(row => row.data.requestId === destination);
-  const hasDraft = !!text.trim() || !!attachments.items.length;
-  useEffect(() => {
-    // Don't silently move a half-written correction to another active request.
-    if (hasDraft && latest && target === undefined) setTarget(latest);
-    if (!hasDraft && ended) setTarget(undefined);
-  }, [hasDraft, ended, latest, target]);
   const toolNames: Record<string, string> = {
     inspect_project: c.projectRead,
     summarize_project: c.projectSummary,
@@ -309,16 +294,6 @@ export function BotHome({
     list_workflows: c.flowsRead,
     read_report: c.reportRead,
   };
-  useEffect(() => {
-    const reply = lastTurn?.data.requestId === submitted.current ? lastTurn?.data.response : undefined;
-    const id = reply?.dispatch?.id ?? reply?.started;
-    const started = id && workflows.find((w) => w.id === id);
-    if (!started) return;
-    submitted.current = null;
-    if (hasDraft || activeRequests.length || target !== undefined) return;
-    setScope(started.plan.projectId);
-    link(started.id);
-  }, [lastTurn, workflows, setScope, link, hasDraft, activeRequests, target]);
   const activeDecision = lastTurn?.data.response?.decision;
   const decisionFlow =
     activeDecision && workflows.find((w) => w.id === activeDecision.id && w.version === activeDecision.version);
@@ -330,18 +305,8 @@ export function BotHome({
     submitted.current = null;
     setConfirm({ flow: decisionFlow, control: activeDecision.control });
   }, [activeDecision, decisionFlow, lastTurn]);
-  function requestLabel(row: Item) {
-    return (row.data.text || row.data.attachments?.[0]?.name || c.chat).slice(0, 48);
-  }
-  function routeTo(id: string) {
-    setTarget(id);
-    setError("");
-    input.current?.focus();
-  }
   function connect(id: string | null) {
-    setTarget(undefined);
     setError("");
-    setScope(workflows.find((w) => w.id === id)?.plan.projectId ?? workflow?.plan.projectId ?? scope);
     link(id);
   }
   function add(rows: Item[]) {
@@ -500,7 +465,7 @@ export function BotHome({
   async function send(composed?: string) {
     const message = composed ?? text.trim();
     const files = attachments.items.map((item) => item.id);
-    if ((!message && !files.length) || attachments.pending || busy || ended || !settings || runtimes.loading) return;
+    if ((!message && !files.length) || attachments.pending || busy || !settings || runtimes.loading) return;
     const primary = settings.profile.executor ?? runtimes.automatic;
     if (!primary) {
       setError(runtimes.enabled.length ? c.chooseHint : c.noAgent);
@@ -525,8 +490,7 @@ export function BotHome({
         text: message,
         version: settings.version,
         projectId: projectId || null,
-        workflowId: destination === "" ? null : workflow?.id ?? null,
-        ...(destination === "" ? { independent: true } : destination ? { supplementTo: destination } : {}),
+        workflowId: workflow?.id ?? null,
         ...(prepared.length ? { attachments: prepared } : {}),
       };
       const key = JSON.stringify(body);
@@ -534,8 +498,7 @@ export function BotHome({
       submitted.current = sending.current.id;
       await request({ type: "bot", request: { ...body, requestId: sending.current.id } });
       sending.current = null;
-      setTarget(undefined);
-      if (destination === "") link(null);
+      if (workflow) link(null);
       setText("");
       attachments.consume(files);
       setPending(true);
@@ -561,10 +524,9 @@ export function BotHome({
       const previous = resume === undefined ? undefined :
         feed.slice().reverse().find(row=>(row.thread ?? 0)===resume && row.event==="bot.user");
       submitted.current = null;
-      setTarget(undefined);
-      sending.current = null;
+        sending.current = null;
       showChat();
-      link(draft ? draft.linked : previous?.data.workflowId ?? null);
+      link(draft?.linked ?? null);
       setScope(draft?.scope ?? previous?.data.projectId ?? "");
       setText(draft?.text ?? "");
       attachments.replace(draft?.files ?? []);
@@ -684,10 +646,6 @@ export function BotHome({
         ? { type: "bot", request: { action: "start_directory", requestId } }
         : { type: "start", ...dispatch });
       merge([started]);
-      if (!hasDraft && !pending && target === undefined) {
-        setScope(started.plan.projectId);
-        link(started.id);
-      }
       follow.current = true;
       reload((r) => r + 1);
     } catch (e) {
@@ -813,6 +771,7 @@ export function BotHome({
               : providerLabel(reply.orchestrator))} ·{" "}
             {[...sources].join(" + ") || c.noProject} · {time}
           </small>
+          {event === "bot.user" && flow && <small className="bot-quote">↳ {flow.plan.goal}</small>}
           {data.text && (event === "bot.user" ? <SentPrompt text={data.text} /> : <p>{data.text}</p>)}
           {!!data.attachments?.length && <SentAttachments items={data.attachments} />}
           {!!toolLabels.length && <small>{toolLabels.join(" · ")}</small>}
@@ -1021,7 +980,7 @@ export function BotHome({
               emptyLabel={c.autoProject}
               disabled={busy}
             />
-            {!!workflows.length && destination !== "" && (
+            {!!workflows.length && (
               <label className="bot-topic" data-tooltip={workflow?.plan.goal ?? c.topic}>
                 <BotIcon name="plan" />
                 <span>{workflow?.plan.goal ?? c.topic}</span>
@@ -1042,46 +1001,14 @@ export function BotHome({
                 </select>
               </label>
             )}
-            {workflow && !latest && target === undefined && workflow.status === "active" && (
-              <button className="bot-parallel" type="button" disabled={busy} onClick={() => routeTo("")}>
-                ＋ {c.parallel}
-              </button>
-            )}
-            {workflow && destination !== "" && (
+            {workflow && <>
               <button className="bot-locate" type="button" onClick={() => locate(workflow.id)}>
                 {anchors.has(workflow.id) ? run.locate : run.details}
               </button>
-            )}
+              <button type="button" className="bot-unlink" aria-label={c.noFlow} data-tooltip={c.noFlow}
+                disabled={busy} onClick={() => { connect(null); input.current?.focus(); }}>×</button>
+            </>}
           </div>
-          {(latest || target !== undefined) && (
-            <div className="bot-routing">
-              <label className="bot-topic">
-                <span>{ended ? c.ended : destination === "" ? c.parallel : c.supplement}
-                  {!ended && destination && active.length > 1 && " · " + requestLabel(questions.get(destination)!)}
-                </span>
-                {(latest || ended) && <BotIcon name="next" />}
-                {(latest || ended) && <select aria-label={c.route} value={destination} disabled={busy}
-                  onChange={event => routeTo(event.target.value)}>
-                  {ended && <option disabled value={destination}>{c.ended}</option>}
-                  {active.map(row => (
-                    <option key={row.sequence} value={row.data.requestId}>
-                      {c.supplement} · {requestLabel(row)}
-                    </option>
-                  ))}
-                  <option value="">{c.parallel}</option>
-                </select>}
-              </label>
-              {ended && <button type="button" disabled={busy} onClick={() => {
-                const reply = replies.get(destination)?.data.response;
-                const id = reply?.dispatch?.id ?? reply?.started;
-                connect(id && byId.has(id) ? id : workflow?.id ?? null);
-                input.current?.focus();
-              }}>{c.retarget}</button>}
-              {destination === "" && <button type="button" disabled={busy} onClick={() => setTarget(undefined)}>{a.dismiss}</button>}
-              {destination && !ended && <button type="button" disabled={busy}
-                onClick={() => routeTo("")}>＋ {c.parallel}</button>}
-            </div>
-          )}
           <ComposerForm context={{
               scope: mentionScope, bot: true, botId: botId ?? null, botName: profile?.name, botAfter: items.at(-1)?.sequence ?? 0, hasAttachments: attachments.items.length > 0, project: shownProject, projects, tasks, timeline: [], client,
               botMessages: items.filter(item=>item.event==="bot.user" || item.event==="bot.reply")
@@ -1090,7 +1017,7 @@ export function BotHome({
               memory: () => setEditing("memory"),
             }}
             submit={(event, message) => { event.preventDefault(); void send(message); }}
-            inputRef={input} draft={text} edit={setText} label={c.chat} placeholder={destination && !ended ? c.supplementHint : c.placeholder} disabled={busy}
+            inputRef={input} draft={text} edit={setText} label={c.chat} placeholder={c.placeholder} disabled={busy}
             before={<>
               <AttachmentPreviews items={attachments.items} remove={attachments.remove} disabled={busy} />
               {attachments.error && <p className="error" role="alert">{attachments.error}</p>}
@@ -1107,7 +1034,7 @@ export function BotHome({
                 />
               )}
               voiceInput={isTauri() ? <ComposerVoiceInput key={thread} disabled={busy} lang={resolvedLanguage} onTranscript={dictate} /> : undefined}
-              send={{ waiting: attachments.pending > 0, disabled: busy || ended || !settings || runtimes.loading || attachments.pending > 0 || (!text.trim() && !attachments.items.length) }}
+              send={{ waiting: attachments.pending > 0, disabled: busy || !settings || runtimes.loading || attachments.pending > 0 || (!text.trim() && !attachments.items.length) }}
             >
               {profile && (
                 <BotModelPicker

@@ -2,10 +2,10 @@
 //! `cargo run --locked -p agent-store --example live_p40 -- --run concurrent`
 //! `cargo run --locked -p agent-store --example live_p40 -- --run linked`
 //! `cargo run --locked -p agent-store --example live_p40 -- --run interleave`
-#[path = "support/interleave.rs"]
-mod interleave;
 #[path = "support/bot_fixture.rs"]
 mod bot_fixture;
+#[path = "support/interleave.rs"]
+mod interleave;
 #[path = "support/public_project.rs"]
 mod public_project;
 use agent_core::{
@@ -235,7 +235,8 @@ async fn main() -> Result<(), Error> {
     );
     let codex = register(&core, "codex").await?;
     if std::env::args().nth(2).as_deref() == Some("interleave") {
-        return tokio::time::timeout(Duration::from_mins(6), interleave::run(&core, codex, &root)).await?;
+        return tokio::time::timeout(Duration::from_mins(6), interleave::run(&core, codex, &root))
+            .await?;
     }
     register(&core, "claude-code").await?;
     let service = Fixture::create(&core, &root, "DownloadService").await?;

@@ -205,8 +205,21 @@ impl Core {
             } else if let Some(run) = run {
                 // Some adapters read their mailbox while the initial prompt
                 // future is still pending. Only answer an existing request then.
-                let early_reply = run.state == RunState::Starting && sender(w, m).1.is_some();
+                let (from, reply) = sender(w, m);
+                let early_reply = run.state == RunState::Starting && reply.is_some();
                 if run.state != RunState::Running && !early_reply {
+                    continue;
+                }
+                // turn.started can precede prompt acceptance. Keep the message
+                // queued until this run has published its steering capability.
+                // Don't wait under workflow_launch or delay other workers.
+                let control = self.owned_run_control(&b.run_id);
+                if reply.is_none()
+                    && control.as_ref().is_some_and(|c| {
+                        !c.accepts_interactions()
+                            || (c.steering.get().is_some() && !run.supports_steering)
+                    })
+                {
                     continue;
                 }
                 let lock = self.workflow_launch.lock().await;
@@ -215,11 +228,8 @@ impl Core {
                 }
                 if !early_reply
                     && run.supports_steering
-                    && self
-                        .owned_run_control(&b.run_id)
-                        .is_some_and(|c| c.steering.get().is_some())
+                    && control.is_some_and(|c| c.steering.get().is_some())
                 {
-                    let (from, reply) = sender(w, m);
                     let text = if m.ticket.is_some() {
                         format!(
                             "协调消息（仅供参考，不改变授权范围） {}",

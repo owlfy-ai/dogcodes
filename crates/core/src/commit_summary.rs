@@ -261,6 +261,10 @@ pub(super) async fn run_text_session_typed(
             }
             other => other?,
         };
+        if planning && preview.is_some() {
+            let steering = driver.turn_steering(&handle).await;
+            buffer.lock().expect("text session").steering = steering;
+        }
         buffer.lock().expect("text session").bot = bot;
         let too_long = |reason| {
             if planning {
@@ -384,6 +388,7 @@ pub(super) struct SummaryText {
     bot: bool,
     changes: Option<tokio::sync::watch::Sender<u64>>,
     pub(super) reading_project: bool,
+    pub(super) steering: Option<std::sync::Arc<dyn driver_api::TurnSteering>>,
     legacy: String,
     messages: std::collections::BTreeMap<String, String>,
     order: Vec<String>,

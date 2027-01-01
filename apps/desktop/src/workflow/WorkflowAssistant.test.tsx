@@ -784,7 +784,7 @@ it("offers native default instead of automatic routing and keeps the chosen agen
   });
 });
 
-it("routes corrections to one live request and sends a separate task without inheriting its workflow", async () => {
+it("leaves intent to the Bot while two requests are streaming", async () => {
   const { client, workflow } = homeClient();
   const api = workflow.getMockImplementation()!;
   const ids = ["alpha", "beta"];
@@ -803,22 +803,22 @@ it("routes corrections to one live request and sends a separate task without inh
   expect(rows.map(row => row.textContent?.match(/(ask|answer) \w+/)?.[0])).toEqual([
     "ask alpha", "answer alpha", "ask beta", "answer beta"
   ]);
-  const route = host.querySelector<HTMLSelectElement>(".bot-routing select")!;
-  expect(route.value).toBe("beta");
-  await change(route, "alpha");
+  expect(host.querySelector(".bot-routing, .bot-parallel")).toBeNull();
   await enterText("只评审");
   await click(host.querySelector(".bot-composer .composer-submit")!);
   expect(workflow).toHaveBeenCalledWith({ type: "bot", request: expect.objectContaining({
-    action: "send", text: "只评审", supplementTo: "alpha",
+    action: "send", text: "只评审", workflowId: null,
   }) });
-  await click(host.querySelector(".bot-routing button")!);
   await enterText("检查另一个项目");
   await click(host.querySelector(".bot-composer .composer-submit")!);
   const sends = workflow.mock.calls.map(([call]) => call.request as {action: string} | undefined)
     .filter(req => req?.action === "send");
   expect(sends).toHaveLength(2);
-  expect(sends[1]).toMatchObject({ independent: true, workflowId: null, text: "检查另一个项目" });
-  expect(sends[1]).not.toHaveProperty("supplementTo");
+  for (const send of sends) {
+    expect(send).not.toHaveProperty("supplementTo");
+    expect(send).not.toHaveProperty("independent");
+    expect(send).toMatchObject({workflowId: null});
+  }
 });
 
 it("keeps a correction as a draft if its request finishes before submission", async () => {
@@ -838,10 +838,9 @@ it("keeps a correction as a draft if its request finishes before submission", as
     await enterText("请再验证");
     done = true;
     await act(async () => { await vi.advanceTimersByTimeAsync(500); });
-    expect(host.querySelector(".bot-routing")?.textContent).toContain("原请求已结束");
+    expect(host.querySelector(".bot-routing")).toBeNull();
     const submit = host.querySelector<HTMLButtonElement>(".bot-composer .composer-submit")!;
-    expect(submit.disabled).toBe(true);
-    await click(host.querySelector(".bot-routing button")!);
+    expect(submit.disabled).toBe(false);
     await click(submit);
     expect(workflow).toHaveBeenCalledWith({ type: "bot", request: expect.objectContaining({
       action: "send", text: "请再验证",
@@ -1304,12 +1303,12 @@ it.each([true, false])("waits for the Bot to start its own plan and offers a sta
   }
 });
 
-it("links the conversation to a task the Bot started for it", async () => {
+it("does not silently pin new messages to the last dispatched workflow", async () => {
   const { client, workflow } = homeClient({ autoStart: true, dispatch: { id: "draft", plan: { projectId: "one", goal: "方案", nodes: [], deliverable: "" } } });
   await act(async () => root.render(<WorkflowAssistant client={client} projects={projects} onOpenTask={vi.fn()} />));
   await enterText("出一份方案");
   await click(host.querySelector(".bot-composer .composer-submit")!);
-  expect(host.querySelector<HTMLSelectElement>(".bot-topic select")?.value).toBe("draft");
+  expect(host.querySelector<HTMLSelectElement>(".bot-topic select")?.value).toBe("");
   expect(workflow.mock.calls.some(([call]) => call.type === "start")).toBe(false);
 });
 

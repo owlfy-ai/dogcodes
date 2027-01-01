@@ -28,6 +28,14 @@ struct Requests {
     resident: super::resident::Slot,
 }
 
+// Handles exist only in the turn that received this snapshot. A model cannot
+// use user-supplied IDs to supersede another conversation or a later request.
+#[derive(Default)]
+struct Routing {
+    natural: bool,
+    pending: Vec<(CommandId, String)>,
+}
+
 struct Active {
     id: CommandId,
     local: bool,
@@ -1190,6 +1198,13 @@ impl Core {
                 if requests.live.iter().any(|a| !local || !a.local) {
                     return Err(invalid("bot busy"));
                 }
+                let natural = local && !independent && supplement_to.is_none();
+                let mut routing = Routing {natural, ..Default::default()};
+                if natural {
+                    routing.pending = requests.live.iter()
+                        .filter(|a| a.local && !a.sealed && a.project == project_id && a.workflow == workflow_id)
+                        .map(|a| (a.id.clone(), clip(&a.text, 480))).collect();
+                }
                 if let Some(target) = &supplement_to {
                     let prior = requests
                         .live
@@ -1268,13 +1283,34 @@ impl Core {
                     let request_id = request_id.clone();
                     tokio::spawn(async move {
                         let _guard = guard;
-                        let result = tokio::select! {
-                            biased;
-                            _ = cancelled => return,
-                            result = Box::pin(core.bot_answer(
-                                &profile,project_id.as_ref(),workflow.as_ref(),
-                                (&text, attachments, independent, resident), &request_id, &origin,
-                            )) => result,
+                        let mut cancelled = cancelled;
+                        let mut resident = resident;
+                        let mut merged = supplement_to;
+                        let result = loop {
+                            let answer = tokio::select! {
+                                biased;
+                                _ = &mut cancelled => return,
+                                result = Box::pin(core.bot_answer(
+                                    &profile,project_id.as_ref(),workflow.as_ref(),
+                                    (&text, attachments.clone(), independent, resident.take(), &routing), &request_id, &origin,
+                                )) => result,
+                            };
+                            let Ok(ref response) = answer else {break answer};
+                            let Some(key) = response["supplement"].as_str() else {break answer};
+                            let Some((_,(target,_))) = routing.pending.iter().enumerate()
+                                .find(|(i,_)| key == format!("r{}", i+1)) else {break Err(invalid("invalid request handle"))};
+                            let update = core.join_request(&state.requests, &request_id, target).await;
+                            match update {
+                                Ok(Some((combined, files, isolated))) => {
+                                    merged = Some(target.clone());
+                                    text = combined;
+                                    attachments = files;
+                                    independent = isolated;
+                                    routing.pending.clear();
+                                }
+                                Ok(None) => break Ok(json!({"routed":{"action":"supplement","requestId":target},"orchestrator":response["orchestrator"],"planningTools":response["planningTools"]})),
+                                Err(_) => break Ok(json!({"error":"workflow_changed"})),
+                            }
                         };
                         // The gate here also fences an inference that finishes
                         // in the same instant as its replacement is accepted.
@@ -1303,8 +1339,11 @@ impl Core {
                             "name":profile.name, "projectId":project_id, "workflowId":workflow.map(|w|w.id),
                             "response":response
                         });
-                        if supplement_to.is_some() {
-                            payload["effectiveRequest"] = json!(text);
+                        if let Some(previous) = merged {
+                            payload["supplementTo"] = json!(previous);
+                        }
+                        if payload["supplementTo"].is_string() || requests.live[index].text != text {
+                            payload["effectiveRequest"] = json!(requests.live[index].text);
                         }
                         let saved = core
                             .append_bot(
@@ -1405,11 +1444,12 @@ impl Core {
         profile: &BotProfile,
         scope: Option<&ProjectId>,
         workflow: Option<&Workflow>,
-        (text, mut attachments, independent, resident): (
+        (text, mut attachments, independent, resident, routing): (
             &str,
             Vec<agent_domain::PromptAttachment>,
             bool,
             Option<super::resident::Slot>,
+            &Routing,
         ),
         request: &CommandId,
         origin: &BotOrigin,
@@ -1528,11 +1568,40 @@ impl Core {
         } else {
             super::home::Home::default()
         };
-        let mut events = if origin.lan || independent {
+        let mut events = if origin.lan || (independent && !routing.natural) {
             vec![]
         } else {
             self.chat_context(profile.bot_id.as_deref()).await?
         };
+        let mut recent = Vec::new();
+        let mut tasks = Vec::new();
+        if routing.natural && workflow.is_none() {
+            // Scope auto-routing to tasks actually introduced in this chat.
+            // Do not include reports, files or other Bot/paired conversations.
+            let mut finished = 0;
+            for e in events.iter().filter(|e| e.event_type=="bot.reply" && e.payload["author"]["kind"]=="local_user") {
+                let response = &e.payload["response"];
+                let Some(id) = response["dispatch"]["id"].as_str().or_else(||response["started"].as_str())
+                    .and_then(|id| WorkflowId::parse(id).ok()) else { continue };
+                if recent.iter().any(|w: &Workflow| w.id == id) {continue}
+                let Some(w) = self.repository.workflow(&id).await? else {continue};
+                if w.actor != ActorRef::LocalUser || w.plan.bot_id != profile.bot_id
+                    || scope.is_some_and(|p| p != &w.plan.project_id)
+                    || w.plan.target_id.is_some() {continue}
+                let Some(p)=projects.iter().find(|p| p.id==w.plan.project_id && p.version == w.plan.project_version) else {continue};
+                if w.finished() {
+                    if finished >= 3 { continue }
+                    finished += 1;
+                }
+                let nodes = w.plan.nodes.iter().map(|n| json!({
+                    "id":n.id,"agent":n.executor.provider_id,"kind":n.kind,"inputs":n.inputs,
+                    "state":w.current(&n.id).map_or(json!("pending"),|a|json!(a.phase)["state"].clone())
+                })).collect::<Vec<_>>();
+                tasks.push(json!({"key":format!("w{}",recent.len()+1),"projectKey":p.key,"goal":clip(&w.plan.goal,240),"status":w.status,"nodes":nodes}));
+                recent.push(w);
+            }
+        }
+        if independent { events.clear(); }
         // A correction uses history as of the original request. Never import
         // another task's replies or attachments that arrived in the meantime.
         let mut anchor = request.as_str();
@@ -1653,6 +1722,13 @@ impl Core {
             "selectedWorkflow": context,
             "user": text,
         });
+        if !routing.pending.is_empty() {
+            prompt["pendingRequests"] = json!(routing.pending.iter().enumerate().map(|(i,(_,goal))|
+                json!({"key":format!("r{}",i+1),"goal":goal})).collect::<Vec<_>>());
+        }
+        if !tasks.is_empty() {
+            prompt["currentTasks"] = json!(tasks);
+        }
         if !attachments.is_empty() {
             prompt["attachments"] = json!(self.describe_attachments(&attachments).await);
         }
@@ -1664,6 +1740,7 @@ impl Core {
             super::mcp::PLAN
         );
         let turn = super::tools::Turn {
+            recent,
             independent,
             resident,
             returns,
