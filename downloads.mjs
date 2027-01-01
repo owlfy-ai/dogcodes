@@ -16,6 +16,6 @@ export function signedClientDownloads(assets = []) {
 export function chooseDownload(downloads, { os, macArch = 'arm' } = {}) {
   if (!downloads) return null;
   if (os === 'win') return downloads.windows;
-  if (os === 'mac') return macArch === 'intel' ? downloads.macIntel || downloads.macArm : downloads.macArm || downloads.macIntel;
+  if (os === 'mac') return (macArch === 'intel' ? downloads.macIntel || downloads.macArm : downloads.macArm || downloads.macIntel) || null;
   return null;
 }
