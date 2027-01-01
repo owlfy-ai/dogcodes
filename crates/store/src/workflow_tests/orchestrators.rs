@@ -165,6 +165,12 @@ if agent=='grok' and '-p' in args:
    out(dict(type='text',data='Assignment accepted'))
    out(dict(type='end',stopReason='end_turn'))
    sys.exit(0)
+  if data['user']=='only review':
+   assert data['pendingRequests']==[dict(key='r1',goal='hold-alpha')]
+   assert ping(endpoint,'supplement_request',dict(key='r1'))['accepted']
+   out(dict(type='text',data='Acknowledged'))
+   out(dict(type='end',stopReason='end_turn'))
+   sys.exit(0)
   if data['user'].startswith('hold-alpha') or data['user']=='side-beta':
    import time
    assert '--resume' not in args
@@ -475,6 +481,15 @@ async fn bot_drivers_use_private_sessions_and_complete_the_core_tool_loop() {
 
 #[tokio::test]
 async fn bot_overlapping_requests_can_be_supplemented_without_replaying_other_work() {
+    overlapping_requests(false).await;
+}
+
+#[tokio::test]
+async fn bot_overlapping_requests_routed_by_the_main_agent() {
+    overlapping_requests(true).await;
+}
+
+async fn overlapping_requests(natural: bool) {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("grok");
     std::fs::write(&path, SCRIPT).unwrap();
@@ -522,12 +537,16 @@ async fn bot_overlapping_requests_can_be_supplemented_without_replaying_other_wo
                 .is_err()
             );
             let mut other = send("side-beta");
-            other["independent"] = json!(true);
+            if !natural {
+                other["independent"] = json!(true);
+            }
             bot(&core, other).await.unwrap();
         }
     }
     let mut update = send("only review");
-    update["supplementTo"] = first["requestId"].clone();
+    if !natural {
+        update["supplementTo"] = first["requestId"].clone();
+    }
     bot(&core, update.clone()).await.unwrap();
     bot(&core, update.clone()).await.unwrap();
     let page = wait_bot(&core).await;
@@ -545,6 +564,10 @@ async fn bot_overlapping_requests_can_be_supplemented_without_replaying_other_wo
             .count(),
         2
     );
+    if natural {
+        assert_eq!(page["items"][0]["data"]["supplementTo"], first["requestId"]);
+        return;
+    }
     update["requestId"] = json!(agent_domain::CommandId::new());
     assert!(bot(&core, update).await.is_err());
 

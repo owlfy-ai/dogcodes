@@ -33,10 +33,12 @@ struct Requests {
 #[derive(Default)]
 struct Routing {
     natural: bool,
+    anchor: Option<CommandId>,
     pending: Vec<(CommandId, String)>,
 }
 
 struct Active {
+    anchor: CommandId,
     id: CommandId,
     local: bool,
     sealed: bool,
@@ -1199,11 +1201,22 @@ impl Core {
                     return Err(invalid("bot busy"));
                 }
                 let natural = local && !independent && supplement_to.is_none();
-                let mut routing = Routing {natural, ..Default::default()};
+                let mut routing = Routing {
+                    natural,
+                    ..Default::default()
+                };
                 if natural {
-                    routing.pending = requests.live.iter()
-                        .filter(|a| a.local && !a.sealed && a.project == project_id && a.workflow == workflow_id)
-                        .map(|a| (a.id.clone(), clip(&a.text, 480))).collect();
+                    routing.pending = requests
+                        .live
+                        .iter()
+                        .filter(|a| {
+                            a.local
+                                && !a.sealed
+                                && a.project == project_id
+                                && a.workflow == workflow_id
+                        })
+                        .map(|a| (a.id.clone(), clip(&a.text, 480)))
+                        .collect();
                 }
                 if let Some(target) = &supplement_to {
                     let prior = requests
@@ -1222,6 +1235,7 @@ impl Core {
                     files.append(&mut attachments);
                     super::attachments::validate(&files).await?;
                     attachments = files;
+                    routing.anchor = Some(prior.anchor.clone());
                     independent = prior.independent;
                 } else if !requests.live.is_empty() {
                     independent = true;
@@ -1267,6 +1281,7 @@ impl Core {
                         .then(|| requests.resident.clone());
                     let (cancel, cancelled) = tokio::sync::oneshot::channel();
                     requests.live.push(Active {
+                        anchor: routing.anchor.clone().unwrap_or_else(|| request_id.clone()),
                         id: request_id.clone(),
                         local,
                         sealed: false,
@@ -1295,20 +1310,37 @@ impl Core {
                                     (&text, attachments.clone(), independent, resident.take(), &routing), &request_id, &origin,
                                 )) => result,
                             };
-                            let Ok(ref response) = answer else {break answer};
-                            let Some(key) = response["supplement"].as_str() else {break answer};
-                            let Some((_,(target,_))) = routing.pending.iter().enumerate()
-                                .find(|(i,_)| key == format!("r{}", i+1)) else {break Err(invalid("invalid request handle"))};
-                            let update = core.join_request(&state.requests, &request_id, target).await;
+                            let Ok(ref response) = answer else {
+                                break answer;
+                            };
+                            let Some(key) = response["supplement"].as_str() else {
+                                break answer;
+                            };
+                            let Some((_, (target, _))) = routing
+                                .pending
+                                .iter()
+                                .enumerate()
+                                .find(|(i, _)| key == format!("r{}", i + 1))
+                            else {
+                                break Err(invalid("invalid request handle"));
+                            };
+                            let update = core
+                                .join_request(&state.requests, &request_id, target)
+                                .await;
                             match update {
-                                Ok(Some((combined, files, isolated))) => {
+                                Ok(Some((combined, files, isolated, anchor))) => {
+                                    routing.anchor = Some(anchor);
                                     merged = Some(target.clone());
                                     text = combined;
                                     attachments = files;
                                     independent = isolated;
                                     routing.pending.clear();
                                 }
-                                Ok(None) => break Ok(json!({"routed":{"action":"supplement","requestId":target},"orchestrator":response["orchestrator"],"planningTools":response["planningTools"]})),
+                                Ok(None) => {
+                                    break Ok(
+                                        json!({"routed":{"action":"supplement","requestId":target},"orchestrator":response["orchestrator"],"planningTools":response["planningTools"]}),
+                                    );
+                                }
                                 Err(_) => break Ok(json!({"error":"workflow_changed"})),
                             }
                         };
@@ -1342,7 +1374,8 @@ impl Core {
                         if let Some(previous) = merged {
                             payload["supplementTo"] = json!(previous);
                         }
-                        if payload["supplementTo"].is_string() || requests.live[index].text != text {
+                        if payload["supplementTo"].is_string() || requests.live[index].text != text
+                        {
                             payload["effectiveRequest"] = json!(requests.live[index].text);
                         }
                         let saved = core
@@ -1380,55 +1413,160 @@ impl Core {
                 text,
                 request_id,
             } => {
-                self.check_bot_text(&text)?;
-                let order = self.workflow_launch.lock().await;
-                let w = self.workflow(&id).await?;
-                if w.plan.bot_id != bot_id {
-                    return Err(invalid("bot task mismatch"));
-                }
-                if let Some(m) = w.messages.iter().find(|m| m.id == request_id) {
-                    if m.ticket.is_none() && m.node == node_id && m.text == text {
-                        return Ok(json!(w));
-                    }
-                    return Err(invalid("message id already used"));
-                }
-                if w.version != version || w.finished() || w.status == Status::Cancelling {
-                    return Err(CoreError::Conflict("workflow changed".into()));
-                }
-                if let Some(a) = w.current(&node_id) {
-                    let task = a.task_id.clone();
-                    if !matches!(a.phase, Phase::Running) || a.binding.is_none() {
-                        return Err(invalid("step is not running"));
-                    }
-                    self.record_workflow(
-                        &id,
-                        version,
-                        Change::Message {
-                            id: request_id,
-                            node: node_id,
-                            task,
-                            text,
-                        },
-                        None,
-                    )
+                self.instruct_bot_step(bot_id, id.clone(), version, node_id, text, request_id)
                     .await?;
-                    drop(order);
-                } else {
-                    self.record_workflow(
-                        &id,
-                        version,
-                        Change::Amended {
-                            node: node_id,
-                            instruction: text,
-                        },
-                        None,
-                    )
-                    .await?;
-                }
                 Ok(json!(self.workflow(&id).await?))
             }
         }
     }
+    pub(super) async fn instruct_bot_step(
+        &self,
+        bot_id: Option<String>,
+        id: WorkflowId,
+        version: u64,
+        node_id: String,
+        text: String,
+        request_id: CommandId,
+    ) -> Result<(), CoreError> {
+        self.check_bot_text(&text)?;
+        let order = self.workflow_launch.lock().await;
+        let w = self.workflow(&id).await?;
+        if w.plan.bot_id != bot_id {
+            return Err(invalid("bot task mismatch"));
+        }
+        if let Some(m) = w.messages.iter().find(|m| m.id == request_id) {
+            if m.ticket.is_none() && m.node == node_id && m.text == text {
+                return Ok(());
+            }
+            return Err(invalid("message id already used"));
+        }
+        if w.version != version || w.finished() || w.status == Status::Cancelling {
+            return Err(CoreError::Conflict("workflow changed".into()));
+        }
+        if let Some(a) = w.current(&node_id) {
+            let task = a.task_id.clone();
+            if !matches!(a.phase, Phase::Running) || a.binding.is_none() {
+                return Err(invalid("step is not running"));
+            }
+            self.record_workflow(
+                &id,
+                version,
+                Change::Message {
+                    id: request_id,
+                    node: node_id,
+                    task,
+                    text,
+                },
+                None,
+            )
+            .await?;
+            drop(order);
+        } else {
+            self.record_workflow(
+                &id,
+                version,
+                Change::Amended {
+                    node: node_id,
+                    instruction: text,
+                },
+                None,
+            )
+            .await?;
+        }
+        Ok(())
+    }
+
+    // A correction is scoped to the exact earlier turn shown to this planner.
+    // Prefer its live native channel. Without one, replace only an unsealed
+    // inference and carry over all original text and attachments.
+    async fn join_request(
+        &self,
+        state: &tokio::sync::Mutex<Requests>,
+        id: &CommandId,
+        target: &CommandId,
+    ) -> Result<Option<(String, Vec<agent_domain::PromptAttachment>, bool, CommandId)>, CoreError>
+    {
+        let ended = || invalid("bot request ended");
+        let requests = state.lock().await;
+        let current = requests
+            .live
+            .iter()
+            .find(|a| a.id == *id && a.local && !a.sealed)
+            .ok_or_else(ended)?;
+        let prior = requests
+            .live
+            .iter()
+            .find(|a| {
+                a.id == *target
+                    && a.local
+                    && !a.sealed
+                    && a.project == current.project
+                    && a.workflow == current.workflow
+            })
+            .ok_or_else(ended)?;
+        let extra = current.text.clone();
+        let combined = format!("{}\n\n[用户补充，以最新说明为准]\n{}", prior.text, extra);
+        self.check_bot_text(&combined)?;
+        let anchor = prior.anchor.clone();
+        let isolated = prior.independent;
+        let mut files = prior.attachments.clone();
+        files.extend(current.attachments.clone());
+        let steering = current
+            .attachments
+            .is_empty()
+            .then(|| prior.preview.upgrade())
+            .flatten()
+            .filter(|p| p.handoff.get().is_none())
+            .and_then(|p| p.text.lock().expect("reply preview").steering.clone());
+        let original = prior.text.clone();
+        drop(requests);
+        super::attachments::validate(&files).await?;
+        let mut requests = state.lock().await;
+        let valid = |a: &Active| a.id == *target && !a.sealed && a.text == original;
+        if !requests.live.iter().any(valid) {
+            return Err(ended());
+        }
+        let current = requests
+            .live
+            .iter_mut()
+            .find(|a| a.id == *id && !a.sealed && a.text == extra)
+            .ok_or_else(ended)?;
+        if let Some(steering) = steering {
+            current.sealed = true;
+            drop(requests);
+            // A lost receipt is ambiguous. Don't replay a possibly accepted
+            // instruction into a different native turn.
+            let delivered = tokio::time::timeout(
+                std::time::Duration::from_secs(5),
+                steering.send(id.as_str(), &extra),
+            )
+            .await
+            .map_err(|_| ended())??;
+            requests = state.lock().await;
+            if delivered == driver_api::SteerDelivery::Accepted {
+                if let Some(prior) = requests.live.iter_mut().find(|a| valid(a)) {
+                    prior.text = combined;
+                }
+                return Ok(None);
+            }
+            if !requests.live.iter().any(valid) {
+                return Err(ended());
+            }
+        }
+        let current = requests
+            .live
+            .iter_mut()
+            .find(|a| a.id == *id)
+            .ok_or_else(ended)?;
+        current.text = combined.clone();
+        current.attachments = files.clone();
+        current.anchor = anchor.clone();
+        current.independent = isolated;
+        current.sealed = false;
+        requests.live.retain(|a| a.id != *target);
+        Ok(Some((combined, files, isolated, anchor)))
+    }
+
     pub(super) fn check_bot_text(&self, text: &str) -> Result<(), CoreError> {
         if text.trim().is_empty()
             || text.len() > 16384
@@ -1573,38 +1711,9 @@ impl Core {
         } else {
             self.chat_context(profile.bot_id.as_deref()).await?
         };
-        let mut recent = Vec::new();
-        let mut tasks = Vec::new();
-        if routing.natural && workflow.is_none() {
-            // Scope auto-routing to tasks actually introduced in this chat.
-            // Do not include reports, files or other Bot/paired conversations.
-            let mut finished = 0;
-            for e in events.iter().filter(|e| e.event_type=="bot.reply" && e.payload["author"]["kind"]=="local_user") {
-                let response = &e.payload["response"];
-                let Some(id) = response["dispatch"]["id"].as_str().or_else(||response["started"].as_str())
-                    .and_then(|id| WorkflowId::parse(id).ok()) else { continue };
-                if recent.iter().any(|w: &Workflow| w.id == id) {continue}
-                let Some(w) = self.repository.workflow(&id).await? else {continue};
-                if w.actor != ActorRef::LocalUser || w.plan.bot_id != profile.bot_id
-                    || scope.is_some_and(|p| p != &w.plan.project_id)
-                    || w.plan.target_id.is_some() {continue}
-                let Some(p)=projects.iter().find(|p| p.id==w.plan.project_id && p.version == w.plan.project_version) else {continue};
-                if w.finished() {
-                    if finished >= 3 { continue }
-                    finished += 1;
-                }
-                let nodes = w.plan.nodes.iter().map(|n| json!({
-                    "id":n.id,"agent":n.executor.provider_id,"kind":n.kind,"inputs":n.inputs,
-                    "state":w.current(&n.id).map_or(json!("pending"),|a|json!(a.phase)["state"].clone())
-                })).collect::<Vec<_>>();
-                tasks.push(json!({"key":format!("w{}",recent.len()+1),"projectKey":p.key,"goal":clip(&w.plan.goal,240),"status":w.status,"nodes":nodes}));
-                recent.push(w);
-            }
-        }
-        if independent { events.clear(); }
         // A correction uses history as of the original request. Never import
         // another task's replies or attachments that arrived in the meantime.
-        let mut anchor = request.as_str();
+        let mut anchor = routing.anchor.as_ref().unwrap_or(request).as_str();
         let mut before = events.len();
         for (index, event) in events.iter().enumerate() {
             if event.event_type == "bot.user" && event.payload["requestId"] == anchor {
@@ -1617,6 +1726,59 @@ impl Core {
             }
         }
         events.drain(..before);
+        let mut recent = Vec::new();
+        let mut tasks = Vec::new();
+        if routing.natural && workflow.is_none() && routing.anchor.is_none() {
+            // Scope auto-routing to tasks actually introduced in this chat.
+            // Do not include reports, files or other Bot/paired conversations.
+            let mut finished = 0;
+            for e in events.iter().filter(|e| {
+                e.event_type == "bot.reply" && e.payload["author"]["kind"] == "local_user"
+            }) {
+                let response = &e.payload["response"];
+                let Some(id) = response["dispatch"]["id"]
+                    .as_str()
+                    .or_else(|| response["started"].as_str())
+                    .and_then(|id| WorkflowId::parse(id).ok())
+                else {
+                    continue;
+                };
+                if recent.iter().any(|w: &Workflow| w.id == id) {
+                    continue;
+                }
+                let Some(w) = self.repository.workflow(&id).await? else {
+                    continue;
+                };
+                if w.actor != ActorRef::LocalUser
+                    || w.plan.bot_id != profile.bot_id
+                    || scope.is_some_and(|p| p != &w.plan.project_id)
+                    || w.plan.target_id.is_some()
+                {
+                    continue;
+                }
+                let Some(p) = projects
+                    .iter()
+                    .find(|p| p.id == w.plan.project_id && p.version == w.plan.project_version)
+                else {
+                    continue;
+                };
+                if w.finished() {
+                    if finished >= 3 {
+                        continue;
+                    }
+                    finished += 1;
+                }
+                let nodes = w.plan.nodes.iter().map(|n| json!({
+                    "id":n.id,"agent":n.executor.provider_id,"kind":n.kind,"inputs":n.inputs,
+                    "state":w.current(&n.id).map_or(json!("pending"),|a|json!(a.phase)["state"].clone())
+                })).collect::<Vec<_>>();
+                tasks.push(json!({"key":format!("w{}",recent.len()+1),"projectKey":p.key,"goal":clip(&w.plan.goal,240),"status":w.status,"nodes":nodes}));
+                recent.push(w);
+            }
+        }
+        if independent {
+            events.clear();
+        }
         let revision = home.revision();
         let mut returns = Vec::new();
         // Resolve by the initiating reply in this conversation, not by the
@@ -1723,8 +1885,14 @@ impl Core {
             "user": text,
         });
         if !routing.pending.is_empty() {
-            prompt["pendingRequests"] = json!(routing.pending.iter().enumerate().map(|(i,(_,goal))|
-                json!({"key":format!("r{}",i+1),"goal":goal})).collect::<Vec<_>>());
+            prompt["pendingRequests"] = json!(
+                routing
+                    .pending
+                    .iter()
+                    .enumerate()
+                    .map(|(i, (_, goal))| json!({"key":format!("r{}",i+1),"goal":goal}))
+                    .collect::<Vec<_>>()
+            );
         }
         if !tasks.is_empty() {
             prompt["currentTasks"] = json!(tasks);

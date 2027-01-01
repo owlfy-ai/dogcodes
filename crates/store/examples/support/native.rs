@@ -19,8 +19,9 @@ pub async fn driver(name: &str, installation: &str) -> Result<Arc<dyn AgentDrive
                     .into(),
             )?)
         }
-        "kimi" | "grok" | "codebuddy" => {
+        "kimi" | "grok" | "codebuddy" | "minimax-code" => {
             let (path, args) = match name {
+                "minimax-code" => (".minimax-code/bin/mcode", vec!["acp"]),
                 "kimi" => (".kimi-code/bin/kimi", vec!["acp"]),
                 "grok" => (".local/bin/grok", vec!["agent", "--no-leader", "stdio"]),
                 _ => (

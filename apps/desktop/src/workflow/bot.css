@@ -381,3 +381,10 @@
 }
 .bot-unlink:hover { color: inherit; }
 .bot-quote { overflow-wrap: anywhere; }
+.bot-routed {
+  font-size: .94em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.bot-routed span { color: var(--muted); }

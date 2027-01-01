@@ -127,6 +127,18 @@ function Report({
 /** Steps shown in the brief before the rest fold into a count. */
 const CHIPS = 8;
 
+// A research-only worker can use supervised access when its driver has no
+// read-only mode. Never collapse grants, device use or multi-project work.
+function isSimpleResearch(plan: Plan) {
+  const [node] = plan.nodes;
+  const supervision = plan.supervision;
+  return plan.nodes.length === 1 && node.kind === "research" &&
+    (node.access === "read_only" || node.access === "supervised") &&
+    !node.devices?.length && !plan.fullAccess && !plan.delivery && !plan.schedule &&
+    !supervision?.companions?.length && !supervision?.parent && !supervision?.criteria?.length &&
+    !supervision?.watchPr && !supervision?.patrolMinutes && !supervision?.delayMinutes;
+}
+
 type RunAction = Exclude<WorkflowControl["action"], "retry">;
 
 export function RunControls({
@@ -668,22 +680,40 @@ export function BotRun({
     return visible;
   }).filter((row) => row.length);
   const outcome = !open && flow?.delivery && (flow.delivery.issue || flow.delivery.ready);
+  const research = (flow || (automatic && starting)) && isSimpleResearch(plan) && !authorize && !needsInput &&
+    !flow?.delivery && !pendingReset && !desk?.attention && flow?.status !== "needs_attention" &&
+    !["failed", "unknown"].includes(infos[0].state) ? infos[0] : undefined;
+  const researcher = research && (research.latest?.executor ?? research.node.executor).providerId;
+  const researcherName = researcher && providerLabel(researcher, lang);
+  const researchTask = research?.latest?.phase.state !== "claimed" && research?.latest?.taskId;
+  const researchStatus = flow?.status === "completed" ? c.researched
+    : live ? (finished ? c.synthesizing : c.researching) : c.research + " · " + status;
 
   return (
     <>
     <section
-      className="bot-dispatch"
+      className={research ? "bot-dispatch br-research" : "bot-dispatch"}
       data-bot-run={id}
       tabIndex={-1}
       data-status={needsInput ? "needs_attention" : flow?.status ?? "proposal"}
       aria-label={plan.goal}
     >
       <header className="br-bar">
-        <button type="button" className="br-toggle" aria-expanded={open} aria-controls={detailsId} onClick={() => setOpen(!open)}>
-          <i className="br-dot" aria-hidden="true" />
-          <strong>{plan.goal}</strong>
+        <button type="button" className="br-toggle" aria-expanded={open} aria-controls={detailsId}
+          aria-label={researcherName ? researcherName + " · " + researchStatus : undefined}
+          data-tooltip={researcherName && !open ? researcherName + " · " + plan.goal : undefined}
+          onClick={() => setOpen(!open)}>
+          {researcher ? <>
+            <AgentIcon providerId={researcher} size="small" />
+            <strong>{researcherName}</strong>
+            <span role="status">{researchStatus}</span>
+            {flow?.status === "completed" ? <Icon name="check" /> : <i className="br-dot" aria-hidden="true" />}
+          </> : <>
+            <i className="br-dot" aria-hidden="true" />
+            <strong>{plan.goal}</strong>
+          </>}
         </button>
-        <span className="br-status" role="status">{status}</span>
+        {!research && <span className="br-status" role="status">{status}</span>}
         {flow && infos.length > 1 && (
           <span className="br-count" aria-label={c.progress(finished, infos.length)}>{finished}/{infos.length}</span>
         )}
@@ -691,7 +721,7 @@ export function BotRun({
         {flow && <RunControls key={flow.version} iconOnly status={flow.status} busy={busy || !ready} onControl={onControl} />}
         <Icon name="down" />
       </header>
-      {!open && <div className="br-strip" role="group" aria-label={d.steps}>
+      {!open && !research && <div className="br-strip" role="group" aria-label={d.steps}>
         {strip.map((row, i) => (
           <Fragment key={i}>
             {i > 0 && <Icon name="next" />}
@@ -731,9 +761,14 @@ export function BotRun({
                 {project?.displayName ?? plan.projectId} · {project?.targetId ?? a.dev}
               </span>
               {!flow && <span className="br-path">{project?.path}</span>}
+              {researchTask && (
+                <button type="button" onClick={() => onOpenTask(researchTask)}>
+                  {a.workspace}<Icon name="next" />
+                </button>
+              )}
             </div>
           </div>
-          <div className="br-map" data-dense={stages.length >= 4 || undefined}>
+          {!research && <div className="br-map" data-dense={stages.length >= 4 || undefined}>
             {repair && <ReworkLinks repair={repair} />}
             <div className="br-hub">
               {hubProvider ? <AgentIcon providerId={hubProvider} size="small" /> : <Icon name="branch" />}
@@ -766,14 +801,14 @@ export function BotRun({
                 {deliveries.length} / {output.length}
               </span>
             </div>
-          </div>
+          </div>}
         </>}
       </div>
       {(open || authorize) && plan.delivery && <DeliveryPanel projects={projects} workflows={workflows} onOpen={openProjectRun} plan={plan} flow={flow} request={request} />}
       {open && !plan.delivery && plan.supervision && flow && (
         <TeamPanel plan={plan} flow={flow} request={request} />
       )}
-      {!!deliveries.length && (
+      {!!deliveries.length && (!research || open) && (
         <div className="br-reports">
           {deliveries.map(({ info, excerpt }) => report(info, synthesis || deliveries.length > 1 ? undefined : excerpt))}
         </div>

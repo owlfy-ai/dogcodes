@@ -274,6 +274,8 @@ it("starts globally, asks about a linked workflow, and renders a report without 
       text: "现在进度怎么样？",
     }),
   });
+  expect(host.querySelector<HTMLSelectElement>(".bot-topic select")?.value).toBe("");
+  expect(project.textContent).toContain("由助手识别项目");
   expect(host.querySelector(".bot-reply")?.textContent).toContain("正在执行");
   expect(host.querySelector(".bot-event")?.textContent).toContain("取消工作流");
   expect(document.querySelector("dialog")).toBeNull();
@@ -442,6 +444,20 @@ it("keeps sharing project memory opt-in and dependent on memory", async () => {
     type: "bot",
     request: expect.objectContaining({ profile: expect.objectContaining({ shareProjectMemory: true }) }),
   });
+});
+
+it("shows which task received an ordinary message without asking for a mode", async () => {
+  const { client, workflow } = homeClient({
+    routed: { action: "instruct", workflowId: "draft", nodeId: "proposal", requestId: "note", queued: true },
+  });
+  await act(async () => root.render(<WorkflowAssistant client={client} projects={projects} onOpenTask={vi.fn()} />));
+  await enterText("订单统计里也要算退款");
+  await click(host.querySelector(".bot-composer .composer-submit")!);
+  const receipt = host.querySelector(".bot-routed");
+  expect(receipt?.textContent).toContain("订单统计");
+  expect(receipt?.textContent).toContain("已排队，等待接收");
+  expect(receipt?.textContent).toContain("Antigravity");
+  expect(workflow).not.toHaveBeenCalledWith(expect.objectContaining({ type: "control" }));
 });
 
 it("confirms pause for the linked workflow and returns to global scope on a new topic", async () => {
@@ -1510,6 +1526,78 @@ it("retries a failed read from the report header without adding a button below t
   expect(host.querySelector(".br-reports [role=alert]")).toBeNull();
   expect(host.querySelector(".br-full strong")?.textContent).toBe("完成");
 });
+
+function singleInvestigation() {
+  const run = inlineRun(false);
+  const { flow, add } = run;
+  const node = flow.plan.nodes[0];
+  node.executor = { providerId: "codex", installationId: "test" };
+  node.access = "read_only";
+  flow.plan.nodes = [node];
+  flow.plan.deliverable = node.id;
+  flow.plan.additionalDeliverables = [];
+  add("bot.reply", { name: "Milo", response: { dispatch: { id: flow.id, plan: flow.plan } } });
+  return run;
+}
+
+it("folds a single investigation into one row and keeps the answer visible", async () => {
+  const { flow, step, add, brief, api, open } = singleInvestigation();
+  step("n0", { state: "succeeded" });
+  flow.status = "completed";
+  add("bot.summary", { workflowId: flow.id, text: "**结论** 已核实" });
+  await brief();
+  const row = host.querySelector(".br-research")!;
+  const toggle = row.querySelector<HTMLButtonElement>(".br-toggle")!;
+  expect(toggle.textContent).toContain("Codex");
+  expect(toggle.textContent).toContain("已完成项目调研");
+  expect(row.textContent).not.toContain(flow.plan.goal);
+  expect(row.querySelector(".br-strip, .br-reports, .br-footer")).toBeNull();
+  expect(host.querySelector(".br-synthesis strong")?.textContent).toBe("结论");
+  await click(toggle);
+  expect(toggle.getAttribute("aria-expanded")).toBe("true");
+  expect(row.querySelector(".br-about")?.textContent).toContain(flow.plan.goal);
+  expect(row.querySelector(".br-map")).toBeNull();
+  expect(row.querySelector(".br-history")).toBeTruthy();
+  await click(row.querySelector(".br-project button")!);
+  expect(open).toHaveBeenCalledWith("n0", flow.id);
+  expect(api).not.toHaveBeenCalledWith(expect.objectContaining({ type: "report" }));
+  await click(row.querySelector(".br-report-trigger")!);
+  expect(row.querySelector(".br-full h2")?.textContent).toBe("完整核查");
+  await click(toggle);
+  expect(row.querySelector(".br-report")).toBeNull();
+  expect(host.querySelectorAll(".br-synthesis")).toHaveLength(1);
+});
+
+it("keeps supervised research controls inline while running and paused", async () => {
+  const { flow, step, brief } = singleInvestigation();
+  flow.plan.nodes[0].access = "supervised";
+  step("n0", { state: "running" });
+  await brief();
+  const bar = host.querySelector(".br-research .br-bar")!;
+  expect(bar.textContent).toContain("正在调研项目");
+  expect(bar.querySelector(".br-cancel")).toBeTruthy();
+  await click(bar.querySelector(".br-pause")!);
+  await click(bar.querySelector(".br-confirm .br-pause")!);
+  expect(host.querySelector(".br-research .br-resume")).toBeTruthy();
+});
+
+it.each(["write", "review", "device", "fullAccess", "attention", "retry"])(
+  "keeps the full workflow for a single step requiring %s", async kind => {
+    const { flow, step, brief } = singleInvestigation();
+    const node = flow.plan.nodes[0];
+    if (kind === "write") node.access = "write";
+    if (kind === "review") node.kind = "review";
+    if (kind === "device") node.devices = ["computer"];
+    if (kind === "fullAccess") flow.plan.fullAccess = true;
+    if (kind === "attention") flow.status = "needs_attention";
+    if (kind === "retry") step("n0", { state: "failed", reason: "dispatch_not_accepted" });
+    await brief();
+    expect(host.querySelector(".br-research")).toBeNull();
+    expect(host.querySelector(".br-strip")).toBeTruthy();
+    await click(host.querySelector(".br-toggle")!);
+    expect(host.querySelector(".br-map")).toBeTruthy();
+  }
+);
 
 it("attaches a completed Bot synthesis to its task without repeating the request", async () => {
   const { flow, add, step, render } = inlineRun(false);

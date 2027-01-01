@@ -426,7 +426,7 @@ impl Exchange<'_, '_> {
                         name,
                         "propose_remote_task"
                             | "supplement_request"
-            | "control_workflow"
+                            | "control_workflow"
                             | "worker_follow_up"
                             | "instruct_step"
                             | "memory_save"
@@ -449,8 +449,11 @@ impl Exchange<'_, '_> {
                 {
                     return Err("Unknown projectKey. Use list_projects.");
                 }
-                if name == "supplement_request" && !self.context["pendingRequests"].as_array()
-                    .is_some_and(|rows| rows.iter().any(|r| r["key"]==args["key"])) {
+                if name == "supplement_request"
+                    && !self.context["pendingRequests"]
+                        .as_array()
+                        .is_some_and(|rows| rows.iter().any(|r| r["key"] == args["key"]))
+                {
                     return Err("Unknown planning request. Check currentTasks or ask the user.");
                 }
                 let proposal = json!({"tool":name,"arguments":args});
@@ -1209,6 +1212,32 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn supplement_targets_only_a_planning_handle_in_this_turn() {
+        let ctx = json!({"pendingRequests":[{"key":"r1","goal":"review"}]});
+        let mut draft = Draft::default();
+        let mut x = Exchange {
+            draft: &mut draft,
+            context: &ctx,
+            coordinating: false,
+            submitted: None,
+            rejected_this_turn: false,
+        };
+        for key in ["r2", "w1", "selected"] {
+            assert!(x.call("supplement_request", json!({"key":key})).is_err());
+            assert!(x.submitted.is_none());
+        }
+        x.call("supplement_request", json!({"key":"r1"})).unwrap();
+        assert_eq!(x.submitted.as_ref().unwrap()["arguments"]["key"], "r1");
+        assert!(
+            x.call(
+                "control_workflow",
+                json!({"workflow":"w1","action":"pause"})
+            )
+            .is_err()
+        );
     }
 
     #[test]

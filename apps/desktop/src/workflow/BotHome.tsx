@@ -81,6 +81,7 @@ export type Item = {
     response?: {
       text?: string;
       remoteTask?: RemoteProposal;
+      routed?: { action: "instruct" | "pause" | "resume" | "supplement"; workflowId?: string; nodeId?: string; requestId?: string; queued?: boolean };
       dispatch?: { id: string; plan: Plan; directory?: ProjectSummary };
       /** Core starts the dispatched plan as soon as this reply is stored. */
       autoStart?: boolean;
@@ -524,7 +525,7 @@ export function BotHome({
       const previous = resume === undefined ? undefined :
         feed.slice().reverse().find(row=>(row.thread ?? 0)===resume && row.event==="bot.user");
       submitted.current = null;
-        sending.current = null;
+      sending.current = null;
       showChat();
       link(draft?.linked ?? null);
       setScope(draft?.scope ?? previous?.data.projectId ?? "");
@@ -739,6 +740,7 @@ export function BotHome({
     const flow = data.workflowId ? byId.get(data.workflowId) : undefined;
     const runId = data.response?.dispatch?.id ?? data.response?.started;
     const targetId =
+      byId.get(data.response?.routed?.workflowId ?? "")?.plan.projectId ??
       data.response?.dispatch?.plan.projectId ??
       data.response?.readProjectId ??
       data.response?.memoryChange?.projectId ??
@@ -753,6 +755,12 @@ export function BotHome({
       minute: "2-digit",
     });
     const reply = data.response;
+    const routed = reply?.routed;
+    const destination = routed?.workflowId ? byId.get(routed.workflowId) : undefined;
+    const receiver = destination?.plan.nodes.find(n => n.id === routed?.nodeId)?.executor.providerId;
+    const receipt = destination?.messages?.find(m => m.id === routed?.requestId);
+    const routeStatus = routed?.action === "pause" ? c.paused : routed?.action === "resume" ? c.resumed
+      : receipt ? run.mail[receipt.status] : routed?.queued ? c.queuedInstruction : c.amended;
     const proposed = reply?.decision;
     const proposedFlow = proposed && byId.get(proposed.id);
     const validDecision = proposedFlow && proposedFlow.version === proposed?.version && currentProposal(item);
@@ -776,6 +784,10 @@ export function BotHome({
           {!!data.attachments?.length && <SentAttachments items={data.attachments} />}
           {!!toolLabels.length && <small>{toolLabels.join(" · ")}</small>}
           {reply?.error && reply.saved && <small>{c.saved} · {reply.saved.projectId ? a.scoped : a.global}</small>}
+          {routed && <p className="bot-routed" role="status">
+            {receiver && providerLabel(receiver) + " · "}{routeStatus}
+            {destination && <span data-tooltip={destination.plan.goal}> · {destination.plan.goal}</span>}
+          </p>}
           {reply?.decision && (
             <button
               disabled={!validDecision || busy}

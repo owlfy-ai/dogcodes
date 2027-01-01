@@ -233,11 +233,10 @@ async fn main() -> Result<(), Error> {
             .with_history_query_program(std::env::current_exe()?)
             .with_conversation_drafts(root.join("drafts")),
     );
-    let codex = register(&core, "codex").await?;
     if std::env::args().nth(2).as_deref() == Some("interleave") {
-        return tokio::time::timeout(Duration::from_mins(6), interleave::run(&core, codex, &root))
-            .await?;
+        return tokio::time::timeout(Duration::from_mins(6), interleave::run(&core, &root)).await?;
     }
+    let codex = register(&core, "codex").await?;
     register(&core, "claude-code").await?;
     let service = Fixture::create(&core, &root, "DownloadService").await?;
     let client = Fixture::create(&core, &root, "DownloadClient").await?;

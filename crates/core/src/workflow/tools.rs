@@ -81,7 +81,9 @@ pub(super) enum Tool {
         workflow: String,
         control: Control,
     },
-    SupplementRequest { key: String },
+    SupplementRequest {
+        key: String,
+    },
     WorkerFollowUp {
         workflow: String,
         node_id: String,
@@ -705,7 +707,31 @@ impl Core {
         mut turn: Turn<'_>,
         home: super::home::Home,
     ) -> Result<Value, CoreError> {
-        let mut reads = Reads { recent: std::mem::take(&mut turn.recent), ..Default::default() };
+        // Listing arbitrary old workflows is a read, never implicit authority
+        // to mutate them. Auto-routing is for the current local chat only.
+        let automatic = |w: &Workflow| {
+            profile.autonomy == super::Autonomy::Develop
+                && !turn.paired
+                && w.actor == agent_protocol::ActorRef::LocalUser
+                && w.plan.bot_id == profile.bot_id
+                && w.plan.target_id.is_none()
+                && turn.attachments.is_empty()
+                && turn.selected.map_or_else(
+                    || turn.recent.iter().any(|old| old.id == w.id),
+                    |selected| selected.id == w.id,
+                )
+        };
+        let allowed = turn
+            .selected
+            .into_iter()
+            .chain(&turn.recent)
+            .filter(|w| automatic(w))
+            .map(|w| w.id.clone())
+            .collect::<Vec<_>>();
+        let mut reads = Reads {
+            recent: std::mem::take(&mut turn.recent),
+            ..Default::default()
+        };
         let mut saved = None;
         let Ok(mut runtime) = super::runtime::OrchestratorRuntime::resolve(self, profile).await
         else {
@@ -829,8 +855,11 @@ impl Core {
             }
             let result = match tool {
                 Tool::SupplementRequest { key } => {
-                    if turn.paired || !turn.prompt["pendingRequests"].as_array()
-                        .is_some_and(|rows| rows.iter().any(|r| r["key"] == key)) {
+                    if turn.paired
+                        || !turn.prompt["pendingRequests"]
+                            .as_array()
+                            .is_some_and(|rows| rows.iter().any(|r| r["key"] == key))
+                    {
                         break changed();
                     }
                     break json!({"supplement":key});
@@ -1064,6 +1093,20 @@ impl Core {
                     {
                         break changed();
                     }
+                    if allowed.contains(&w.id)
+                        && matches!(control, Control::Pause | Control::Resume)
+                    {
+                        self.seal_bot_request(profile.bot_id.as_deref(), turn.request)
+                            .await?;
+                        if self
+                            .control_workflow(&w.id, w.version, control.clone())
+                            .await
+                            .is_err()
+                        {
+                            break changed();
+                        }
+                        break json!({"routed":{"workflowId":w.id,"action":json!(control)["action"]}});
+                    }
                     break json!({"decision":{"id":w.id,"version":w.version,"control":control}});
                 }
                 Tool::WorkerFollowUp {
@@ -1173,6 +1216,28 @@ impl Core {
                         break changed();
                     }
                     self.check_bot_text(&text)?;
+                    if allowed.contains(&w.id) && w.status == Status::Active {
+                        self.seal_bot_request(profile.bot_id.as_deref(), turn.request)
+                            .await?;
+                        // The planner selects a destination. Only the local
+                        // user's own words may be forwarded without a review.
+                        if self
+                            .instruct_bot_step(
+                                profile.bot_id.clone(),
+                                w.id.clone(),
+                                w.version,
+                                node_id.clone(),
+                                turn.user.to_owned(),
+                                turn.request.clone(),
+                            )
+                            .await
+                            .is_err()
+                        {
+                            break changed();
+                        }
+                        break json!({"routed":{"action":"instruct","workflowId":w.id,"nodeId":node_id,
+                            "requestId":turn.request,"queued":w.current(&node_id).is_some()}});
+                    }
                     break json!({"decision":{"id":w.id,"version":w.version,"control":{
                         "action":"instruct","nodeId":node_id,"text":text,"requestId":agent_domain::CommandId::new()}}});
                 }

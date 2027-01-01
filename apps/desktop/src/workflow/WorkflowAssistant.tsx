@@ -171,7 +171,6 @@ export function WorkflowAssistant({
           adjust={chatDraft.trim() ? undefined : (row) => {
             chat();
             setLinked(row.id);
-            setScope(row.plan.projectId);
             requestAnimationFrame(() => container.querySelector<HTMLTextAreaElement>(".bot-composer textarea")?.focus());
           }}
           select={openWorkflow} request={request} merge={merge} loading={!historyReady} error={historyError}/>}

@@ -21,25 +21,19 @@ async fn inbox(core: &Arc<Core>) -> Result<Value, Error> {
     )
     .await
 }
-async fn send(
-    core: &Arc<Core>,
-    project: &Fixture,
-    text: String,
-    supplement_to: Option<CommandId>,
-    independent: bool,
-) -> Result<CommandId, Error> {
+async fn send(core: &Arc<Core>, text: String) -> Result<CommandId, Error> {
     let request_id = CommandId::new();
     bot(
         core,
         BotCall::Send {
             request_id: request_id.clone(),
             version: 1,
-            project_id: Some(project.id.clone()),
+            project_id: None,
             workflow_id: None,
             text,
             attachments: vec![],
-            supplement_to,
-            independent,
+            supplement_to: None,
+            independent: false,
         },
     )
     .await?;
@@ -50,11 +44,29 @@ fn token(prefix: &str) -> String {
     format!("{prefix}-{}", &id.as_str()[id.as_str().len() - 8..])
 }
 
-pub(super) async fn run(core: &Arc<Core>, lead: ExecutorRef, root: &Path) -> Result<(), Error> {
-    let other = "grok";
+async fn register_worker(core: &Arc<Core>, other: &str) -> Result<ExecutorRef, Error> {
+    if !matches!(other, "grok" | "kimi" | "zcode" | "minimax-code") {
+        return Err("unsupported live provider".into());
+    }
+
     let id = installation::identity(core, other).await?;
     let driver = native::driver(other, &id).await?;
+    let executor = driver.executor().clone();
     installation::register(core, driver).await?;
+    Ok(executor)
+}
+pub(super) async fn run(core: &Arc<Core>, root: &Path) -> Result<(), Error> {
+    let primary = std::env::var("DC_INTERLEAVE_LEAD").unwrap_or_else(|_| "grok".into());
+    let other = std::env::var("DC_INTERLEAVE_PEER").unwrap_or_else(|_| "kimi".into());
+    let other = other.as_str();
+    println!("lead={primary} workers=grok,{other}");
+    let grok = register_worker(core, "grok").await?;
+    let peer = register_worker(core, other).await?;
+    let lead = match primary.as_str() {
+        "grok" => grok,
+        p if p == other => peer,
+        p => register_worker(core, p).await?,
+    };
     let a = Fixture::create(core, root, "DownloadService").await?;
     let b = Fixture::create(core, root, "DownloadClient").await?;
     let projects = [&a, &b];
@@ -64,7 +76,7 @@ pub(super) async fn run(core: &Arc<Core>, lead: ExecutorRef, root: &Path) -> Res
         recall: false,
         full_access: false,
         system_prompt: concat!(
-            "Use worker_start once per request with the explicitly named agent and selected project. ",
+            "Follow the named agent and project. ",
             "Pass all required labels verbatim in the worker instruction. Read-only. No edits, network, ",
             "devices, or additional work. When a report arrives, finish and summarize including the batch id and labels."
         ).into(),
@@ -81,10 +93,10 @@ pub(super) async fn run(core: &Arc<Core>, lead: ExecutorRef, root: &Path) -> Res
     let start = Instant::now();
     let question = concat!(
         "请先通过 inspect_project 看一下 DownloadService 的文件列表，",
-        "然后派 Codex 一个只读 Worker 独立检查 downloads.mjs，说明 signedClientDownloads 如何处理重复的可下载文件。",
+        "再读取 downloads.mjs 和 package.json 核对源码后，派 Grok Build 一个只读 Worker 独立检查 downloads.mjs，说明 signedClientDownloads 如何处理重复的可下载文件。",
         "报告必须抄录首行 batch 编号和函数名，给出三个平台的具体输入与预期值，检查重复下载地址和不同平台间的影响。禁止改文件、联网。"
     );
-    let original = send(core, &a, question.into(), None, false).await?;
+    let original = send(core, question.into()).await?;
     loop {
         let page = inbox(core).await?;
         if page["stream"]["requestId"] == original.as_str()
@@ -113,13 +125,41 @@ pub(super) async fn run(core: &Arc<Core>, lead: ExecutorRef, root: &Path) -> Res
     }
     let label = token("PLAN");
     let extra = format!(
-        "补充：同一份报告还要说明缺少 browser_download_url 的同名项是否影响判断，逐字写上标记 {label}。其他要求不变。"
+        "补充刚才正在规划的 DownloadService 需求：同一份报告还要说明缺少 browser_download_url 的同名项是否影响判断，逐字写上标记 {label}。其他要求不变。"
     );
-    let revised = send(core, &a, extra, Some(original.clone()), false).await?;
+    let revised = send(core, extra).await?;
+    // Start the separate request while the amended plan is being built.
+    // No workflow is held back or started by the harness.
+    let amended = loop {
+        let page = inbox(core).await?;
+        if let Some(reply) = page["items"]
+            .as_array()
+            .ok_or("no inbox")?
+            .iter()
+            .find(|e| e["event"] == "bot.reply")
+        {
+            let data = &reply["data"];
+            if data["requestId"] == revised.as_str()
+                && data["response"]["routed"]["action"] == "supplement"
+                && data["response"]["routed"]["requestId"] == original.as_str()
+            {
+                // The driver kept the original turn alive and acknowledged the update.
+                break &original;
+            }
+            return Err(format!("no active amended plan: {}", data["response"]).into());
+        }
+        if !page["activeRequests"]
+            .as_array()
+            .is_some_and(|rows| rows.iter().any(|s| s == original.as_str()))
+        {
+            break &revised;
+        }
+        tokio::time::sleep(Duration::from_millis(80)).await;
+    };
     let second = format!(
-        "请只派 {other} 一个只读 Worker 在 DownloadClient 读取 downloads.mjs，说明 chooseDownload 在 Intel Mac 缺少 Intel 包时回退到哪个包，再说明默认系统架构和两个包都缺失时的行为。报告必须抄录文件首行 batch 编号和函数名，给出三个具体输入输出，禁止改文件、联网。"
+        "另外并行做一个完全独立的新任务，只派 {other} 一个只读 Worker 在 DownloadClient 读取 downloads.mjs，说明 chooseDownload 在 Intel Mac 缺少 Intel 包时回退到哪个包，再说明默认系统架构和两个包都缺失时的行为。报告必须抄录文件首行 batch 编号和函数名，给出 Windows、Intel、ARM、Linux 的边界测试矩阵和至少八个输入输出。禁止改文件、联网。"
     );
-    let side = send(core, &b, second, None, true).await?;
+    let side = send(core, second).await?;
     println!(
         "{:?} revised={revised} tag={label} independent={side}",
         start.elapsed()
@@ -128,13 +168,15 @@ pub(super) async fn run(core: &Arc<Core>, lead: ExecutorRef, root: &Path) -> Res
     let mut overlap = false;
     let mut planning = false;
     let mut live_tag = None;
+    let mut instruction = None;
+    let mut delivered = false;
     let mut launched: [Option<agent_domain::WorkflowId>; 2] = [None, None];
     loop {
         let page = inbox(core).await?;
         let items = page["items"].as_array().ok_or("no inbox")?;
         if !planning
             && page["streams"].as_array().is_some_and(|s| {
-                [&revised, &side]
+                [amended, &side]
                     .iter()
                     .all(|id| s.iter().any(|row| row["requestId"] == id.as_str()))
             })
@@ -148,20 +190,41 @@ pub(super) async fn run(core: &Arc<Core>, lead: ExecutorRef, root: &Path) -> Res
         }
         for row in items.iter().filter(|r| r["event"] == "bot.reply") {
             let req = &row["data"]["requestId"];
-            if req == original.as_str() {
-                return Err("superseded planner returned".into());
+            let response = &row["data"]["response"];
+            if instruction
+                .as_ref()
+                .is_some_and(|id: &CommandId| req == id.as_str())
+                && !delivered
+            {
+                fs::write(
+                    root.join("instruction.json"),
+                    serde_json::to_vec_pretty(response)?,
+                )?;
+                println!("{:?} natural follow up {response}", start.elapsed());
+                if response["routed"]["action"] != "instruct" {
+                    return Err("natural steering failed".into());
+                }
+                delivered = true;
             }
-            let i = if req == revised.as_str() {
+            if req == revised.as_str() && response["routed"]["action"] == "supplement" {
+                continue;
+            }
+            if req == revised.as_str() && row["data"]["supplementTo"] != original.as_str() {
+                return Err(format!("planner did not merge the supplement: {response}").into());
+            }
+            let i = if req == revised.as_str() || req == original.as_str() {
                 0
             } else if req == side.as_str() {
                 1
             } else {
                 continue;
             };
-            if launched[i].is_some() {
+            if let Some(id) = &launched[i] {
+                if response["dispatch"]["id"] != id.as_str() {
+                    return Err("duplicate dispatch".into());
+                }
                 continue;
             }
-            let response = &row["data"]["response"];
             fs::write(
                 root.join(format!("reply-{i}.json")),
                 serde_json::to_vec_pretty(response)?,
@@ -194,7 +257,7 @@ pub(super) async fn run(core: &Arc<Core>, lead: ExecutorRef, root: &Path) -> Res
             let [n] = w.plan.nodes.as_slice() else {
                 return Err("unexpected plan shape".into());
             };
-            if n.executor.provider_id.as_str() != ["codex", other][i]
+            if n.executor.provider_id.as_str() != ["grok", other][i]
                 || n.access == Access::Write
                 || w.plan.full_access
                 || w.plan.requires_devices()
@@ -255,16 +318,9 @@ pub(super) async fn run(core: &Arc<Core>, lead: ExecutorRef, root: &Path) -> Res
                             attempt.task_id,
                             active.unwrap().supports_steering
                         );
-                        let update = BotCall::Instruct {
-                            id: w.id.clone(),
-                            version: w.version,
-                            node_id: n.id.clone(),
-                            request_id: CommandId::new(),
-                            text: format!(
-                                "执行中追加：保留原任务和原标记，报告末尾再逐字写上 {tag}，并补充空数组时 Windows 下载链接的返回值。"
-                            ),
-                        };
-                        bot(core, update).await?;
+                        instruction=Some(send(core,format!(
+                            "请立即转告正在执行 DownloadService 的 Grok：保留原任务和原标记，报告末尾再逐字写上 {tag}，并补充空数组时 Windows 下载链接的返回值。不要另开任务。"
+                        )).await?);
                         live_tag = Some(tag);
                     }
                 }
@@ -283,7 +339,7 @@ pub(super) async fn run(core: &Arc<Core>, lead: ExecutorRef, root: &Path) -> Res
             println!("{:?} BOTH WORKERS RUNNING", start.elapsed());
             fs::write(root.join("overlap.json"), serde_json::to_vec_pretty(&runs)?)?;
         }
-        if returned == [true, true] {
+        if delivered && returned == [true, true] {
             fs::write(root.join("inbox.json"), serde_json::to_vec_pretty(&page)?)?;
             let tag = live_tag.ok_or("never steered")?;
             // Running can include driver startup. Check the interval from

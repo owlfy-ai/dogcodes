@@ -2331,6 +2331,10 @@ async fn bot_message_routes_through_one_model_turn_to_two_real_scheduler_claims(
                 }
             } else if input["user"] == "先让大家休息一下" {
                 json!({"tool":"control_workflow","arguments":{"workflow":"selected","control":{"action":"pause"}}}).to_string()
+            } else if input["user"] == "继续查" {
+                json!({"tool":"control_workflow","arguments":{"workflow":"selected","control":{"action":"resume"}}}).to_string()
+            } else if input["user"] == "取消任务" {
+                json!({"tool":"control_workflow","arguments":{"workflow":"selected","control":{"action":"cancel"}}}).to_string()
             } else if input["user"] == "退款也记得查" {
                 json!({"tool":"instruct_step","arguments":{"workflow":"selected","nodeId":"a","text":"核对退款口径"}}).to_string()
             } else if input["user"] == "重复工具" {
@@ -2538,8 +2542,13 @@ async fn bot_message_routes_through_one_model_turn_to_two_real_scheduler_claims(
         )
         .await
         .unwrap();
-    for (text, action) in [("先让大家休息一下", "pause"), ("退款也记得查", "instruct")]
-    {
+    for (text, action) in [
+        ("先让大家休息一下", "pause"),
+        ("继续查", "resume"),
+        ("退款也记得查", "instruct"),
+        ("取消任务", "cancel"),
+    ] {
+        let before = core.workflow(&pending_id).await.unwrap();
         bot(
             &core,
             json!({"action":"send","requestId":agent_domain::CommandId::new(),"version":version,
@@ -2549,11 +2558,37 @@ async fn bot_message_routes_through_one_model_turn_to_two_real_scheduler_claims(
         .unwrap();
         let inbox = wait_bot(&core).await;
         let response = bot_reply(&inbox);
-        let decision = &response["decision"];
-        assert_eq!(decision["id"], pending_id.as_str(), "{response}");
-        assert_eq!(decision["version"], pending.version);
-        assert_eq!(decision["control"]["action"], action);
-        assert_eq!(core.workflow(&pending_id).await.unwrap(), pending);
+        let after = core.workflow(&pending_id).await.unwrap();
+        if action == "cancel" {
+            let decision = &response["decision"];
+            assert_eq!(decision["id"], pending_id.as_str(), "{response}");
+            assert_eq!(decision["version"], before.version);
+            assert_eq!(decision["control"]["action"], action);
+            assert_eq!(after, before);
+            continue;
+        }
+        assert_eq!(
+            response["routed"]["workflowId"],
+            pending_id.as_str(),
+            "{response}"
+        );
+        assert_eq!(response["routed"]["action"], action);
+        assert_eq!(after.version, before.version + 1);
+        assert_eq!(
+            after.status,
+            if action == "pause" {
+                Status::Paused
+            } else {
+                Status::Active
+            }
+        );
+        if action == "instruct" {
+            assert_eq!(
+                after.plan.nodes[0].instruction,
+                format!("{}\n{text}", pending.plan.nodes[0].instruction)
+            );
+            assert_eq!(after.plan.nodes[1], pending.plan.nodes[1]);
+        }
     }
     bot(
         &core,

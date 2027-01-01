@@ -154,6 +154,51 @@
 .br-bar:has(.br-toggle[aria-expanded="true"]) > .br-icon {
   transform: rotate(180deg);
 }
+.br-research {
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+}
+.br-research .br-bar {
+  width: fit-content;
+  max-width: 100%;
+  min-height: 30px;
+  padding: 2px 6px 2px 0;
+  gap: 4px 6px;
+  font-size: 0.92em;
+  color: var(--br-ink);
+}
+.br-research .br-toggle > [role="status"] {
+  flex: 0 1 auto;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.br-research .br-toggle > .br-icon {
+  color: var(--br-ok);
+  stroke-width: 2.4;
+}
+.br-research .br-toggle::after {
+  border-radius: 6px;
+}
+.br-research .br-details {
+  margin-top: 6px;
+  border: 0;
+  border-inline-start: 2px solid var(--line);
+  font-size: 0.94em;
+}
+.br-research .br-about {
+  padding-block: 4px;
+}
+.br-research + .br-synthesis {
+  margin-top: 6px;
+}
+@container run (max-width: 340px) {
+  .br-research .br-toggle strong {
+    display: none;
+  }
+}
 .br-bar > .br-controls {
   position: relative;
   display: flex;
