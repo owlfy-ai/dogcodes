@@ -118,7 +118,11 @@ pub(in crate::workflow) async fn fetch_mode(
 fn parse(pr: &Value, base: &str) -> Option<Observation> {
     parse_mode(pr, base, false)
 }
-fn parse_mode(pr: &Value, base: &str, include_drafts: bool) -> Option<Observation> {
+pub(in crate::workflow) fn parse_mode(
+    pr: &Value,
+    base: &str,
+    include_drafts: bool,
+) -> Option<Observation> {
     let head = pr["headRefOid"].as_str()?;
     let commit = &pr["commits"]["nodes"][0]["commit"];
     if commit["oid"] != head {

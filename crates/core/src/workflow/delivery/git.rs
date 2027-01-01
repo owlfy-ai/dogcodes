@@ -23,7 +23,7 @@ pub(in crate::workflow) async fn run(dir: &Path, args: &[&str]) -> Result<String
     run_with(dir, args, &[]).await
 }
 
-pub(super) async fn run_with(
+pub(in crate::workflow) async fn run_with(
     dir: &Path,
     args: &[&str],
     env: &[(&str, &std::ffi::OsStr)],

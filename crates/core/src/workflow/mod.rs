@@ -9,12 +9,16 @@ pub use bot::{Autonomy, BotCall, BotListing, BotProfile};
 pub mod delivery;
 pub(crate) mod devices;
 pub use devices::matches_device_tool;
+mod dependencies;
 mod directory;
+mod dispatch_gate;
 mod engine;
 pub(crate) mod exploration;
 mod folders;
+mod github;
 mod handoff;
 mod home;
+pub use github::GithubCall;
 pub mod intent;
 pub(crate) mod journey;
 pub(crate) mod mcp;
@@ -62,11 +66,17 @@ fn invalid(message: &str) -> CoreError {
     deny_unknown_fields
 )]
 pub enum Change {
+    InputsAccepted {
+        inputs: Vec<Input>,
+    },
     Tick {
         slot: i64,
     },
     Coordination {
         event: coordinator::Event,
+    },
+    PrUpdated {
+        receipt: agent_protocol::workflow::Publication,
     },
     Published {
         receipt: agent_protocol::workflow::Publication,
@@ -166,8 +176,9 @@ impl Change {
     #[must_use]
     pub fn event_type(&self) -> &'static str {
         match self {
+            Self::InputsAccepted { .. } => "workflow.inputs_accepted",
             Self::Tick { .. } => "workflow.tick",
-            Self::Published { .. } => "workflow.published",
+            Self::PrUpdated { .. } | Self::Published { .. } => "workflow.published",
             Self::ReviewRequested { .. } => "workflow.rework",
             Self::AdoptionUndone { .. } => "workflow.adoption_undone",
             Self::Adopted { .. } => "workflow.adopted",
@@ -207,6 +218,7 @@ pub fn apply(
             return Err(invalid("workflow requires a user"));
         }
         return Ok(Workflow {
+            accepted_inputs: vec![],
             clock: schedule::initial(&plan)?,
             messages: vec![],
             desk: plan.supervision.as_ref().map(|s| {
@@ -226,11 +238,16 @@ pub fn apply(
             updated_at: at,
         });
     };
-    if let Change::Published { receipt } = &change {
+    if let Change::Published { receipt } | Change::PrUpdated { receipt } = &change {
         if state.id != id
             || state.actor != ActorRef::LocalUser
             || !delivery::adoptable(&state, &receipt.head)
-            || receipt.branch != format!("codex/dogcodes-{id}")
+            || match &change {
+                Change::PrUpdated { .. } => {
+                    receipt.pull_request.is_none() || receipt.branch.is_empty()
+                }
+                _ => receipt.branch != format!("codex/dogcodes-{id}"),
+            }
             || receipt.pull_request.is_some() && receipt.repository.is_none()
         {
             return Err(invalid("invalid publication receipt"));
@@ -290,6 +307,24 @@ pub fn apply(
     }
     let cancelling = state.status == Status::Cancelling;
     match change {
+        Change::InputsAccepted { inputs } => {
+            if state.status != Status::Active
+                || !state.accepted_inputs.is_empty()
+                || inputs.is_empty()
+                || inputs.len() != state.plan.upstream.len()
+                || !state.attempts.is_empty()
+                || inputs
+                    .iter()
+                    .zip(&state.plan.upstream)
+                    .any(|(i, s)| i.node_id != s.node)
+            {
+                return Err(invalid("stale upstream result"));
+            }
+            state.accepted_inputs = inputs;
+            if let Some(d) = &mut state.desk {
+                d.deadline += at.saturating_sub(state.updated_at).max(0);
+            }
+        }
         Change::Tick { slot } => schedule::tick(&mut state, slot, at)?,
         Change::Delivery { step } => {
             if matches!(step, delivery::Step::Prepared { .. })
@@ -301,6 +336,7 @@ pub fn apply(
         }
         Change::Coordination { event } => coordinator::apply(&mut state, event, at)?,
         Change::ReviewRequested { .. }
+        | Change::PrUpdated { .. }
         | Change::Published { .. }
         | Change::AdoptionUndone { .. }
         | Change::Adopted { .. }

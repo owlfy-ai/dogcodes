@@ -93,6 +93,7 @@ async fn run() -> Result<(), Error> {
                 delivery: None,
                 goal: "Check the three local device connections".into(),
                 deliverable: "probe".into(),
+                upstream: vec![],
                 additional_deliverables: vec![],
                 max_parallel: 1,
                 max_attempts: 1,

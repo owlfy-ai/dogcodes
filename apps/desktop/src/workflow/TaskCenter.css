@@ -103,6 +103,8 @@
   justify-content: space-between;
   padding-left: 6px;
 }
+.bot-center > header strong { margin-right: auto; }
+.bot-center .bot-gate-note { margin: -4px 6px 0; color: var(--muted); font-size: .75rem; line-height: 1.5; }
 .bot-center > input {
   min-width: 0;
   color: inherit;

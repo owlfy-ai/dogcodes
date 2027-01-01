@@ -679,6 +679,23 @@ impl CoreRepository for SqliteStore {
             .collect::<Result<Vec<_>, _>>()
             .map_err(storage_error)
     }
+    async fn github_watches(&self) -> Result<Vec<String>, RepositoryError> {
+        let db = self.connection.lock().map_err(poison_error)?;
+        let mut q=db.prepare("SELECT stream_id FROM events e WHERE stream_type='system' AND stream_id GLOB 'github-watch:*' AND json_extract(payload_json,'$.active')=1 AND NOT EXISTS (SELECT 1 FROM events n WHERE n.stream_type='system' AND n.stream_id=e.stream_id AND n.stream_version>e.stream_version)").map_err(storage_error)?;
+        q.query_map([], |r| r.get(0))
+            .map_err(storage_error)?
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .map_err(storage_error)
+    }
+    async fn workflow_setting(
+        &self,
+        key: &str,
+    ) -> Result<Option<(u64, serde_json::Value)>, RepositoryError> {
+        let db = self.connection.lock().map_err(poison_error)?;
+        let row:Option<(u64,String)>=db.query_row("SELECT stream_version,payload_json FROM events WHERE stream_type='system' AND stream_id=?1 ORDER BY stream_version DESC LIMIT 1",[key],|r|Ok((r.get(0)?,r.get(1)?))).optional().map_err(storage_error)?;
+        row.map(|(v, s)| Ok((v, serde_json::from_str(&s).map_err(json_error)?)))
+            .transpose()
+    }
     async fn bot_events(
         &self,
         owner: Option<&str>,
@@ -698,7 +715,7 @@ impl CoreRepository for SqliteStore {
             "stream_type='system' AND stream_id=?4 AND json_extract(payload_json,'$.botId') IS ?5"
         } else {
             "(stream_type='system' AND stream_id=?4)
-            OR (stream_type='workflow' AND EXISTS (SELECT 1 FROM workflows w WHERE w.id=events.stream_id AND json_extract(w.state_json,'$.plan.botId') IS ?5) AND event_type IN ('workflow.started','workflow.tick','workflow.settled','workflow.paused','workflow.resumed','workflow.cancel_requested','workflow.amended','workflow.message','workflow.prepared','workflow.integrated','workflow.checking','workflow.checked','workflow.rework','workflow.blocked','workflow.ready','workflow.adopted','workflow.adoption_undone','workflow.published','workflow.wake','workflow.question','workflow.coordinated','workflow.answered','workflow.escalated','workflow.recheck','workflow.patrol','workflow.retry_consult','workflow.consulting','workflow.interrupting','workflow.imported','workflow.observed'))"
+            OR (stream_type='workflow' AND EXISTS (SELECT 1 FROM workflows w WHERE w.id=events.stream_id AND json_extract(w.state_json,'$.plan.botId') IS ?5) AND event_type IN ('workflow.started','workflow.inputs_accepted','workflow.tick','workflow.settled','workflow.paused','workflow.resumed','workflow.cancel_requested','workflow.amended','workflow.message','workflow.prepared','workflow.integrated','workflow.checking','workflow.checked','workflow.rework','workflow.blocked','workflow.ready','workflow.adopted','workflow.adoption_undone','workflow.published','workflow.wake','workflow.question','workflow.coordinated','workflow.answered','workflow.escalated','workflow.recheck','workflow.patrol','workflow.retry_consult','workflow.consulting','workflow.interrupting','workflow.imported','workflow.observed'))"
         };
         let order = if after.is_some() { "ASC" } else { "DESC" };
         let mut stmt=db.prepare(&format!("SELECT sequence,event_id,stream_type,stream_id,stream_version,

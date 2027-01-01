@@ -316,6 +316,7 @@ async fn main() -> Result<(), Error> {
         target_id: None,
         goal: goal.into(),
         deliverable: "review".into(),
+        upstream: vec![],
         additional_deliverables: vec![],
         max_parallel: 2,
         max_attempts: 3,

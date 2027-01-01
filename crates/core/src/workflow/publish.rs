@@ -10,7 +10,7 @@ use agent_protocol::{ActorRef, workflow::Workflow};
 use std::{path::Path, process::Stdio, time::Duration};
 type Result<T> = std::result::Result<T, CoreError>;
 
-fn github(origin: &str) -> Option<&str> {
+pub(super) fn github(origin: &str) -> Option<&str> {
     let path = [
         "https://github.com/",
         "git@github.com:",
@@ -29,7 +29,7 @@ fn github(origin: &str) -> Option<&str> {
         }))
     .then_some(path)
 }
-async fn gh(args: &[&str]) -> Result<String> {
+pub(super) async fn gh(args: &[&str]) -> Result<String> {
     let mut cmd = tokio::process::Command::new("gh");
     cmd.args(args)
         .current_dir(std::env::temp_dir())
@@ -46,7 +46,7 @@ async fn gh(args: &[&str]) -> Result<String> {
     let process = process_scope::OwnedChild::spawn_without_terminal(cmd).map_err(|_| error())?;
     let result = tokio::time::timeout(
         Duration::from_mins(1),
-        process.quick_retirement().wait_with_output(65536),
+        process.quick_retirement().wait_with_output(2 * 1024 * 1024),
     )
     .await
     .map_err(|_| error())?
@@ -56,7 +56,13 @@ async fn gh(args: &[&str]) -> Result<String> {
     }
     Ok(String::from_utf8_lossy(&result.stdout).trim().to_owned())
 }
-async fn draft(repo: &str, branch: &str, head: &str) -> Result<u32> {
+async fn draft(
+    repo: &str,
+    branch: &str,
+    head: &str,
+    issue: Option<u32>,
+    base: Option<&str>,
+) -> Result<u32> {
     let existing = gh(&[
         "pr",
         "list",
@@ -67,13 +73,14 @@ async fn draft(repo: &str, branch: &str, head: &str) -> Result<u32> {
         "--state",
         "all",
         "--json",
-        "headRefOid,headRepositoryOwner,number",
+        "headRefOid,headRepositoryOwner,number,baseRefName",
     ])
     .await?;
     let rows: Vec<serde_json::Value> =
         serde_json::from_str(&existing).map_err(|_| invalid("cannot confirm PR status"))?;
     if let Some(existing) = rows.iter().find(|r| {
         r["headRefOid"] == head
+            && base.is_none_or(|b| r["baseRefName"] == b)
             && r["headRepositoryOwner"]["login"]
                 .as_str()
                 .is_some_and(|owner| {
@@ -90,43 +97,91 @@ async fn draft(repo: &str, branch: &str, head: &str) -> Result<u32> {
     if !rows.is_empty() {
         return Err(invalid("PR head changed"));
     }
-    let url = gh(&[
-        "pr",
-        "create",
-        "--draft",
-        "--repo",
-        repo,
-        "--head",
-        branch,
-        "--title",
-        &format!("DogCodes · {}", &head[..12]),
-        "--body",
-        &format!("Verified candidate `{head}`. Review the diff and CI before merging."),
-    ])
-    .await?;
+    let title = format!("DogCodes · {}", &head[..12]);
+    let body = format!(
+        "Verified candidate `{head}`. Review the diff and CI before merging.{}",
+        issue.map_or_else(String::new, |n| format!("\n\nCloses #{n}"))
+    );
+    let mut args = vec![
+        "pr", "create", "--draft", "--repo", repo, "--head", branch, "--title", &title, "--body",
+        &body,
+    ];
+    if let Some(name) = base {
+        args.extend(["--base", name]);
+    }
+    let url = gh(&args).await?;
     url.strip_prefix(&format!("https://github.com/{repo}/pull/"))
         .and_then(|n| n.parse().ok())
         .ok_or_else(|| invalid("invalid draft URL"))
 }
 
+// Only the private delivery DB may use the signed-in GitHub account. Keep
+// workers, local remotes and project Git configuration out of this path.
+pub(super) async fn remote_ref(
+    db: &Path,
+    origin: &str,
+    target: &str,
+    update: Option<(&str, &str)>,
+) -> Result<String> {
+    let mut args = Vec::new();
+    let mut vars = Vec::new();
+    let url;
+    let endpoint = if let Some(repo) = github(origin) {
+        url = format!("https://github.com/{repo}.git");
+        args.extend([
+            "-c",
+            "http.followRedirects=false",
+            "-c",
+            "credential.helper=",
+            "-c",
+            "credential.https://github.com.helper=!gh auth git-credential",
+        ]);
+        for key in [
+            "HOME",
+            "USERPROFILE",
+            "APPDATA",
+            "LOCALAPPDATA",
+            "XDG_CONFIG_HOME",
+            "GH_CONFIG_DIR",
+            "GH_TOKEN",
+            "GITHUB_TOKEN",
+        ] {
+            if let Some(value) = std::env::var_os(key) {
+                vars.push((key, value));
+            }
+        }
+        if let Some(path) = agent_runtime::current_path() {
+            vars.push(("PATH", path));
+        }
+        vars.push(("GH_PROMPT_DISABLED", "1".into()));
+        vars.push(("GH_HOST", "github.com".into()));
+        url.as_str()
+    } else if Path::new(origin).is_absolute() {
+        origin
+    } else {
+        return Err(invalid("unsupported remote"));
+    };
+    let lease;
+    let spec;
+    if let Some((old, new)) = update {
+        lease = format!("--force-with-lease={target}:{old}");
+        spec = format!("{new}:{target}");
+        args.extend(["push", "--porcelain", &lease, endpoint, &spec]);
+    } else {
+        args.extend(["ls-remote", "--refs", endpoint, target]);
+    }
+    let env = vars
+        .iter()
+        .map(|(k, v)| (*k, v.as_os_str()))
+        .collect::<Vec<_>>();
+    git::run_with(db, &args, &env).await.map_err(invalid)
+}
+
 async fn ensure_branch(db: &Path, origin: &str, branch: &str, head: &str) -> Result<()> {
     let target = format!("refs/heads/{branch}");
-    let remote = git::run(db, &["ls-remote", "--refs", origin, &target])
-        .await
-        .map_err(invalid)?;
+    let remote = remote_ref(db, origin, &target, None).await?;
     if remote.is_empty() {
-        git::run(
-            db,
-            &[
-                "push",
-                "--porcelain",
-                &format!("--force-with-lease={target}:"),
-                origin,
-                &format!("{head}:{target}"),
-            ],
-        )
-        .await
-        .map_err(invalid)?;
+        remote_ref(db, origin, &target, Some(("", head))).await?;
     } else if remote != format!("{head}\t{target}") {
         return Err(invalid("remote branch changed"));
     }
@@ -186,7 +241,7 @@ impl Core {
         open_pr: bool,
     ) -> Result<String> {
         Ok(self
-            .export_revision(id, version, head, origin, open_pr)
+            .export_revision(id, version, head, origin, open_pr, None)
             .await?
             .branch)
     }
@@ -198,6 +253,7 @@ impl Core {
         head: &str,
         origin: &str,
         open_pr: bool,
+        base_branch: Option<&str>,
     ) -> Result<agent_protocol::workflow::Publication> {
         let _lock = self.workflow_adoption.lock().await;
         let (w, actual) = self.publication_target(id, version, head).await?;
@@ -215,6 +271,25 @@ impl Core {
             .ok_or_else(|| invalid("missing workspace"))?;
         let db = git::db(d);
         let branch = format!("codex/dogcodes-{id}");
+        let issue = self.publication_issue(&w, github(origin)).await?;
+        if let Some(base) = base_branch {
+            if !open_pr || base == branch || base.starts_with('-') || base.contains('@') {
+                return Err(invalid("invalid PR base"));
+            }
+            git::run(&db, &["check-ref-format", "--branch", base])
+                .await
+                .map_err(invalid)?;
+            let target = format!("refs/heads/{base}");
+            let remote = remote_ref(&db, origin, &target, None).await?;
+            if !w
+                .plan
+                .delivery
+                .as_ref()
+                .is_some_and(|p| remote == format!("{}\t{target}", p.base))
+            {
+                return Err(invalid("PR base changed"));
+            }
+        }
         ensure_branch(&db, origin, &branch, head).await?;
         let pull_request = if open_pr {
             Some(
@@ -222,6 +297,8 @@ impl Core {
                     github(origin).ok_or_else(|| invalid("not GitHub"))?,
                     &branch,
                     head,
+                    issue,
+                    base_branch,
                 )
                 .await?,
             )
@@ -272,7 +349,12 @@ mod tests {
             super::ensure_branch(dir.path(), &origin, &branch, &head)
                 .await
                 .unwrap();
-            assert_eq!(super::draft(&repo, &branch, &head).await.unwrap(), number);
+            assert_eq!(
+                super::draft(&repo, &branch, &head, None, None)
+                    .await
+                    .unwrap(),
+                number
+            );
         }
         let state = crate::workflow::coordinator::github::fetch_mode(&pr, &head, true)
             .await

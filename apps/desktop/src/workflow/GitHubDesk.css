@@ -1,0 +1,179 @@
+/* Shared page kit supplies the surface, list rows, buttons, alerts and empty states. */
+.gh-desk .page-section-actions {
+  flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
+}
+.gh-desk .choice-select {
+  min-width: 0;
+  max-width: min(100%, 300px);
+}
+.gh-desk .tab-bar button {
+  font-size: 0.8125rem;
+}
+.gh-grid {
+  margin-top: 18px;
+}
+.gh-grid[data-detail="true"] {
+  display: grid;
+  grid-template-columns: minmax(255px, 35%) minmax(0, 1fr);
+  align-items: start;
+  gap: 20px;
+}
+.gh-grid aside {
+  min-width: 0;
+}
+.gh-grid .page-row {
+  width: 100%;
+  background: none;
+  border: 0;
+  color: inherit;
+  text-align: left;
+  font-size: 0.8125rem;
+}
+.gh-grid .page-row:hover {
+  background: var(--panel-raised);
+}
+.gh-grid .page-row[aria-current="true"] {
+  background: color-mix(in srgb, currentColor 7%, transparent);
+}
+.gh-grid .page-row:focus-visible {
+  outline: 2px solid var(--green);
+  outline-offset: -3px;
+}
+.gh-grid .page-row-title {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.gh-grid .page-row-meta {
+  gap: 4px 7px;
+  overflow-wrap: anywhere;
+}
+.gh-grid .gh-review-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+}
+.gh-kind {
+  display: flex;
+  color: var(--green);
+}
+.gh-kind[data-closed="true"],
+.gh-grid .gh-chevron,
+.gh-grid small {
+  color: var(--muted);
+}
+.gh-grid .gh-kind svg {
+  width: 17px;
+  height: 17px;
+}
+.gh-grid .gh-chevron {
+  height: 14px;
+  width: 14px;
+}
+.gh-grid article {
+  overflow-wrap: anywhere;
+  padding: 14px 18px 18px;
+  line-height: 1.6;
+}
+.gh-detail-heading,
+.gh-grid footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.gh-detail-heading {
+  justify-content: space-between;
+  margin: -4px -10px 10px 0;
+}
+.gh-grid article h2 {
+  margin: 8px 0;
+  font-size: 1rem;
+  font-weight: 600;
+  line-height: 1.45;
+  letter-spacing: 0;
+}
+.gh-grid footer {
+  margin-top: 12px;
+}
+.gh-grid article footer {
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--line);
+}
+.gh-grid article p {
+  white-space: pre-wrap;
+}
+.gh-grid article blockquote {
+  margin: 16px 0 0;
+  border-top: 1px solid var(--line);
+  padding: 14px 0 0;
+}
+.gh-grid article blockquote strong {
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+.gh-grid article blockquote p {
+  margin: 4px 0 0;
+}
+.gh-grid .br-patch {
+  overflow: auto;
+  max-height: 52vh;
+  margin: 14px 0;
+}
+@container (min-width:700px) {
+  .gh-grid[data-detail="true"] :is(article, aside) {
+    max-height: max(320px, 100vh - 265px);
+    overflow: auto;
+  }
+}
+@container (max-width:699px) {
+  .gh-grid[data-detail="true"] {
+    display: block;
+  }
+  .gh-grid[data-detail="true"] aside {
+    display: none;
+  }
+  .gh-desk .page-section-actions {
+    margin-left: 0;
+  }
+}
+.gh-description {
+  overflow-wrap: anywhere;
+}
+.gh-description :is(h1, h2, h3, h4) {
+  font-size: 0.875rem;
+  font-weight: 600;
+  margin: 16px 0 8px;
+}
+.gh-description p {
+  white-space: normal;
+}
+.gh-description pre,
+.gh-description table {
+  display: block;
+  overflow: auto;
+  max-width: 100%;
+}
+.gh-description :is(code, pre) {
+  font-size: 0.75rem;
+  background: var(--panel-raised);
+  border-radius: 4px;
+}
+.gh-description pre {
+  padding: 12px;
+}
+.gh-grid details > summary {
+  cursor: pointer;
+  font-size: 0.75rem;
+  font-weight: 500;
+}
+.gh-automation {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+}

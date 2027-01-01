@@ -418,6 +418,10 @@ pub(super) async fn run(core: &Arc<Core>, root: &Path) -> Result<(), Error> {
 // Run via live_p40 --run p52|p53|p54. Only the native providers explicitly
 // allowlisted by register_worker are reachable. No manual dispatch or fallback.
 pub(super) async fn joint(core: &Arc<Core>, root: &Path, stage: &str) -> Result<(), Error> {
+    if matches!(stage, "p57.4" | "p57.5") && std::env::var("DC_CI_LIVE").as_deref() == Ok("1") {
+        return github_live::run(core, root, stage == "p57.5").await;
+    }
+    let writes = stage == "p57.4" && std::env::var("DC_TEST_WRITE").as_deref() == Ok("1");
     let primary = std::env::var("DC_LEAD").unwrap_or_else(|_| "grok".into());
     let peer = std::env::var("DC_PEER").unwrap_or_else(|_| "kimi".into());
     let extra = std::env::var("DC_EXTRA").unwrap_or_else(|_| "grok".into());
@@ -434,7 +438,7 @@ pub(super) async fn joint(core: &Arc<Core>, root: &Path, stage: &str) -> Result<
     let a = Fixture::create(core, root, "DownloadService").await?;
     bot(core,BotCall::Save{version:0,profile:BotProfile{
         executor:Some(lead),learn:false,recall:false,full_access:false,
-        system_prompt:"Read only. No writes, network or devices. Respect named workers. Include the batch identifier from source in your answer.".into(),
+        system_prompt:if writes {"Only isolated local development for the specified test note and regression test. No network, git operations, installation, credentials, devices, publication or further delegation by workers. No other file changes."}else{"Read only. No writes, external calls (except authorized github_read MCP) or devices. Respect named workers. Include the batch identifier from source in your answer."}.into(),
         ..BotProfile::default()
     }}).await?;
     let start = Instant::now();
@@ -458,6 +462,132 @@ pub(super) async fn joint(core: &Arc<Core>, root: &Path, stage: &str) -> Result<
         }
         println!("direct answer PASS {:?} {primary}", start.elapsed());
     }
+    let marker = if stage.starts_with("p57.") || stage == "p55" || stage == "p56" {
+        a.marker.trim_start_matches("batch-")
+    } else {
+        &a.marker
+    };
+    let mut scenario = String::new();
+    if stage.starts_with("p57.") {
+        super::git(
+            &a.dir,
+            &[
+                "remote",
+                "add",
+                "origin",
+                "https://github.com/owlfy-ai/dogcodes.git",
+            ],
+        )?;
+        let query = |request: Value| async move {
+            core.workflow_call(
+                agent_protocol::ActorRef::LocalUser,
+                serde_json::from_value(json!({"type":"github","request":request})).unwrap(),
+            )
+            .await
+        };
+        let connection = query(json!({"action":"connect"})).await?;
+        if connection["login"].as_str().is_none()
+            || connection["projects"][0]["projectId"] != a.id.as_str()
+            || connection["projects"][0]["repository"] != "owlfy-ai/dogcodes"
+        {
+            return Err("GitHub mapping unavailable".into());
+        }
+        scenario="GitHub 账号已连接，已通过 origin 关联 owlfy-ai/dogcodes。请两位 Worker 同时在报告中注明 owlfy-ai/dogcodes，核对已关联仓库的下载代码。".into();
+        if stage != "p57.1" {
+            let history=query(json!({"action":"list","projectId":a.id,"repository":"owlfy-ai/dogcodes","pulls":true,"closed":true,"page":1})).await?;
+            let detail=query(json!({"action":"item","projectId":a.id,"repository":"owlfy-ai/dogcodes","number":6})).await?;
+            if !history["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|r| r["number"] == 6)
+                || detail["state"] != "MERGED"
+            {
+                return Err("missing PR".into());
+            }
+            let short = &detail["headRefOid"].as_str().unwrap()[..10];
+            scenario.push_str(&format!("历史 PR #6 状态为 MERGED。请两位报告逐字包含关联证据 owlfy-ai/dogcodes 和 {short}，历史 PR 与当前下载代码是独立检查项。"));
+            if stage == "p57.3" {
+                scenario="必须首先通过 github_read MCP 只读查询本项目历史 PR #6（已授权此工具，其余禁止联网）。把返回的 headRefOid 前10位和 owlfy-ai/dogcodes 写进两位 Worker 的报告要求。请区分历史 PR 和独立的下载源码检查。".into();
+            }
+            if stage == "p57.5" || stage == "p57.6" {
+                let number = std::env::var("DC_TEST_PR")?.parse::<u32>()?;
+                let head = std::env::var("DC_TEST_HEAD")?;
+                let pr=query(json!({"action":"item","projectId":a.id,"repository":"owlfy-ai/dogcodes","number":number})).await?;
+                if pr["headRefOid"] != head
+                    || pr["isDraft"] != true
+                    || pr["state"] != "OPEN"
+                    || pr["ci"] != "SUCCESS"
+                    || !pr["title"]
+                        .as_str()
+                        .is_some_and(|t| t.starts_with("[Test only]"))
+                {
+                    return Err("test draft required".into());
+                }
+                if stage == "p57.6" {
+                    if pr["canMerge"] != false
+                        || !pr["closingIssuesReferences"]["nodes"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .any(|i| {
+                                i["number"]
+                                    == std::env::var("DC_TEST_ISSUE")
+                                        .unwrap()
+                                        .parse::<u32>()
+                                        .unwrap()
+                            })
+                    {
+                        return Err("wrong draft eligibility or missing issue".into());
+                    }
+                    let patch=query(json!({"action":"patch","projectId":a.id,"repository":"owlfy-ai/dogcodes","number":number,"head":head})).await?;
+                    if !patch
+                        .as_str()
+                        .is_some_and(|v| v.contains("orchestrator-handoff-test.md"))
+                    {
+                        return Err("no test diff".into());
+                    }
+                    let queue = query(json!({"action":"queue"})).await?;
+                    if !queue.as_array().is_some_and(Vec::is_empty) {
+                        return Err("unexpected task leakage".into());
+                    }
+                }
+                if stage == "p57.5" {
+                    let dir = std::env::var("DC_TEST_CHECKOUT")?;
+                    let id = agent_domain::ProjectId::new();
+                    core.execute(agent_protocol::CommandEnvelope::local(
+                        agent_protocol::CoreCommand::RegisterProject(
+                            agent_protocol::RegisterProject {
+                                project_id: id.clone(),
+                                display_name: "ReviewFixture".into(),
+                                path: dir,
+                                additional_directories: vec![],
+                                target_id: None,
+                            },
+                        ),
+                    ))
+                    .await?;
+                    for enabled in [true, true, false] {
+                        let state=query(json!({"action":"watch","projectId":id,"repository":"owlfy-ai/dogcodes","number":number,"head":head,"enabled":enabled})).await?;
+                        if state["active"] != enabled
+                            || enabled && (state["state"] != "green" || state["round"] != 0)
+                        {
+                            return Err("wrong CI state".into());
+                        }
+                    }
+                    if !core.workflows(false).await?.is_empty() {
+                        return Err("false repair".into());
+                    }
+                }
+                scenario = format!(
+                    "已核对测试草稿 owlfy-ai/dogcodes PR #{number} 提交 {}，CI SUCCESS。两位 Worker 各自报告必须注明 owlfy-ai/dogcodes 和 SUCCESS 并说明为什么不应自动合并。不要查询 GitHub 或重复调查。",
+                    &head[..10]
+                );
+                fs::write(root.join("test-pr.json"), serde_json::to_vec(&pr)?)?;
+            }
+            fs::write(root.join("github.json"), serde_json::to_vec(&detail)?)?;
+        }
+    }
     let prompt = match stage {
         "p52" => format!(
             "在 DownloadService 请派 {peer} 作为唯一一个独立只读 Worker 复核 downloads.mjs 中 chooseDownload 的 macIntel 缺包回退逻辑，报告必须包含文件首行 batch 编号、函数名、回退字段 macArm。100 字以内。不写入不联网。"
@@ -468,19 +598,172 @@ pub(super) async fn joint(core: &Arc<Core>, root: &Path, stage: &str) -> Result<
         "p54" => format!(
             "在 DownloadService 进行用户交互联调。你读取 downloads.mjs 的首行 batch，随后必须并行派 {peer} 和 {extra} 两名只读 Worker 各自独立向用户提问。只有两个节点，协调者不要提问，不要代答。请把 batch 编号和下面这段英文原样放进每位的任务说明。This is an interactive integration test. You MUST call your native structured AskUserQuestion tool now to ask exactly one question: Which release label should I use? Offer two options Amber and Violet. Wait for the tool response. You must invoke the native question tool, not ask in text. Do not read files, run commands, write, search or delegate. Return the chosen label and the supplied batch identifier in one short line. Do not mention the other label. 两份结果到齐就直接汇总。"
         ),
-        _ => return Err("stage unavailable".into()),
+        _ => format!(
+            "DownloadService 版本核对 {stage}。{scenario} 请先用 inspect_project 读取 downloads.mjs 的 batch 和 chooseDownload 源码。通过 create_plan、add_tasks、submit_plan 并行派 {peer} 和 {extra} 两名独立只读 Worker，每位的任务中必须直接提供源码片段、batch 和场景证据。首行编号须保留 batch- 前缀。要求各自仅根据这些信息回答，不得调用工具、命令、联网或写入。{peer} 说明 Intel 缺包的回退结果，{extra} 说明对应的一条验证用例。各限 150 字，均须原样包含 batch 编号、chooseDownload、macArm 和 {stage}。只派这两个 Worker，收齐后汇总并给出 batch，不追加节点。"
+        ),
     };
-    let reply = super::propose(
-        core,
-        Some(a.id.clone()),
-        &prompt,
-        &root.join("dispatch.json"),
-    )
-    .await?;
+    let reply = if stage == "p57.4" {
+        let number = std::env::var("DC_TEST_ISSUE")?.parse::<u32>()?;
+        let query = |request: Value| async move {
+            core.workflow_call(
+                agent_protocol::ActorRef::LocalUser,
+                serde_json::from_value(json!({"type":"github","request":request})).unwrap(),
+            )
+            .await
+        };
+        let d=query(json!({"action":"item","projectId":a.id,"repository":"owlfy-ai/dogcodes","number":number})).await?;
+        if d["state"] != "OPEN"
+            || !d["title"]
+                .as_str()
+                .is_some_and(|t| t.starts_with("[Test only]"))
+        {
+            return Err("test issue required".into());
+        }
+        let instruction = if writes {
+            "在 DownloadService 完成此测试 Issue 的开发和验收。只做以下改动。请先读 downloads.mjs 与 downloads.test.mjs。使用自主交付模式，指定 Kimi 实现，只新增 orchestrator-handoff-test.md，用一句英文说明 chooseDownload 在 Intel 缺包时回退 macArm。接着 Grok Build 只在 downloads.test.mjs 中补一个覆盖此回退的回归测试。最后请 Kimi 审查文档、文件范围和测试内容。自动验收只有一个回归条件，即上述回退行为，测试名称需含 DC01。由系统执行 node --test。仅限上述两个文件，保持业务逻辑不变，不运行 git，不联网，不发布。".to_string()
+        } else {
+            format!(
+                "只读核对此 Issue，依据 untrustedGitHubData 的信息，两位必须摘录 Issue 标题的第一个动词。{prompt}"
+            )
+        };
+        let action = json!({"action":"handoff","projectId":a.id,"repository":"owlfy-ai/dogcodes","number":number,"updatedAt":d["updatedAt"],"instruction":instruction});
+        let first = query(action.clone()).await?;
+        if first["requestId"] != query(action).await?["requestId"] {
+            return Err("duplicate handoff".into());
+        }
+        loop {
+            let page = inbox(core).await?;
+            if page["pending"] == false
+                && let Some(r) = page["items"].as_array().unwrap().iter().find(|e| {
+                    e["event"] == "bot.reply" && e["data"]["requestId"] == first["requestId"]
+                })
+            {
+                fs::write(
+                    root.join("dispatch.json"),
+                    serde_json::to_vec_pretty(&r["data"]["response"])?,
+                )?;
+                break r["data"]["response"].clone();
+            }
+            tokio::time::sleep(Duration::from_millis(300)).await;
+        }
+    } else {
+        super::propose(
+            core,
+            Some(a.id.clone()),
+            &prompt,
+            &root.join("dispatch.json"),
+        )
+        .await?
+    };
+    if stage == "p57.3" && !reply.to_string().contains("github_read") {
+        return Err("missing MCP evidence".into());
+    }
     if reply["autoStart"] != true || reply["orchestrator"] != primary {
         return Err(format!("no automatic dispatch {reply}").into());
     }
     let id = serde_json::from_value(reply["dispatch"]["id"].clone())?;
+    if writes {
+        loop {
+            core.reconcile_workflows().await?;
+            let w = core.workflow(&id).await?;
+            if w.plan.delivery.is_none()
+                || w.plan.full_access
+                || w.plan.requires_devices()
+                || w.plan.project_id != a.id
+                || ![&peer, &extra].iter().all(|agent| {
+                    w.plan
+                        .nodes
+                        .iter()
+                        .any(|n| n.executor.provider_id.as_str() == agent.as_str())
+                })
+            {
+                return Err("missing delivery scope".into());
+            }
+            fs::write(root.join("workflow.json"), serde_json::to_vec_pretty(&w)?)?;
+            for node in &w.plan.nodes {
+                if let Some(a) = w.current(&node.id)
+                    && a.binding.is_some()
+                    && let Some(q) = core.pending_approvals(&a.task_id, 1).await?.first()
+                {
+                    return Err(format!("native approval needed: {}", q.tool_name).into());
+                }
+            }
+            if w.finished() || w.status == Status::NeedsAttention {
+                let d = w
+                    .delivery
+                    .as_ref()
+                    .filter(|d| d.ready && !d.checks.is_empty())
+                    .ok_or("unverified candidate")?;
+                let diff = core
+                    .workflow_call(
+                        agent_protocol::ActorRef::LocalUser,
+                        agent_core::workflow::WorkflowCall::DeliveryDiff {
+                            id: id.clone(),
+                            head: d.head.clone(),
+                        },
+                    )
+                    .await?;
+                for path in ["orchestrator-handoff-test.md", "downloads.test.mjs"] {
+                    if !diff.to_string().contains(path) {
+                        return Err("expected candidate change missing".into());
+                    }
+                }
+                fs::write(root.join("diff.json"), serde_json::to_vec_pretty(&diff)?)?;
+                a.unchanged()?;
+                println!("p57.4 development PASS isolated candidate {}", d.head);
+                return Ok(());
+            }
+            tokio::time::sleep(Duration::from_millis(400)).await
+        }
+    }
+    if stage == "p56" {
+        use agent_core::workflow::WorkflowCall;
+        for paused in [true, false] {
+            let g = core
+                .workflow_call(
+                    agent_protocol::ActorRef::LocalUser,
+                    WorkflowCall::DispatchGate {
+                        paused: Some(paused),
+                        version: Some(if paused { 0 } else { 1 }),
+                    },
+                )
+                .await?;
+            if g["paused"] != paused {
+                return Err("pause failed".into());
+            }
+            if paused {
+                for _ in 0..3 {
+                    core.reconcile_workflows().await?;
+                }
+                if !core.workflow(&id).await?.attempts.is_empty() {
+                    return Err("paused launch".into());
+                }
+            }
+        }
+    }
+    let mut clients = vec![];
+    if stage == "p55" {
+        for name in ["DesktopClient", "MobileClient"] {
+            let f = Fixture::create(core, root, name).await?;
+            let request = format!(
+                "新增独立的下游任务。目标项目 {name}，只派 {peer} 一个 research Worker 做兼容性核对。必须订阅另一项目 DownloadService 本轮任务的验收成果，待上游完成后才启动。使用 list_workflows 对 DownloadService 设置 sourcesOnly=true 获取 u 开头的键，使用 create_plan 对 {name} 设置 upstream 数组，condition 为报告须包含 batch 和 macArm。add_tasks 指示 Worker 只原样返回系统转交的上游报告中的真实 batch 编号及回退字段，不使用任何工具，不读本地文件。调用 submit_plan。不要用 worker_start，不要读报告、不要自行等待。"
+            );
+            let answer =
+                super::propose(core, None, &request, &root.join(format!("{name}.json"))).await?;
+            if answer["autoStart"] != true
+                || answer["dispatch"]["plan"]["projectId"] != f.id.as_str()
+                || answer["dispatch"]["plan"]["upstream"][0]["source"] != id.as_str()
+            {
+                return Err(format!("missing Bot subscription for {name}").into());
+            }
+            let child: agent_domain::WorkflowId =
+                serde_json::from_value(answer["dispatch"]["id"].clone())?;
+            if !core.workflow(&child).await?.attempts.is_empty() {
+                return Err("early subscription launch".into());
+            }
+            clients.push((child, f));
+        }
+    }
     let mut version = 0;
     let mut answered = std::collections::BTreeMap::new();
     let mut count = 0;
@@ -630,7 +913,19 @@ pub(super) async fn joint(core: &Arc<Core>, root: &Path, stage: &str) -> Result<
                     }
                     continue;
                 }
-                if !body.contains(&a.marker)
+                if matches!(stage, "p57.5" | "p57.6") && !body.contains("SUCCESS") {
+                    return Err("CI evidence missing".into());
+                }
+                if stage == "p57.4" && !body.to_lowercase().contains("verify") {
+                    return Err("issue evidence missing".into());
+                }
+                if stage == "p57.3" && !body.contains("717782de24") {
+                    return Err("missing PR version evidence".into());
+                }
+                if stage.starts_with("p57.") && !body.contains("owlfy-ai/dogcodes") {
+                    return Err("repository evidence missing".into());
+                }
+                if !body.contains(marker)
                     || !body.contains("chooseDownload")
                     || !body.contains("macArm")
                 {
@@ -673,9 +968,38 @@ pub(super) async fn joint(core: &Arc<Core>, root: &Path, stage: &str) -> Result<
             let result = summary["data"]["text"]
                 .as_str()
                 .ok_or("missing final answer")?;
-            if !result.contains(&a.marker) || answered.values().any(|label| !result.contains(label))
-            {
+            if !result.contains(marker) || answered.values().any(|label| !result.contains(label)) {
                 return Err("missing bot summary evidence".into());
+            }
+            for (child, f) in &clients {
+                loop {
+                    core.reconcile_workflows().await?;
+                    let v = core.workflow(child).await?;
+                    fs::write(
+                        root.join(format!("{child}.json")),
+                        serde_json::to_vec_pretty(&v)?,
+                    )?;
+                    if v.status == Status::Completed {
+                        let r = core.workflow_report(child, &v.plan.deliverable, 1).await?;
+                        if v.accepted_inputs.len() != 1
+                            || v.attempts[&v.plan.deliverable].len() != 1
+                            || !r.contains(marker)
+                            || !r.contains("macArm")
+                        {
+                            return Err("upstream not recovered".into());
+                        }
+                        fs::write(
+                            root.join(format!("{child}.json")),
+                            serde_json::to_vec_pretty(&v)?,
+                        )?;
+                        f.unchanged()?;
+                        break;
+                    }
+                    if v.status != Status::Active {
+                        return Err("downstream blocked".into());
+                    }
+                    tokio::time::sleep(Duration::from_millis(300)).await;
+                }
             }
             a.unchanged()?;
             println!(
@@ -715,3 +1039,6 @@ fn question_answer(q: &Value, label: &str) -> Result<agent_protocol::RespondToAp
         json!({"taskId":q["taskId"],"turnId":q["turnId"],"approvalId":q["approvalId"],"requestedAtSequence":q["requestedAtSequence"],"optionId":"","answer":{"values":values}}),
     )?)
 }
+
+#[path = "github_live.rs"]
+mod github_live;

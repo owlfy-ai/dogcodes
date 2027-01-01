@@ -149,6 +149,13 @@ async fn inspect(
     {
         return Err("The test author must supply tests/dogcodes-ui.json on this candidate".into());
     }
+    // Attribute missing test evidence to the changed tests. The criterion
+    // label may name unrelated implementation files and misdirect repairs.
+    let test_paths = tests
+        .iter()
+        .map(|p| p.as_str())
+        .collect::<Vec<_>>()
+        .join(", ");
     let mut markers = BTreeSet::new();
     for path in tests {
         let Ok(source) = git::run(&git::db(d), &["show", &format!("{}:{path}", d.head)]).await
@@ -165,7 +172,9 @@ async fn inspect(
     for (i, c) in s.criteria.iter().enumerate() {
         let tag = format!("DC{:02}", i + 1);
         if !markers.contains(&tag) {
-            return Err(format!("{tag} missing in changed test files: {}", c.label));
+            return Err(format!(
+                "{tag} missing in changed test files: {test_paths}. Add a named test for this criterion."
+            ));
         }
         if matches!(c.kind, Requirement::Ui | Requirement::Explore) {
             browser.push(tag);
@@ -186,7 +195,7 @@ async fn inspect(
                 && v.cases.split_whitespace().any(|name| name == tag)
         });
         let Some(v) = check else {
-            return Err(format!("No passing named test for {tag}: {}", c.label));
+            return Err(format!("No passing named test for {tag}: {test_paths}"));
         };
         results.push(format!("{tag} {} · {}", c.label, v.command));
     }

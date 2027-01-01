@@ -1,3 +1,5 @@
+import { SidebarNavIcon } from "./SidebarNavIcon";
+import { SCRATCH_PROJECT_NAME } from "./displayNames";
 import { useEffect, useId, useRef, useState } from "react";
 import type { ProjectSummary } from "@dogcodes/protocol";
 import { FloatingPopover } from "./FloatingPopover";
@@ -6,6 +8,7 @@ import { userFacingError } from "./userFacingError";
 import { translate as t } from "./i18n";
 
 export interface ProjectActionsProps {
+  onGithub?: (id:string)=>void;
   project: ProjectSummary;
   pinned?: boolean;
   onPin?: () => void;
@@ -18,9 +21,10 @@ export interface ProjectActionsProps {
 }
 
 /** The same choices as the ⋯ menu, for a right click on the project. */
-export function projectMenu({ project, pinned, onPin, onEdit, onReveal, onRemove, onCreateConversation, createDisabled, preferencesDisabled }: ProjectActionsProps): ContextMenuEntry[] {
+export function projectMenu({ onGithub, project, pinned, onPin, onEdit, onReveal, onRemove, onCreateConversation, createDisabled, preferencesDisabled }: ProjectActionsProps): ContextMenuEntry[] {
   return [
     onCreateConversation && { label: t("projectActions.newConversation"), disabled: createDisabled, onSelect: () => onCreateConversation(project) },
+    onGithub && !project.targetId && project.displayName !== SCRATCH_PROJECT_NAME && { label: "GitHub", onSelect: () => onGithub(project.projectId) },
     onPin && { label: t(pinned ? "projectActions.unpin" : "projectActions.pin"), disabled: preferencesDisabled, onSelect: onPin },
     onEdit && { label: t("nav.editProject"), onSelect: () => onEdit(project) },
     "separator",
@@ -30,7 +34,7 @@ export function projectMenu({ project, pinned, onPin, onEdit, onReveal, onRemove
   ];
 }
 
-export function ProjectActions({ project, pinned, onPin, onEdit, onReveal, onRemove, onCreateConversation, createDisabled, preferencesDisabled }: ProjectActionsProps) {
+export function ProjectActions({ onGithub, project, pinned, onPin, onEdit, onReveal, onRemove, onCreateConversation, createDisabled, preferencesDisabled }: ProjectActionsProps) {
   const [open, setOpen] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -60,6 +64,11 @@ export function ProjectActions({ project, pinned, onPin, onEdit, onReveal, onRem
         items[event.key === "Home" ? 0 : event.key === "End" ? items.length - 1 : (index + (event.key === "ArrowDown" ? 1 : -1) + items.length) % items.length]?.focus();
       }
     }}>
+      {onGithub && !project.targetId && project.displayName !== SCRATCH_PROJECT_NAME && (
+        <button type="button" role="menuitem" onClick={() => action(() => onGithub(project.projectId))}>
+          <SidebarNavIcon kind="github" />GitHub
+        </button>
+      )}
       {onPin && <button type="button" role="menuitem" disabled={preferencesDisabled} onClick={() => action(onPin)}><ActionIcon kind="pin" />{t(pinned ? "projectActions.unpin" : "projectActions.pin")}</button>}
       {onEdit && <button type="button" role="menuitem" onClick={() => action(() => onEdit(project))}><ActionIcon kind="edit" />{t("nav.editProject")}</button>}
       {onReveal && !project.targetId && <><hr /><button type="button" role="menuitem" disabled={busy} onClick={async () => {

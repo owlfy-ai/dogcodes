@@ -329,7 +329,7 @@ export function ConversationHistory({ hidden, attention = NO_ATTENTION, projects
       const remote = lan.projects.get(group.key);
       const projectDrag = dragProps("projects", group.key, groups.map(g => g.key), "projects");
       return <section className="project-group" key={group.key} aria-label={label} data-drop-edge={dropEdge("projects", group.key)} {...projectDrag} draggable={false}>
-        <ProjectHoverCard project={projects.find(project => project.projectId === group.key)!} machine={remote?.machine} onEdit={remote ? undefined : onEditProject}
+        <ProjectHoverCard onGithub={remote ? undefined : projectMenu?.onGithub} project={projects.find(project => project.projectId === group.key)!} machine={remote?.machine} onEdit={remote ? undefined : onEditProject}
           attention={collapsed ? strongestAttention(group.tasks.flatMap(task => [task, ...forks.descendants(task.taskId)]).map(task => attention[task.taskId])) : undefined}
           conversationList={{ id: listId, expanded: !collapsed, onToggle: () => setCollapsedProjects(current => {
             const next = new Set(current);

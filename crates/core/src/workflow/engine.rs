@@ -68,6 +68,7 @@ impl Core {
         if actor == ActorRef::SystemRecovery {
             return Err(invalid("workflow requires confirmation"));
         }
+        self.validate_sources(id, &actor, &plan).await?;
         super::attachments::check(&plan).await?;
         if plan.requires_devices() && actor != ActorRef::LocalUser {
             return Err(invalid("device access requires desktop confirmation"));
@@ -290,6 +291,31 @@ impl Core {
         w: &Workflow,
         available: usize,
     ) -> Result<Option<bool>, CoreError> {
+        if w.status != Status::Cancelling && self.dispatch_paused(w.plan.bot_id.as_deref()).await? {
+            // Drain only attempts already handed to native sessions. Never
+            // run wakeups, coordinator decisions, retries or new checks here.
+            for n in &w.plan.nodes {
+                if let Some(a) = w
+                    .current(&n.id)
+                    .filter(|a| a.binding.is_some() && a.phase.active())
+                    && let Some((change, artifact)) = self.observe_attempt(w, n, a).await?
+                {
+                    self.record_workflow(&w.id, w.version, change, artifact)
+                        .await?;
+                    return Ok(Some(false));
+                }
+            }
+            return Ok(None);
+        }
+        if w.status == Status::Active && !w.plan.upstream.is_empty() && w.accepted_inputs.is_empty()
+        {
+            if let Some(inputs) = self.collect_inputs(w).await? {
+                self.record_workflow(&w.id, w.version, Change::InputsAccepted { inputs }, None)
+                    .await?;
+                return Ok(Some(false));
+            }
+            return Ok(None);
+        }
         if w.clock.as_ref().is_some_and(|s| s.next_at.is_some()) && w.status != Status::Cancelling {
             if let Some(slot) = super::schedule::due(w, Utc::now().timestamp_millis()) {
                 self.record_workflow(&w.id, w.version, Change::Tick { slot }, None)
@@ -640,6 +666,14 @@ impl Core {
         {
             return false;
         }
+        if w.plan.full_access
+            && !self
+                .bot_profile(w.plan.bot_id.as_deref())
+                .await
+                .is_ok_and(|(_, p)| p.full_access)
+        {
+            return false;
+        }
         if w.finished()
             || w.desk.as_ref().is_some_and(|desk| {
                 desk.attention.is_some() || Utc::now().timestamp_millis() >= desk.deadline
@@ -691,6 +725,7 @@ impl Core {
     /// The host starts this after recovery and driver registration. A weak
     /// owner lets daemon shutdown and isolated test stores release resources.
     pub async fn run_workflows(owner: std::sync::Weak<Self>) {
+        tokio::spawn(Self::monitor_github(owner.clone()));
         let Some(mut events) = owner.upgrade().map(|core| core.events.subscribe()) else {
             return;
         };

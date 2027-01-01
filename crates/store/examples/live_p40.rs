@@ -1,4 +1,4 @@
-//! P40. Paid opt-in, isolated projects with no Git remotes.
+//! P40. Paid opt-in, isolated projects. P57 reads GitHub via the registered origin.
 //! `cargo run --locked -p agent-store --example live_p40 -- --run concurrent`
 //! `cargo run --locked -p agent-store --example live_p40 -- --run linked`
 //! `cargo run --locked -p agent-store --example live_p40 -- --run interleave`
@@ -213,6 +213,14 @@ async fn main() -> Result<(), Error> {
                     "p52"
                         | "p53"
                         | "p54"
+                        | "p55"
+                        | "p56"
+                        | "p57.1"
+                        | "p57.2"
+                        | "p57.3"
+                        | "p57.4"
+                        | "p57.5"
+                        | "p57.6"
                         | "linked"
                         | "interleave"
                         | "concurrent"
@@ -237,16 +245,30 @@ async fn main() -> Result<(), Error> {
         .canonicalize()?;
     println!("evidence {} source {SOURCE}", root.display());
     let core = Arc::new(
-        Core::new(Arc::new(SqliteStore::open_in_memory()?))
-            .with_history_query_program(std::env::current_exe()?)
-            .with_conversation_drafts(root.join("drafts")),
+        Core::new(Arc::new(
+            if std::env::var("DC_CI_LIVE").as_deref() == Ok("1") {
+                SqliteStore::open(root.join("live.sqlite"))?
+            } else {
+                SqliteStore::open_in_memory()?
+            },
+        ))
+        .with_history_query_program(std::env::current_exe()?)
+        .with_conversation_drafts(root.join("drafts")),
     );
     if std::env::args().nth(2).as_deref() == Some("interleave") {
         return tokio::time::timeout(Duration::from_mins(6), interleave::run(&core, &root)).await?;
     }
-    if let Some(stage @ ("p52" | "p53" | "p54")) = std::env::args().nth(2).as_deref() {
+    if let Some(
+        stage @ ("p52" | "p53" | "p54" | "p55" | "p56" | "p57.1" | "p57.2" | "p57.3" | "p57.4"
+        | "p57.5" | "p57.6"),
+    ) = std::env::args().nth(2).as_deref()
+    {
         return tokio::time::timeout(
-            Duration::from_mins(8),
+            Duration::from_mins(if matches!(stage, "p55" | "p57.4" | "p57.5") {
+                18
+            } else {
+                8
+            }),
             interleave::joint(&core, &root, stage),
         )
         .await?;

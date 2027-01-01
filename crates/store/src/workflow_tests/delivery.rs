@@ -892,6 +892,9 @@ impl AgentDriver for Worker {
                         .find(|v| v.get("contributors").is_some())
                         .unwrap();
                     let records = proof["contributors"].as_array().unwrap();
+                    assert!(r.prompt.contains("\"reviewDiff\":"));
+                    assert!(r.prompt.contains("diff --git a/points.test.js b/points.test.js"));
+                    assert!(!r.prompt.contains("使用 git diff"));
                     for (id, provider) in [
                         ("api", "claude-code"),
                         ("ui", "antigravity"),
@@ -1385,6 +1388,7 @@ async fn points(group: bool, dirty: bool, folder: bool, review: bool) {
             head: d.head.clone(),
             origin: dest.into(),
             open_pr: false,
+            base_branch: None,
         };
         // Profiles saved while publishing had its own switch still load.
         let mut settings = bot(&core, json!({"action":"profile"})).await.unwrap();

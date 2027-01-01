@@ -2200,6 +2200,30 @@ it("offers scoped test aliases only when exploration needs the user", async () =
   expect(api).toHaveBeenCalledWith({type:"resume_test",id:flow.id,version:flow.version,profile:{projectId:"one",account:"test-demo",dataset:"test-demo",search:"00000000000"}});
 });
 
+it("pauses new dispatches without stopping a task, then resumes at the saved version", async () => {
+  const { client, workflow } = homeClient();
+  const original = workflow.getMockImplementation()!;
+  let gate = { paused: false, version: 0 };
+  workflow.mockImplementation(async call => {
+    if (call.type !== "dispatch_gate") return original(call);
+    if (typeof call.paused === "boolean") {
+      expect(call.version).toBe(gate.version);
+      gate = { paused: call.paused, version: gate.version + 1 };
+    }
+    return gate;
+  });
+  await act(async () => root.render(<WorkflowAssistant client={client} projects={projects} onOpenTask={vi.fn()} />));
+  await click(buttonNamed("任务中心"));
+  const toggle = () => host.querySelector<HTMLButtonElement>(".bot-center header button")!;
+  expect(toggle().textContent).toBe("暂停派发");
+  await click(toggle());
+  expect(toggle().textContent).toBe("恢复派发");
+  expect(host.querySelector(".bot-gate-note")?.textContent).toContain("运行中的步骤会继续");
+  await click(toggle());
+  expect(gate).toEqual({paused:false, version:2});
+  expect(workflow.mock.calls.some(([c])=>c.type==="control")).toBe(false);
+});
+
 it("targets the chosen live task without automatically sending or rebinding a draft", async () => {
   const { client, workflow } = homeClient();
   await act(async () => root.render(<WorkflowAssistant client={client} projects={projects} onOpenTask={vi.fn()} />));

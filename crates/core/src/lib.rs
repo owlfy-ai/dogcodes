@@ -330,6 +330,15 @@ pub trait CoreRepository: Send + Sync {
     async fn pending_bot_returns(&self) -> Result<Vec<EventEnvelope>, RepositoryError> {
         Ok(Vec::new())
     }
+    async fn github_watches(&self) -> Result<Vec<String>, RepositoryError> {
+        Ok(vec![])
+    }
+    async fn workflow_setting(
+        &self,
+        _key: &str,
+    ) -> Result<Option<(u64, serde_json::Value)>, RepositoryError> {
+        Ok(None)
+    }
     async fn bot_events(
         &self,
         _owner: Option<&str>,
@@ -4668,11 +4677,19 @@ impl Core {
         // A workflow may be cancelled after its child was queued but
         // before native dispatch. Order the final check with that control.
         let dispatch = if let Some(id) = &workflow_id {
-            let _order = self.workflow_launch.lock().await;
-            if !self.workflow_may_launch(id, task_id).await {
-                control.request_stop();
+            loop {
+                let order = self.workflow_launch.lock().await;
+                if control.stopping() || !self.workflow_may_launch(id, task_id).await {
+                    control.request_stop();
+                    break false;
+                }
+                let current = self.workflow(id).await?;
+                if !self.dispatch_paused(current.plan.bot_id.as_deref()).await? {
+                    break control.begin_dispatch();
+                }
+                drop(order);
+                tokio::time::sleep(std::time::Duration::from_millis(500)).await;
             }
-            control.begin_dispatch()
         } else {
             control.begin_dispatch()
         };

@@ -41,19 +41,23 @@ function taskState(w: Workflow, tasks: TaskSummary[] | undefined, now: number) {
     if (w.status === "paused") return "paused";
     if (nodes.some((n) => n.state === "running") || w.delivery?.checking || w.status === "cancelling")
       return "active";
-    if (scheduled || (w.plan.supervision?.watchPr && !w.desk?.observation && !Object.keys(w.attempts).length))
+    if (
+      (w.plan.upstream?.length && !w.acceptedInputs?.length) ||
+      scheduled ||
+      (w.plan.supervision?.watchPr && !w.desk?.observation && !Object.keys(w.attempts).length)
+    )
       return "waiting";
     return "active";
   }
   const quotaWait =
     Boolean(
-      w.desk?.retryConsultAt && w.desk.quotaBlocks?.some((block) => block.ticket === w.desk?.pending?.ticket)
+      w.desk?.retryConsultAt && w.desk.quotaBlocks?.some((block) => block.ticket === w.desk?.pending?.ticket),
     ) ||
     nodes.some(
       (n) =>
         n.latest?.phase.state === "failed" &&
         n.latest.phase.reason === "quota_exhausted" &&
-        n.latest.phase.retryAt === scheduled
+        n.latest.phase.retryAt === scheduled,
     );
   return {
     group: group(),
@@ -93,6 +97,54 @@ export function TaskCenter({
   const a = assistantCopy(lang),
     d = pickCopy(lang);
   const [open, setOpen] = useState(false);
+  type Gate = { paused: boolean; version: number };
+  const [gate, setGate] = useState<Gate>();
+  const zh = lang.startsWith("zh");
+  useEffect(() => setGate(undefined), [request]);
+  useEffect(() => {
+    if (!open) return;
+    let alive = true;
+    const load = () =>
+      request<Gate>({ type: "dispatch_gate" })
+        .then((v) => {
+          if (alive && typeof v?.paused === "boolean")
+            setGate((old) => (old && old.version > v.version ? old : v));
+        })
+        .catch(() => {
+          if (alive) fail(a.controlFailed);
+        });
+    void load();
+    const timer = window.setInterval(load, 5000);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+    };
+  }, [open, request, a.controlFailed]);
+  async function toggleDispatch() {
+    if (!gate || busy) return;
+    setBusy(true);
+    fail("");
+    try {
+      setGate(await request<Gate>({ type: "dispatch_gate", paused: !gate.paused, version: gate.version }));
+    } catch {
+      fail(a.controlFailed);
+    } finally {
+      setBusy(false);
+    }
+  }
+  function upstreamLabel(w: Workflow) {
+    if (!w.plan.upstream?.length) return;
+    if (w.acceptedInputs?.length) return zh ? "已收到上游成果" : "Inputs received";
+    for (const s of w.plan.upstream) {
+      const source = rows.find((r) => r.id === s.source);
+      if (!source) continue;
+      if (source.status === "cancelled" || source.status === "cancelling")
+        return zh ? "上游已停止" : "Source stopped";
+      if (source.plan.revision !== s.revision) return zh ? "上游版本已变化" : "Source revision changed";
+      if (source.status === "needs_attention") return zh ? "上游需要处理" : "Source needs attention";
+    }
+    return zh ? "等待上游验收" : "Waiting for verification";
+  }
   const [query, search] = useState("");
   const [busy, setBusy] = useState(false);
   const [failure, fail] = useState("");
@@ -122,13 +174,13 @@ export function TaskCenter({
           const agent = w.attempts[n.id]?.at(-1)?.executor ?? n.executor;
           return [providerLabel(agent.providerId, lang), agent.providerId, d.kind[n.kind]];
         }),
-      ])
+      ]),
     )
     .sort(
       (a, b) =>
         order.indexOf(a.group) - order.indexOf(b.group) ||
         (a.group === "waiting" ? (a.scheduled ?? Infinity) - (b.scheduled ?? Infinity) : 0) ||
-        b.w.updatedAt - a.w.updatedAt
+        b.w.updatedAt - a.w.updatedAt,
     );
   function close() {
     setOpen(false);
@@ -188,10 +240,29 @@ export function TaskCenter({
           <aside ref={panel} aria-label={a.history} className="bot-center">
             <header>
               <strong>{a.history}</strong>
+              {gate && (
+                <button
+                  className="bot-plain"
+                  disabled={busy}
+                  onClick={toggleDispatch}
+                  data-tooltip={
+                    zh
+                      ? "仅影响此 Bot。运行中的步骤会继续，已停止的任务不会重启。"
+                      : "Only this Bot. Running steps continue. Stopped tasks stay stopped."
+                  }
+                >
+                  {gate.paused ? (zh ? "恢复派发" : "Resume dispatch") : zh ? "暂停派发" : "Pause dispatch"}
+                </button>
+              )}
               <button className="bot-plain" aria-label={a.dismiss} onClick={close}>
                 <BotIcon name="close" />
               </button>
             </header>
+            {gate?.paused && (
+              <small className="bot-gate-note" role="status">
+                {zh ? "已暂停新派发，运行中的步骤会继续。" : "New dispatches paused. Running steps continue."}
+              </small>
+            )}
             <input
               autoFocus
               type="search"
@@ -239,12 +310,12 @@ export function TaskCenter({
                           const hint = action
                             ? d[action]
                             : group === "waiting" && scheduled
-                            ? new Date(scheduled).toLocaleString(lang)
-                            : w.status === "cancelling"
-                            ? d.statusLabel.cancelling
-                            : w.delivery?.checking
-                            ? deliveryCopy(lang).checking
-                            : null;
+                              ? new Date(scheduled).toLocaleString(lang)
+                              : w.status === "cancelling"
+                                ? d.statusLabel.cancelling
+                                : w.delivery?.checking
+                                  ? deliveryCopy(lang).checking
+                                  : null;
                           return (
                             <article key={w.id}>
                               <button
@@ -261,6 +332,9 @@ export function TaskCenter({
                                   <span>
                                     {[
                                       name,
+                                      group === "waiting" || w.acceptedInputs?.length
+                                        ? upstreamLabel(w)
+                                        : null,
                                       group === "waiting" && quotaWait && botCopy(lang).quotaWait,
                                       hint,
                                       w.status !== "cancelling" && !w.delivery?.checking && current,
@@ -296,7 +370,7 @@ export function TaskCenter({
                 })}
             </div>
           </aside>,
-          target
+          target,
         )}
     </>
   );

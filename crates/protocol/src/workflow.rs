@@ -37,7 +37,19 @@ pub struct ScheduleState {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Subscription {
+    pub source: WorkflowId,
+    pub project: ProjectId,
+    pub revision: u32,
+    pub node: String,
+    pub condition: String,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Plan {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub upstream: Vec<Subscription>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub schedule: Option<Schedule>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -237,6 +249,8 @@ pub enum Status {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Workflow {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub accepted_inputs: Vec<Input>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub clock: Option<ScheduleState>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

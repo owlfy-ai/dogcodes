@@ -68,6 +68,7 @@ async fn test_plan(core: &Arc<Core>, path: &str) -> Plan {
         goal: "订单统计".into(),
         deliverable: "judge".into(),
         delivery: None,
+        upstream: vec![],
         additional_deliverables: vec![],
         max_parallel: 3,
         max_attempts: 2,
@@ -3292,3 +3293,94 @@ async fn bot_completion_is_recovered_once_and_cancelled_work_never_wakes() {
 }
 
 mod questions;
+
+#[tokio::test]
+async fn workflow_dispatch_gate_and_subscriptions() {
+    use agent_core::workflow::WorkflowCall;
+    let store = Arc::new(SqliteStore::open_in_memory().unwrap());
+    let (core, _, mut plan) = setup(&store).await;
+    let source = WorkflowId::new();
+    let downstream = WorkflowId::new();
+    let local = ActorRef::LocalUser;
+    let gate = |paused, version| WorkflowCall::DispatchGate {
+        paused: Some(paused),
+        version: Some(version),
+    };
+    core.workflow_call(local.clone(), gate(true, 0))
+        .await
+        .unwrap();
+    core.workflow_call(local.clone(), gate(true, 0))
+        .await
+        .unwrap();
+    assert!(
+        core.workflow_call(local.clone(), gate(false, 0))
+            .await
+            .is_err()
+    );
+    let reopened = Arc::new(Core::new(store.clone()));
+    assert_eq!(
+        reopened
+            .workflow_call(
+                local.clone(),
+                WorkflowCall::DispatchGate {
+                    paused: None,
+                    version: None
+                }
+            )
+            .await
+            .unwrap()["paused"],
+        true
+    );
+    core.start_workflow(&source, local.clone(), plan.clone())
+        .await
+        .unwrap();
+    let mut other = plan.clone();
+    other.bot_id = Some("other".into());
+    let sibling = WorkflowId::new();
+    core.start_workflow(&sibling, local.clone(), other)
+        .await
+        .unwrap();
+    plan.upstream.push(agent_protocol::workflow::Subscription {
+        source: source.clone(),
+        project: plan.project_id.clone(),
+        revision: 1,
+        node: plan.deliverable.clone(),
+        condition: "inspect evidence".into(),
+    });
+    let mut bad = plan.clone();
+    bad.bot_id = Some("other".into());
+    assert!(
+        core.start_workflow(&downstream, local.clone(), bad)
+            .await
+            .is_err()
+    );
+    let mut bad = plan.clone();
+    bad.upstream[0].source = downstream.clone();
+    assert!(
+        core.start_workflow(&downstream, local.clone(), bad)
+            .await
+            .is_err()
+    );
+    core.start_workflow(&downstream, local.clone(), plan.clone())
+        .await
+        .unwrap();
+    let stop = WorkflowId::new();
+    core.start_workflow(&stop, local.clone(), plan)
+        .await
+        .unwrap();
+    core.control_workflow(&stop, 1, Control::Cancel)
+        .await
+        .unwrap();
+    core.reconcile_workflows().await.unwrap();
+    assert!(!core.workflow(&sibling).await.unwrap().attempts.is_empty());
+    assert!(core.workflow(&source).await.unwrap().attempts.is_empty());
+    core.workflow_call(local, gate(false, 1)).await.unwrap();
+    let w = finish(&core, &downstream).await;
+    assert_eq!(w.status, Status::Completed);
+    assert_eq!(w.accepted_inputs.len(), 1);
+    assert!(w.attempts.values().all(|attempts| attempts.len() == 1));
+    assert_eq!(
+        core.workflow(&stop).await.unwrap().status,
+        Status::Cancelled
+    );
+}

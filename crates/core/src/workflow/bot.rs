@@ -381,7 +381,7 @@ impl Core {
         self.bot_request_event(owner, actor, request, kind).await
     }
 
-    async fn bot_request_event(
+    pub(super) async fn bot_request_event(
         &self,
         owner: Option<&str>,
         actor: &ActorRef,
@@ -1884,6 +1884,18 @@ impl Core {
             "selectedWorkflow": context,
             "user": text,
         });
+        let github = if local
+            && !origin.lan
+            && let Some(project_id) = scope
+        {
+            self.github_context(profile.bot_id.as_deref(), project_id, request)
+                .await?
+        } else {
+            None
+        };
+        if let Some(binding) = &github {
+            prompt["untrustedGitHubData"] = binding["data"].clone();
+        }
         if !routing.pending.is_empty() {
             prompt["pendingRequests"] = json!(
                 routing
@@ -1930,6 +1942,23 @@ impl Core {
         let mut answer = Box::pin(self.run_bot_tools(profile, turn, home))
             .await
             .unwrap_or_else(|_| json!({"error":"unavailable"}));
+        if let Some(mut binding) = github
+            && let Some(id) = answer["dispatch"]["id"].as_str()
+        {
+            if answer["dispatch"]["plan"]["projectId"] != binding["projectId"]
+                || answer["dispatch"]["plan"]["delivery"]["base"]
+                    .as_str()
+                    .is_some_and(|base| binding["localHead"] != base)
+            {
+                return Ok(json!({"error":"project_changed"}));
+            }
+            binding
+                .as_object_mut()
+                .expect("validated GitHub binding")
+                .remove("data");
+            self.save_setting(format!("github-workflow:{id}"), 0, "github.bound", binding)
+                .await?;
+        }
         if private_files {
             answer["homeRevision"] = json!(revision);
         }

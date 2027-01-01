@@ -24,6 +24,13 @@ use std::sync::Arc;
 )]
 pub enum WorkflowCall {
     Bots {},
+    Github {
+        request: super::GithubCall,
+    },
+    DispatchGate {
+        paused: Option<bool>,
+        version: Option<u64>,
+    },
     SearchBots {
         text: String,
     },
@@ -140,6 +147,8 @@ pub enum WorkflowCall {
         head: String,
         origin: String,
         open_pr: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        base_branch: Option<String>,
     },
     AdoptGroup {
         id: WorkflowId,
@@ -318,6 +327,18 @@ impl Core {
                     .collect::<Vec<_>>();
                 json!({"cursor":cursor,"more":more,"rows":cards})
             }
+            WorkflowCall::DispatchGate { paused, version } => {
+                if actor != ActorRef::LocalUser {
+                    return Err(invalid("local control required"));
+                }
+                self.dispatch_gate(owner, paused, version).await?
+            }
+            WorkflowCall::Github { request } => {
+                if actor != ActorRef::LocalUser {
+                    return Err(invalid("local GitHub action required"));
+                }
+                Box::pin(self.github_call(owner, request)).await?
+            }
             WorkflowCall::Bots {} => json!(self.bot_directory().await?),
             WorkflowCall::SearchBots { text } => {
                 if actor != ActorRef::LocalUser {
@@ -462,12 +483,20 @@ impl Core {
                 head,
                 origin,
                 open_pr,
+                base_branch,
             } => {
                 if actor != ActorRef::LocalUser {
                     return Err(invalid("local action required"));
                 }
                 let receipt = self
-                    .export_revision(&id, version, &head, &origin, open_pr)
+                    .export_revision(
+                        &id,
+                        version,
+                        &head,
+                        &origin,
+                        open_pr,
+                        base_branch.as_deref(),
+                    )
                     .await?;
                 let branch = receipt.branch.clone();
                 self.record_workflow(&id, version, super::Change::Published { receipt }, None)

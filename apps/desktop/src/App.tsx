@@ -6,6 +6,7 @@ import { bindProjectHosts, projectHost } from "./projectRuntime";
 import { InlineError } from "./InlineError";
 import { useLanConversation } from "./useLanConversation";
 import { LanProvider, lanSummary, lanTaskId, useLan, type LanProject } from "./LanProjects";
+import { GitHubDesk } from "./workflow/GitHubDesk";
 import { LanComputers, LanRequests } from "./LanComputers";
 import { lanCopy } from "./i18n/lan";
 import { RemoteDevices } from "./RemoteDevices";
@@ -534,7 +535,8 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
   const [deliveryFocus, setDeliveryFocus] = useState<{id:string}>();
   /** A message found by search, for its own bot only. */
   const [botReveal, setBotReveal] = useState<{ botId: string | null; thread: number; sequence: number }>();
-  const [activeView, setActiveView] = useState<"conversation" | "quota" | "remote" | "lan" | "lanProject" | "targets" | "workflow">("conversation");
+  const [githubProject, setGithubProject] = useState<string>();
+  const [activeView, setActiveView] = useState<"conversation" | "quota" | "remote" | "lan" | "lanProject" | "github" | "targets" | "workflow">("conversation");
   const shellElement = useRef<HTMLElement>(null);
   const lanNewConversation = useRef<(() => void) | null>(null);
   const [lanProject, setLanProject] = useState<LanProject>();
@@ -1317,10 +1319,11 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
     projects: snapshot?.projects ?? [],
     filter: filteredProject?.projectId ?? null,
     onFilter: setProjectFilter,
+    onGithub: client.workflow ? (id:string)=>{setGithubProject(id); setActiveView("github")} : undefined,
     onOpenFolder: openProjectFolder,
     onChooseHost: isTauri() ? (entry: TargetEntry) => setHostFlow({ entry }) : undefined,
     onNewHost: isTauri() ? () => setHostFlow({ entry: null }) : undefined,
-  }), [snapshot?.projects, filteredProject?.projectId, setProjectFilter, openProjectFolder]);
+  }), [client.workflow,snapshot?.projects, filteredProject?.projectId, setProjectFilter, openProjectFolder]);
   const selectHistoryTask = useCallback((taskId: TaskId) => { selectTask(taskId); setActiveView("conversation"); }, [selectTask]);
   const [searchReveal, setSearchReveal] = useState<{ taskId: TaskId; itemId: string; turnId: string | null } | null>(null);
   const openSearchResult = useCallback((taskId: TaskId, message?: { itemId: string; turnId: string | null }) => {
@@ -1630,13 +1633,14 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
           {([
             ["conversation", "chat", t("nav.conversations", undefined, resolvedLang), null],
             ["quota", "quota", t("nav.agentManagement", undefined, resolvedLang), "U"],
+            ...(client.workflow ? [["github", "github", "GitHub", null] as const] : []),
             ["remote", "phone", t("remoteDevices.title", undefined, resolvedLang), null],
             ...(isTauri() ? [["lan", "lan", lanCopy(resolvedLang).title, null] as const] : []),
             ...(isTauri() ? [["targets", "server", t("executionTargets.title", undefined, resolvedLang), null] as const] : []),
           ] as const).map(([view, icon, label, shortcut]) => (
             <button key={view} ref={view === "quota" ? quotaButton : undefined} type="button" className={activeView === view ? "active" : ""}
               aria-current={activeView === view ? "page" : undefined} aria-keyshortcuts={shortcut ? `${shortcutKey}+${shortcut}` : undefined}
-              data-tooltip={shortcut ? `${label} ${shortcutLabel(shortcut)}` : label} onClick={() => setActiveView(view)}>
+              data-tooltip={shortcut ? `${label} ${shortcutLabel(shortcut)}` : label} onClick={() => {if(view==="github")setGithubProject(undefined);setActiveView(view)}}>
               <SidebarNavIcon kind={icon} /><span className="sidebar-rail-label">{label}</span>
             </button>
           ))}
@@ -1729,6 +1733,8 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
             ? <div className="task-heading"><h1>{t("agentManagement.title", undefined, resolvedLang)}</h1></div>
             : activeView === "remote"
             ? <div className="task-heading"><h1>{t("remoteDevices.title", undefined, resolvedLang)}</h1></div>
+            : activeView === "github"
+            ? <div className="task-heading"><h1>GitHub</h1></div>
             : activeView === "lanProject" && lanProject
             ? <LanTaskHeading project={lanProject} />
             : activeView === "lan"
@@ -1755,7 +1761,9 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
       {activeView === "conversation" && selectedProjectTarget && <TargetOfflineBanner targetId={selectedProjectTarget} autoConnect />}
       {selectedTaskId && <GitCredentialPrompt taskId={selectedTaskId} />}
       {isTauri() && <AppUpdateNotice running={Boolean(snapshot?.tasks.some(task => task.activePrimaryRun))} />}
-      {activeView === "workflow" && client.workflow ? (
+      {activeView === "github" && client.workflow ? <GitHubDesk key={githubProject} client={client} project={githubProject} openBot={(id,workflow)=>{
+        setBotReveal(undefined);setBotCommand(undefined);setCreatingBot(null);setBotId(id);setDeliveryFocus(workflow?{id:workflow}:undefined);setBotPage(page=>page+1);setActiveView("workflow");
+      }}/> : activeView === "workflow" && client.workflow ? (
         <WorkflowAssistant key={botId ?? "default"} botId={botId} client={client} focus={deliveryFocus} onFocused={() => setDeliveryFocus(undefined)} reveal={botReveal?.botId === botId ? botReveal : undefined} onRevealed={finishBotReveal} command={botCommand?.botId === botId ? botCommand : undefined} onCommand={() => setBotCommand(undefined)} page={botPage} tools={botTools} heading={botHeading} onName={setBotName} onOpenFolder={openProjectFolder} projects={snapshot.projects.filter(p=>p.displayName!==SCRATCH_PROJECT_NAME)}
           tasks={snapshot.tasks}
           onOpenTask={(taskId,flow) => { void refresh().then(() => {

@@ -36,6 +36,7 @@ export function SidebarProjectSummary({ projects }: { projects: ProjectSummary[]
  * which project's conversations the list below shows.
  */
 export interface SidebarProjectMenuProps {
+  onGithub?: (id:string)=>void;
   projects: ProjectSummary[];
   filter: ProjectId | null;
   onFilter: (projectId: ProjectId | null) => void;

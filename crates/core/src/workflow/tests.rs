@@ -58,6 +58,7 @@ pub(super) fn plan() -> Plan {
         goal: "钵钵虾订单统计".into(),
         deliverable: "judge".into(),
         delivery: None,
+        upstream: vec![],
         additional_deliverables: vec![],
         max_parallel: 3,
         max_attempts: 2,

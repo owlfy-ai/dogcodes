@@ -17,6 +17,7 @@ export interface WorkflowNode {
   inputs: string[];
 }
 export interface Plan {
+  upstream?: {source:string;project:string;revision:number;node:string;condition:string}[];
   botId?: string;
   schedule?: {firstAt:string;everyMinutes:number;count:number};
   fullAccess?: boolean;
@@ -81,6 +82,7 @@ interface Wake {
 }
 export type MessageState = "queued" | "native" | "accepted" | "mailbox" | "handoff" | "expired" | "rejected" | "unconfirmed";
 export interface Workflow {
+  acceptedInputs?: {nodeId:string; attempt:number; report:{sha256:string}}[];
   clock?: {nextAt:number|null;slot:number;runs:number;offsets:Record<string,number>};
   messages?: {id:string;ticket:number|null;node:string;attempt:number;task:string|null;text:string;status:MessageState;at:number}[];
   desk?: {

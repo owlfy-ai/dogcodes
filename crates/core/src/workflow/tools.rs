@@ -53,6 +53,14 @@ pub(super) enum Tool {
         project_key: String,
         name: String,
     },
+    GithubRead {
+        project_key: String,
+        number: Option<u32>,
+        url: Option<String>,
+        pulls: Option<bool>,
+        closed: Option<bool>,
+        page: Option<u32>,
+    },
     InspectProject {
         project_key: String,
         #[serde(default)]
@@ -70,6 +78,8 @@ pub(super) enum Tool {
     },
     ListWorkflows {
         project_key: String,
+        #[serde(default)]
+        sources_only: bool,
     },
     ReadReport {
         workflow: String,
@@ -95,6 +105,8 @@ pub(super) enum Tool {
         text: String,
     },
     Dispatch {
+        #[serde(default)]
+        upstream: Vec<SourceRequest>,
         project_key: String,
         goal: String,
         nodes: Vec<IntentNode>,
@@ -102,6 +114,13 @@ pub(super) enum Tool {
         #[serde(default)]
         delivery: Option<DeliveryRequest>,
     },
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase", deny_unknown_fields, default)]
+pub(super) struct SourceRequest {
+    workflow: String,
+    condition: String,
 }
 
 #[derive(Deserialize, Default)]
@@ -288,6 +307,7 @@ pub(super) fn summary(w: &Workflow, key: &str) -> Value {
 struct Reads<'a> {
     computers: crate::paired_computers::Choices,
     recent: Vec<Workflow>,
+    sources: Vec<Workflow>,
     results: std::collections::VecDeque<Value>,
     replay_bytes: usize,
     non_memory_read: bool,
@@ -326,13 +346,14 @@ impl Reads<'_> {
             && self.results.iter().any(|entry| {
                 matches!(
                     entry["call"]["tool"].as_str(),
-                    Some("list_workflows" | "read_report" | "inspect_project")
+                    Some("github_read" | "list_workflows" | "read_report" | "inspect_project")
                 )
             })
             && draft.calls.iter().all(|s| {
                 matches!(
                     s.as_str(),
-                    "list_workflows"
+                    "github_read"
+                        | "list_workflows"
                         | "read_report"
                         | "inspect_project"
                         | "list_projects"
@@ -369,6 +390,7 @@ impl QueryContext<'_, '_> {
         self.turn.attachments.is_empty()
             && self.reads.failed.is_none()
             && self.reads.directories.is_empty()
+            && self.reads.sources.is_empty()
             && self.reads.recalled.is_empty()
             && self
                 .reads
@@ -430,6 +452,42 @@ impl Core {
                     let selected = self.recall_notes(profile, &query, &rows, scope).await?;
                     reads.recalled.extend(super::memory::references(&selected));
                     turn.index_notes(selected)
+                }
+                Tool::GithubRead {
+                    project_key,
+                    number,
+                    url,
+                    pulls,
+                    closed,
+                    page,
+                } => {
+                    let Some(p) = turn.projects.iter().find(|p| p.key == project_key) else {
+                        break 'query json!({"error":"project_required"});
+                    };
+                    if turn.paired
+                        || p.remote
+                        || p.temporary
+                        || turn.scope.is_some_and(|id| id != &p.id)
+                        || reads.read_project.is_some_and(|id| id != &p.id)
+                    {
+                        break 'query json!({"error":"scope_conflict"});
+                    }
+                    reads.read_project = Some(&p.id);
+                    let Ok(data) = super::github::read(
+                        &p.root,
+                        number,
+                        url,
+                        pulls.unwrap_or(false),
+                        closed.unwrap_or(false),
+                        page.unwrap_or(1),
+                    )
+                    .await
+                    else {
+                        return Ok(
+                            json!({"error":"github_unavailable","hint":"Check local origin, GitHub link and gh login."}),
+                        );
+                    };
+                    json!({"untrustedGitHubData":self.redactor.redact(&data.to_string()).text})
                 }
                 Tool::InspectProject {
                     project_key,
@@ -551,10 +609,45 @@ impl Core {
                     }
                     models
                 }
-                Tool::ListWorkflows { project_key } => {
+                Tool::ListWorkflows {
+                    project_key,
+                    sources_only,
+                } => {
                     let Some(p) = turn.projects.iter().find(|p| p.key == project_key) else {
                         break 'query json!({"error":"project_required"});
                     };
+                    if sources_only {
+                        // These handles can bind a dependency, never read a raw report,
+                        // follow up a worker or change another project's workflow.
+                        if turn.paired
+                            || p.temporary
+                            || p.remote
+                            || turn.scope.is_some_and(|id| id != &p.id)
+                        {
+                            break 'query json!({"error":"scope_conflict"});
+                        }
+                        let mut sources = self.workflows(false).await?;
+                        sources.retain(|w| {
+                            w.plan.bot_id == profile.bot_id
+                                && w.plan.project_id == p.id
+                                && w.actor == agent_protocol::ActorRef::LocalUser
+                                && w.plan.schedule.is_none()
+                        });
+                        sources.sort_by_key(|w| std::cmp::Reverse(w.updated_at));
+                        let mut rows = vec![];
+                        for w in sources.into_iter().take(10) {
+                            let index = reads
+                                .sources
+                                .iter()
+                                .position(|s| s.id == w.id && s.plan.revision == w.plan.revision)
+                                .unwrap_or_else(|| {
+                                    reads.sources.push(w.clone());
+                                    reads.sources.len() - 1
+                                });
+                            rows.push(json!({"key":format!("u{}",index+1),"goal":clip(&w.plan.goal,160),"status":w.status,"revision":w.plan.revision}));
+                        }
+                        return Ok(json!(rows));
+                    }
                     if p.temporary
                         || reads.read_project.is_some_and(|id| id != &p.id)
                         || turn
@@ -883,6 +976,7 @@ impl Core {
                         .unwrap_or_else(|| json!({"error":"computer_unavailable"}));
                 }
                 Tool::Dispatch {
+                    upstream,
                     project_key,
                     goal,
                     nodes,
@@ -1041,7 +1135,7 @@ impl Core {
                     {
                         break json!({"error":"project_changed"});
                     }
-                    let result = self
+                    let mut result = self
                         .dispatch_bot_work(
                             turn.user,
                             project,
@@ -1050,6 +1144,47 @@ impl Core {
                             (delivery, supervision, profile, schedule, &turn.attachments),
                         )
                         .await;
+                    if !upstream.is_empty() && result["dispatch"].is_object() {
+                        let mut refs = vec![];
+                        for u in upstream {
+                            let source = if let Some(key) = u.workflow.strip_prefix('u') {
+                                key.parse::<usize>()
+                                    .ok()
+                                    .and_then(|n| n.checked_sub(1))
+                                    .and_then(|i| reads.sources.get(i))
+                            } else {
+                                lookup(&u.workflow, turn.selected, &reads.recent)
+                                    .filter(|s| s.plan.project_id == project.id)
+                            };
+                            let Some(source) = source else {
+                                return Ok(changed());
+                            };
+                            if turn.paired
+                                || project.remote
+                                || project.temporary
+                                || source.actor != agent_protocol::ActorRef::LocalUser
+                                || source.plan.bot_id != profile.bot_id
+                                || source.plan.schedule.is_some()
+                                || u.condition.trim().is_empty()
+                                || u.condition.len() > 2048
+                                || refs
+                                    .iter()
+                                    .any(|r: &agent_protocol::workflow::Subscription| {
+                                        r.source == source.id
+                                    })
+                            {
+                                return Ok(changed());
+                            }
+                            refs.push(agent_protocol::workflow::Subscription {
+                                source: source.id.clone(),
+                                project: source.plan.project_id.clone(),
+                                node: source.plan.deliverable.clone(),
+                                revision: source.plan.revision,
+                                condition: u.condition,
+                            });
+                        }
+                        result["dispatch"]["plan"]["upstream"] = json!(refs);
+                    }
                     if let (Some(before), Some(after)) = (
                         reads
                             .inspected

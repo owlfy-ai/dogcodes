@@ -294,6 +294,7 @@ impl Core {
             goal: intent.goal.clone(),
             deliverable: nodes.last().ok_or_else(unavailable)?.id.clone(),
             delivery,
+            upstream: vec![],
             additional_deliverables: if independent {
                 nodes[..nodes.len() - 1]
                     .iter()
