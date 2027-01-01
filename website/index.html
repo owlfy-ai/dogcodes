@@ -1,0 +1,511 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>dog.codes — One goal. Many agents.</title>
+<meta name="description" content="Describe what you want to build. dog.codes brings your coding agents together to plan, write, test and review code across your computers." />
+<meta name="robots" content="index, follow" />
+<link rel="canonical" href="https://dog.codes/" />
+<meta property="og:type" content="website" />
+<meta property="og:site_name" content="dog.codes" />
+<meta property="og:locale" content="en_US" />
+<meta property="og:url" content="https://dog.codes/" />
+<meta property="og:title" content="dog.codes — One goal. Many agents." />
+<meta property="og:description" content="Describe what you want to build. dog.codes brings your coding agents together to plan, write, test and review code across your computers." />
+<meta property="og:image" content="https://dog.codes/assets/banner.png" />
+<meta property="og:image:width" content="2172" />
+<meta property="og:image:height" content="724" />
+<meta property="og:image:alt" content="dog.codes" />
+<meta name="twitter:card" content="summary_large_image" />
+<meta name="twitter:title" content="dog.codes — One goal. Many agents." />
+<meta name="twitter:description" content="Describe what you want to build. dog.codes brings your coding agents together to plan, write, test and review code across your computers." />
+<meta name="twitter:image" content="https://dog.codes/assets/banner.png" />
+<meta name="theme-color" content="#ffffff" />
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "dog.codes",
+  "applicationCategory": "DeveloperApplication",
+  "operatingSystem": "macOS, Windows",
+  "url": "https://dog.codes/",
+  "description": "Describe what you want to build. dog.codes brings your coding agents together to plan, write, test and review code across your computers.",
+  "downloadUrl": "https://github.com/owlfy-ai/dogcodes/releases/latest",
+  "license": "https://opensource.org/licenses/MIT",
+  "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
+}
+</script>
+<link rel="icon" type="image/svg+xml" href="assets/favicon.svg?v=2" />
+<link rel="icon" type="image/png" sizes="32x32" href="assets/favicon-32.png" />
+<link rel="apple-touch-icon" href="assets/apple-touch-icon.png" />
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+<link rel="stylesheet" href="styles.css" />
+<link rel="stylesheet" href="home.css" />
+</head>
+<body>
+
+<header class="nav light" id="nav">
+  <div class="wrap">
+    <a class="brand" href="#top"><img src="assets/app-icon.png" alt="" /><span>dog<i class="dot">.</i>codes</span></a>
+    <nav class="nav-links">
+      <a href="#workflow"><span data-i18n="home.flow">Workflow</span></a>
+      <a href="#features" data-i18n="nav.features">Features</a>
+      <a href="#agents">Agents</a>
+    </nav>
+    <div class="nav-actions">
+      <div class="langmenu">
+        <button class="lang-btn" id="lang-btn" type="button" aria-haspopup="true" aria-expanded="false" aria-label="Language">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.6 2.7 4 5.7 4 9s-1.4 6.3-4 9c-2.6-2.7-4-5.7-4-9s1.4-6.3 4-9Z"/></svg>
+          <span id="lang-cur">EN</span>
+          <svg class="chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>
+        </button>
+        <ul class="lang-list" id="lang-list" role="menu" hidden></ul>
+      </div>
+      <a class="gh" aria-label="GitHub" data-link="github" href="https://github.com/owlfy-ai/dogcodes"><svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg><span>GitHub</span></a>
+      <a class="btn btn-sm" href="#download" id="nav-download" data-i18n="nav.get">Download</a>
+    </div>
+  </div>
+</header>
+
+<main id="top">
+
+<section class="summit light">
+  <div class="wrap">
+    <div class="lead">
+      <a class="license" href="https://github.com/owlfy-ai/dogcodes/blob/main/LICENSE"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6l6 6-6 6m9 0h7"/></svg> OPEN SOURCE · MIT</a>
+      <h1><span data-i18n="home.headline">One goal.</span> <span data-i18n="home.accent">Many agents.</span></h1>
+      <p><span data-i18n="home.intro">Describe what you want to build. dog.codes brings your coding agents together to plan, write, test and review code across your computers.</span></p>
+      <div class="actions">
+        <a class="btn" href="#download" id="hero-download"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0-5-5m5 5 5-5M4 20h16"/></svg><span>Download for macOS</span></a>
+        <a class="btn" href="#workflow" id="watch"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4v16l14-8Z"/></svg><span data-i18n="home.demo">See it in action</span></a>
+      </div>
+    </div>
+  </div>
+  <picture>
+    <source srcset="assets/flock.webp" type="image/webp" />
+    <img class="flock" fetchpriority="high" src="assets/banner.png" width="2172" height="724" alt="" />
+  </picture>
+</section>
+
+<section class="partners light" id="agents">
+  <div class="wrap">
+    <h2><span data-i18n="home.agents">15 coding agents</span></h2>
+    <div id="agent-grid"></div>
+  </div>
+</section>
+
+<section class="workflow light" id="workflow">
+  <div class="wrap">
+    <h2><span data-i18n="home.heading">Describe what you need. Your agents team up.</span></h2>
+    <p class="workflow-intro" data-i18n="home.bot">Agents research in parallel, build each app in their own workspace and review each other’s code. Then they test the whole experience across devices.</p>
+    <div class="example">
+      <div class="request"><img src="assets/app-icon.png" alt="dog.codes" /><p><span data-i18n="home.prompt">Let students pick up a lesson on desktop or mobile exactly where they left off on our website. An offline phone mustn’t overwrite newer progress. Test it, then get my approval before pushing and publishing the site.</span></p></div>
+      <div class="playback">
+        <button type="button" id="toggle-demo"><span class="play"><span data-i18n="home.play">Play demo</span></span><span class="pause"><span data-i18n="home.pause">Pause</span></span></button>
+        <div role="status">
+          <p hidden><b>01 / 07</b> <span data-i18n="home.result1">Antigravity maps the switch between players, Claude Code checks the existing account code and Grok Build explores conflicting updates.</span></p>
+          <p hidden><b>02 / 07</b> <span data-i18n="home.result2">Codex compares the findings. Local storage cannot follow a student across devices and clocks can disagree. Keep the existing account service and let the server reject stale updates.</span></p>
+          <p hidden><b>03 / 07</b> <span data-i18n="home.result3">Working from one shared rule in separate workspaces, the teams build the website entry point, desktop playback and offline storage at the same time.</span></p>
+          <p hidden><b>04 / 07</b> <span data-i18n="home.result4">Each app gets a different reviewer. Grok Build checks account isolation, Codex checks progress on close and Claude Code reviews mobile retries.</span></p>
+          <p hidden><b>05 / 07</b> <span data-i18n="home.result5">Codex drives the browser, OpenCode opens the desktop player and Claude Code reconnects the phone. Each player works alone, but together they reveal a rollback to 08:00.</span></p>
+          <p hidden><b>06 / 07</b> <span data-i18n="home.result6">Claude Code shares the steps with OpenCode. The phone now sends the original version on retry so the server can reject stale progress. All three players pass the same test.</span></p>
+          <p><b>07 / 07</b> <span data-i18n="home.result7">With your approval, dog.codes pushes a branch and opens a draft PR. After you merge, the project’s deployment pipeline publishes the site. Codex verifies playback in a browser.</span></p>
+        </div>
+      </div>
+      <div class="graph">
+        <button type="button" data-phase="0">
+          <span class="step-label"><b>01</b><span data-i18n="home.research">Research</span></span>
+          <span class="work-items">
+            <span class="work-item"><strong><img src="assets/agents/antigravity.svg" alt="" />Antigravity</strong><span data-i18n="home.experience">Compare player experiences</span></span>
+            <span class="work-item"><strong><img src="assets/agents/claude-code.svg" alt="" />Claude Code</strong><span data-i18n="home.storage">Trace account storage</span></span>
+            <span class="work-item"><strong><img src="assets/agents/grok.svg" alt="" />Grok Build</strong><span data-i18n="home.conflicts">Explore offline conflicts</span></span>
+          </span>
+        </button>
+        <svg class="pipe" viewBox="0 0 100 22" preserveAspectRatio="none" aria-hidden="true"><path d="M16 0 C16 16 50 6 50 22 M50 0 V22 M84 0 C84 16 50 6 50 22"/></svg>
+        <button type="button" data-phase="1">
+          <span class="step-label"><b>02</b><span data-i18n="home.decide">Decide</span></span>
+          <span class="work-items">
+            <span class="work-item"><strong><img src="assets/agents/chatgpt.svg" alt="" />Codex</strong><span data-i18n="home.strategy">Sync by account and check the version on every save</span></span>
+          </span>
+        </button>
+        <svg class="pipe" viewBox="0 0 100 22" preserveAspectRatio="none" aria-hidden="true"><path d="M50 0 C50 16 16 6 16 22 M50 0 V22 M50 0 C50 16 84 6 84 22"/></svg>
+        <button type="button" data-phase="2">
+          <span class="step-label"><b>03</b><span data-i18n="home.develop">Build in parallel</span></span>
+          <span class="work-items">
+            <span class="work-item"><strong><img src="assets/agents/antigravity.svg" alt="" />Antigravity</strong><span data-i18n="home.web">Web · Resume button</span></span>
+            <span class="work-item"><strong><img src="assets/agents/claude-code.svg" alt="" />Claude Code</strong><span data-i18n="home.desktop">Desktop · Player position</span></span>
+            <span class="work-item"><strong><img src="assets/agents/opencode.png" alt="" />OpenCode</strong><span data-i18n="home.app">App · Offline sync</span></span>
+          </span>
+        </button>
+        <svg class="pipe" viewBox="0 0 100 22" preserveAspectRatio="none" aria-hidden="true"><path d="M16 0 V22 M50 0 V22 M84 0 V22"/></svg>
+        <button type="button" data-phase="3">
+          <span class="step-label"><b>04</b><span data-i18n="home.review">Peer review</span></span>
+          <span class="work-items">
+            <span class="work-item"><strong><img src="assets/agents/grok.svg" alt="" />Grok Build</strong><span data-i18n="home.webReview">Web · Switch accounts</span></span>
+            <span class="work-item"><strong><img src="assets/agents/chatgpt.svg" alt="" />Codex</strong><span data-i18n="home.desktopReview">Desktop · Save on exit</span></span>
+            <span class="work-item"><strong><img src="assets/agents/claude-code.svg" alt="" />Claude Code</strong><span data-i18n="home.appReview">App · Retry uploads</span></span>
+          </span>
+        </button>
+        <svg class="pipe" viewBox="0 0 100 22" preserveAspectRatio="none" aria-hidden="true"><path d="M16 0 V22 M50 0 V22 M84 0 V22"/></svg>
+        <button type="button" data-phase="4">
+          <span class="step-label"><b>05</b><span data-i18n="home.devices">Device tests</span></span>
+          <span class="work-items">
+            <span class="work-item"><strong><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 5h18v14H3zM3 9h18M6 7h.5M9 7h.5"/></svg>Browser Use</strong><span data-i18n="home.browser">Pause on the web at 12:30</span></span>
+            <span class="work-item"><strong><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M2 4h20v13H2zM12 17v4M8 21h8"/></svg>Computer Use</strong><span data-i18n="home.computer">Resume on desktop at 12:30</span></span>
+            <span class="work-item" data-issue><strong><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M7 2h10v20H7zM11 19h2"/></svg>Phone Use</strong><span data-i18n="home.phone">Reconnect jumps to 08:00</span></span>
+          </span>
+        </button>
+        <svg class="pipe" viewBox="0 0 100 22" preserveAspectRatio="none" aria-hidden="true"><path d="M16 0 C16 16 50 6 50 22 M50 0 V22 M84 0 C84 16 50 6 50 22"/></svg>
+        <button type="button" data-phase="5">
+          <span class="step-label"><b>06</b><span data-i18n="home.fix">Fix and retest</span></span>
+          <span class="work-items sequence">
+            <span class="work-item"><strong><img src="assets/agents/opencode.png" alt="" />OpenCode</strong><span data-i18n="home.repair">Stop stale updates</span></span>
+            <span class="work-item"><strong><img src="assets/agents/claude-code.svg" alt="" />Claude Code</strong><span data-i18n="home.retest">All three resume at 12:30</span></span>
+          </span>
+        </button>
+        <svg class="pipe" viewBox="0 0 100 22" preserveAspectRatio="none" aria-hidden="true"><path d="M50 0 V22"/></svg>
+        <button type="button" data-phase="6">
+          <span class="step-label"><b>07</b><span data-i18n="home.release">Release</span></span>
+          <span class="work-items sequence">
+            <span class="work-item"><span data-i18n="home.push">Approve Git push</span></span>
+            <span class="work-item"><span data-i18n="home.merge">Checks pass, you merge</span></span>
+            <span class="work-item"><span data-i18n="home.deploy">Site deploys</span></span>
+          </span>
+        </button>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="features" class="light">
+  <div class="wrap highlights">
+    <h2><span data-i18n="home.tools">Keep work moving across agents</span></h2>
+    <div class="capabilities">
+      <a class="capability" href="#handoff">
+        <div aria-hidden="true" class="sample swap"><span><img src="assets/agents/claude-code.svg" alt="" />Claude Code<b>0%</b></span><em>→</em><span><img src="assets/agents/chatgpt.svg" alt="" />Codex<b>76%</b></span></div>
+        <h3><span data-i18n="home.swap">Pick up where another agent stopped</span> <i aria-hidden="true">↗</i></h3>
+        <p><span data-i18n="home.swapBody">See quota and reset times before you switch. Hand the conversation and its history to the next agent without repeating the brief.</span></p>
+      </a>
+      <a class="capability" href="#fork">
+        <div aria-hidden="true" class="sample branches"><span><img src="assets/agents/antigravity.svg" alt="" />feature/a<b>+84</b></span><em>↔</em><span><img src="assets/agents/grok.svg" alt="" />feature/b<b>+51</b></span></div>
+        <h3><span data-i18n="home.split">Try two implementations side by side</span> <i aria-hidden="true">↗</i></h3>
+        <p><span data-i18n="home.splitBody">Fork a conversation into separate Git worktrees. Compare the changes and keep the approach you prefer.</span></p>
+      </a>
+      <a class="capability" href="#computer-use">
+        <div aria-hidden="true" class="sample checks"><span><svg viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4h18v16H3zM3 9h18M6 6.5h1M9 6.5h1"/></svg>Browser Use</span><em>+</em><span><svg viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 4h20v13H2zM12 17v4M8 21h8"/></svg>Computer Use</span></div>
+        <h3><span data-i18n="home.checks">See the change in a running app</span> <i aria-hidden="true">↗</i></h3>
+        <p><span data-i18n="home.checksBody">Have a supported agent open the browser, operate the desktop app or check a mobile simulator. Send failures back for a fix and a retest.</span></p>
+      </a>
+      <a class="capability" href="#hosts">
+        <div aria-hidden="true" class="sample multi"><span><svg viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16v12H4zM2 20h20"/></svg>MacBook</span><em>→</em><span><svg viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3h18v7H3zM3 14h18v7H3zM6 6.5h1m-1 11h1"/></svg>@gpu-box<b>SSH</b></span></div>
+        <h3><span data-i18n="home.multi">Use the right machine for the job</span> <i aria-hidden="true">↗</i></h3>
+        <p><span data-i18n="home.multiBody">Mention a paired computer with @ or open a project over SSH. Run the build there and follow the output here.</span></p>
+      </a>
+    </div>
+  </div>
+</section>
+
+<div id="explore" class="light">
+  <nav class="explorer">
+      <a href="#handoff"><span data-i18n="home.handoff">Handoff</span></a>
+      <a href="#quota"><span data-i18n="home.quota">Quotas</span></a>
+      <a href="#review">Code Review</a>
+      <a href="#computer-use">Computer Use</a>
+      <a href="#fork"><span data-i18n="home.fork">Fork</span></a>
+      <a href="#loop">Git &amp; Run</a>
+      <a href="#hosts">SSH</a>
+      <a href="#more"><span data-i18n="home.more">Changes & usage</span></a>
+  </nav>
+  <section class="sec light" id="handoff">
+  <div class="wrap split">
+    <div class="sec-head reveal">
+      <span class="kicker">seamless handoff</span>
+      <h2 data-i18n="handoff.title">Switch agents. Keep the conversation.</h2>
+      <p class="sub" data-i18n="handoff.sub">Change the agent running a conversation at any moment. dog.codes hands over the context automatically — no copy-paste, no re-explaining.</p>
+      <ul class="points">
+        <li data-i18n="handoff.p1">Give each task to the agent best suited for it — one designs, another fills in the details.</li>
+        <li data-i18n="handoff.p2">Out of quota? Another agent picks up the work without restating the requirements.</li>
+        <li data-i18n="handoff.p3">The new agent can look up earlier turns through built-in history tools. It truly continues.</li>
+      </ul>
+    </div>
+    <div class="card demo spot reveal d1">
+      <div class="demo-bar"><span data-i18n="handoff.try">Try it — pick the next agent:</span>
+        <div class="agent-switch" id="handoff-switch"></div>
+      </div>
+      <div class="demo-feed" id="handoff-feed"></div>
+    </div>
+  </div>
+</section>
+
+
+<section class="sec dark" id="quota">
+  <div class="wrap">
+    <div class="sec-head center reveal">
+      <span class="kicker">quota &amp; usage</span>
+      <h2 data-i18n="quota.title">Every quota, every reset. One glance.</h2>
+      <p class="sub" data-i18n="quota.sub">Remaining quota, reset times and versions for your agents in one place, wherever the agent reports them. Plan your work around them and make every token count — then upgrade any agent in one click.</p>
+    </div>
+    <div class="quota-grid" id="quota-grid"></div>
+
+    <div class="trio">
+      <div class="card spot reveal">
+        <div class="glyph"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M3 10h18M7 15h4"/></svg></div>
+        <h3 data-i18n="acc.t1">Multiple accounts per agent</h3>
+        <p data-i18n="acc.p1">Add work and personal accounts for Codex, Claude Code, or Grok Build. Choose an account for each conversation, with separate sign-ins, sessions, and quotas.</p>
+      </div>
+      <div class="card spot reveal d1">
+        <div class="glyph"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M4 12h16M4 17h10"/><circle cx="19" cy="17" r="2"/></svg></div>
+        <h3 data-i18n="acc.t2">Found automatically</h3>
+        <p data-i18n="acc.p2">Installed agents and their sign-in status are detected on launch, with official install links for the rest.</p>
+      </div>
+      <div class="card spot reveal d2">
+        <div class="glyph"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 4 6v6c0 4.5 3.4 8.2 8 9 4.6-.8 8-4.5 8-9V6l-8-3Z"/><path d="m9 12 2 2 4-4"/></svg></div>
+        <h3 data-i18n="acc.t3">Local-first by design</h3>
+        <p data-i18n="acc.p3">Use your own machines and agent accounts. Each agent gets only the environment variables it needs.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+
+<section class="sec light" id="review">
+  <div class="wrap split flip">
+    <div class="sec-head reveal">
+      <span class="kicker">cross-agent review</span>
+      <h2 data-i18n="review.title">Let one agent review another.</h2>
+      <p class="sub" data-i18n="review.sub">Ask a different agent — a different model — to review what was just changed. Fresh context, no shared blind spots. Security and performance passes included.</p>
+      <ul class="points">
+        <li data-i18n="review.p1">Findings ranked high, medium and low.</li>
+        <li data-i18n="review.p2">Pick what matters, then start the fix in one click.</li>
+        <li data-i18n="review.p3">The fix goes back to the main agent with the report attached — context stays intact.</li>
+      </ul>
+    </div>
+    <div class="card review spot reveal d1">
+      <div class="review-head"><span class="chip"><span class="mini on-light"><img src="assets/agents/chatgpt.svg" alt="" /></span>Codex</span><span data-i18n="review.reviewing">reviewing changes by</span><span class="chip"><span class="mini on-light"><img src="assets/agents/claude-code.svg" alt="" /></span>Claude Code</span><span class="state" id="review-state">3 findings</span></div>
+      <label class="finding"><input type="checkbox" checked /><span class="sev h">HIGH</span><p><span data-i18n="review.f1">Rate limiter key ignores X-Forwarded-For, so all proxied clients share one bucket.</span><small>middleware/ratelimit.ts:42</small></p></label>
+      <label class="finding"><input type="checkbox" checked /><span class="sev m">MED</span><p><span data-i18n="review.f2">Redis call has no timeout; a slow node stalls every request.</span><small>lib/redis.ts:18</small></p></label>
+      <label class="finding"><input type="checkbox" /><span class="sev l">LOW</span><p><span data-i18n="review.f3">Magic number 60 should be a named constant.</span><small>config/limits.ts:7</small></p></label>
+      <div class="fix-bubble" id="fix-bubble"></div>
+      <div class="review-foot"><span id="review-count">2 selected</span><button class="btn btn-lime btn-sm" type="button" id="start-fix" data-i18n="review.fix">Start fix →</button></div>
+    </div>
+  </div>
+</section>
+
+
+<section class="sec dark cu-sec" id="computer-use">
+  <div class="wrap">
+    <div class="sec-head center reveal">
+      <span class="kicker">Browser Use · Computer Use · Phone Use</span>
+      <h2><span data-i18n="home.checks">Test the running app</span></h2>
+      <p class="sub"><span data-i18n="home.checksBody">Check a website in a browser, a desktop app on screen or a mobile app in a simulator. Supported agents can use the results to fix failures and try again.</span></p>
+    </div>
+    <div class="trio">
+      <div class="card spot reveal">
+        <div class="glyph"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/><path d="m10 8 4 2.5-2 .6-.8 2z"/></svg></div>
+        <h3 data-i18n="cu.c1t">Sees the screen. Uses real apps.</h3>
+        <p data-i18n="cu.c1p">The agent reads what is on screen, then clicks, types and scrolls in the apps you actually run. Each action appears in the conversation with a live screenshot.</p>
+      </div>
+      <div class="card spot reveal d1">
+        <div class="glyph"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 1 1-2.3-5.7"/><path d="M20 4v4h-4"/><path d="m9 12 2 2 4-4"/></svg></div>
+        <h3 data-i18n="cu.c2t">Closes the loop.</h3>
+        <p data-i18n="cu.c2p">Run the project, reproduce the problem in the UI, fix the code, then go back to the app and check the result, all in one conversation.</p>
+      </div>
+      <div class="card spot reveal d2">
+        <div class="glyph"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="8" width="18" height="8" rx="4"/><circle cx="16" cy="12" r="2"/></svg></div>
+        <h3 data-i18n="cu.c3t">You stay in control.</h3>
+        <p data-i18n="cu.c3p">One switch turns it on or off for every agent. Press Esc to stop the action in progress.</p>
+      </div>
+    </div>
+    <p class="cu-note reveal" data-i18n="home.note">Requires a compatible CLI and system permissions. On Mac, Computer Use requires macOS 13 or later. Local Pi requires 0.99.0 or later.</p>
+  </div>
+</section>
+
+
+<section class="sec dark" id="fork">
+  <div class="wrap split">
+    <div class="sec-head reveal">
+      <span class="kicker">fork across agents</span>
+      <h2 data-i18n="fork.title">Branch the idea. Race the agents.</h2>
+      <p class="sub" data-i18n="fork.sub">Fork a new conversation from any turn and hand it to a different agent. The original stays untouched; in Git projects, worktrees keep each approach's code isolated.</p>
+      <ul class="points">
+        <li data-i18n="fork.p1">Let several agents attempt the same task.</li>
+        <li data-i18n="fork.p2">Compare the results side by side, keep the best.</li>
+      </ul>
+    </div>
+    <div class="card fork reveal d1" id="fork-card">
+      <svg viewBox="0 0 520 300" role="img" aria-label="Conversation forked into two agents">
+        <path class="path" d="M30 150 H200" style="--len:170" />
+        <path class="path lime b1" d="M200 150 C 250 150, 250 70, 300 70 H470" style="--len:300" />
+        <path class="path b2" d="M200 150 C 250 150, 250 230, 300 230 H470" style="--len:300" />
+        <circle class="node" cx="30" cy="150" r="7" /><circle class="node" cx="110" cy="150" r="7" /><circle class="node" cx="200" cy="150" r="9" />
+        <circle class="node lime" cx="380" cy="70" r="7" /><circle class="node" cx="380" cy="230" r="7" />
+        <g class="label"><text x="20" y="130" class="dim" data-i18n="fork.l1">turn 1</text><text x="96" y="130" class="dim" data-i18n="fork.l2">turn 2</text><text x="178" y="185" data-i18n="fork.l3">fork here</text>
+          <text x="300" y="52">Claude Code · <tspan class="dim" data-i18n="fork.a">approach A</tspan></text><text x="300" y="262">Codex · <tspan class="dim" data-i18n="fork.b">approach B</tspan></text></g>
+        <g class="pick"><rect x="420" y="56" rx="13" width="96" height="28" fill="#b7f34c" /><text x="436" y="75" style="fill:#0a0f02;font-size:12px" data-i18n="fork.keep">✓ Keep this</text></g>
+      </svg>
+    </div>
+  </div>
+</section>
+
+
+<section class="sec light" id="loop">
+  <div class="wrap">
+    <div class="split">
+      <div class="sec-head reveal">
+        <span class="kicker">familiar git</span>
+        <h2 data-i18n="git.title">Git, the way you already use it.</h2>
+        <p class="sub" data-i18n="git.sub">A sidebar modeled closely on VS Code: stage, unstage, discard, ignore, commit, commit &amp; push — in tree or list view.</p>
+        <ul class="points">
+          <li data-i18n="git.p1">Have any agent write the commit message in one click — in the language you choose.</li>
+        </ul>
+      </div>
+      <div class="card git spot reveal d1">
+        <div class="git-top"><span class="branch">⎇ feature/rate-limit</span><span class="stat"><span class="add">+128</span> <span class="del">−14</span></span></div>
+        <div id="git-files"></div>
+        <div class="commit">
+          <div class="commit-box" id="commit-box"><span class="ph" data-i18n="git.ph">Commit message…</span></div>
+          <div class="commit-row">
+            <button class="gen" type="button" id="gen-msg"><img src="assets/agents/kimi.svg" alt="" /><span data-i18n="git.gen">Generate with Kimi</span></button>
+            <div class="seg" id="msg-lang"><button type="button" data-l="en" aria-pressed="true">EN</button><button type="button" data-l="zh" aria-pressed="false">中文</button><button type="button" data-l="ja" aria-pressed="false">日本語</button></div>
+          </div>
+          <div class="commit-btns"><span data-i18n="git.commit">Commit</span><span class="go" data-i18n="git.push">Commit &amp; Push</span></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="split flip" style="margin-top:140px">
+      <div class="sec-head reveal">
+        <span class="kicker">one-click run</span>
+        <h2 data-i18n="run.title">Never memorize a start command again.</h2>
+        <p class="sub" data-i18n="run.sub">dog.codes analyzes how each project is run and debugged, then turns those commands and scripts into clickable launch entries.</p>
+        <ul class="points">
+          <li data-i18n="run.p1">No terminal hunting — click once to start, follow the output, stop when done.</li>
+          <li data-i18n="run.p2">Pin your favorites; they survive the next analysis.</li>
+        </ul>
+      </div>
+      <div class="card run spot reveal d1">
+        <div class="run-list" id="run-list"></div>
+        <div class="term" id="term"><div class="dim" data-i18n="run.idle">Press ▶ on any entry</div></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+
+<section class="sec light" id="hosts">
+  <div class="wrap">
+    <div class="sec-head center reveal">
+      <span class="kicker">remote hosts</span>
+      <h2 data-i18n="hosts.title">Your servers. Your agents. One workspace.</h2>
+      <p class="sub" data-i18n="hosts.sub">Connect to a server over SSH and work there as if it were local. Install agents on the host in one click, open its folders as projects and assign tasks — the code never leaves the server.</p>
+    </div>
+
+    <div class="host-show">
+      <div class="host-rail reveal" id="host-rail"></div>
+      <div class="card host-win spot reveal d1" aria-hidden="true">
+        <div class="host-bar"><span class="host-dots"><i></i><i></i><i></i></span><span class="host-name"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/></svg>gpu-box</span><span class="host-state" id="host-state"></span></div>
+        <div class="host-screens" id="host-screens"></div>
+      </div>
+    </div>
+
+    <div class="trio">
+      <div class="card spot reveal">
+        <div class="glyph"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 8 4 4-4 4M12 16h7"/><rect x="2.5" y="3.5" width="19" height="17" rx="3"/></svg></div>
+        <h3 data-i18n="hosts.c1t">Plain SSH. Nothing to set up.</h3>
+        <p data-i18n="hosts.c1p">Pick a host from your SSH config and connect with the keys you already use, through a proxy if you need one. A small helper lives in your home directory: no root, no system service.</p>
+      </div>
+      <div class="card spot reveal d1">
+        <div class="glyph"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="m9 13 2 2 4-4"/></svg></div>
+        <h3 data-i18n="hosts.c2t">The code stays on the server.</h3>
+        <p data-i18n="hosts.c2p">Nothing is copied to your computer. Files, Git changes, code review, terminals and project run commands all work on the host, from the same desktop.</p>
+      </div>
+      <div class="card spot reveal d2">
+        <div class="glyph"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12Z"/><path d="M8.5 11.5h.01M12 11.5h.01M15.5 11.5h.01"/></svg></div>
+        <h3 data-i18n="hosts.c3t">The conversations you know.</h3>
+        <p data-i18n="hosts.c3p">Agents on the host stream their replies and ask for permission and answers in the same conversation view. Remote and local projects sit side by side, grouped by machine.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+
+<section class="sec dark" id="more">
+  <div class="wrap">
+    <div class="sec-head center reveal">
+      <span class="kicker">workspace</span>
+      <h2><span data-i18n="home.more">Changes & usage</span></h2>
+    </div>
+    <div class="bento">
+      <div class="card tile w3 spot reveal">
+        <h3 data-i18n="more.t1">Multi-folder projects</h3>
+        <p data-i18n="more.p1">Frontend, backend and docs in separate folders? Hand them all to one conversation — even agents without native multi-folder support.</p>
+        <div class="viz tree">
+          <div><span class="f">▾ ▣</span> checkout-service <span class="agent">Codex</span></div>
+          <div class="in1">▸ web/ <span class="dim">React</span></div>
+          <div class="in1">▸ api/ <span class="dim">Go</span></div>
+          <div class="in1">▸ docs/</div>
+          <div class="in2">↳ <span data-i18n="more.tree">all three folders, one conversation</span></div>
+        </div>
+      </div>
+      <div class="card tile w3 spot reveal">
+        <h3 data-i18n="more.t3">Per-turn usage, crystal clear</h3>
+        <p data-i18n="more.p3">Token usage, context occupancy, cache hits and cache usage for every single turn — know exactly where your tokens went.</p>
+        <div class="viz">
+          <div class="turns" id="turns"></div>
+          <div class="legend"><span><i style="background:#f4f4f2"></i><span data-i18n="more.lin">input</span></span><span><i style="background:#b7f34c"></i><span data-i18n="more.lcache">cache hit</span></span><span><i style="background:#5f5f5a"></i><span data-i18n="more.lout">output</span></span></div>
+        </div>
+      </div>
+      <div class="card tile w6 undo-tile spot reveal">
+        <div class="undo-copy">
+          <h3 data-i18n="more.t5">Undo a turn. See what every turn changed.</h3>
+          <p data-i18n="more.p5">Not happy with what an agent did? Undo that whole turn in one click, and the files it changed go back to how they were. Open any earlier turn to see its changes file by file, side by side if you like.</p>
+        </div>
+        <div class="viz undo-viz" aria-hidden="true">
+          <div class="undo-turn"><b>#3</b><span data-i18n="more.u3">Wire the services into the gateway</span><em class="add">+118</em><em class="del">−20</em><span class="undo-btn"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="m6 3-4 4 4 4M2 7h7a4 4 0 0 1 0 8"/></svg><span data-i18n="more.undo">Undo this turn</span></span></div>
+          <div class="undo-files">
+            <div><i>M</i>src/gateway/routes.ts<em class="add">+64</em><em class="del">−12</em></div>
+            <div><i>A</i>src/gateway/ledger.ts<em class="add">+42</em><em class="del">−0</em></div>
+            <div><i>M</i>tests/gateway.test.ts<em class="add">+12</em><em class="del">−8</em></div>
+          </div>
+          <div class="undo-turn dim"><b>#2</b><span data-i18n="more.u2">Extract the refunds service</span><em class="add">+88</em><em class="del">−31</em></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+</div>
+
+<!-- ================= CTA ================= -->
+<section class="cta dark" id="download">
+  <div class="wrap">
+    <img class="logo-big reveal" src="assets/app-icon.png" alt="dog.codes" />
+    <h2 class="reveal d1" data-i18n="cta.title">Round up your agents.</h2>
+    <p class="reveal d2" data-i18n="cta.sub">Free, open source and local-first. Bring the agents and subscriptions you already have, on your computer and on your own servers.</p>
+    <div class="dl reveal d3">
+      <a href="https://github.com/owlfy-ai/dogcodes/releases/latest" data-link="release" data-os="mac"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M16.37 12.7c-.03-2.6 2.12-3.85 2.22-3.91-1.21-1.77-3.09-2.01-3.76-2.04-1.6-.16-3.12.94-3.93.94-.81 0-2.06-.92-3.39-.89-1.74.03-3.35 1.01-4.25 2.57-1.81 3.14-.46 7.79 1.3 10.34.86 1.25 1.89 2.65 3.24 2.6 1.3-.05 1.79-.84 3.36-.84 1.57 0 2.01.84 3.38.81 1.4-.02 2.29-1.27 3.14-2.53.99-1.45 1.4-2.86 1.42-2.93-.03-.01-2.72-1.04-2.73-4.12ZM13.78 5.06c.72-.87 1.2-2.07 1.07-3.27-1.03.04-2.28.69-3.02 1.55-.66.77-1.24 1.99-1.09 3.17 1.15.09 2.32-.58 3.04-1.45Z"/></svg><b>macOS</b><small>Apple Silicon · Intel</small></a>
+      <a href="https://github.com/owlfy-ai/dogcodes/releases/latest" data-link="release" data-os="win"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M3 5.4 10.4 4.4v7.1H3V5.4Zm0 13.2 7.4 1v-7H3v6Zm8.3 1.1L21 21V12.6h-9.7v7.1Zm0-15.4v7.2H21V3l-9.7 1.3Z"/></svg><b>Windows</b><small>x64 · installer</small></a>
+      <div class="soon" data-os="linux"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2c-2.2 0-3.6 1.9-3.6 4.6 0 1.5.4 2.6.2 3.6-.3 1.4-2.3 3.1-3 5-.6 1.5-.3 2.9.8 3.6-.3.6-.4 1.3.2 1.8.9.8 2.6.2 4 .5 1 .2 1.6.9 2.6.9h.6c1 0 1.6-.7 2.6-.9 1.4-.3 3.1.3 4-.5.6-.5.5-1.2.2-1.8 1.1-.7 1.4-2.1.8-3.6-.7-1.9-2.7-3.6-3-5-.2-1 .2-2.1.2-3.6C15.6 3.9 14.2 2 12 2Zm-1.6 4.3c.5 0 .8.6.8 1.2s-.3 1.1-.8 1.1-.8-.5-.8-1.1.3-1.2.8-1.2Zm3.2 0c.5 0 .8.6.8 1.2s-.3 1.1-.8 1.1-.8-.5-.8-1.1.3-1.2.8-1.2ZM12 9.6c.9 0 2 .6 2 1.1 0 .5-1.1 1.2-2 1.2s-2-.7-2-1.2c0-.5 1.1-1.1 2-1.1Z"/></svg><b>Linux</b><small data-i18n="cta.soon">Coming soon</small></div>
+    </div>
+    <p class="small reveal" data-i18n="cta.small">Requires macOS 12.3 or later, or 64-bit Windows. Agent conversations use your chosen agent's account and quota.</p>
+    <details class="src reveal"><summary data-i18n="cta.src">Developer options</summary>
+      <div class="cmd"><span>pnpm install &amp;&amp; pnpm desktop:dev</span><button type="button" id="copy-cmd" data-i18n="cta.copy">Copy</button></div>
+      <a href="https://github.com/owlfy-ai/dogcodes#getting-started">GitHub README ↗</a>
+    </details>
+  </div>
+</section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <a class="brand" href="#top"><img src="assets/app-icon.png" alt="" /><span>dog<i class="dot">.</i>codes</span></a>
+    <nav><a href="#features" data-i18n="nav.features">Features</a><a href="#download" data-i18n="nav.download">Download</a><a data-link="github" href="https://github.com/owlfy-ai/dogcodes">GitHub</a></nav>
+    <p class="fine" data-i18n="foot.fine">© dog.codes contributors · MIT. Product names, logos and marks belong to their respective owners; their use here identifies compatible tools and implies no endorsement.</p>
+  </div>
+</footer>
+
+<script type="module" src="main.js"></script>
+</body>
+</html>
