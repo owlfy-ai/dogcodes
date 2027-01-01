@@ -1,4 +1,4 @@
-import { LanProjectRows, useLanItems } from "./LanProjects";
+import { lanSummary, LanProjectRows, useLanItems } from "./LanProjects";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ProjectId, ProjectSummary } from "@dogcodes/protocol";
 import { FloatingPopover } from "./FloatingPopover";
@@ -24,6 +24,21 @@ export function saveProjectFilter(projectId: ProjectId | null) {
 const PlusIcon = () => <svg className="workspace-folder" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M10 4v12M4 10h12" /></svg>;
 const Check = () => <span className="project-picker-check" aria-hidden="true">✓</span>;
 
+export function SidebarProjectSummary({ projects }: { projects: ProjectSummary[] }) {
+  const { t } = useI18n();
+  const lan = useLanItems();
+  const local = projects.filter(project => project.displayName !== SCRATCH_PROJECT_NAME);
+  const count = local.length + lan.items.length;
+  const visible = local.slice(0, 6);
+  if (visible.length < 6) visible.push(...lan.items.slice(0, 6 - visible.length).map(lanSummary));
+  return <>
+    {visible.length > 0 && <span className="sidebar-project-stack" aria-hidden="true">
+      {visible.map(project => <span key={project.projectId}><ProjectIcon project={project} open={false} /></span>)}
+    </span>}
+    <span className="sidebar-project-total">{t("nav.projectsSection")} {count}</span>
+  </>;
+}
+
 /**
  * The sidebar's Projects menu: add a local folder or one on a remote host, and choose
  * which project's conversations the list below shows.
@@ -39,9 +54,10 @@ export interface SidebarProjectMenuProps {
   targetApi?: Pick<TargetApi, "list">;
 }
 
-export function SidebarProjectMenu({ projects, filter, onFilter, onOpenFolder, onChooseHost, onNewHost, targetApi = tauriTargetApi, mode = "all" }: SidebarProjectMenuProps & {
-  mode?: "all" | "add" | "filter";
-}) {
+export function SidebarProjectMenu({ projects, filter, onFilter, onOpenFolder, onChooseHost, onNewHost, targetApi = tauriTargetApi, mode = "all", onStart, disabled }: SidebarProjectMenuProps & (
+  | { mode: "start"; onStart: (project: ProjectSummary) => void; disabled?: boolean }
+  | { mode?: "all" | "add" | "filter"; onStart?: never; disabled?: never }
+)) {
   const { t } = useI18n();
   const home = useHomeDirectory();
   const [open, setOpen] = useState(false);
@@ -78,17 +94,23 @@ export function SidebarProjectMenu({ projects, filter, onFilter, onOpenFolder, o
     return () => document.removeEventListener("pointerdown", close);
   }, [open]);
   const finish = () => { setOpen(false); trigger.current?.focus(); };
-  const choose = (projectId: ProjectId | null) => { finish(); onFilter(projectId); };
-  const title = mode === "add" ? t("nav.newProject") : mode === "filter" ? t("projectPicker.filterProjects") : t("projectPicker.menuTitle");
+  const choose = (project: ProjectSummary | null) => {
+    finish();
+    if (onStart) {
+      if (project) onStart(project);
+    } else onFilter(project?.projectId ?? null);
+  };
+  const toolbar = mode === "all" || mode === "start";
+  const title = onStart ? t("projectPicker.startConversation") : mode === "add" ? t("nav.newProject") : mode === "filter" ? t("projectPicker.filterProjects") : t("projectPicker.menuTitle");
   const label = mode === "all" && filtered ? t("projectPicker.showingOnly", { name: projectDisplayName(filtered.displayName) }) : title;
 
   return <div className="sidebar-project-menu" ref={root}
     onBlur={event => { if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setOpen(false); }}
     onKeyDown={event => { if (event.key === "Escape" && open) { event.preventDefault(); event.stopPropagation(); finish(); } }}>
-    <button ref={trigger} type="button" className={mode === "all" ? "sidebar-project-trigger" : "history-section-action"} data-active={mode === "all" && filtered ? "" : undefined}
+    <button ref={trigger} type="button" disabled={disabled} className={toolbar ? "sidebar-project-trigger" : "history-section-action"} data-active={mode === "all" && filtered ? "" : undefined}
       aria-label={label} data-tooltip={label} aria-haspopup="dialog" aria-expanded={open}
       onClick={() => { setQuery(""); setOpen(!open); }}>
-      {mode === "all" ? <FolderIcon open={false} /> : mode === "add" ? <PlusIcon /> :
+      {toolbar ? <FolderIcon open={false} /> : mode === "add" ? <PlusIcon /> :
         <svg className="history-sort-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M2 4h16l-6.5 7v4.5l-3 1.5v-6z" /></svg>}
     </button>
     {open && <FloatingPopover align="end" placement="bottom" className="project-picker-menu sidebar-project-popover" role="dialog" aria-label={title}
@@ -97,11 +119,11 @@ export function SidebarProjectMenu({ projects, filter, onFilter, onOpenFolder, o
         <svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><circle cx="9" cy="9" r="5.5" /><path d="m13 13 3.5 3.5" /></svg>
         <input autoFocus aria-label={t("projectPicker.searchProjects")} placeholder={t("projectPicker.searchProjects")} value={query}
           onChange={event => setQuery(event.target.value)} onKeyDown={event => {
-            if (event.key === "Enter") { event.preventDefault(); if (search && listed[0]) choose(listed[0].projectId); else if (search && lan.items[0]) { finish(); lan.open?.(lan.items[0]); } }
+            if (event.key === "Enter") { event.preventDefault(); if (search && listed[0]) choose(listed[0]); else if (search && lan.items[0]) { finish(); lan.open?.(lan.items[0]); } }
             if (event.key === "ArrowDown") { event.preventDefault(); root.current?.querySelector<HTMLButtonElement>(".sidebar-project-popover button")?.focus(); }
           }} />
       </label>}
-      {mode !== "filter" && !search && <div className="project-picker-actions sidebar-project-add">
+      {!onStart && mode !== "filter" && !search && <div className="project-picker-actions sidebar-project-add">
         <button type="button" autoFocus={mode === "add"} onClick={() => { finish(); onOpenFolder(); }}><PlusIcon />{t("projectPicker.addFolder")}</button>
         {offersHosts && <div className="project-picker-hosts" ref={hostsMenu}>
           <button type="button" aria-haspopup="menu" aria-expanded={hostsOpen} onMouseEnter={() => setHostsOpen(true)} onClick={() => setHostsOpen(true)} onKeyDown={event => {
@@ -120,20 +142,20 @@ export function SidebarProjectMenu({ projects, filter, onFilter, onOpenFolder, o
           </FloatingPopover>}
         </div>}
       </div>}
-      {mode !== "add" && <div className="project-picker-list sidebar-project-list" role="group" aria-label={t("projectPicker.filterTitle")}>
-        {!search && <button type="button" aria-pressed={!filtered && !lan.selected} onClick={() => choose(null)}>
+      {mode !== "add" && <div className="project-picker-list sidebar-project-list" role="group" aria-label={onStart ? title : t("projectPicker.filterTitle")}>
+        {!onStart && !search && <button type="button" aria-pressed={!filtered && !lan.selected} onClick={() => choose(null)}>
           <FolderIcon /><span className="project-picker-copy">{t("projectPicker.allProjects")}</span>{!filtered && !lan.selected && <Check />}
         </button>}
-        {listed.map(project => <button type="button" key={project.projectId} aria-pressed={project.projectId === filter}
+        {listed.map(project => <button type="button" key={project.projectId} aria-pressed={onStart ? undefined : project.projectId === filter}
           data-tooltip={project.displayName === SCRATCH_PROJECT_NAME ? undefined : [project.path, ...project.additionalDirectories].join("\n")}
-          onClick={() => choose(project.projectId)}>
+          onClick={() => choose(project)}>
           <ProjectIcon project={project} />
           <span className="project-picker-copy">{projectDisplayName(project.displayName)}</span>
           {project.targetId && <small className="sidebar-project-host"><SidebarNavIcon kind="server" />{hosts.get(project.targetId) ?? t("executionTargets.title")}</small>}
-          {project.projectId === filter && <Check />}
+          {!onStart && project.projectId === filter && <Check />}
         </button>)}
         <LanProjectRows list={lan} finish={finish} />
-        {search && listed.length === 0 && !lan.items.length && !lan.loading && <p className="project-picker-empty">{t("projectPicker.noMatches")}</p>}
+        {(search || onStart) && listed.length === 0 && !lan.items.length && !lan.loading && <p className="project-picker-empty">{t("projectPicker.noMatches")}</p>}
       </div>}
     </FloatingPopover>}
   </div>;

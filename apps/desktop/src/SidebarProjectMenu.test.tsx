@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { ProjectId, ProjectSummary, TaskId, TaskSummary } from "@dogcodes/protocol";
-import { SidebarProjectMenu } from "./SidebarProjectMenu";
+import { SidebarProjectMenu, SidebarProjectSummary } from "./SidebarProjectMenu";
 import { ConversationHistory } from "./ConversationHistory";
 import { tasksInProject } from "./forkTree";
 import { SCRATCH_PROJECT_NAME } from "./displayNames";
@@ -107,4 +107,14 @@ it("places filter and add on either side of project sorting and shares the menu 
   expect(onFilter).toHaveBeenLastCalledWith(null);
   await click(sort);
   expect(header.querySelectorAll('[role="menuitemradio"]')).toHaveLength(2);
+});
+
+it("limits the collapsed icon stack while counting every project except scratch", async () => {
+  const projects = [scratch, one, two, ...Array.from({ length: 6 }, (_, i) => project(String(i), "Project " + i))];
+  await act(async () => root.render(<SidebarProjectSummary projects={projects} />));
+  expect(container.querySelectorAll(".sidebar-project-stack > span")).toHaveLength(6);
+  expect(container.querySelector(".sidebar-project-total")?.textContent).toBe("项目 8");
+  await act(async () => root.render(<SidebarProjectSummary projects={[scratch]} />));
+  expect(container.querySelector(".sidebar-project-stack")).toBeNull();
+  expect(container.querySelector(".sidebar-project-total")?.textContent).toBe("项目 0");
 });

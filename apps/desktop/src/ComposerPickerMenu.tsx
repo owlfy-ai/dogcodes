@@ -60,7 +60,7 @@ export function ComposerPickerMenu({ label, placeholder, query, onQuery, onEnter
   onEnter: () => void; children: ReactNode;
   agentOnly?: boolean; placement?: "bottom"; role?: "group" | "dialog";
 }) {
-  return <FloatingPopover className="composer-model-menu" data-agent-only={agentOnly || undefined}
+  return <FloatingPopover className="composer-model-menu" data-tooltip-hover-only="" data-agent-only={agentOnly || undefined}
     role={role} aria-label={label} placement={placement} layout="column" onKeyDown={navigatePicker}>
     <label className="composer-model-search">
       <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.75" cy="8.75" r="5.5" /><path d="m13 13 4 4" /></svg>

@@ -508,3 +508,33 @@ it("keeps the selected Agent's quota ring in a new conversation and updates it w
   expect(ring()?.textContent).toBe("80%");
   expect(client.createTask).not.toHaveBeenCalled();
 });
+
+it("starts a draft from the sidebar project picker without adding or filtering projects", async () => {
+  const project = (await client.bootstrap()).projects.find(item => item.displayName !== SCRATCH_PROJECT_NAME)!;
+  await click(button("选择项目新建对话"));
+  const menu = element.querySelector(".sidebar-project-popover")!;
+  expect(menu.textContent).not.toContain("全部项目");
+  expect(menu.querySelector(".sidebar-project-add")).toBeNull();
+  await click([...menu.querySelectorAll("button")].find(row => row.textContent?.includes(project.displayName))!);
+  expect(element.querySelector(".sidebar-project-popover")).toBeNull();
+  expect(localStorage.getItem("dogcodes.ui.projectFilter")).toBeNull();
+  expect(client.createTask).not.toHaveBeenCalled();
+  await typePrompt("开始对话");
+  await send();
+  expect(client.createTask).toHaveBeenCalledExactlyOnceWith(project.projectId, UNTITLED_TASK_TITLE, expect.any(Object), expect.any(Object));
+});
+
+it("collapses and restores the conversation area without losing the draft or history", async () => {
+  await typePrompt("保留草稿");
+  const history = element.querySelector<HTMLElement>(".conversation-list")!;
+  await click(button("收起对话和项目"));
+  expect(history.hidden).toBe(true);
+  const count = (await client.bootstrap()).projects.filter(project => project.displayName !== SCRATCH_PROJECT_NAME).length;
+  expect(element.querySelector(".sidebar-project-total")?.textContent).toBe(`项目 ${count}`);
+  expect(element.querySelectorAll(".sidebar-project-stack > span")).toHaveLength(Math.min(count, 6));
+  expect(button("展开对话和项目").getAttribute("aria-expanded")).toBe("false");
+  await click(button("展开对话和项目"));
+  expect(element.querySelector(".conversation-list")).toBe(history);
+  expect(history.hidden).toBe(false);
+  expect(element.querySelector("textarea")?.value).toBe("保留草稿");
+});

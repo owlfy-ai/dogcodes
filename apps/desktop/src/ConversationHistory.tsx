@@ -45,11 +45,12 @@ function HistoryStatus({ task, kind, remoteRunning }: { task: TaskSummary; kind?
   </span>;
 }
 
-export function ConversationHistory({ attention = NO_ATTENTION, projects: localProjects, tasks: localTasks, projectFilter = null, projectMenu, selectedTaskId: localSelection, onSelect, onRename, onDelete, onEditProject, onRevealProject, onCreateProjectConversation, createConversationDisabled, activeReviewTasks = [], selectionVisible = true }: {
+export function ConversationHistory({ hidden, attention = NO_ATTENTION, projects: localProjects, tasks: localTasks, projectFilter = null, projectMenu, selectedTaskId: localSelection, onSelect, onRename, onDelete, onEditProject, onRevealProject, onCreateProjectConversation, createConversationDisabled, activeReviewTasks = [], selectionVisible = true }: {
   projects: ProjectSummary[];
   tasks: TaskSummary[];
   /** Only this project's conversations, listed flat without its heading. */
   projectFilter?: ProjectId | null;
+  hidden?: boolean;
   projectMenu?: SidebarProjectMenuProps;
   selectedTaskId: TaskId | null;
   onSelect: (taskId: TaskId) => void;
@@ -303,7 +304,7 @@ export function ConversationHistory({ attention = NO_ATTENTION, projects: localP
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   const [collapsedProjects, setCollapsedProjects] = useState<Set<string>>(() => new Set());
   const projectListsId = useId();
-  return <div className="conversation-list"
+  return <div className="conversation-list" hidden={hidden}
     onDragOver={event => { setDropTarget(null); if (dragging.current) event.dataTransfer.dropEffect = "none"; }}
     onDragLeave={event => { if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) setDropTarget(null); }}
     onDrop={finishDrag}>

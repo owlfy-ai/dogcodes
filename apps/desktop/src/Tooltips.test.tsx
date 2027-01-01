@@ -113,3 +113,31 @@ it("preserves existing accessible descriptions and cleans up after a trigger is 
   await act(async () => root.render(<Tooltips />));
   expect(document.querySelector('[role="tooltip"]')).toBeNull();
 });
+
+it("suppresses picker hints during arrow navigation until the pointer moves again", async () => {
+  await act(async () => root.render(<>
+    <div data-tooltip-hover-only="">
+      <button data-tooltip="Codex">A</button>
+      <button data-tooltip="Grok">B</button>
+    </div>
+    <Tooltips />
+  </>));
+  const [first, second] = container.querySelectorAll("button");
+  const hint = () => document.querySelector('[role="tooltip"]');
+  await hover(first); await settle();
+  expect(hint()?.textContent).toBe("Codex");
+  await act(async () => {
+    first.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+    second.focus();
+  });
+  expect(hint()).toBeNull();
+  await hover(second); await settle();
+  expect(hint()).toBeNull();
+  await act(async () => second.dispatchEvent(new MouseEvent("pointermove", { bubbles: true })));
+  await settle();
+  expect(hint()?.textContent).toBe("Grok");
+  await hover(first);
+  await act(async () => second.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true })));
+  await settle();
+  expect(hint()).toBeNull();
+});

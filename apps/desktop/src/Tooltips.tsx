@@ -38,7 +38,16 @@ export function Tooltips() {
         if (next.isConnected && next.getClientRects().length && needsTooltip(next)) setActive({ anchor: next, text: next.dataset.tooltip!, rows: next.dataset.tooltipRows });
       }, delay);
     };
-    const enter = (event: PointerEvent) => { if (event.pointerType !== "touch") show(find(event.target), 500); };
+    const hoverOnly = (target: EventTarget | null) => target instanceof Element && target.closest("[data-tooltip-hover-only]");
+    let navigating = false;
+    const enter = (event: PointerEvent) => {
+      if (event.pointerType === "touch" || (navigating && hoverOnly(event.target))) return;
+      show(find(event.target), 500);
+    };
+    const resumeHover = (event: PointerEvent) => {
+      navigating = false;
+      if (hoverOnly(event.target)) enter(event);
+    };
     const leave = (event: PointerEvent) => { if (!pinned && find(event.relatedTarget) !== anchor) hide(); };
     const down = (event: PointerEvent) => {
       if (pinned && event.target instanceof Node && tooltip.current?.contains(event.target)) return;
@@ -56,10 +65,18 @@ export function Tooltips() {
       setActive({ anchor: next, text: next.dataset.tooltip, rows: next.dataset.tooltipRows, pinned: true });
     };
     const focus = (event: FocusEvent) => {
+      if (hoverOnly(event.target)) return;
       const next = find(event.target);
       if (document.documentElement.dataset.focusModality !== "pointer" && next?.matches(":focus-visible")) show(next, 0);
     };
-    const key = (event: KeyboardEvent) => { if (event.key === "Escape") hide(); };
+    const key = (event: KeyboardEvent) => {
+      if (event.key === "Escape") hide();
+      if (!event.key.startsWith("Arrow") || !hoverOnly(event.target)) return;
+      hide();
+      // Scrolling or replacing rows under a stationary pointer can fire pointerover.
+      navigating = true;
+      document.addEventListener("pointermove", resumeHover, { capture: true, once: true });
+    };
     const blur = (event: FocusEvent) => {
       if (!pinned || event.relatedTarget instanceof Node && !anchor?.contains(event.relatedTarget) && !tooltip.current?.contains(event.relatedTarget)) hide();
     };
@@ -83,6 +100,7 @@ export function Tooltips() {
     return () => {
       clearTimeout(timer); observer.disconnect();
       document.removeEventListener("pointerover", enter, true);
+      document.removeEventListener("pointermove", resumeHover, true);
       document.removeEventListener("pointerout", leave, true);
       document.removeEventListener("pointerdown", down, true);
       document.removeEventListener("click", click, true);

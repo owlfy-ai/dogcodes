@@ -111,7 +111,7 @@ import type {
   TimelineItem,
 } from "@dogcodes/protocol";
 import { ProjectPicker } from "./ProjectPicker";
-import { loadProjectFilter, saveProjectFilter, SidebarProjectMenu } from "./SidebarProjectMenu";
+import { loadProjectFilter, saveProjectFilter, SidebarProjectMenu, SidebarProjectSummary } from "./SidebarProjectMenu";
 import { tasksInProject } from "./forkTree";
 import { ProjectDialog } from "./ProjectDialog";
 import { DemoCoreClient } from "./demoClient";
@@ -549,6 +549,7 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
   const cancelGuard = useRef(false);
   const navigationTaskIds = useMemo(() => snapshot?.tasks.map(task => task.taskId) ?? [], [snapshot?.tasks]);
   const navigation = useConversationNavigation(selectedTaskId, navigationTaskIds);
+  const [historyCollapsed, setHistoryCollapsed] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => readPreference<"true" | "false">("dogcodes.sidebar.collapsed", "false") === "true");
   const [draftProjectId, setDraftProjectId] = useState<ProjectId | null>(null);
   const [draftExecutor, setDraftExecutor] = useState<ExecutorRef | null>(null);
@@ -1680,17 +1681,26 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
           create={() => setCreatingBot(crypto.randomUUID())}
           openChat={bot => runBotCommand(bot, "chat")} openMemory={bot => runBotCommand(bot, "memory")}
           open={bot => { setBotReveal(undefined); setBotCommand(undefined); setCreatingBot(null); setBotId(bot.id); setBotName(bot.name); setBotPage(page => page + 1); setActiveView("workflow"); }} />}
-        {/* Both act on the projects below, so they sit with that list and not with the search or the bots. */}
-        <div className="sidebar-project-actions">
+        <div className="sidebar-project-actions" data-collapsed={historyCollapsed || undefined}>
           <button ref={newConversationButton} aria-keyshortcuts={`${shortcutKey}+N`} className="sidebar-new-conversation" type="button" aria-label={t("nav.newConversation", undefined, resolvedLang)}
             disabled={sending || creatingTask || (activeView !== "lanProject" && snapshot.projects.length === 0)} onClick={startConversation}>
             <SidebarNavIcon kind="compose" />
             <span>{t("nav.newConversation", undefined, resolvedLang)}</span>
             <kbd aria-hidden="true">{shortcutLabel("N")}</kbd>
           </button>
-          <SidebarProjectMenu {...sidebarProjectMenu} />
+          <SidebarProjectMenu {...sidebarProjectMenu} mode="start" disabled={sending || creatingTask} onStart={project => {
+            if (filteredProject && filteredProject.projectId !== project.projectId) setProjectFilter(project.projectId);
+            createProjectConversation(project);
+          }} />
+          <button type="button" className="sidebar-history-toggle" aria-expanded={!historyCollapsed}
+            aria-label={t(historyCollapsed ? "projectPicker.expandHistory" : "projectPicker.collapseHistory", undefined, resolvedLang)}
+            data-tooltip={t(historyCollapsed ? "projectPicker.expandHistory" : "projectPicker.collapseHistory", undefined, resolvedLang)}
+            onClick={() => setHistoryCollapsed(value => !value)}>
+            {historyCollapsed && <SidebarProjectSummary projects={snapshot.projects} />}
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5 8 5 5 5-5" /></svg>
+          </button>
         </div>
-        <MemoConversationHistory projectMenu={sidebarProjectMenu} onRevealProject={revealLocalProject} onCreateProjectConversation={createProjectConversation} createConversationDisabled={sending || creatingTask}
+        <MemoConversationHistory hidden={historyCollapsed} projectMenu={sidebarProjectMenu} onRevealProject={revealLocalProject} onCreateProjectConversation={createProjectConversation} createConversationDisabled={sending || creatingTask}
           onEditProject={client.updateProject ? setEditingProject : undefined} projects={snapshot.projects} tasks={snapshot.tasks} projectFilter={filteredProject?.projectId ?? null} selectedTaskId={selectedTaskId}
           activeReviewTasks={activeReviewTasks} selectionVisible={activeView === "conversation"} onDelete={client.deleteTask ? deleteHistoryTask : undefined}
           onRename={client.renameTask ? renameHistoryTask : undefined} onSelect={selectHistoryTask} attention={attention} />
