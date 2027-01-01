@@ -7,3 +7,8 @@ test('DC01 chooseDownload falls back to macArm when os is mac, macArch is intel,
   const downloads = { macArm, macIntel: null, windows: 'https://example.com/windows.exe' };
   assert.equal(chooseDownload(downloads, { os: 'mac', macArch: 'intel' }), macArm);
 });
+test('DC01 chooseDownload returns null when Mac packages are missing for intel and arm', () => {
+  for (const macArch of ['intel', 'arm']) {
+    assert.equal(chooseDownload({}, { os: 'mac', macArch }), null);
+  }
+});
