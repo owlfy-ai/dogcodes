@@ -6,8 +6,18 @@ import { lanCall, lanError, type MentionAddress } from "../lanApi";
 import { getGlobalResolvedLanguage } from "../i18n";
 import { lanCopy } from "../i18n/lan";
 import { phrase } from "../i18n/composer";
-import { fail, identity, material, peerMachine, peerProject, remoteBotLabel, type Env, type Binding, type Ref } from "./context";
-import { askBot } from "./BotCall";
+import {
+  fail,
+  identity,
+  material,
+  peerMachine,
+  peerProject,
+  remoteBotLabel,
+  type Env,
+  type Binding,
+  type Ref,
+} from "./context";
+import { askBot, sharedPrompt } from "./BotCall";
 import { markerPattern, markers, withContext } from "./syntax";
 
 type Peer = Extract<Ref, { kind: "peer" | "machine" | "remoteBot" }>;
@@ -63,14 +73,15 @@ async function sendPeer(delivery: Delivery, peer: Peer, prompt: string) {
   const address = { key, revision, target, operation };
   const job = {
     ...address,
+    ...(ctx.bot ? { projectId: ctx.project?.projectId ?? null } : {}),
     label,
     provider,
-    after: ctx.timeline.at(-1)?.sequence ?? 0,
+    after: ctx.botAfter ?? ctx.timeline.at(-1)?.sequence ?? 0,
     sent: new Date().toISOString(),
   };
   try {
     if (target.kind === "bot") {
-      if (await lanMention(address, { kind: "askBot", prompt }) !== "BotStarted") throw "Network";
+      if ((await lanMention(address, { kind: "askBot", prompt })) !== "BotStarted") throw "Network";
     } else {
       const receipt = await lanMention<{ Sent: { task: string } }>(address, { kind: "start", prompt, provider });
       if (!receipt?.Sent?.task) throw "Network";
@@ -121,8 +132,7 @@ export async function sendMentions(draft: string, selected: Binding[], delivery:
   }
   const agent = target?.ref.kind === "agent" ? target.ref.executor : undefined;
   if (agent && (ctx.bot || !ctx.agents.some((a) => executorKey(a.executor) === executorKey(agent)))) return fail();
-  if (target?.ref.kind === "bot" && (ctx.remote || ctx.hasAttachments))
-    throw new Error(phrase.unsupportedAttachments());
+  if (target?.ref.kind === "bot" && (ctx.remote || ctx.hasAttachments)) throw new Error(phrase.unsupportedAttachments());
   const data = await Promise.all(refs.map((b) => material(agent ? { ...ctx, current: agent } : ctx, b)));
   const inline = new Map<string, string>();
   const evidence: string[] = [];
@@ -142,9 +152,12 @@ export async function sendMentions(draft: string, selected: Binding[], delivery:
   );
   const latest = delivery.current();
   if (target?.ref.kind === "bot") {
-    await askBot(latest, target, prompt, delivery.current);
+    await askBot(latest, target, prompt, delivery);
     delivery.clear();
   } else {
-    delivery.send(prompt, agent && executorKey(agent) !== executorKey(latest.current) ? agent : undefined);
+    delivery.send(
+      await sharedPrompt(latest, prompt),
+      agent && executorKey(agent) !== executorKey(latest.current) ? agent : undefined
+    );
   }
 }

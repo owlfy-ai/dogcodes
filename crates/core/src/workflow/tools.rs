@@ -187,6 +187,8 @@ impl PlanFault {
 }
 
 pub(super) struct Turn<'a> {
+    pub independent: bool,
+    pub resident: Option<super::resident::Slot>,
     pub returns: Vec<(u64, u64)>,
     pub paired: bool,
     pub request: &'a agent_domain::CommandId,
@@ -310,6 +312,30 @@ impl Reads<'_> {
             };
             self.replay_bytes -= oldest.to_string().len() + 1;
         }
+    }
+
+    // A rejected native tool must stay rejected. Only completed, read-only
+    // MCP queries can supply evidence for one separate, tool-free answer.
+    fn status_only(&self, draft: &super::mcp::Draft<'_>) -> bool {
+        self.failed.is_none()
+            && !draft.rejected
+            && self.results.iter().any(|entry| {
+                matches!(
+                    entry["call"]["tool"].as_str(),
+                    Some("list_workflows" | "read_report" | "inspect_project")
+                )
+            })
+            && draft.calls.iter().all(|s| {
+                matches!(
+                    s.as_str(),
+                    "list_workflows"
+                        | "read_report"
+                        | "inspect_project"
+                        | "list_projects"
+                        | "memory_search"
+                        | "list_agents"
+                )
+            })
     }
 
     fn project_only(&self, draft: &super::mcp::Draft<'_>) -> bool {
@@ -613,14 +639,24 @@ impl Core {
         reads: &Reads<'_>,
         draft: &mut super::mcp::Draft<'_>,
         runtime: &super::runtime::OrchestratorRuntime,
+        blocked: bool,
     ) -> Value {
-        let interrupted = json!({"error":"stream_interrupted"});
+        let interrupted = if blocked {
+            json!({"error":"native_tool_blocked"})
+        } else {
+            json!({"error":"stream_interrupted"})
+        };
+        let read_only = if blocked {
+            reads.status_only(draft)
+        } else {
+            reads.project_only(draft)
+        };
         if turn.paired
             || !turn.attachments.is_empty()
             || turn.selected.is_some()
             || !turn.prompt["planDraft"].is_null()
             || runtime.server.is_some()
-            || !reads.project_only(draft)
+            || !read_only
         {
             return interrupted;
         }
@@ -717,10 +753,24 @@ impl Core {
                     }
                     if prior == 0 && corrected.is_none() {
                         break self
-                            .finish_project_reply(profile, &turn, &reads, &mut draft, &runtime)
+                            .finish_project_reply(
+                                profile, &turn, &reads, &mut draft, &runtime, false,
+                            )
                             .await;
                     }
                     break json!({"error":"stream_interrupted"});
+                }
+                Err(CoreError::CapabilityUnavailable(reason))
+                    if reason == driver_api::NATIVE_TOOL_BLOCKED
+                        && runtime.executor.provider_id.as_str() == "antigravity"
+                        && prior == 0
+                        && corrected.is_none()
+                        && !reads.results.is_empty() =>
+                {
+                    agent_runtime::record_diagnostic("bot_stream", "native_tool_blocked");
+                    break self
+                        .finish_project_reply(profile, &turn, &reads, &mut draft, &runtime, true)
+                        .await;
                 }
                 Err(_) => break json!({"error":"unavailable"}),
             };
@@ -1183,6 +1233,8 @@ impl Core {
                     {
                         break json!({"memoryChange":{"action":"update","id":n.id,"projectId":scope,"version":n.version,"text":text}});
                     }
+                    self.seal_bot_request(profile.bot_id.as_deref(), turn.request)
+                        .await?;
                     let Ok(entry) = self
                         .learn_fact(profile, turn.request, scope, previous, text, durable)
                         .await

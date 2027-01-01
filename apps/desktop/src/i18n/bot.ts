@@ -1,3 +1,4 @@
+import { deliveryIssue } from "./delivery";
 import { userFacingError } from "../userFacingError";
 import type { ResolvedLanguage } from "./types";
 const zh = {
@@ -101,6 +102,9 @@ const zh = {
   unavailable: "这次未能获取回复，请稍后重试。",
   notSent: "发送状态待确认，已保留草稿。",
   interrupted: "上次回复中断，未自动重发。",
+  route: "发送给", supplement: "补充当前需求", addendum: "补充", parallel: "并行新任务",
+  supplementHint: "补充或更正要求，Bot 会结合原需求重新规划…",
+  ended: "原请求已结束", retarget: "重新选择发送方式",
   replying: "Bot 正在回复当前聊天，完成后再打开其他聊天。",
   botBusy: "Bot 正在回复，请在回复结束后再试。",
   actionFailed: "操作未完成，请重试。",
@@ -259,6 +263,9 @@ const en: typeof zh = {
   unavailable: "Couldn’t get a reply. Please try again later.",
   notSent: "Delivery unconfirmed. Your draft has been kept.",
   interrupted: "The last reply was interrupted. It was not sent again.",
+  route: "Send to", supplement: "Update request", addendum: "Update", parallel: "New parallel task",
+  supplementHint: "Add or correct details to replan the original request…",
+  ended: "Original request finished", retarget: "Choose how to send",
   replying: "The Bot is replying in this chat. Open another one when it finishes.",
   botBusy: "The Bot is replying. Try again when it finishes.",
   actionFailed: "That didn’t go through. Try again.",
@@ -320,6 +327,7 @@ export const botCopy = (language: string) => (language.startsWith("zh") ? zh : e
 
 /** What to tell the user when a Bot request fails, never the raw reason. */
 export function botFailure(language: ResolvedLanguage, cause: unknown, fallback: string) {
+  if (/bot request ended/i.test(String(cause))) return botCopy(language).ended;
   return /bot busy/i.test(String(cause)) ? botCopy(language).botBusy : userFacingError(cause, fallback);
 }
 
@@ -335,5 +343,28 @@ export function dispatchIssue(language: string, reason?: string) {
     case "inspect_schema":
     case "unsupported_tool": return copy.invalidToolFormat;
     default: return copy.invalidDispatch;
+  }
+}
+
+export function botReplyError(language: string, reply: {error?: string; reason?: string; agent?: string; model?: string}) {
+  const c = botCopy(language);
+  switch (reply.error) {
+    case "not_saved": return c.notSaved;
+    case "computer_unavailable": return c.remoteUnavailable;
+    case "quota_exhausted": return c.quotaExhausted;
+    case "stream_interrupted": return c.streamInterrupted;
+    case "mcp_unavailable": return c.mcpUnavailable;
+    case "runtime_unavailable": return c.runtimeUnavailable;
+    case "project_changed": return deliveryIssue(language, "project_changed");
+    case "project_required": return c.projectRequired;
+    case "agent_required": return [reply.agent, reply.model, c.agentRequired].filter(Boolean).join(" · ");
+    case "scope_conflict": return c.scopeConflict;
+    case "workflow_changed": return c.changed;
+    case "response_format": return c.responseFormat;
+    case "tool_limit": return c.toolLimit;
+    case "delivery_unavailable": return deliveryIssue(language, reply.reason);
+    case "invalid_dispatch": return dispatchIssue(language, reply.reason);
+    case "native_tool_blocked": return language.startsWith("zh") ? "助手尝试使用未授权的工具，未能完成回复。请重试或切换助手。" : "The assistant requested a restricted tool and could not finish. Retry or switch assistants.";
+    default: return c.unavailable;
   }
 }

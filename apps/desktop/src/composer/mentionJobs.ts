@@ -7,9 +7,11 @@ export function lanMention<T>(address: MentionAddress, action: MentionAction) {
   return lanCall<T>({ type: "mention", key, revision, request: { target, operation, action } });
 }
 
-// Keep routing receipts on the requesting desktop. Never put remote content in
-// another host's task history, or feed it to a local agent without user action.
-export type Job = MentionAddress & { provider?: string; label: string; after: number; sent: string };
+// Persist only receipts. Questions and replies stay in their owning Bot or host.
+type Anchor = { label: string; after: number; sent: string; operation: string };
+export type Job = MentionAddress & Anchor & { provider?: string; projectId?: string | null };
+export type BotJob = Anchor & { botId: string | null; avatar?: number; projectId: string | null };
+export type Exchange = Job | BotJob;
 const key = (scope: string) => "dogcodes.lan-mentions." + scope;
 const changed = "dogcodes:lan-mentions";
 const volatile = new Map<string, string>();
@@ -20,18 +22,22 @@ function read(scope: string) {
     return volatile.get(scope) ?? null;
   }
 }
-function parse(raw: string | null): Job[] {
+function parse(raw: string | null): Exchange[] {
   try {
     const list = JSON.parse(raw ?? "[]");
     return Array.isArray(list)
-      ? list.filter((v) => typeof v?.operation === "string" && typeof v?.key === "string" && v?.target)
+      ? list.filter(
+          (v) =>
+            typeof v?.operation === "string" &&
+            ((typeof v.key === "string" && v.target) || typeof v.botId === "string" || v.botId === null)
+        )
       : [];
   } catch {
     return [];
   }
 }
 export const jobs = (scope: string) => parse(read(scope));
-function save(scope: string, rows: Job[]) {
+function save(scope: string, rows: Exchange[]) {
   const value = JSON.stringify(rows);
   try {
     if (rows.length) localStorage.setItem(key(scope), value);
@@ -42,8 +48,15 @@ function save(scope: string, rows: Job[]) {
   }
   window.dispatchEvent(new Event(changed));
 }
-export function addJob(scope: string, job: Job) {
+export function addJob(scope: string, job: Exchange) {
   save(scope, [...jobs(scope).filter((v) => v.operation !== job.operation), job]);
+}
+export function replaceJob(scope: string, operation: string, job: Exchange) {
+  const rows = jobs(scope);
+  const index = rows.findIndex((item) => item.operation === operation);
+  if (index < 0) return;
+  rows[index] = job;
+  save(scope, rows);
 }
 export function moveJobs(from: string, to: string) {
   const rows = jobs(from);
@@ -68,7 +81,7 @@ export function useJobs(scope: string) {
   return useMemo(() => parse(raw), [raw]);
 }
 
-export type MentionItem = TimelineItem & { job: Job; origin: string };
+export type MentionItem = TimelineItem & { job: Exchange; origin: string };
 // Group each exchange with the last message visible when it was sent.
 // This projection is for rendering only and never becomes a core timeline.
 export function useMentionTimeline(scope: string, task: TaskId, items: TimelineItem[]) {

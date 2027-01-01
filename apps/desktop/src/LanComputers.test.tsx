@@ -531,7 +531,7 @@ describe("LAN remote chats", () => {
   ])("asks $query without a project and returns its reply to the original transcript", async ({query, target, action}) => {
     vi.useFakeTimers();
     localStorage.clear();
-    let done = false, linkedHost = true;
+    let done = false, linkedHost = true, failed = query === "Reviewer";
     const status = { ...base, links: [{ key: "pin", revision: "source" }, { key: "linux", revision: "target" }] };
     invoke.mockImplementation(async (_, { call }) => {
       if (call.type === "startup" || call.type === "status") return linkedHost ? status : { ...status, links: status.links.slice(0, 1) };
@@ -546,6 +546,7 @@ describe("LAN remote chats", () => {
       if (call.type === "mention") {
         if (call.request.action.kind === "start") return { Sent: { task: "machine-only" } };
         if (call.request.action.kind === "askBot") return "BotStarted";
+        if (failed && done) return { Mention: { question: "Docker?", answer: "", running: false, waiting: false, failed: true } };
         return { Mention: { question: "Docker?", answer: done ? "**Docker is running**" : "", running: !done, waiting: false, failed: false } };
       }
       throw Error(call.type);
@@ -567,11 +568,25 @@ describe("LAN remote chats", () => {
     expect(node.querySelector("textarea")?.value).toBe("");
     done = true;
     await act(async () => vi.advanceTimersByTimeAsync(1600));
+    if (failed) {
+      failed = false;
+      await act(async () => node.querySelector<HTMLButtonElement>(".lan-reply [role=alert] button")!.click());
+      const asks = invoke.mock.calls.map(([,args]) => args.call).filter(c => c.type === "mention" && c.request.action.kind === "askBot");
+      expect(asks).toHaveLength(2);
+      expect(asks[1].request.operation).not.toBe(asks[0].request.operation);
+      expect(asks[1].request.target).toEqual(target);
+      expect(node.querySelectorAll(".lan-reply")).toHaveLength(1);
+    }
     expect(node.querySelector(".lan-reply strong")?.textContent).toBe("Docker is running");
     expect(node.textContent).toContain("reply from Windows");
     expect(node.querySelector(".history-row.active .task-title")?.textContent).toBe("Windows chat");
-    await act(async () => button("插入草稿").click());
-    expect(node.querySelector("textarea")?.value).toBe("**Docker is running**");
+    if (target.kind === "machine") {
+      await act(async () => button("插入草稿").click());
+      expect(node.querySelector("textarea")?.value).toBe("**Docker is running**");
+    } else {
+      expect(node.querySelector(".lan-reply")?.textContent).not.toContain("插入草稿");
+      expect(node.querySelector("textarea")?.value).toBe("");
+    }
     expect(invoke.mock.calls.some(([,args]) => args.call.type === "send")).toBe(false);
     linkedHost = false;
     await act(async () => vi.advanceTimersByTimeAsync(2200));

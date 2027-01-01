@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { isTauri } from "@tauri-apps/api/core";
 import type { CoreClient, ProjectSummary, PromptAttachment, TaskSummary } from "@dogcodes/protocol";
 import { ulid } from "ulid";
@@ -24,7 +24,7 @@ import { useLoadingVisibility } from "../useLoadingVisibility";
 import { revealTimelineItem } from "../ConversationSearch";
 import { useI18n } from "../i18n";
 import { runCopy } from "../i18n/botRun";
-import { botCopy, botFailure, dispatchIssue } from "../i18n/bot";
+import { botCopy, botFailure, botReplyError } from "../i18n/bot";
 import { assistantCopy } from "../i18n/workflowAssistant";
 import { pickCopy } from "../i18n/workflowDetail";
 import { AgentIcon, providerLabel } from "../agentPresentation";
@@ -33,7 +33,8 @@ import { BotPermissionPicker } from "./BotPermissionPicker";
 import { BotSettings, type Settings } from "./BotSettings";
 import type { WorkflowNode, MemoryEntry, Plan, Workflow, WorkflowControl, WorkflowRequest } from "./types";
 import "./bot.css";
-import { deliveryIssue } from "../i18n/delivery";
+import { MentionReply } from "../composer/BotCall";
+import { jobs, useJobs } from "../composer/mentionJobs";
 import { BotRun } from "./BotRun";
 
 type MemoryChange = { projectId: string | null } & (
@@ -62,6 +63,9 @@ export type Item = {
   event: string;
   data: {
     requestId?: string;
+    supplementTo?: string;
+    author?: { kind: string };
+    profileVersion?: number;
     nodes?: DraftNode[];
     text?: string;
     attachments?: PromptAttachment[];
@@ -99,7 +103,7 @@ export type Item = {
   };
 };
 type ReplyStream = { revision?: number; requestId: string; orchestrator: string; text: string; tool?: string | null };
-type Page = { stream?: ReplyStream; context?:Item[]; cursor: number; pending: boolean; items: Item[]; more: boolean };
+type Page = { activeRequests?: string[]; streams?: ReplyStream[]; stream?: ReplyStream; context?:Item[]; cursor: number; pending: boolean; items: Item[]; more: boolean };
 type Decision = {
   flow: Workflow;
   control: WorkflowControl | { action: "instruct"; nodeId: string; text: string; requestId: string };
@@ -200,7 +204,10 @@ export function BotHome({
   }, [feed, thread]);
   const [more, setMore] = useState(false);
   const [pending, setPending] = useState(false);
-  const [stream, setStream] = useState<ReplyStream>();
+  const [streams, setStreams] = useState<ReplyStream[]>([]);
+  const [activeRequests, setActiveRequests] = useState<string[]>([]);
+  // undefined follows the latest request, an empty string starts a separate task.
+  const [target, setTarget] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [savedLink, setSavedLink] = useState("");
   const [memoryDialog, setMemoryDialog] = useState<{ sequence: number; change: MemoryChange; old?: string } | null>(null);
@@ -234,6 +241,30 @@ export function BotHome({
   const oldest = useRef<number | undefined>(undefined);
   const workflow = workflows.find((w) => w.id === linked);
   const projectId = workflow?.plan.projectId ?? scope;
+  // The project picker changes the next request, not the visible chat.
+  const mentionPrefix = "bot:" + (botId ?? "default") + ":";
+  const mentionScope = mentionPrefix + thread + ":";
+  const mentions = useJobs(mentionScope);
+  const guestTopics = useMemo(() => {
+    // A topic containing only guest replies has no host bot.user event.
+    const topics = new Map<number, string>();
+    const ids = new Set([0, thread, ...feed.filter(row => row.event === "bot.reset").map(row => row.thread ?? 0)]);
+    for (const id of ids) {
+      if (chats.has(id)) continue;
+      const first = (id === thread ? mentions : jobs(mentionPrefix + id + ":"))[0];
+      if (first) topics.set(id, "@" + first.label);
+    }
+    return topics;
+  }, [chats, feed, thread, mentions, mentionPrefix]);
+  const conversation = useMemo(() => {
+    const rows: (Item | typeof mentions[number])[] = [];
+    let i = 0;
+    for (const job of mentions) {
+      while (i < items.length && items[i].sequence <= job.after) rows.push(items[i++]);
+      rows.push(job);
+    }
+    return rows.concat(items.slice(i));
+  }, [items, mentions]);
   const shownProject = projects.find((p) => p.projectId === projectId);
   const profile = settings?.profile;
   const runtimes = useBotRuntimes(request, client);
@@ -242,6 +273,7 @@ export function BotHome({
   }, [profile?.name, onName]);
   const choose = (id: string) => {
     connect(null);
+    if (target === "") setTarget("");
     setScope(id);
     input.current?.focus();
   };
@@ -251,12 +283,25 @@ export function BotHome({
     .slice()
     .reverse()
     .find((item) => ["bot.user", "bot.reply", "bot.reset"].includes(item.event));
-  const draft = pending && lastTurn?.event === "bot.user" && lastTurn.data.requestId
-    ? items.slice().reverse().find(row => row.event === "bot.plan" && row.data.requestId === lastTurn.data.requestId)
-    : undefined;
-  const live = pending && !draft && lastTurn?.event === "bot.user" && lastTurn.data.requestId === stream?.requestId
-    ? stream : undefined;
-  const activeProvider = live?.orchestrator ?? profile?.executor?.providerId;
+  // Replies in the same batch may finish in either order. Keep each
+  // local proposal actionable until the next message or profile change.
+  const lastQuestion = items.slice().reverse().find(row => row.event === "bot.user");
+  function currentProposal(item: Item) {
+    return item === lastTurn || (!!lastQuestion && item.sequence > lastQuestion.sequence
+      && item.data.author?.kind === "local_user" && item.data.profileVersion === settings?.version);
+  }
+  const active = items.filter(row => row.event === "bot.user" && row.data.requestId
+    && activeRequests.includes(row.data.requestId)
+    && (row.data.projectId ?? "") === projectId && (row.data.workflowId ?? null) === (workflow?.id ?? null));
+  const latest = active.at(-1)?.data.requestId;
+  const destination = target ?? latest;
+  const ended = !!destination && !active.some(row => row.data.requestId === destination);
+  const hasDraft = !!text.trim() || !!attachments.items.length;
+  useEffect(() => {
+    // Don't silently move a half-written correction to another active request.
+    if (hasDraft && latest && target === undefined) setTarget(latest);
+    if (!hasDraft && ended) setTarget(undefined);
+  }, [hasDraft, ended, latest, target]);
   const toolNames: Record<string, string> = {
     inspect_project: c.projectRead,
     summarize_project: c.projectSummary,
@@ -264,17 +309,16 @@ export function BotHome({
     list_workflows: c.flowsRead,
     read_report: c.reportRead,
   };
-  const toolStatus = live?.tool ? toolNames[live.tool] ?? c.sending : undefined;
-  const stages = draftStages(draft?.data.nodes ?? []);
   useEffect(() => {
     const reply = lastTurn?.data.requestId === submitted.current ? lastTurn?.data.response : undefined;
     const id = reply?.dispatch?.id ?? reply?.started;
     const started = id && workflows.find((w) => w.id === id);
     if (!started) return;
     submitted.current = null;
+    if (hasDraft || activeRequests.length || target !== undefined) return;
     setScope(started.plan.projectId);
     link(started.id);
-  }, [lastTurn, workflows, setScope, link]);
+  }, [lastTurn, workflows, setScope, link, hasDraft, activeRequests, target]);
   const activeDecision = lastTurn?.data.response?.decision;
   const decisionFlow =
     activeDecision && workflows.find((w) => w.id === activeDecision.id && w.version === activeDecision.version);
@@ -286,7 +330,16 @@ export function BotHome({
     submitted.current = null;
     setConfirm({ flow: decisionFlow, control: activeDecision.control });
   }, [activeDecision, decisionFlow, lastTurn]);
+  function requestLabel(row: Item) {
+    return (row.data.text || row.data.attachments?.[0]?.name || c.chat).slice(0, 48);
+  }
+  function routeTo(id: string) {
+    setTarget(id);
+    setError("");
+    input.current?.focus();
+  }
   function connect(id: string | null) {
+    setTarget(undefined);
     setError("");
     setScope(workflows.find((w) => w.id === id)?.plan.projectId ?? workflow?.plan.projectId ?? scope);
     link(id);
@@ -341,9 +394,15 @@ export function BotHome({
         add([...(page.context ?? []), ...page.items]);
         setPending(page.pending);
         const next = page.pending ? page.stream : undefined;
-        setStream(prev => prev?.requestId === next?.requestId && prev?.orchestrator === next?.orchestrator
-          && prev?.tool === next?.tool && prev?.text === next?.text ? prev : next);
-        if (delay && home && next?.revision != null) {
+        const ids = page.pending ? page.activeRequests ?? [] : [];
+        const previews = page.pending ? page.streams ?? (next ? [next] : []) : [];
+        setActiveRequests(prev => prev.length === ids.length && prev.every((id, i) => id === ids[i]) ? prev : ids);
+        setStreams(prev => prev.length === previews.length && prev.every((value, i) => {
+          const current = previews[i];
+          return value.requestId === current.requestId && value.orchestrator === current.orchestrator
+            && value.tool === current.tool && value.text === current.text;
+        }) ? prev : previews);
+        if (delay && home && next?.revision != null && ids.length < 2 && previews.length < 2) {
           setLoading(false);
           await request({ type: "bot", request: { action: "wait_reply", requestId: next.requestId, revision: next.revision } });
           delay = 40;
@@ -364,7 +423,7 @@ export function BotHome({
   }, [request, refresh, home]);
   useEffect(() => {
     if (follow.current && list.current) list.current.scrollTop = list.current.scrollHeight;
-  }, [items, pending, live?.text, editing, workflows]);
+  }, [items, pending, streams, editing, workflows, mentions]);
   async function older(until?: number) {
     const panel = list.current;
     const height = panel?.scrollHeight ?? 0;
@@ -441,7 +500,7 @@ export function BotHome({
   async function send(composed?: string) {
     const message = composed ?? text.trim();
     const files = attachments.items.map((item) => item.id);
-    if ((!message && !files.length) || attachments.pending || busy || pending || !settings || runtimes.loading) return;
+    if ((!message && !files.length) || attachments.pending || busy || ended || !settings || runtimes.loading) return;
     const primary = settings.profile.executor ?? runtimes.automatic;
     if (!primary) {
       setError(runtimes.enabled.length ? c.chooseHint : c.noAgent);
@@ -466,7 +525,8 @@ export function BotHome({
         text: message,
         version: settings.version,
         projectId: projectId || null,
-        workflowId: workflow?.id ?? null,
+        workflowId: destination === "" ? null : workflow?.id ?? null,
+        ...(destination === "" ? { independent: true } : destination ? { supplementTo: destination } : {}),
         ...(prepared.length ? { attachments: prepared } : {}),
       };
       const key = JSON.stringify(body);
@@ -474,6 +534,8 @@ export function BotHome({
       submitted.current = sending.current.id;
       await request({ type: "bot", request: { ...body, requestId: sending.current.id } });
       sending.current = null;
+      setTarget(undefined);
+      if (destination === "") link(null);
       setText("");
       attachments.consume(files);
       setPending(true);
@@ -499,6 +561,7 @@ export function BotHome({
       const previous = resume === undefined ? undefined :
         feed.slice().reverse().find(row=>(row.thread ?? 0)===resume && row.event==="bot.user");
       submitted.current = null;
+      setTarget(undefined);
       sending.current = null;
       showChat();
       link(draft ? draft.linked : previous?.data.workflowId ?? null);
@@ -613,7 +676,7 @@ export function BotHome({
     }
   }
   async function authorize(dispatch: { id: string; plan: Plan; directory?: ProjectSummary }, requestId?: string) {
-    if (busy || pending) return;
+    if (busy || (pending && dispatch.directory)) return;
     setBusy(true);
     setError("");
     try {
@@ -621,8 +684,10 @@ export function BotHome({
         ? { type: "bot", request: { action: "start_directory", requestId } }
         : { type: "start", ...dispatch });
       merge([started]);
-      setScope(started.plan.projectId);
-      link(started.id);
+      if (!hasDraft && !pending && target === undefined) {
+        setScope(started.plan.projectId);
+        link(started.id);
+      }
       follow.current = true;
       reload((r) => r + 1);
     } catch (e) {
@@ -685,11 +750,12 @@ export function BotHome({
         tasks={tasks}
         request={request}
         linked={linked === id}
-        busy={busy || pending}
+        busy={busy}
         automatic={reply?.autoStart}
-        starting={pending && item === lastTurn}
+        starting={pending && item === lastTurn && !activeRequests.length}
         authorize={
-          dispatch && !flow && !timeline.length && item === lastTurn && !(reply?.autoStart && pending)
+          dispatch && !flow && !timeline.length && currentProposal(item)
+            && (!dispatch.directory || (item === lastTurn && !pending)) && !(reply?.autoStart && pending)
             ? () => void authorize(dispatch, item.data.requestId)
             : undefined
         }
@@ -729,6 +795,10 @@ export function BotHome({
       minute: "2-digit",
     });
     const reply = data.response;
+    const proposed = reply?.decision;
+    const proposedFlow = proposed && byId.get(proposed.id);
+    const validDecision = proposedFlow && proposedFlow.version === proposed?.version && currentProposal(item);
+    const prior = data.supplementTo ? questions.get(data.supplementTo)?.data.text : undefined;
     const sources = new Set(reply?.readDirectories);
     if (project && (!sources.size || reply?.readProjectId)) sources.add(project.displayName);
     const toolLabels = [...new Set(reply?.tools?.map((t) => toolNames[t]).filter(Boolean))];
@@ -737,6 +807,7 @@ export function BotHome({
         <article key={sequence} data-timeline-item={botItemId(sequence)} className={event === "bot.user" ? "bot-user" : "bot-reply"}>
           <small>
             {event === "bot.user" ? c.you : data.name}
+            {data.supplementTo && <span data-tooltip={prior}> · {c.addendum}{prior && "「" + prior.slice(0, 18) + (prior.length > 18 ? "…" : "") + "」"}</span>}
             {reply?.orchestrator && " · " + (reply.takenOverFrom
               ? c.handoff(providerLabel(reply.takenOverFrom), providerLabel(reply.orchestrator))
               : providerLabel(reply.orchestrator))} ·{" "}
@@ -748,8 +819,8 @@ export function BotHome({
           {reply?.error && reply.saved && <small>{c.saved} · {reply.saved.projectId ? a.scoped : a.global}</small>}
           {reply?.decision && (
             <button
-              disabled={item !== lastTurn || !decisionFlow || busy || pending}
-              onClick={() => decisionFlow && setConfirm({ flow: decisionFlow, control: reply.decision!.control })}
+              disabled={!validDecision || busy}
+              onClick={() => validDecision && setConfirm({ flow: proposedFlow, control: reply.decision!.control })}
             >
               {reply.decision.control.action === "instruct" ? c.check : detail[reply.decision.control.action]} ·{" "}
               {workflows.find((w) => w.id === reply.decision!.id)?.plan.goal ?? c.changed}
@@ -776,32 +847,7 @@ export function BotHome({
           {runId && renderRun(item, runId)}
           {reply?.error && (
             <p role="alert">
-              {reply.error === "not_saved"
-                ? c.notSaved
-                : reply.error === "computer_unavailable" ? c.remoteUnavailable
-                : reply.error === "quota_exhausted" ? c.quotaExhausted
-                : reply.error === "stream_interrupted" ? c.streamInterrupted
-                : reply.error === "mcp_unavailable" ? c.mcpUnavailable
-                : reply.error === "runtime_unavailable"
-                ? c.runtimeUnavailable
-                : reply.error === "project_changed"
-                ? deliveryIssue(resolvedLanguage, "project_changed")
-                : reply.error === "project_required"
-                ? c.projectRequired
-                : reply.error === "agent_required"
-                ? [reply.agent, reply.model, c.agentRequired].filter(Boolean).join(" · ")
-                : reply.error === "scope_conflict"
-                ? c.scopeConflict
-                : reply.error === "workflow_changed"
-                ? c.changed
-                : reply.error === "response_format"
-                ? c.responseFormat
-                : reply.error === "tool_limit"
-                ? c.toolLimit
-                : reply.error === "delivery_unavailable" ? deliveryIssue(resolvedLanguage, reply.reason)
-                : reply.error === "invalid_dispatch"
-                ? dispatchIssue(resolvedLanguage, reply.reason)
-                : c.unavailable}
+              {botReplyError(resolvedLanguage, reply)}
             </p>
           )}
           {!reply?.error && reply?.saved && (
@@ -826,6 +872,41 @@ export function BotHome({
       </article>
     );
   }
+  // Keep progress and completed replies next to their own question, even
+  // when a later request finishes first. Event cursors stay chronological.
+  const questions = new Map(items.filter(row => row.event === "bot.user").map(row => [row.data.requestId, row]));
+  const replies = new Map(items.filter(row => row.event === "bot.reply").map(row => [row.data.requestId, row]));
+  const waiting = new Set([...activeRequests, ...streams.map(stream => stream.requestId)]
+    .filter(id => questions.has(id) && !replies.has(id)));
+  if (pending && !waiting.size && lastTurn?.event === "bot.user" && lastTurn.data.requestId)
+    waiting.add(lastTurn.data.requestId);
+  function renderProgress(id?: string) {
+    const draft = id && items.slice().reverse().find(row => row.event === "bot.plan" && row.data.requestId === id);
+    const live = !draft ? streams.find(stream => stream.requestId === id) : undefined;
+    const activeProvider = live?.orchestrator ?? profile?.executor?.providerId;
+    const toolStatus = live?.tool ? toolNames[live.tool] ?? c.sending : undefined;
+    const stages = draftStages(draft ? draft.data.nodes ?? [] : []);
+    return live?.text ? (
+      <article className="bot-reply" aria-busy="true">
+        <small>{profile?.name ?? "DogCodes"} · {providerLabel(live.orchestrator)} · {toolStatus ?? c.sending}</small>
+        <MarkdownMessage text={live.text} streaming />
+      </article>
+    ) : (
+      <div className="bot-thinking">
+        {activeProvider && <AgentIcon providerId={activeProvider} size="small" />}
+        <LoadingStatus>{draft ? run.planning : toolStatus ?? run.thinking}</LoadingStatus>
+        {stages.length > 0 && (
+          <ol className="br-draft" aria-live="polite" aria-label={run.planning}>
+            {stages.map((stage, index) => (
+              <li key={index}>
+                {stage.map(node => <span key={node.id}>{detail.kind[node.kind]}</span>)}
+              </li>
+            ))}
+          </ol>
+        )}
+      </div>
+    );
+  }
   const selected = confirm?.control;
   const confirmationValid =
     !!confirm && byId.get(confirm.flow.id)?.version === confirm.flow.version;
@@ -839,6 +920,7 @@ export function BotHome({
       activeRun.runId === liveStep.binding?.runId &&
       activeRun.turnId === liveStep.binding?.turnId);
   const recent = new Map(Array.from(chats, ([id, row]) => [id, row.data.text || row.data.attachments?.[0]?.name || c.chat]));
+  for (const [id, label] of guestTopics) recent.set(id, label);
   for (const [id, draft] of drafts.current) {
     const label = draft.text.trim() || draft.files[0]?.name;
     if (!recent.has(id) && id !== thread && label) recent.set(id, label);
@@ -856,7 +938,7 @@ export function BotHome({
       recent={Array.from(recent, ([id,label])=>({id,label,current:thread===id && home,
         select:()=>id===thread ? showChat() : void startTopic(id)})).reverse()}
       more={more} older={()=>void older()}/>
-    <section style={home ? undefined : {display:"none"}} className={"bot-home" + (!items.length && !spinner.pending && !pending ? " bot-start" : "")} {...fileDrop.target}>
+    <section style={home ? undefined : {display:"none"}} className={"bot-home" + (!items.length && !mentions.length && !spinner.pending && !pending ? " bot-start" : "")} {...fileDrop.target}>
       {fileDrop.elements}
       <AttachmentUploadRecovery busy={busy} attachedIds={[...drafts.current.values()].flatMap((draft) => draft.files).concat(attachments.items).map((item) => item.id)} />
       {editing && settings && (
@@ -901,36 +983,30 @@ export function BotHome({
           </button>
         )}
         {spinner.visible && <LoadingStatus layout="panel">{a.loading}</LoadingStatus>}
-        {!spinner.pending && !items.length && !pending && (
+        {!spinner.pending && !items.length && !mentions.length && !pending && (
           <div className="bot-empty welcome-stage">
             <BotAvatar className="welcome-logo" avatar={profile?.avatar} />
             <h2>{profile?.name ?? "DogCodes"}</h2>
             <p>{c.hint}</p>
           </div>
         )}
-        {items.map(render)}
-        {live?.text ? (
-          <article className="bot-reply" aria-busy="true">
-            <small>{profile?.name ?? "DogCodes"} · {providerLabel(live.orchestrator)} · {toolStatus ?? c.sending}</small>
-            <MarkdownMessage text={live.text} streaming />
-          </article>
-        ) : pending && lastTurn?.event !== "bot.reply" ? (
-          <div className="bot-thinking">
-            {activeProvider && <AgentIcon providerId={activeProvider} size="small" />}
-            <LoadingStatus>{draft ? run.planning : toolStatus ?? run.thinking}</LoadingStatus>
-            {stages.length > 0 && (
-              <ol className="br-draft" aria-live="polite" aria-label={run.planning}>
-                {stages.map((stage, index) => (
-                  <li key={index}>
-                    {stage.map(node => <span key={node.id}>{detail.kind[node.kind]}</span>)}
-                  </li>
-                ))}
-              </ol>
-            )}
-          </div>
-        ) : (
-          lastTurn?.event === "bot.user" && items.includes(lastTurn) && <p>{c.interrupted}</p>
-        )}
+        {conversation.map(item => {
+          if ("operation" in item) return <MentionReply key={item.operation} job={item} client={client} origin={mentionScope}
+            onChange={() => { if (follow.current && list.current) list.current.scrollTop = list.current.scrollHeight; }} />;
+          const id = item.data.requestId;
+          if (!id || !questions.has(id)) return render(item);
+          if (item.event === "bot.reply") return null;
+          if (item.event !== "bot.user") return render(item);
+          const reply = replies.get(id);
+          return (
+            <Fragment key={item.sequence}>
+              {render(item)}
+              {reply ? render(reply) : waiting.has(id) && renderProgress(id)}
+            </Fragment>
+          );
+        })}
+        {pending && !waiting.size && lastTurn?.event !== "bot.reply" && renderProgress()}
+        {!pending && lastTurn?.event === "bot.user" && items.includes(lastTurn) && <p>{c.interrupted}</p>}
       </div>
       {notice && <InlineError className="bot-notice">{notice}</InlineError>}
       <div className="bot-dock">
@@ -945,7 +1021,7 @@ export function BotHome({
               emptyLabel={c.autoProject}
               disabled={busy}
             />
-            {!!workflows.length && (
+            {!!workflows.length && destination !== "" && (
               <label className="bot-topic" data-tooltip={workflow?.plan.goal ?? c.topic}>
                 <BotIcon name="plan" />
                 <span>{workflow?.plan.goal ?? c.topic}</span>
@@ -966,21 +1042,55 @@ export function BotHome({
                 </select>
               </label>
             )}
-            {workflow && (
+            {workflow && !latest && target === undefined && workflow.status === "active" && (
+              <button className="bot-parallel" type="button" disabled={busy} onClick={() => routeTo("")}>
+                ＋ {c.parallel}
+              </button>
+            )}
+            {workflow && destination !== "" && (
               <button className="bot-locate" type="button" onClick={() => locate(workflow.id)}>
                 {anchors.has(workflow.id) ? run.locate : run.details}
               </button>
             )}
           </div>
+          {(latest || target !== undefined) && (
+            <div className="bot-routing">
+              <label className="bot-topic">
+                <span>{ended ? c.ended : destination === "" ? c.parallel : c.supplement}
+                  {!ended && destination && active.length > 1 && " · " + requestLabel(questions.get(destination)!)}
+                </span>
+                {(latest || ended) && <BotIcon name="next" />}
+                {(latest || ended) && <select aria-label={c.route} value={destination} disabled={busy}
+                  onChange={event => routeTo(event.target.value)}>
+                  {ended && <option disabled value={destination}>{c.ended}</option>}
+                  {active.map(row => (
+                    <option key={row.sequence} value={row.data.requestId}>
+                      {c.supplement} · {requestLabel(row)}
+                    </option>
+                  ))}
+                  <option value="">{c.parallel}</option>
+                </select>}
+              </label>
+              {ended && <button type="button" disabled={busy} onClick={() => {
+                const reply = replies.get(destination)?.data.response;
+                const id = reply?.dispatch?.id ?? reply?.started;
+                connect(id && byId.has(id) ? id : workflow?.id ?? null);
+                input.current?.focus();
+              }}>{c.retarget}</button>}
+              {destination === "" && <button type="button" disabled={busy} onClick={() => setTarget(undefined)}>{a.dismiss}</button>}
+              {destination && !ended && <button type="button" disabled={busy}
+                onClick={() => routeTo("")}>＋ {c.parallel}</button>}
+            </div>
+          )}
           <ComposerForm context={{
-              scope: "bot:" + (botId ?? "default") + ":" + thread + ":" + projectId, bot: true, hasAttachments: attachments.items.length > 0, project: shownProject, projects, tasks, timeline: [], client,
+              scope: mentionScope, bot: true, botId: botId ?? null, botName: profile?.name, botAfter: items.at(-1)?.sequence ?? 0, hasAttachments: attachments.items.length > 0, project: shownProject, projects, tasks, timeline: [], client,
               botMessages: items.filter(item=>item.event==="bot.user" || item.event==="bot.reply")
-                .map(item=>({id:String(item.sequence),text:item.data.response?.text ?? item.data.text ?? ""})),
+                .map(item=>({id:String(item.sequence),projectId:item.data.projectId,role:item.event === "bot.user" ? "user" : item.data.name, text:item.data.response?.text ?? item.data.text ?? ""})),
               agents: runtimes.options, current: profile?.executor ?? runtimes.automatic, start: () => void startTopic(),
               memory: () => setEditing("memory"),
             }}
             submit={(event, message) => { event.preventDefault(); void send(message); }}
-            inputRef={input} draft={text} edit={setText} label={c.chat} placeholder={c.placeholder} disabled={busy}
+            inputRef={input} draft={text} edit={setText} label={c.chat} placeholder={destination && !ended ? c.supplementHint : c.placeholder} disabled={busy}
             before={<>
               <AttachmentPreviews items={attachments.items} remove={attachments.remove} disabled={busy} />
               {attachments.error && <p className="error" role="alert">{attachments.error}</p>}
@@ -997,7 +1107,7 @@ export function BotHome({
                 />
               )}
               voiceInput={isTauri() ? <ComposerVoiceInput key={thread} disabled={busy} lang={resolvedLanguage} onTranscript={dictate} /> : undefined}
-              send={{ waiting: attachments.pending > 0, disabled: busy || pending || !settings || runtimes.loading || attachments.pending > 0 || (!text.trim() && !attachments.items.length) }}
+              send={{ waiting: attachments.pending > 0, disabled: busy || ended || !settings || runtimes.loading || attachments.pending > 0 || (!text.trim() && !attachments.items.length) }}
             >
               {profile && (
                 <BotModelPicker

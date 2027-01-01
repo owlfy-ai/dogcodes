@@ -704,7 +704,7 @@ impl<'w> Draft<'w> {
             home,
             ..Self::default()
         };
-        if turn.paired || core.history_query_program.is_none() {
+        if turn.paired || turn.independent || core.history_query_program.is_none() {
             return d;
         }
         let Ok(events) = core
@@ -827,7 +827,7 @@ impl<'w> Draft<'w> {
         let antigravity = runtime.executor.provider_id.as_str() == "antigravity";
         let system = if antigravity {
             format!(
-                "{system}\nUse call_mcp_tool with ServerName dogcodes_orchestrator, ToolName and Arguments from this catalog. Do not read schema files.\n{}",
+                "{system}\nUse call_mcp_tool with ServerName dogcodes_orchestrator, ToolName and Arguments from this catalog. Never use native tools, including manage_task. Use list_workflows and read_report for task status. After collecting evidence, answer directly. Do not read schema files.\n{}",
                 catalog(coordinating)
             )
         } else {
@@ -841,16 +841,10 @@ impl<'w> Draft<'w> {
             return Ok(Outcome::Unavailable);
         };
         let cache = match (scope, queries.as_ref()) {
-            (Some((owner, _)), Some(q))
-                if !q.turn.paired && runtime.driver.reusable_planning_session() =>
-            {
+            (Some(_), Some(q)) if !q.turn.paired && runtime.driver.reusable_planning_session() => {
                 let binding =
                     super::resident::binding(q.turn, runtime, &system) + &self.home.revision();
-                core.bot_turn
-                    .lock()
-                    .await
-                    .get(&owner.map(str::to_owned))
-                    .map(|s| (s.resident.clone(), binding))
+                q.turn.resident.clone().map(|slot| (slot, binding))
             }
             (None, None) if runtime.driver.reusable_planning_session() => self
                 .workflow

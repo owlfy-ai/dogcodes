@@ -213,6 +213,46 @@ function homeClient(response: Record<string, unknown> = { text: "正在执行" }
   return { workflow, client: { workflow } as unknown as CoreClient };
 }
 
+it("renders an invited Bot in the host chat and returns the next ordinary turn to the host", async () => {
+  const home = homeClient();
+  const guest = vi.fn();
+  const workflow = async (input: any) => {
+    if (input.type === "bots") return [{ id: null, name: "DogCodes" }, { id: "guest", name: "Keyvox" }];
+    if (input.type !== "as_bot") return home.workflow(input);
+    expect(input.botId).toBe("guest");
+    const req = input.call.request;
+    if (req.action === "profile") return mockProfile;
+    if (req.action === "send") return guest(req);
+    if (req.action === "mention_result") {
+      expect(req.requestId).toBe(guest.mock.calls[0][0].requestId);
+      return { question: "进度？", sequence: 10, thread: 2, pending: false, response: { text: "报告已提交" } };
+    }
+    throw Error(req.action);
+  };
+  vi.useFakeTimers();
+  try {
+    await act(async () => root.render(<WorkflowAssistant client={{ workflow } as CoreClient} projects={projects} onOpenTask={vi.fn()} />));
+    await enterText("进度？ @Keyvox");
+    await act(async () => vi.advanceTimersByTimeAsync(180));
+    await click(document.querySelector(".composer-suggestions [role=option]")!);
+    await click(host.querySelector(".bot-composer .composer-submit")!);
+    expect(guest).toHaveBeenCalledWith(expect.objectContaining({text:"进度？"}));
+    expect(host.querySelector(".bot-log .bot-exchange")?.textContent).toContain("报告已提交");
+    expect(host.querySelector(".bot-empty, .composer-results")).toBeNull();
+    expect(home.workflow.mock.calls.some(([c]) => (c.request as any)?.action === "send")).toBe(false);
+    await enterText("继续分析");
+    await click(host.querySelector(".bot-composer .composer-submit")!);
+    expect(home.workflow).toHaveBeenCalledWith({type:"bot",request:expect.objectContaining({
+      action:"send", text:expect.stringMatching(/^继续分析[\s\S]*报告已提交/),
+    })});
+    expect(guest).toHaveBeenCalledOnce();
+    expect(host.querySelector(".bot-log article")?.textContent).toContain("@Keyvox");
+  } finally {
+    localStorage.removeItem("dogcodes.lan-mentions.bot:default:0:");
+    vi.useRealTimers();
+  }
+});
+
 it("starts globally, asks about a linked workflow, and renders a report without executing its text", async () => {
   const { client, workflow } = homeClient();
   await act(async () => root.render(<WorkflowAssistant client={client} projects={projects} onOpenTask={vi.fn()} />));
@@ -744,6 +784,96 @@ it("offers native default instead of automatic routing and keeps the chosen agen
   });
 });
 
+it("routes corrections to one live request and sends a separate task without inheriting its workflow", async () => {
+  const { client, workflow } = homeClient();
+  const api = workflow.getMockImplementation()!;
+  const ids = ["alpha", "beta"];
+  const items = ids.map((requestId, index) => ({
+    sequence: index + 1, at: 10, event: "bot.user", data: { requestId, text: "ask " + requestId },
+  }));
+  workflow.mockImplementation(async call => {
+    const req = call.request as { action: string } | undefined;
+    if (req?.action === "send") return {};
+    if (req?.action !== "inbox") return api(call);
+    return { items, more: false, cursor: 2, pending: true, activeRequests: ids,
+      streams: ids.map(requestId => ({ requestId, text: "answer " + requestId, orchestrator: "grok" })) };
+  });
+  await act(async () => root.render(<WorkflowAssistant client={client} projects={projects} onOpenTask={vi.fn()} />));
+  const rows = [...host.querySelectorAll(".bot-user, .bot-reply")];
+  expect(rows.map(row => row.textContent?.match(/(ask|answer) \w+/)?.[0])).toEqual([
+    "ask alpha", "answer alpha", "ask beta", "answer beta"
+  ]);
+  const route = host.querySelector<HTMLSelectElement>(".bot-routing select")!;
+  expect(route.value).toBe("beta");
+  await change(route, "alpha");
+  await enterText("只评审");
+  await click(host.querySelector(".bot-composer .composer-submit")!);
+  expect(workflow).toHaveBeenCalledWith({ type: "bot", request: expect.objectContaining({
+    action: "send", text: "只评审", supplementTo: "alpha",
+  }) });
+  await click(host.querySelector(".bot-routing button")!);
+  await enterText("检查另一个项目");
+  await click(host.querySelector(".bot-composer .composer-submit")!);
+  const sends = workflow.mock.calls.map(([call]) => call.request as {action: string} | undefined)
+    .filter(req => req?.action === "send");
+  expect(sends).toHaveLength(2);
+  expect(sends[1]).toMatchObject({ independent: true, workflowId: null, text: "检查另一个项目" });
+  expect(sends[1]).not.toHaveProperty("supplementTo");
+});
+
+it("keeps a correction as a draft if its request finishes before submission", async () => {
+  vi.useFakeTimers();
+  try {
+    const { client, workflow } = homeClient();
+    const api = workflow.getMockImplementation()!;
+    let done = false;
+    workflow.mockImplementation(async call => {
+      if ((call.request as {action:string} | undefined)?.action !== "inbox") return api(call);
+      return { items: done
+        ? [{ sequence: 2, at: 11, event: "bot.reply", data: { requestId: "old", response: { text: "完成" } } }]
+        : [{ sequence: 1, at: 10, event: "bot.user", data: { requestId: "old", text: "任务" } }],
+        more: false, cursor: done ? 2 : 1, pending: !done, activeRequests: done ? [] : ["old"] };
+    });
+    await act(async () => root.render(<WorkflowAssistant client={client} projects={projects} onOpenTask={vi.fn()} />));
+    await enterText("请再验证");
+    done = true;
+    await act(async () => { await vi.advanceTimersByTimeAsync(500); });
+    expect(host.querySelector(".bot-routing")?.textContent).toContain("原请求已结束");
+    const submit = host.querySelector<HTMLButtonElement>(".bot-composer .composer-submit")!;
+    expect(submit.disabled).toBe(true);
+    await click(host.querySelector(".bot-routing button")!);
+    await click(submit);
+    expect(workflow).toHaveBeenCalledWith({ type: "bot", request: expect.objectContaining({
+      action: "send", text: "请再验证",
+    }) });
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("pairs out-of-order answers with their questions and keeps both local proposals available", async () => {
+  const { client, workflow } = homeClient();
+  const api = workflow.getMockImplementation()!;
+  const { flow } = inlineRun(false);
+  const items = ["A", "B"].map((name, i) => ({
+    event: "bot.user", sequence: i + 1, at: 10, data: { requestId: name, text: "ask " + name },
+  }));
+  const replies = ["B", "A"].map((name, i) => ({
+    event: "bot.reply", sequence: i + 3, at: 11, data: {
+      requestId: name, author: { kind: "local_user" }, profileVersion: mockProfile.version,
+      response: { dispatch: { id: name, plan: { ...flow.plan, goal: "plan " + name } } },
+    },
+  }));
+  workflow.mockImplementation(async call => {
+    if ((call.request as {action:string} | undefined)?.action !== "inbox") return api(call);
+    return { items: [...items, ...replies], more: false, cursor: 4, pending: false };
+  });
+  await act(async () => root.render(<WorkflowAssistant client={client} projects={projects} onOpenTask={vi.fn()} />));
+  expect([...host.querySelectorAll(".bot-user, .bot-reply")].map(row => row.textContent?.match(/(ask|plan) [AB]/)?.[0]))
+    .toEqual(["ask A", "plan A", "ask B", "plan B"]);
+  expect(host.querySelectorAll(".bot-dispatch .wf-primary")).toHaveLength(2);
+});
+
 it("streams only the active Bot answer and replaces it with one durable Markdown reply", async () => {
   vi.useFakeTimers();
   try {
@@ -1183,8 +1313,8 @@ it("links the conversation to a task the Bot started for it", async () => {
   expect(workflow.mock.calls.some(([call]) => call.type === "start")).toBe(false);
 });
 
-it("controls only the card that was clicked, independently of the linked conversation", async () => {
-  const { flow, api, add, render } = inlineRun(true, ["other"]);
+it.each([true, false])("controls only the clicked card while another Bot request is pending=%s", async pending => {
+  const { flow, api, add, render } = inlineRun(true, ["other"], pending);
   add("workflow.started", { workflowId: "other" });
   add("workflow.started", { workflowId: flow.id });
   await render();

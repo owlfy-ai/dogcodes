@@ -1,4 +1,4 @@
-import { LanReply } from "./composer/LanReply";
+import { MentionReply } from "./composer/BotCall";
 import { moveJobs, useMentionTimeline, type MentionItem } from "./composer/mentionJobs";
 import { lanAttachmentPath } from "./lanAttachments";
 import { bindProjectHosts, projectHost } from "./projectRuntime";
@@ -1331,6 +1331,11 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
     setBotReveal({ botId: chat.botId, thread: chat.thread, sequence: chat.sequence });
     setActiveView("workflow");
   }, []);
+  useEffect(() => {
+    const show = (event: Event) => openBotSearchResult((event as CustomEvent).detail);
+    window.addEventListener("dogcodes:open-bot-exchange", show);
+    return () => window.removeEventListener("dogcodes:open-bot-exchange", show);
+  }, [openBotSearchResult]);
   const [botCommand, setBotCommand] = useState<{ botId: string | null; kind: "chat" | "memory" }>();
   const runBotCommand = (bot: Identity, kind: "chat" | "memory") => {
     setBotReveal(undefined); setCreatingBot(null); setDeliveryFocus(undefined);
@@ -2116,7 +2121,7 @@ function ConversationTranscript({ taskId, revision, status, latestUserMessageId,
     {earlier}
     <ConversationContent {...content} renderAgent={renderResponseAgent}
       renderEntry={item => item.kind === "lan_mention" && "job" in item
-        ? <LanReply key={item.itemId} job={(item as MentionItem).job} origin={(item as MentionItem).origin} />
+        ? <MentionReply client={content.client} key={item.itemId} job={(item as MentionItem).job} origin={(item as MentionItem).origin} />
         : <TimelineEntry item={item} active={!!content.activeTurnId && item.turnId === content.activeTurnId} key={item.itemId} />} />
   </ConversationPages>;
 }

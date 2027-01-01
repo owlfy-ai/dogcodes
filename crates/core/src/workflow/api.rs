@@ -270,6 +270,8 @@ impl Core {
                         request_id,
                         version,
                         text,
+                        supplement_to: None,
+                        independent: false,
                         attachments: vec![],
                         project_id: None,
                         workflow_id: None,

@@ -65,7 +65,8 @@ export const phrase = {
       "This command applies to the current chat. Remove mentions or open the target project first."
     ),
   execution: () => tr("交给此 Agent 执行", "交給此 Agent 執行", "Run with this Agent"),
-  askBot: () => tr("向 Bot 提问", "向 Bot 提問", "Ask this Bot"),
+  askBot: () => tr("邀请此 Bot 在当前对话中回复", "邀請此 Bot 在當前對話中回覆", "Invite this Bot to reply here"),
+  openBot: (name: string) => tr("打开 " + name + " 的对话", "開啟 " + name + " 的對話", "Open chat with " + name),
   reference: () => tr("引用路径", "引用路徑", "Reference path"),
   oneTarget: () =>
     tr(
@@ -124,7 +125,6 @@ export const phrase = {
   followUp: () => tr("追问", "追問", "Follow up"),
   compareResults: () => tr("对比结果", "比較結果", "Compare results"),
   approachingLimit: () => tr("内容过长，请缩短后发送。", "內容過長，請縮短後傳送。", "Shorten the message before sending."),
-  viewReply: () => tr("查看回复", "檢視回覆", "View reply"),
   dismissCard: () => tr("移除卡片", "移除卡片", "Dismiss card"),
   insertInDraft: () => tr("插入草稿", "插入草稿", "Insert in draft"),
   insertReference: () => tr("插入引用", "插入引用", "Insert reference"),

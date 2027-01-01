@@ -25,6 +25,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use thiserror::Error;
 
+/// A native tool was refused in an isolated orchestrator session.
+pub const NATIVE_TOOL_BLOCKED: &str = "unexpected native orchestrator tool";
+
 /// Public, display-only metadata advertised by one live native session.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct SessionCommand {

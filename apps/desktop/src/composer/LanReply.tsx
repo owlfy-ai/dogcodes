@@ -1,4 +1,4 @@
-import { useContext, useEffect, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import { BotAvatar } from "../workflow/BotAvatar";
 import { AgentIcon, providerLabel } from "../agentPresentation";
 import { ConversationPageVisible } from "../ConversationPages";
@@ -9,9 +9,9 @@ import { lanError } from "../lanApi";
 import { useLan } from "../LanProjects";
 import { LoadingStatus } from "../LoadingStatus";
 import { MarkdownMessage } from "../MarkdownMessage";
-import { lanMention, useJobs, type Job } from "./mentionJobs";
+import { lanMention, replaceJob, useJobs, type Job } from "./mentionJobs";
 
-type Reply = { question: string; answer: string; running: boolean; waiting: boolean; failed: boolean };
+export type Reply = { question: string; answer: string; running: boolean; waiting: boolean; failed: boolean };
 
 export function LanReply({ job, origin }: { job: Job; origin: string }) {
   const { resolvedLanguage, t } = useI18n();
@@ -28,7 +28,8 @@ export function LanReply({ job, origin }: { job: Job; origin: string }) {
     !!catalog &&
     !catalog.error &&
     (target.kind === "machine" ||
-      !!bot || (target.kind === "project" && catalog.projects.some((v) => v.id === target.id && v.version === target.version)));
+      !!bot ||
+      (target.kind === "project" && catalog.projects.some((v) => v.id === target.id && v.version === target.version)));
   const [reply, update] = useState<Reply>();
   const [error, warn] = useState("");
   const [retry, refresh] = useState(0);
@@ -65,6 +66,21 @@ export function LanReply({ job, origin }: { job: Job; origin: string }) {
     };
   }, [job.operation, visible, allowed, retry]);
 
+  const retryOperation = useRef("");
+  async function retryBot() {
+    if (!allowed || target.kind !== "bot" || !reply?.failed || reply.running || stopping) return;
+    stop(true);
+    retryOperation.current ||= crypto.randomUUID();
+    const next = { ...job, operation: retryOperation.current };
+    try {
+      if ((await lanMention(next, { kind: "askBot", prompt: reply.question })) !== "BotStarted") throw "Network";
+      replaceJob(origin, job.operation, next);
+    } catch (e) {
+      warn(String(e));
+    } finally {
+      stop(false);
+    }
+  }
   async function cancel() {
     stop(true);
     try {
@@ -79,35 +95,39 @@ export function LanReply({ job, origin }: { job: Job; origin: string }) {
   const problem = !status
     ? lan?.error
     : !status.enabled
-      ? "Disabled"
-      : !linked
-        ? "Denied"
-        : !catalog
-          ? ""
-          : !allowed
-            ? catalog.error || "Denied"
-            : error;
+    ? "Disabled"
+    : !linked
+    ? "Denied"
+    : !catalog
+    ? ""
+    : !allowed
+    ? catalog.error || "Denied"
+    : error;
   const state = allowed ? reply : undefined;
+  const botHome = origin.startsWith("bot:");
   return (
     <div className="lan-reply">
       {state && (
-        <article className="message user-message">
+        <article className={botHome ? "bot-user" : "message user-message"}>
           <p>
             <bdi>@{job.label}</bdi> {state.question}
           </p>
         </article>
       )}
-      <article className="message assistant-message">
+      <article className={botHome ? "bot-reply" : "message assistant-message"}>
         <div className="lan-reply-heading">
-          {target.kind === "bot" ? <BotAvatar avatar={bot?.avatar ?? 0} /> :
-            job.provider && <AgentIcon providerId={job.provider} size="small" />}
+          {target.kind === "bot" ? (
+            <BotAvatar avatar={bot?.avatar ?? 0} />
+          ) : (
+            job.provider && <AgentIcon providerId={job.provider} size="small" />
+          )}
           <bdi>{job.label}</bdi> · {job.provider ? providerLabel(job.provider) : "Bot"}
           {target.kind !== "bot" && state?.running && (
             <button type="button" disabled={stopping} onClick={() => void cancel()}>
               {phrase.remoteStop()}
             </button>
           )}
-          {state?.answer && !state.running && (
+          {target.kind !== "bot" && state?.answer && !state.running && (
             <button
               type="button"
               onClick={() =>
@@ -135,7 +155,14 @@ export function LanReply({ job, origin }: { job: Job; origin: string }) {
             </button>
           </div>
         ) : state?.failed ? (
-          <div role="alert">{copy.failedTurn}</div>
+          <div role="alert">
+            {copy.failedTurn}{" "}
+            {target.kind === "bot" && !state.running && (
+              <button type="button" disabled={stopping} onClick={() => void retryBot()}>
+                {t("welcome.retry")}
+              </button>
+            )}
+          </div>
         ) : state?.waiting ? (
           <div role="status">{copy.waiting}</div>
         ) : (
@@ -146,9 +173,9 @@ export function LanReply({ job, origin }: { job: Job; origin: string }) {
   );
 }
 
-// Bot and fresh LAN drafts do not yet have a transcript.
+// Fresh LAN drafts do not yet have a transcript.
 export function DraftReplies({ scope }: { scope: string }) {
-  const rows = useJobs(scope);
+  const rows = useJobs(scope).filter((job): job is Job => !("botId" in job));
   if (!rows.length) return null;
   return (
     <div className="lan-draft-replies">

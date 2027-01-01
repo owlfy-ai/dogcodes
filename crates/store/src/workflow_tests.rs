@@ -981,6 +981,28 @@ async fn bot_profile_memory_and_conversation_survive_reopen_without_duplicate_se
         plan.project_id.as_str()
     );
     bot(&core, payload.clone()).await.unwrap();
+    let receipt = json!({"action":"mention_result","requestId":payload["requestId"]});
+    let exchange = bot(&core, receipt.clone()).await.unwrap();
+    assert_eq!(exchange["pending"], false);
+    assert_eq!(exchange["question"], payload["text"]);
+    assert_eq!(exchange["response"]["action"], true);
+    assert!(exchange["response"].get("saved").is_none());
+    assert!(
+        bot(
+            &core,
+            json!({"action":"mention_result","requestId":agent_domain::CommandId::new()})
+        )
+        .await
+        .is_err()
+    );
+    assert!(
+        core.workflow_call(
+            ActorRef::PairedDevice(agent_domain::DeviceId::new()),
+            serde_json::from_value(json!({"type":"bot","request":receipt})).unwrap()
+        )
+        .await
+        .is_err()
+    );
     payload["text"] = json!("unrelated");
     assert!(bot(&core, payload).await.is_err());
     let global = core
@@ -1007,6 +1029,7 @@ async fn bot_profile_memory_and_conversation_survive_reopen_without_duplicate_se
         bot(&reopened, json!({"action":"profile"})).await.unwrap(),
         saved
     );
+    assert_eq!(bot(&reopened, receipt).await.unwrap(), exchange);
     assert_eq!(
         wait_bot(&reopened).await["items"].as_array().unwrap().len(),
         2

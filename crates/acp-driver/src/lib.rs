@@ -1619,7 +1619,7 @@ async fn run_connection(
                         && matches!(notification.update,SessionUpdate::ToolCall(_)|SessionUpdate::ToolCallUpdate(_)){
                         if !owner.as_ref().and_then(|o|o.bot_launch.get())
                             .is_some_and(|bot|bot.accepts_planner_call(&raw["update"])) {
-                            let _=updates.send(DriverEvent::TurnFailed{reason:"unexpected native orchestrator tool".into()});
+                            let _=updates.send(DriverEvent::TurnFailed{reason:driver_api::NATIVE_TOOL_BLOCKED.into()});
                         }
                         return Ok(());
                     }
@@ -1654,6 +1654,16 @@ async fn run_connection(
                     return Ok(agent_client_protocol::Handled::Yes);
                 }
                 if permission_tasks.owner.is_some() && owner.as_ref().is_none_or(|owner| {
+                    // Some clients ask for permission before publishing tool_call.
+                    // Cancel either way and expose the same refusal to the caller.
+                    if owner.orchestrator && owner.accepts_update(Some(request.session_id.0.as_ref()))
+                        && !owner.interrupt_requested.load(Ordering::Acquire)
+                    {
+                        if let Some(sink) = owner.updates.lock().expect("updates sink").as_ref() {
+                            let _ = sink.send(DriverEvent::TurnFailed { reason: driver_api::NATIVE_TOOL_BLOCKED.into() });
+                        }
+                        return true;
+                    }
                     owner.validate_interaction(Some(request.session_id.0.as_ref())).is_err()
                 }) {
                     responder.respond(RequestPermissionResponse::new(RequestPermissionOutcome::Cancelled))?;

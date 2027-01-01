@@ -70,7 +70,7 @@ def answer(text):
  elif agent=='antigravity':
   profile=Path('.agents/agents/'+name+'.md').read_text()
   assert '--sandbox' in args and 'SECRET_PERSONA' in profile
-  assert 'tools: []\nexcludeDefaultComponents: true' in profile and 'call_mcp_tool' in profile
+  assert 'tools: []\nexcludeDefaultComponents: true' in profile and ('call_mcp_tool' in profile or 'No tools' in profile)
   assert '--dangerously-skip-permissions' not in args
  else:
   if agent=='minimax-code':assert permission=='default' and '--no-ptc' in args
@@ -85,6 +85,19 @@ def answer(text):
    assert not data['conversation']
    if marker.exists():assert marker.read_text()!=arg('--session-id')
    marker.write_text(arg('--session-id'))
+ if agent=='antigravity' and data['user'] in ['status-check','status-permission']:
+  if 'endpoint' not in globals():
+   assert 'No tools' in profile and data['toolResults'][-1]['call']['tool']=='list_workflows'
+   return 'Status from MCP evidence'
+  assert 'manage_task' in profile
+  ping(endpoint,'list_workflows',dict(projectKey=data['projects'][0]['key']))
+  call=dict(toolCallId='native-list',title='manage_task',kind='execute',rawInput=dict(Action='list'))
+  if data['user']=='status-permission':
+   out(dict(jsonrpc='2.0',id=997,method='session/request_permission',params=dict(sessionId='isolated',
+      toolCall=call,options=[dict(optionId='go',name='Approve',kind='allow_once')])))
+  else:
+   update(dict(**call,sessionUpdate='tool_call',status='pending'))
+  return 'ignored'
  if agent=='antigravity' and data['user']=='startup':
   return '⚠ failed to construct executor: failed to resolve components: unknown component'
  if agent=='antigravity' and data['user'] in ['catalog','foreign','persistent']:
@@ -140,6 +153,34 @@ if agent=='grok' and '-p' in args:
   cfg=(home/'config.toml').read_text()
   ping(json.loads(cfg.split('args = ')[1].splitlines()[0]))
   assert '--max-turns' not in args
+  if data['user'] in ['worker-one','worker-two']:
+   import time
+   assert '--resume' not in args and not data.get('conversation')
+   Path(__file__).with_suffix('.'+data['user']).touch()
+   for _ in range(200):
+    if len(list(Path(__file__).parent.glob('grok.worker-*')))==2: break
+    time.sleep(.025)
+   else: raise AssertionError('serialized planners')
+   assert ping(endpoint,'worker_start',dict(projectKey=data['projects'][0]['key'],agent='auto',instruction=data['user']))['accepted']
+   out(dict(type='text',data='Assignment accepted'))
+   out(dict(type='end',stopReason='end_turn'))
+   sys.exit(0)
+  if data['user'].startswith('hold-alpha') or data['user']=='side-beta':
+   import time
+   assert '--resume' not in args
+   if data['user']=='hold-alpha':
+    out(dict(type='text',data='ALPHA-PENDING'))
+    time.sleep(20)
+    sys.exit(1)
+   if data['user']=='side-beta':
+    assert not data.get('conversation') and not data.get('attachments')
+    text='BETA-DONE'
+   else:
+    assert data['user'].endswith('only review') and not data.get('conversation')
+    text='ALPHA-UPDATED'
+   out(dict(type='text',data=text))
+   out(dict(type='end',stopReason='end_turn'))
+   sys.exit(0)
   if data['user'] in ['interrupted','draft-break','user-stop','deep-read','deep-action']:
    key=data['projects'][0]['key']
    first=ping(endpoint,'inspect_project',dict(projectKey=key,paths=[]))
@@ -258,7 +299,14 @@ async fn bot_drivers_use_private_sessions_and_complete_the_core_tool_loop() {
         );
         let mut cases = vec!["catalog", "block", "ask"];
         if provider == "antigravity" {
-            cases.extend(["startup", "foreign", "persistent"]);
+            test_plan(&core, root.path().to_str().unwrap()).await;
+            cases.extend([
+                "startup",
+                "foreign",
+                "persistent",
+                "status-check",
+                "status-permission",
+            ]);
         }
         for text in cases {
             if text != "catalog" && provider == "grok" {
@@ -300,6 +348,25 @@ async fn bot_drivers_use_private_sessions_and_complete_the_core_tool_loop() {
                     json!(["list_agents", "list_models"]),
                     "{provider}"
                 );
+            } else if matches!(text, "status-check" | "status-permission") {
+                let result = bot(
+                    &core,
+                    json!({"action":"mention_result",
+                    "requestId":inbox["items"][0]["data"]["requestId"]}),
+                )
+                .await
+                .unwrap();
+                assert_eq!(result["question"], text);
+                assert_eq!(result["pending"], false);
+                assert_eq!(
+                    result["response"]["text"], "Status from MCP evidence",
+                    "{response}"
+                );
+                assert_eq!(result["response"]["action"], false);
+                assert_eq!(response["tools"], json!(["list_workflows"]));
+                assert_eq!(response["inferences"], 2);
+                assert_eq!(response["recovered"], true);
+                assert!(response.get("dispatch").is_none());
             } else if text == "startup" {
                 assert_eq!(response["error"], "mcp_unavailable", "{response}");
                 assert!(response.get("text").is_none());
@@ -404,4 +471,105 @@ async fn bot_drivers_use_private_sessions_and_complete_the_core_tool_loop() {
         }
         assert!(core.bootstrap().await.unwrap().tasks.is_empty());
     }
+}
+
+#[tokio::test]
+async fn bot_overlapping_requests_can_be_supplemented_without_replaying_other_work() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("grok");
+    std::fs::write(&path, SCRIPT).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+    std::fs::write(path.with_extension("probe"), "").unwrap();
+    let driver = local_bot_driver("grok", path, "9.0.0".into(), None).await;
+    let store = Arc::new(SqliteStore::open_in_memory().unwrap());
+    let core = Arc::new(
+        Core::new(store.clone()).with_history_query_program(std::env::current_exe().unwrap()),
+    );
+    register(&core, store.as_ref(), driver).await;
+    let profile = json!({"name":"Milo","persona":"","systemPrompt":"","executor":executor("grok"),"model":"chosen","thinking":"low","learn":false,"recall":false});
+    bot(
+        &core,
+        json!({"action":"save","profile":profile,"version":0}),
+    )
+    .await
+    .unwrap();
+    let send = |text: &str| json!({"action":"send","requestId":agent_domain::CommandId::new(),"version":1,"text":text});
+    let first = send("hold-alpha");
+    bot(&core, first.clone()).await.unwrap();
+    for phase in 0..2 {
+        tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            loop {
+                let page = bot(&core, json!({"action":"inbox"})).await.unwrap();
+                assert_eq!(page["pending"], true, "{page}");
+                if page["stream"]["text"] == "ALPHA-PENDING"
+                    && (phase == 0 || page["items"][0]["data"]["response"]["text"] == "BETA-DONE")
+                {
+                    assert_eq!(page["activeRequests"], json!([first["requestId"]]));
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+            }
+        })
+        .await
+        .unwrap();
+        if phase == 0 {
+            assert!(
+                bot(
+                    &core,
+                    json!({"action":"reset","requestId":agent_domain::CommandId::new()})
+                )
+                .await
+                .is_err()
+            );
+            let mut other = send("side-beta");
+            other["independent"] = json!(true);
+            bot(&core, other).await.unwrap();
+        }
+    }
+    let mut update = send("only review");
+    update["supplementTo"] = first["requestId"].clone();
+    bot(&core, update.clone()).await.unwrap();
+    bot(&core, update.clone()).await.unwrap();
+    let page = wait_bot(&core).await;
+    assert_eq!(
+        page["items"][0]["data"]["response"]["text"], "ALPHA-UPDATED",
+        "{page}"
+    );
+    assert_eq!(page["items"][1]["data"]["text"], "only review");
+    assert_eq!(
+        page["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|e| e["event"] == "bot.reply")
+            .count(),
+        2
+    );
+    update["requestId"] = json!(agent_domain::CommandId::new());
+    assert!(bot(&core, update).await.is_err());
+
+    // Both real MCP listeners must be reachable before either planner
+    // submits its assignment. Each plan must launch its own workflow.
+    let project = tempfile::tempdir().unwrap();
+    test_plan(&core, project.path().to_str().unwrap()).await;
+    for text in ["worker-one", "worker-two"] {
+        let mut task = send(text);
+        task["independent"] = json!(true);
+        bot(&core, task).await.unwrap();
+    }
+    let page = wait_bot(&core).await;
+    let mut launched = std::collections::HashSet::new();
+    for item in page["items"].as_array().unwrap() {
+        let reply = &item["data"]["response"];
+        if reply["autoStart"] == true {
+            let id: WorkflowId = serde_json::from_value(reply["dispatch"]["id"].clone()).unwrap();
+            let workflow = core.workflow(&id).await.unwrap();
+            launched.insert(workflow.plan.nodes[0].instruction.clone());
+        }
+    }
+    assert_eq!(
+        launched,
+        ["worker-one".into(), "worker-two".into()].into(),
+        "{page}"
+    );
 }

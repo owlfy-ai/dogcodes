@@ -16,9 +16,53 @@ use std::sync::Arc;
 // persisted, replayed as chat history or inherited by a takeover.
 #[derive(Clone, Default)]
 pub(crate) struct BotTurn {
-    gate: Arc<tokio::sync::Mutex<()>>,
-    pub(super) resident: super::resident::Slot,
+    // Settings, thread changes and phone approvals are exclusive. Local
+    // messages can run concurrently without sharing an inference handle.
+    gate: Arc<tokio::sync::RwLock<()>>,
+    requests: Arc<tokio::sync::Mutex<Requests>>,
+}
+
+#[derive(Default)]
+struct Requests {
+    live: Vec<Active>,
+    resident: super::resident::Slot,
+}
+
+struct Active {
+    id: CommandId,
+    local: bool,
+    sealed: bool,
+    project: Option<ProjectId>,
+    workflow: Option<WorkflowId>,
+    text: String,
+    attachments: Vec<agent_domain::PromptAttachment>,
+    independent: bool,
     preview: std::sync::Weak<ReplyPreview>,
+    // Removing the entry drops this sender and retires the old inference.
+    _cancel: tokio::sync::oneshot::Sender<()>,
+}
+
+impl Active {
+    fn stream(&self, core: &Core) -> Option<Value> {
+        let preview = self.preview.upgrade()?;
+        let handoff = preview.handoff.get();
+        let active_tool = preview.tool.lock().expect("tool");
+        let buffer = preview.text.lock().expect("reply preview");
+        let (text, tool) = if let Some(name) = handoff {
+            (String::new(), Some(name.as_str()))
+        } else {
+            let tool = if buffer.reading_project {
+                Some("inspect_project")
+            } else {
+                active_tool.as_deref()
+            };
+            (buffer.snapshot(), tool)
+        };
+        Some(
+            json!({"requestId":preview.request_id,"revision":buffer.revision(),
+              "orchestrator":preview.provider,"tool":tool,"text":core.redactor.redact(text.trim()).text}),
+        )
+    }
 }
 
 #[derive(Default)]
@@ -47,6 +91,35 @@ impl ReplyPreview {
 }
 
 impl Core {
+    async fn bot_state(&self, owner: Option<&str>) -> Option<BotTurn> {
+        self.bot_turn
+            .lock()
+            .await
+            .get(&owner.map(str::to_owned))
+            .cloned()
+    }
+
+    // Serialize the first irreversible action with an incoming correction.
+    // Once sealed, a message can only be followed up, never replaced.
+    pub(super) async fn seal_bot_request(
+        &self,
+        owner: Option<&str>,
+        id: &CommandId,
+    ) -> Result<(), CoreError> {
+        let turn = self
+            .bot_state(owner)
+            .await
+            .ok_or_else(|| invalid("bot request ended"))?;
+        let mut requests = turn.requests.lock().await;
+        let active = requests
+            .live
+            .iter_mut()
+            .find(|a| &a.id == id)
+            .ok_or_else(|| invalid("bot request ended"))?;
+        active.sealed = true;
+        Ok(())
+    }
+
     pub(super) async fn preview_reply(
         &self,
         (owner, id): (Option<&str>, &CommandId),
@@ -65,13 +138,16 @@ impl Core {
             ),
             ..ReplyPreview::observed()
         });
-        if let Some(turn) = self
-            .bot_turn
-            .lock()
-            .await
-            .get_mut(&owner.map(str::to_owned))
+        if let Some(turn) = self.bot_state(owner).await
+            && let Some(active) = turn
+                .requests
+                .lock()
+                .await
+                .live
+                .iter_mut()
+                .find(|a| &a.id == id)
         {
-            turn.preview = Arc::downgrade(&preview);
+            active.preview = Arc::downgrade(&preview);
         }
         preview
     }
@@ -179,6 +255,9 @@ pub enum BotCall {
         version: u64,
         profile: BotProfile,
     },
+    MentionResult {
+        request_id: CommandId,
+    },
     WaitReply {
         request_id: CommandId,
         revision: u64,
@@ -193,6 +272,10 @@ pub enum BotCall {
         project_id: Option<ProjectId>,
         workflow_id: Option<WorkflowId>,
         text: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        supplement_to: Option<CommandId>,
+        #[serde(default)]
+        independent: bool,
         /// Copies kept by this app. Only the local user can attach files.
         #[serde(default)]
         attachments: Vec<agent_domain::PromptAttachment>,
@@ -285,6 +368,16 @@ impl Core {
         if !matches!(actor, ActorRef::PairedDevice(_)) {
             return Err(invalid("paired device required"));
         }
+        self.bot_request_event(owner, actor, request, kind).await
+    }
+
+    async fn bot_request_event(
+        &self,
+        owner: Option<&str>,
+        actor: &ActorRef,
+        request: &CommandId,
+        kind: &str,
+    ) -> Result<Option<EventEnvelope>, CoreError> {
         let key = scoped(&format!("bot:{kind}:{request}"), owner);
         let Some(receipt) = self.repository.command_ack(&key).await? else {
             return Ok(None);
@@ -307,7 +400,8 @@ impl Core {
                 e.sequence == seq
                     && e.event_type == expected
                     && e.stream.stream_id == scoped(CHAT, owner)
-                    && e.payload["author"] == json!(actor)
+                    && (e.payload["author"] == json!(actor)
+                        || (*actor == ActorRef::LocalUser && e.payload.get("author").is_none()))
                     && e.payload["requestId"] == json!(request)
             })
             .ok_or_else(|| invalid("event unavailable"))?;
@@ -339,6 +433,8 @@ impl Core {
                 version,
                 text,
                 attachments: vec![],
+                supplement_to: None,
+                independent: false,
                 project_id: None,
                 workflow_id: None,
             },
@@ -367,7 +463,7 @@ impl Core {
             .lock()
             .await
             .get(&owner.map(str::to_owned))
-            .is_some_and(|turn| turn.gate.try_lock().is_err());
+            .is_some_and(|turn| turn.gate.try_write().is_err());
         let reply = self
             .paired_bot_event(owner, actor, request, "reply")
             .await?;
@@ -434,7 +530,7 @@ impl Core {
             .or_default()
             .gate
             .clone();
-        let _guard = lock.lock().await;
+        let _guard = lock.write().await;
         let mut cursor = ev.sequence;
         loop {
             let page = self
@@ -752,7 +848,7 @@ impl Core {
         match request {
             BotCall::ImportTemplate { .. } => unreachable!(),
             BotCall::ExportTemplate {} | BotCall::Library {} => {
-                let _guard = turn.try_lock().map_err(|_| invalid("bot busy"))?;
+                let _guard = turn.try_write().map_err(|_| invalid("bot busy"))?;
                 let (_, profile) = self.bot_profile(owner).await?;
                 let home = self.bot_home(&profile).await?;
                 if matches!(request, BotCall::Library {}) {
@@ -764,7 +860,7 @@ impl Core {
                 Ok(home.template(&profile))
             }
             BotCall::StartDirectory { request_id } => {
-                let _guard = turn.try_lock().map_err(|_| invalid("bot busy"))?;
+                let _guard = turn.try_write().map_err(|_| invalid("bot busy"))?;
                 Box::pin(self.start_directory(owner, origin.actor, request_id)).await
             }
             BotCall::Runtimes {} => {
@@ -773,7 +869,7 @@ impl Core {
             }
             BotCall::VoiceVocabulary {} => Ok(json!(self.voice_vocabulary(owner).await)),
             BotCall::Home {} => {
-                let _guard = turn.try_lock().map_err(|_| invalid("bot busy"))?;
+                let _guard = turn.try_write().map_err(|_| invalid("bot busy"))?;
                 let (_, profile) = self.bot_profile(owner).await?;
                 let home = self.bot_home(&profile).await?;
                 Ok(json!({"folder":home.folder,"documents":home.docs.keys().collect::<Vec<_>>()}))
@@ -787,8 +883,8 @@ impl Core {
                 mut profile,
             } => {
                 profile.bot_id = bot_id.clone();
-                let _guard = turn.try_lock().map_err(|_| invalid("bot busy"))?;
-                state.resident.clear();
+                let _guard = turn.try_write().map_err(|_| invalid("bot busy"))?;
+                state.requests.lock().await.resident.clear();
                 if profile.avatar.is_some_and(|id| id > LAST_BOT_AVATAR)
                     || profile.disabled_skills.len() > 256
                     || profile.disabled_skills.iter().any(|n| {
@@ -843,14 +939,55 @@ impl Core {
                 let _ = self.bot_home(&profile).await;
                 Ok(json!({"version":version,"profile":profile}))
             }
+            BotCall::MentionResult { request_id } => {
+                if *actor != ActorRef::LocalUser || origin.lan {
+                    return Err(invalid("local Bot exchange required"));
+                }
+                let question = self
+                    .bot_request_event(owner, actor, &request_id, "send")
+                    .await?
+                    .ok_or_else(|| invalid("unknown question"))?;
+                // Sample this request before reading its durable reply. Other
+                // active turns on the same Bot do not imply this one is running.
+                let (pending, stream) = {
+                    let requests = state.requests.lock().await;
+                    let active = requests.live.iter().find(|a| a.local && a.id == request_id);
+                    (active.is_some(), active.and_then(|a| a.stream(self)))
+                };
+                let reply = self
+                    .bot_request_event(owner, actor, &request_id, "reply")
+                    .await?;
+                let response = reply.as_ref().map(|e| &e.payload["response"]);
+                let segments = self.repository.bot_chat_segments(owner).await?;
+                let index = segments.partition_point(|(start, _)| *start > question.sequence);
+                Ok(json!({
+                    "question": question.payload["text"],
+                    "sequence": question.sequence,
+                    "sent": question.occurred_at,
+                    "thread": segments.get(index).map_or(0, |s| s.1),
+                    "pending": pending && reply.is_none(),
+                    "stream": stream,
+                    "response": response.map(|r| json!({
+                        "text":r["text"], "error":r["error"], "orchestrator":r["orchestrator"],
+                        "reason":r["reason"], "agent":r["agent"], "model":r["model"],
+                        "action": r["dispatch"].is_object() || r["decision"].is_object()
+                            || r["remoteTask"].is_object() || r["memoryChange"].is_object()
+                            || r["saved"].is_object() || r["started"].is_string()
+                    }))
+                }))
+            }
             BotCall::WaitReply {
                 request_id,
                 revision,
             } => {
                 let watch = state
-                    .preview
-                    .upgrade()
-                    .filter(|p| p.request_id == request_id.as_str())
+                    .requests
+                    .lock()
+                    .await
+                    .live
+                    .iter()
+                    .find(|a| a.id == request_id)
+                    .and_then(|a| a.preview.upgrade())
                     .and_then(|p| p.text.lock().expect("reply preview").subscribe());
                 if let Some(mut watch) = watch {
                     let _ = tokio::time::timeout(
@@ -866,7 +1003,25 @@ impl Core {
                 // take the oldest unseen page to avoid gaps during a burst.
                 // Sample before reading events so a reply committed during
                 // the read never looks like an interrupted turn.
-                let pending = turn.try_lock().is_err();
+                let (pending, active, streams) = {
+                    let requests = state.requests.lock().await;
+                    let active = requests
+                        .live
+                        .iter()
+                        .filter(|a| a.local && !a.sealed)
+                        .map(|a| &a.id)
+                        .collect::<Vec<_>>();
+                    let streams = if before.is_none() {
+                        requests
+                            .live
+                            .iter()
+                            .filter_map(|a| a.stream(self))
+                            .collect()
+                    } else {
+                        Vec::<Value>::new()
+                    };
+                    (!requests.live.is_empty(), json!(active), streams)
+                };
                 let after = after.filter(|&n| n > 0);
                 if before.is_some() && after.is_some() {
                     return Err(invalid("ambiguous bot cursor"));
@@ -909,29 +1064,14 @@ impl Core {
                     items.push(item);
                 }
                 let mut page = json!({"cursor":cursor,"pending":pending,"items":items,"more":more});
-                if pending
-                    && before.is_none()
-                    && let Some(preview) = state.preview.upgrade()
-                {
-                    let handoff = preview.handoff.get();
-                    let active_tool = preview.tool.lock().expect("tool");
-                    let buffer = preview.text.lock().expect("reply preview");
-                    let (text, tool) = if let Some(name) = handoff {
-                        (String::new(), Some(name.as_str()))
-                    } else {
-                        let tool = if buffer.reading_project {
-                            Some("inspect_project")
-                        } else {
-                            active_tool.as_deref()
-                        };
-                        (buffer.snapshot(), tool)
-                    };
-                    page["stream"] = json!({
-                        "requestId":preview.request_id,"revision":buffer.revision(),
-                        "orchestrator":preview.provider,
-                        "tool":tool,
-                        "text":self.redactor.redact(text.trim()).text,
-                    });
+                if before.is_none() {
+                    page["activeRequests"] = active;
+                    if let Some(latest) = streams.last() {
+                        page["stream"] = latest.clone();
+                        if streams.len() > 1 {
+                            page["streams"] = Value::Array(streams);
+                        }
+                    }
                 }
                 // A busy background job can fill the first page. Hydrate the
                 // active chat separately without moving the scrollback cursor.
@@ -962,8 +1102,8 @@ impl Core {
                 Ok(page)
             }
             BotCall::ResumeChat { request_id, thread } => {
-                let _guard = turn.try_lock().map_err(|_| invalid("bot busy"))?;
-                state.resident.clear();
+                let _guard = turn.try_write().map_err(|_| invalid("bot busy"))?;
+                state.requests.lock().await.resident.clear();
                 if thread != 0
                     && !self
                         .repository
@@ -984,8 +1124,8 @@ impl Core {
                 Ok(Value::Null)
             }
             BotCall::Reset { request_id } => {
-                let _guard = turn.try_lock().map_err(|_| invalid("bot busy"))?;
-                state.resident.clear();
+                let _guard = turn.try_write().map_err(|_| invalid("bot busy"))?;
+                state.requests.lock().await.resident.clear();
                 self.append_bot(
                     owner,
                     "bot.reset",
@@ -1002,9 +1142,17 @@ impl Core {
                 project_id,
                 workflow_id,
                 text,
-                attachments,
+                mut attachments,
+                supplement_to,
+                mut independent,
             } => {
-                let text = text.trim().to_owned();
+                let local = actor == &ActorRef::LocalUser && !origin.lan;
+                if (!local && (independent || supplement_to.is_some()))
+                    || (independent && (supplement_to.is_some() || workflow_id.is_some()))
+                {
+                    return Err(invalid("invalid bot message scope"));
+                }
+                let mut text = text.trim().to_owned();
                 if attachments.is_empty() || !text.is_empty() {
                     self.check_bot_text(&text)?;
                 }
@@ -1021,18 +1169,47 @@ impl Core {
                 if actor != &ActorRef::LocalUser {
                     payload["author"] = json!(actor);
                 }
+                if let Some(target) = &supplement_to {
+                    payload["supplementTo"] = json!(target);
+                }
+                if independent {
+                    payload["independent"] = json!(true);
+                }
                 let key = format!("bot:send:{request_id}");
                 if let Some(ack) = self.repository.command_ack(&scoped(&key, owner)).await? {
                     command_identity::verify(&ack, &fingerprint(&payload))?;
                     return Ok(json!({"requestId":request_id}));
                 }
                 super::attachments::validate(&attachments).await?;
-                let guard = turn
-                    .clone()
-                    .try_lock_owned()
-                    .map_err(|_| invalid("bot busy"))?;
-                if actor != &ActorRef::LocalUser {
-                    state.resident.clear();
+                let guard = turn.try_read_owned().map_err(|_| invalid("bot busy"))?;
+                let mut requests = state.requests.lock().await;
+                if let Some(ack) = self.repository.command_ack(&scoped(&key, owner)).await? {
+                    command_identity::verify(&ack, &fingerprint(&payload))?;
+                    return Ok(json!({"requestId":request_id}));
+                }
+                if requests.live.iter().any(|a| !local || !a.local) {
+                    return Err(invalid("bot busy"));
+                }
+                if let Some(target) = &supplement_to {
+                    let prior = requests
+                        .live
+                        .iter()
+                        .find(|a| {
+                            a.id == *target
+                                && !a.sealed
+                                && a.project == project_id
+                                && a.workflow == workflow_id
+                        })
+                        .ok_or_else(|| invalid("bot request ended"))?;
+                    text = format!("{}\n\n[用户补充，以最新说明为准]\n{}", prior.text, text);
+                    self.check_bot_text(&text)?;
+                    let mut files = prior.attachments.clone();
+                    files.append(&mut attachments);
+                    super::attachments::validate(&files).await?;
+                    attachments = files;
+                    independent = prior.independent;
+                } else if !requests.live.is_empty() {
+                    independent = true;
                 }
                 let (current, profile) = self.bot_profile(owner).await?;
                 if version != current || (current == 0 && owner.is_some()) {
@@ -1061,20 +1238,52 @@ impl Core {
                     .append_bot(owner, "bot.user", key, payload, None)
                     .await?
                 {
+                    // Accept the new text durably before invalidating a previous
+                    // inference. Never cancel an already dispatched workflow.
+                    if let Some(target) = &supplement_to {
+                        requests.live.retain(|a| a.id != *target);
+                    }
+                    if !local || independent || supplement_to.is_some() || !requests.live.is_empty()
+                    {
+                        requests.resident.clear();
+                        requests.resident = super::resident::Slot::default();
+                    }
+                    let resident = (local && !independent && requests.live.is_empty())
+                        .then(|| requests.resident.clone());
+                    let (cancel, cancelled) = tokio::sync::oneshot::channel();
+                    requests.live.push(Active {
+                        id: request_id.clone(),
+                        local,
+                        sealed: false,
+                        project: project_id.clone(),
+                        workflow: workflow.as_ref().map(|w| w.id.clone()),
+                        text: text.clone(),
+                        attachments: attachments.clone(),
+                        independent,
+                        preview: std::sync::Weak::new(),
+                        _cancel: cancel,
+                    });
+                    drop(requests);
                     let core = self.clone();
                     let request_id = request_id.clone();
                     tokio::spawn(async move {
                         let _guard = guard;
-                        let result = core
-                            .bot_answer(
-                                &profile,
-                                project_id.as_ref(),
-                                workflow.as_ref(),
-                                (&text, attachments),
-                                &request_id,
-                                &origin,
-                            )
-                            .await;
+                        let result = tokio::select! {
+                            biased;
+                            _ = cancelled => return,
+                            result = Box::pin(core.bot_answer(
+                                &profile,project_id.as_ref(),workflow.as_ref(),
+                                (&text, attachments, independent, resident), &request_id, &origin,
+                            )) => result,
+                        };
+                        // The gate here also fences an inference that finishes
+                        // in the same instant as its replacement is accepted.
+                        let mut requests = state.requests.lock().await;
+                        let Some(index) = requests.live.iter().position(|a| a.id == request_id)
+                        else {
+                            return;
+                        };
+                        requests.live[index].sealed = true;
                         let mut response = match result {
                             Ok(answer) => answer,
                             Err(_) => json!({"error":"unavailable"}),
@@ -1089,18 +1298,38 @@ impl Core {
                             response["autoStart"] = json!(true);
                         }
                         let dispatch = start.then(|| response["dispatch"].clone());
-                        let saved=core.append_bot(profile.bot_id.as_deref(),"bot.reply",format!("bot:reply:{request_id}"),
-                            json!({"requestId":request_id,"author":origin.actor,"profileVersion":version,"name":profile.name,"projectId":project_id,"workflowId":workflow.map(|w|w.id),"response":response}),None).await;
-                        // Only a stored plan may run. A refused start leaves the
-                        // reply without a task, and the chat offers it again.
-                        if let (Ok(true), Some(dispatch)) = (saved, dispatch) {
-                            let _ = Box::pin(core.start_reply(
-                                profile.bot_id.as_deref(),
-                                &request_id,
-                                &dispatch,
-                            ))
-                            .await;
+                        let mut payload = json!({
+                            "requestId":request_id, "author":origin.actor, "profileVersion":version,
+                            "name":profile.name, "projectId":project_id, "workflowId":workflow.map(|w|w.id),
+                            "response":response
+                        });
+                        if supplement_to.is_some() {
+                            payload["effectiveRequest"] = json!(text);
                         }
+                        let saved = core
+                            .append_bot(
+                                profile.bot_id.as_deref(),
+                                "bot.reply",
+                                format!("bot:reply:{request_id}"),
+                                payload,
+                                None,
+                            )
+                            .await;
+                        // Directory registration requires the latest durable reply.
+                        // Other starts may take time checking permissions and drivers:
+                        // let unrelated messages through during that work.
+                        if let (Ok(true), Some(dispatch)) = (saved, dispatch) {
+                            let launch =
+                                core.start_reply(profile.bot_id.as_deref(), &request_id, &dispatch);
+                            if dispatch["directory"].is_object() {
+                                let _ = Box::pin(launch).await;
+                            } else {
+                                drop(requests);
+                                let _ = Box::pin(launch).await;
+                                requests = state.requests.lock().await;
+                            }
+                        }
+                        requests.live.retain(|a| a.id != request_id);
                     });
                 }
                 Ok(json!({"requestId":request_id}))
@@ -1176,7 +1405,12 @@ impl Core {
         profile: &BotProfile,
         scope: Option<&ProjectId>,
         workflow: Option<&Workflow>,
-        (text, mut attachments): (&str, Vec<agent_domain::PromptAttachment>),
+        (text, mut attachments, independent, resident): (
+            &str,
+            Vec<agent_domain::PromptAttachment>,
+            bool,
+            Option<super::resident::Slot>,
+        ),
         request: &CommandId,
         origin: &BotOrigin,
     ) -> Result<Value, CoreError> {
@@ -1219,6 +1453,8 @@ impl Core {
             else {
                 return Ok(json!({"error":"not_saved"}));
             };
+            self.seal_bot_request(profile.bot_id.as_deref(), request)
+                .await?;
             let project_id = if global { None } else { scope.cloned() };
             let id = if let Some(existing) = notes.iter().find(|n| {
                 n.project_id == project_id && n.kind == MemoryKind::Note && n.text == fact
@@ -1292,11 +1528,26 @@ impl Core {
         } else {
             super::home::Home::default()
         };
-        let mut events = if origin.lan {
+        let mut events = if origin.lan || independent {
             vec![]
         } else {
             self.chat_context(profile.bot_id.as_deref()).await?
         };
+        // A correction uses history as of the original request. Never import
+        // another task's replies or attachments that arrived in the meantime.
+        let mut anchor = request.as_str();
+        let mut before = events.len();
+        for (index, event) in events.iter().enumerate() {
+            if event.event_type == "bot.user" && event.payload["requestId"] == anchor {
+                if let Some(previous) = event.payload["supplementTo"].as_str() {
+                    anchor = previous;
+                } else {
+                    before = index + 1;
+                    break;
+                }
+            }
+        }
+        events.drain(..before);
         let revision = home.revision();
         let mut returns = Vec::new();
         // Resolve by the initiating reply in this conversation, not by the
@@ -1413,6 +1664,8 @@ impl Core {
             super::mcp::PLAN
         );
         let turn = super::tools::Turn {
+            independent,
+            resident,
             returns,
             paired: actor != &ActorRef::LocalUser,
             previous_folder,
@@ -1498,11 +1751,11 @@ fn conversation(
             })
             && let Some(answer) = p["response"]["text"].as_str()
         {
-            replies.insert(id, answer);
+            replies.insert(id, (answer, p["effectiveRequest"].as_str()));
         } else if e.event_type == "bot.user"
-            && let Some(answer) = replies.remove(id)
+            && let Some((answer, combined)) = replies.remove(id)
         {
-            let pair = json!({"user":clip(p["text"].as_str().unwrap_or_default(),1600),"assistant":clip(answer,2400)});
+            let pair = json!({"user":clip(combined.or_else(||p["text"].as_str()).unwrap_or_default(),1600),"assistant":clip(answer,2400)});
             let bytes = pair.to_string().len();
             if bytes > budget || history.len() >= 12 {
                 break;

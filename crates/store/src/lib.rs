@@ -592,14 +592,15 @@ impl CoreRepository for SqliteStore {
         db.query_row(
             "WITH reply AS (
                 SELECT sequence, json_extract(payload_json,'$.requestId') AS request,
-                    json_extract(payload_json,'$.profileVersion') AS profile
+                    json_extract(payload_json,'$.profileVersion') AS profile,
+                    json_extract(payload_json,'$.effectiveRequest') AS effective
                 FROM events WHERE stream_type='system' AND stream_id=?1 AND event_type='bot.reply'
                   AND coalesce(json_extract(payload_json,'$.response.dispatch.id'),
                                json_extract(payload_json,'$.response.started'))=?2
                   AND (?3 IS NULL OR json_extract(payload_json,'$.response.wake.plan')=?3)
                 ORDER BY sequence DESC LIMIT 1
             )
-            SELECT r.profile,json_extract(u.payload_json,'$.text') FROM reply r JOIN events u
+            SELECT r.profile,coalesce(r.effective,json_extract(u.payload_json,'$.text')) FROM reply r JOIN events u
               ON u.stream_type='system' AND u.stream_id=?1 AND u.event_type='bot.user'
               AND u.sequence<r.sequence AND json_extract(u.payload_json,'$.requestId')=r.request
               AND json_extract(u.payload_json,'$.version')=r.profile

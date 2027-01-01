@@ -117,6 +117,38 @@ it("runs a named project agent, keeps the result in the origin and never switche
   expect(clear).toHaveBeenCalledOnce();
   expect(send).not.toHaveBeenCalled();
 });
+it("keeps an invited Bot on one request after a lost acknowledgement and quotes only visible turns", async () => {
+  const attempts: {requestId: string; text:string}[] = [];
+  ctx.client = { workflow: async (input:any) => {
+    if(input.type==="bots")return [{id:"guest",name:"Reviewer"}];
+    const req=input.call.request;
+    if(req.action==="profile")return {version:1};
+    if(req.action==="send"){
+      attempts.push(req);
+      if (attempts.length===1)throw new Error("Network");
+      return {};
+    }
+    throw Error(req.action);
+  }} as any;
+  ctx.timeline = [
+    {sequence:1, taskId:ctx.task, kind:"user_message", text:"Earlier question\n\n<dogcodes-context>\nprivate data\n</dogcodes-context>"},
+    {sequence:2, taskId:ctx.task, kind:"tool_call", text:"private tool"},
+    {sequence:3, taskId:"tsk_elsewhere", kind:"user_message", text:"private chat"},
+    {sequence:4, taskId:ctx.task, kind:"assistant_message", text:"Earlier answer"},
+  ] as any;
+  const guest = bind({kind:"bot",id:"guest"},"Reviewer");
+  await expect(deliver(guest)).rejects.toThrow();
+  expect(jobs(ctx.scope)).toEqual([]);
+  await deliver(guest);
+  expect(attempts).toHaveLength(2);
+  expect(attempts[1].requestId).toBe(attempts[0].requestId);
+  expect(attempts[1].text).toContain("Earlier question");
+  expect(attempts[1].text).toContain("Earlier answer");
+  expect(attempts[1].text).not.toContain("private");
+  expect(jobs(ctx.scope)).toHaveLength(1);
+  expect(send).not.toHaveBeenCalled();
+});
+
 it("reuses the remote operation ID when retrying a lost acknowledgement", async () => {
   const info = { Project: { agents: ["codex"] } };
   vi.mocked(lanCall)

@@ -25,6 +25,9 @@ export type Context = {
   client?: CoreClient;
   hub?: CoreClient;
   bot?: boolean;
+  botId?: string | null;
+  botAfter?: number;
+  botName?: string;
   hasAttachments?: boolean;
   agents: { executor: ExecutorRef; detail?: string | null }[];
   current?: ExecutorRef | null;
@@ -35,7 +38,7 @@ export type Context = {
   switchAgent?: (executor: ExecutorRef) => void;
   onFork?: (id: TaskId) => void | Promise<void>;
   memory?: () => void;
-  botMessages?: { id: string; text: string }[];
+  botMessages?: { id: string; text: string; role?: string; projectId?: string }[];
 };
 export type Env = Context & { lan: ReturnType<typeof useLan> };
 export type Skill = { root: number; name: string; description: string; path: string; source: string; version: string };
@@ -173,7 +176,9 @@ export function fileEntry(ctx: Context, file: Match): Entry {
 export async function bots(ctx: Context): Promise<Entry[]> {
   const hub = ctx.hub ?? ctx.client;
   const rows = await hub?.workflow?.<{ id: string | null; name: string }[]>({ type: "bots" });
-  return (rows ?? []).map((b) => ({ category: "bot", label: b.name, hint: phrase.askBot(), ref: { kind: "bot", id: b.id } }));
+  return (rows ?? [])
+    .filter((b) => !ctx.bot || b.id !== (ctx.botId ?? null))
+    .map((b) => ({ category: "bot", label: b.name, hint: phrase.askBot(), ref: { kind: "bot", id: b.id } }));
 }
 export function order(rows: Entry[], term: string, recent: string[] = []) {
   const weighted = rows

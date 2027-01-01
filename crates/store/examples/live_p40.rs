@@ -1,6 +1,9 @@
 //! P40. Paid opt-in, isolated projects with no Git remotes.
 //! `cargo run --locked -p agent-store --example live_p40 -- --run concurrent`
 //! `cargo run --locked -p agent-store --example live_p40 -- --run linked`
+//! `cargo run --locked -p agent-store --example live_p40 -- --run interleave`
+#[path = "support/interleave.rs"]
+mod interleave;
 #[path = "support/bot_fixture.rs"]
 mod bot_fixture;
 #[path = "support/public_project.rs"]
@@ -207,14 +210,14 @@ async fn main() -> Result<(), Error> {
             if flag == "--run"
                 && matches!(
                     case.as_str(),
-                    "linked" | "concurrent" | "session" | "worker" | "lead"
+                    "linked" | "interleave" | "concurrent" | "session" | "worker" | "lead"
                 ) =>
         {
             case == "linked"
         }
         _ => {
             return Err(
-                "pass --run linked, concurrent, worker, lead or session to spend real model quota"
+                "pass --run linked, concurrent, interleave, worker, lead or session to spend real model quota"
                     .into(),
             );
         }
@@ -231,6 +234,9 @@ async fn main() -> Result<(), Error> {
             .with_conversation_drafts(root.join("drafts")),
     );
     let codex = register(&core, "codex").await?;
+    if std::env::args().nth(2).as_deref() == Some("interleave") {
+        return tokio::time::timeout(Duration::from_mins(6), interleave::run(&core, codex, &root)).await?;
+    }
     register(&core, "claude-code").await?;
     let service = Fixture::create(&core, &root, "DownloadService").await?;
     let client = Fixture::create(&core, &root, "DownloadClient").await?;

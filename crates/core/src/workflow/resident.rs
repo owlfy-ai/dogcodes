@@ -1,5 +1,5 @@
-//! One local chat owns one native planning handle. The Bot turn gate
-//! serializes checkout. An idle endpoint never serves or queues RPCs.
+//! Sequential turns may reuse the chat's native planning handle. Concurrent
+//! requests isolate their sessions. Idle endpoints never serve or queue RPCs.
 use super::{bot::fingerprint, runtime::OrchestratorRuntime, tools::Turn};
 use crate::auxiliary_session::Session;
 use serde_json::json;

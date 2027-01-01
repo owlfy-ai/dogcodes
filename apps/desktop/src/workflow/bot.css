@@ -370,3 +370,23 @@
   flex-shrink: 1;
 }
 .br-synthesis { margin-top: 12px; overflow-wrap: anywhere; }
+.bot-routing {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 16px 8px;
+}
+.bot-routing .bot-topic { max-width: 70%; }
+.bot-routing .bot-icon { transform: rotate(90deg); width: 13px; height: 13px; flex: none; }
+.bot-parallel,
+.bot-routing button {
+  border: 0;
+  background: transparent;
+  font-size: .9em;
+  color: var(--muted);
+  cursor: pointer;
+}
+.bot-parallel { flex: none; padding: 3px 0; }
+.bot-parallel:hover,
+.bot-routing button:hover { color: inherit; }

@@ -1,7 +1,7 @@
 import { recordWorkspacePath } from "../recentWorkspaceFiles";
 import { DraftReplies } from "./LanReply";
 import { LoadingStatus } from "../LoadingStatus";
-import { BotResult } from "./BotCall";
+import { hasBotHistory, restoreBotCard, sharedPrompt } from "./BotCall";
 import { Consultations } from "./Consultations";
 
 import type { ExecutorRef } from "@dogcodes/protocol";
@@ -86,6 +86,7 @@ export function ComposerForm({
 }: FormProps) {
   const ctx: Env = { ...context, lan: useLan() };
   const scope = identity(ctx);
+  useEffect(() => restoreBotCard(ctx), [scope, ctx.client]);
   const form = useRef<HTMLFormElement>(null);
   const ownInput = useRef<HTMLElement>(null);
   const input = inputRef ?? ownInput;
@@ -463,6 +464,7 @@ export function ComposerForm({
       });
     } else if (command && Object.hasOwn(commands(), command.name)) dispatch(command.name as Command, command.args);
     else if (tokens.length) void guard(() => sendMentions(draft, selected, delivery));
+    else if (draft.trim() && hasBotHistory(ctx)) void guard(async () => delivery.send(await sharedPrompt(ctx, draft.trim())));
     else submit(event);
   }
   const dismiss = () => {
@@ -579,11 +581,10 @@ export function ComposerForm({
     <>
       <form className={ctx.bot ? "bot-composer composer" : "composer"} ref={form} onSubmit={onSubmit}>
         {before}
-        {(ctx.bot || (ctx.remote && !ctx.task)) && <DraftReplies scope={ctx.scope} />}
+        {ctx.remote && !ctx.task && <DraftReplies scope={ctx.scope} />}
         {busy && selected.some((b) => b.ref.kind === "machine" || b.ref.kind === "remoteBot" || b.ref.kind === "peer") && (
           <LoadingStatus>{phrase.contacting()}</LoadingStatus>
         )}
-        <BotResult key={"bot" + scope} ctx={ctx} insert={(answer) => put([draft, answer].filter(Boolean).join("\n"))} />
         {ctx.task && <Consultations key={scope} ctx={ctx} draft={draft} edit={edit} />}
         {selected.length ? (
           <InlinePrompt

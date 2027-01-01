@@ -339,3 +339,17 @@
 }
 .lan-reply button:hover { text-decoration: underline; }
 .lan-draft-replies { max-height: 32vh; overflow: auto; text-align: left; }
+
+.bot-exchange .mention-author {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  flex-shrink: 1;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  font-weight: 500;
+  color: inherit;
+}
+.bot-exchange [role="alert"] button { text-decoration: underline; }
+.bot-exchange .bot-reply { margin-top: 16px; }

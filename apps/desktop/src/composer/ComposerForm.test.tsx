@@ -8,7 +8,9 @@ import { readEditor, setCaret } from "./InlinePrompt";
 import { ComposerForm } from "./ComposerForm";
 import { useLan } from "../LanProjects";
 import { lanCall } from "../lanApi";
-import { type Context } from "./context";
+import { MentionReply } from "./BotCall";
+import { useJobs } from "./mentionJobs";
+import { identity, type Context } from "./context";
 import { setGlobalResolvedLanguage } from "../i18n";
 vi.mock("@tauri-apps/api/core", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@tauri-apps/api/core")>()),
@@ -47,14 +49,19 @@ const flush = () =>
 function Fixture({ context }: { context: Context }) {
   const [draft, edit] = useState("");
   return (
-    <ComposerForm draft={draft} edit={edit} context={context} submit={submit}>
-      <button type="button" className="composer-model-trigger" onClick={picker}>
-        model
-      </button>
-      <button type="submit" className="send">
-        send
-      </button>
-    </ComposerForm>
+    <>
+      {useJobs(context.scope).map((job) => (
+        <MentionReply key={job.operation} job={job} client={context.client} origin={context.scope} />
+      ))}
+      <ComposerForm draft={draft} edit={edit} context={context} submit={submit}>
+        <button type="button" className="composer-model-trigger" onClick={picker}>
+          model
+        </button>
+        <button type="submit" className="send">
+          send
+        </button>
+      </ComposerForm>
+    </>
   );
 }
 beforeEach(async () => {
@@ -259,10 +266,8 @@ it("only notifies an explicitly requested Bot and correlates the reply to the sa
       sent.push(call.request.requestId);
       return {};
     }
-    return {
-      cursor: 1,
-      items: sent.map((requestId) => ({ event: "bot.reply", data: { requestId, response: { text: "Verified reply" } } })),
-    };
+    expect(call.request).toEqual({ action: "mention_result", requestId: sent[0] });
+    return { question: "please check", sequence: 7, thread: 0, pending: false, response: { text: "Verified reply" } };
   });
   vi.mocked(invoke).mockResolvedValue({ files: [] });
   await act(async () => root.render(<Fixture context={{ ...ctx, client: { workflow } as any }} />));
@@ -274,9 +279,64 @@ it("only notifies an explicitly requested Bot and correlates the reply to the sa
   expect(document.querySelector("dialog")).toBeNull();
   expect(sent).toHaveLength(1);
   await flush();
-  await click(".composer-results button");
-  expect(document.querySelector("dialog")?.textContent).toContain("Verified reply");
+  expect(container.querySelector(".composer-results")).toBeNull();
+  expect(container.querySelector(".bot-exchange")?.textContent).toContain("Verified reply");
   expect(submit).not.toHaveBeenCalled();
+  await type("follow up");
+  await click(".send");
+  expect(submit).toHaveBeenCalledWith(
+    expect.anything(),
+    expect.stringMatching(/^follow up[\s\S]*Verified reply/),
+    undefined
+  );
+  expect(sent).toHaveLength(1);
+  expect(JSON.stringify(localStorage)).not.toContain("Verified reply");
+});
+
+it("restores an old Bot card without resending, retries in place and routes follow-ups back to the host", async () => {
+  const sent: string[] = [];
+  const workflow = vi.fn(async (input: any) => {
+    const r = input.call.request;
+    expect(input.botId).toBe("guest");
+    if (r.action === "profile") return { version: 8 };
+    if (r.action === "send") {
+      expect(r.text).toBe("Status?");
+      sent.push(r.requestId);
+      return {};
+    }
+    expect(r.action).toBe("mention_result");
+    return {
+      question: "Status?",
+      sequence: 7,
+      thread: 4,
+      pending: false,
+      response: r.requestId === "cmd_old" ? { error: "unavailable" } : { text: "Ready" },
+    };
+  });
+  const context = { ...ctx, task: null, bot: true, botId: "host", scope: "bot:host:0:", client: { workflow } as any };
+  localStorage.setItem(
+    "dogcodes.botCall." + identity({ ...context, scope: "bot:host:0:prj_1" }),
+    JSON.stringify({ id: "cmd_old", bot: "guest", label: "Guest" })
+  );
+  await act(async () => root.render(<Fixture context={context} />));
+  expect(sent).toHaveLength(0);
+  expect(container.querySelector(".bot-user")?.textContent).toContain("@Guest Status?");
+  expect(container.querySelector(".bot-exchange [role=alert]")?.textContent).not.toContain("unavailable");
+  await click(".bot-exchange [role=alert] button");
+  expect(sent).toHaveLength(1);
+  expect(sent[0]).not.toBe("cmd_old");
+  expect(container.querySelectorAll(".bot-exchange")).toHaveLength(1);
+  expect(container.querySelector(".bot-reply")?.textContent).toContain("Ready");
+  const show = vi.fn();
+  window.addEventListener("dogcodes:open-bot-exchange", show, { once: true });
+  await click(".mention-author");
+  expect(show.mock.calls[0][0].detail).toMatchObject({ botId: "guest", thread: 4, sequence: 7 });
+  await type("summarize");
+  await click(".send");
+  expect(submit).toHaveBeenCalledWith(expect.anything(), expect.stringContaining("Ready"), undefined);
+  expect(sent).toHaveLength(1);
+  await act(async () => root.render(<Fixture context={{ ...context, scope: "bot:host:8:prj_1" }} />));
+  expect(container.querySelector(".bot-exchange")).toBeNull();
 });
 
 it("appends delayed results without moving or reselecting an existing suggestion", async () => {
@@ -355,7 +415,9 @@ it("keeps plain-text paste, IME, multiline and clipboard edits independent of re
 it("keeps matching files mounted and highlighted through debounce, slow reads and out-of-order results", async () => {
   const file = (path: string) => ({ root: 0, path, directory: false });
   const pending = new Map<string, (result: unknown) => void>();
-  vi.mocked(invoke).mockImplementation((_name, args: any) => new Promise((done) => pending.set(args.query.action.query, done)));
+  vi.mocked(invoke).mockImplementation(
+    (_name, args: any) => new Promise((done) => pending.set(args.query.action.query, done))
+  );
   const finish = (query: string, ...paths: string[]) => act(async () => pending.get(query)!({ files: paths.map(file) }));
   const options = () => Array.from(document.querySelectorAll('[role="option"]'));
   await type("@zz");
@@ -417,7 +479,9 @@ it("holds a non-matching page without allowing stale picks and clears it on no m
 });
 
 it("does not flash filtered files back into the list between rapid edits", async () => {
-  vi.mocked(invoke).mockResolvedValue({ files: ["zzone.ts", "zztwo.ts"].map((path) => ({ root: 0, path, directory: false })) });
+  vi.mocked(invoke).mockResolvedValue({
+    files: ["zzone.ts", "zztwo.ts"].map((path) => ({ root: 0, path, directory: false })),
+  });
   await type("@zz");
   await flush();
   const file = document.querySelector('[role="option"]');
@@ -617,7 +681,9 @@ it("does not send a selected native command when the provider changes or withdra
   vi.mocked(invoke).mockResolvedValue([]);
   await click(".send");
   expect(container.querySelector("[role=alert]")).toBeTruthy();
-  await act(async () => root.render(<Fixture context={{ ...ctx, current: { providerId: "other", installationId: null } }} />));
+  await act(async () =>
+    root.render(<Fixture context={{ ...ctx, current: { providerId: "other", installationId: null } }} />)
+  );
   vi.mocked(invoke).mockResolvedValue([{ name: "inspect", description: "other" }]);
   await click(".send");
   expect(value()).toBe("/inspect ");
