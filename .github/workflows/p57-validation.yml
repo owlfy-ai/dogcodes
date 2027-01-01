@@ -1,0 +1,25 @@
+name: DogCodes isolated download check
+on:
+  pull_request:
+    branches: ['codex/dogcodes-p57-base-UDuLBIGh']
+permissions:
+  contents: read
+jobs:
+  download:
+    name: chooseDownload returns null for missing Mac packages
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: node --test
+      - name: Missing packages must map to null
+        run: |
+          node --input-type=module <<'NODE'
+          import {chooseDownload} from './downloads.mjs';
+          import assert from 'node:assert/strict';
+          for (const macArch of ['intel','arm']) {
+            assert.equal(chooseDownload({}, {os:'mac',macArch}), null);
+          }
+          NODE
