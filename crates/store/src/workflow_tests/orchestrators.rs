@@ -528,6 +528,17 @@ async fn overlapping_requests(natural: bool) {
         .await
         .unwrap();
         if phase == 0 {
+            // Reading settings during a real pending turn must not alter the
+            // reply. Profile changes remain exclusive until it completes.
+            let library = bot(&core, json!({"action":"library"})).await.unwrap();
+            assert_eq!(library["skills"], json!([]));
+            let err = bot(
+                &core,
+                json!({"action":"save","profile":profile,"version":1}),
+            )
+            .await
+            .unwrap_err();
+            assert!(err.to_string().contains("bot replying"), "{err}");
             assert!(
                 bot(
                     &core,

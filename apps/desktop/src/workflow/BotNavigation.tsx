@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import type { CoreClient, ExecutorRef } from "@dogcodes/protocol";
 import { executorKey } from "../agentOptions";
@@ -103,6 +103,7 @@ export function BotEntry({ client, active, name, onName, selected, open, openCha
   const c = botCopy(resolvedLanguage);
   const preferences = useAgentPreferences();
   const [editing, setEditing] = useState<{ bot: Identity; settings: Settings }>();
+  const editorRequest = useMemo(() => botRequest(client, editing?.bot.id), [client, editing?.bot.id]);
   const [revision, refresh] = useState(0);
   useEffect(() => {
     const update = () => refresh(n => n + 1);
@@ -182,7 +183,7 @@ export function BotEntry({ client, active, name, onName, selected, open, openCha
         active={active && selected === bot.id} name={selected === bot.id ? name : bot.name}
         open={() => open(bot)} actions={() => actions(bot)} />)}
       {editing && <BotSettings key={editing.bot.id ?? "default"} client={client} initial={editing.settings}
-        request={botRequest(client, editing.bot.id)} onClose={() => setEditing(undefined)} />}
+        request={editorRequest} onClose={() => setEditing(undefined)} />}
     </section>
   );
 }

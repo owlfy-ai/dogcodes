@@ -19,6 +19,9 @@ pub(crate) struct BotTurn {
     // Settings, thread changes and phone approvals are exclusive. Local
     // messages can run concurrently without sharing an inference handle.
     gate: Arc<tokio::sync::RwLock<()>>,
+    // Opening the editor refreshes the skill library and may initialize home
+    // files. Serialize that with profile writes without occupying a chat turn.
+    documents: Arc<tokio::sync::Mutex<()>>,
     requests: Arc<tokio::sync::Mutex<Requests>>,
 }
 
@@ -884,10 +887,15 @@ impl Core {
         };
         match request {
             BotCall::ImportTemplate { .. } => unreachable!(),
-            BotCall::ExportTemplate {} | BotCall::Library {} => {
-                let _guard = turn.try_write().map_err(|_| invalid("bot busy"))?;
+            BotCall::ExportTemplate {} | BotCall::Library {} | BotCall::Home {} => {
+                let _documents = state.documents.lock().await;
                 let (_, profile) = self.bot_profile(owner).await?;
                 let home = self.bot_home(&profile).await?;
+                if matches!(request, BotCall::Home {}) {
+                    return Ok(
+                        json!({"folder":home.folder,"documents":home.docs.keys().collect::<Vec<_>>()}),
+                    );
+                }
                 if matches!(request, BotCall::Library {}) {
                     return Ok(json!({"skills":home.skills,"limited":home.limited}));
                 }
@@ -907,12 +915,6 @@ impl Core {
                 )
             }
             BotCall::VoiceVocabulary {} => Ok(json!(self.voice_vocabulary(owner).await)),
-            BotCall::Home {} => {
-                let _guard = turn.try_write().map_err(|_| invalid("bot busy"))?;
-                let (_, profile) = self.bot_profile(owner).await?;
-                let home = self.bot_home(&profile).await?;
-                Ok(json!({"folder":home.folder,"documents":home.docs.keys().collect::<Vec<_>>()}))
-            }
             BotCall::Profile {} => {
                 let (version, profile) = self.bot_profile(owner).await?;
                 Ok(json!({"version":version,"profile":profile}))
@@ -922,7 +924,18 @@ impl Core {
                 mut profile,
             } => {
                 profile.bot_id = bot_id.clone();
-                let _guard = turn.try_write().map_err(|_| invalid("bot busy"))?;
+                let _documents = state.documents.lock().await;
+                let _guard = turn.try_write().map_err(|_| {
+                    if state
+                        .requests
+                        .try_lock()
+                        .is_ok_and(|r| r.live.iter().any(|a| !a.sealed))
+                    {
+                        invalid("bot replying")
+                    } else {
+                        invalid("bot busy")
+                    }
+                })?;
                 state.requests.lock().await.resident.clear();
                 if profile.avatar.is_some_and(|id| id > LAST_BOT_AVATAR)
                     || profile.disabled_skills.len() > 256

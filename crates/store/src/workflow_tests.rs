@@ -1220,6 +1220,39 @@ async fn bot_chat_boundaries_survive_resume_and_reject_invalid_threads() {
 }
 
 #[tokio::test]
+async fn bot_editor_refreshes_do_not_block_each_other_or_saving() {
+    use serde_json::json;
+    let root = tempfile::tempdir().unwrap();
+    let core = Arc::new(
+        Core::new(Arc::new(SqliteStore::open_in_memory().unwrap()))
+            .with_conversation_drafts(root.path().join("scratch")),
+    );
+    let mut profile = bot(&core, json!({"action":"profile"})).await.unwrap()["profile"].clone();
+    profile["name"] = json!("New name");
+    let (first, second, saved, home) = tokio::join!(
+        bot(&core, json!({"action":"library"})),
+        bot(&core, json!({"action":"library"})),
+        bot(
+            &core,
+            json!({"action":"save","profile":profile,"version":0})
+        ),
+        bot(&core, json!({"action":"home"})),
+    );
+    assert_eq!(first.unwrap()["skills"], json!([]));
+    assert_eq!(second.unwrap()["skills"], json!([]));
+    assert_eq!(saved.unwrap()["version"], 1);
+    let folder = home.unwrap();
+    let path = std::path::Path::new(folder["folder"].as_str().unwrap()).join("bot.json");
+    let manifest: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    assert_eq!(manifest["name"], "New name");
+    assert_eq!(
+        bot(&core, json!({"action":"inbox"})).await.unwrap()["pending"],
+        false
+    );
+}
+
+#[tokio::test]
 async fn workflow_bot_templates_are_local_and_scoped_to_new_identities() {
     use serde_json::json;
     let root = tempfile::tempdir().unwrap();

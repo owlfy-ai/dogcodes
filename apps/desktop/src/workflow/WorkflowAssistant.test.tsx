@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, useState } from "react";
+import { act, StrictMode, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { webcrypto } from "node:crypto";
@@ -558,7 +558,7 @@ it("creates a named bot with defaults and a persisted portrait in one dialog", a
   // Permissions, takeover and memory keep their defaults until the bot's settings are opened.
   expect(document.querySelectorAll(".bot-settings :is(select, [role=switch])")).toHaveLength(0);
   expect(document.querySelectorAll(".bot-settings .composer-model-trigger")).toHaveLength(1);
-  expect(document.querySelector(".bot-settings")?.textContent).toContain("默认自主执行并开启记忆");
+  expect(document.querySelector(".bot-settings")?.textContent).not.toContain("默认自主执行并开启记忆");
   await enterText("   ", "[name=bot-name]");
   expect(submit.disabled).toBe(true);
   await enterText("  Atlas  ", "[name=bot-name]");
@@ -678,6 +678,41 @@ it("keeps one primary model picker and does not submit a picker search", async (
   expect(workflow).toHaveBeenLastCalledWith({type: "bot", request: {
     action: "save", version: 0, profile: expect.objectContaining({ takeover: "enabled" }),
   }});
+});
+
+it("keeps overlapping skill refreshes separate from actual Bot save errors", async () => {
+  const { client, workflow } = homeClient();
+  const api = workflow.getMockImplementation()!;
+  let reads = 0;
+  let failOld!: (e: unknown) => void;
+  workflow.mockImplementation(async call => {
+    const action = (call.request as {action: string}).action;
+    if (action === "library") {
+      reads++;
+      if (reads === 1) return new Promise((_, reject) => { failOld = reject; });
+      if (reads === 3) throw new Error("unavailable");
+    }
+    if (action === "save") throw new Error("bot replying");
+    return api(call);
+  });
+  await act(async () => root.render(<StrictMode>
+    <BotSettings initial={mockProfile} client={client} request={client.workflow!} onClose={vi.fn()} />
+  </StrictMode>));
+  expect(reads).toBe(1);
+  const focus = () => act(async () => { window.dispatchEvent(new Event("focus")); });
+  await focus();
+  await act(async () => failOld(new Error("bot busy")));
+  expect(document.querySelector("dialog [role=alert]")).toBeNull();
+  expect(document.querySelector(".be-warn")).toBeNull();
+  expect(document.querySelector(".be-template")?.textContent).toContain("review");
+  await click(document.querySelector("dialog button[type=submit]")!);
+  const saveMessage = () => document.querySelector("dialog [role=alert]")?.textContent;
+  expect(saveMessage()).toBe("Bot 正在回复，请在回复结束后保存。");
+  await focus();
+  expect(document.querySelector(".be-warn")?.textContent).toContain("技能列表");
+  await focus();
+  expect(document.querySelector(".be-warn")).toBeNull();
+  expect(saveMessage()).toBe("Bot 正在回复，请在回复结束后保存。");
 });
 
 it("withdraws cross-provider consent when switching agents is turned off", async () => {
@@ -1856,8 +1891,10 @@ it("offers each Bot's actions from its sidebar row without opening it", async ()
     return null;
   });
   const open = vi.fn(), openChat = vi.fn(), openMemory = vi.fn();
-  await act(async () => root.render(<BotEntry client={{ workflow } as unknown as CoreClient} name="DogCodes" onName={vi.fn()}
+  const client = { workflow } as unknown as CoreClient;
+  const renderSidebar = () => act(async () => root.render(<BotEntry client={client} name="DogCodes" onName={vi.fn()}
     active selected={null} open={open} openChat={openChat} openMemory={openMemory} create={vi.fn()} />));
+  await renderSidebar();
   const other = ".bot-row:last-of-type";
   const labels = () => Array.from(document.querySelectorAll(".context-menu [role=menuitem]"), item => item.textContent);
   await rightClick(other);
@@ -1871,10 +1908,13 @@ it("offers each Bot's actions from its sidebar row without opening it", async ()
   busy = true;
   await rightClick(other);
   await click(buttonNamed("打开 Bot 文件夹"));
-  expect(document.querySelector(".context-menu [role=alert]")?.textContent).toBe("Bot 正在回复，请在回复结束后再试。");
+  expect(document.querySelector(".context-menu [role=alert]")?.textContent).toBe("Bot 正在处理其他操作，请稍后再试。");
 
   await click(buttonNamed("Bot 设置"));
   expect(document.querySelector<HTMLInputElement>("[name=bot-name]")?.value).toBe("Inspector");
+  await renderSidebar();
+  expect(workflow.mock.calls.filter(([call]) =>
+    (call.call as {request?: {action?: string}} | undefined)?.request?.action === "library")).toHaveLength(1);
   await click(document.querySelector("dialog button[type=submit]")!);
   expect(workflow).toHaveBeenCalledWith({ type: "as_bot", botId: "other",
     call: { type: "bot", request: { action: "save", version: 3, profile } } });

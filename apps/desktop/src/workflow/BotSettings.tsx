@@ -111,16 +111,27 @@ export function BotSettings({ initial, client, request, onClose, section = "main
   const fileInput = useRef<HTMLInputElement>(null);
   const [template, setTemplate] = useState<TemplateFiles>();
   const [library, setLibrary] = useState<{skills: string[]; limited: boolean}>();
+  const [libraryFailed, setLibraryFailed] = useState(false);
   useEffect(() => {
     if (!initial) return;
-    let disposed = false;
-    const refresh = () => void request<{skills: string[]; limited: boolean}>({type: "bot", request: {action: "library"}})
-      .then(info => { if (!disposed && Array.isArray(info?.skills)) setLibrary(info); })
-      .catch(e => { if (!disposed) setError(botFailure(resolvedLanguage, e, c.homeError)); });
-    refresh();
+    let revision = 0;
+    const refresh = () => {
+      const current = ++revision;
+      void request<{skills: string[]; limited: boolean}>({type: "bot", request: {action: "library"}})
+        .then(info => {
+          if (current !== revision) return;
+          setLibraryFailed(false);
+          if (Array.isArray(info?.skills)) setLibrary(info);
+        })
+        .catch(() => {
+          if (current === revision) setLibraryFailed(true);
+        });
+    };
+    // A focus event or StrictMode remount can supersede the initial read.
+    queueMicrotask(() => { if (revision === 0) refresh(); });
     window.addEventListener("focus", refresh);
-    return () => { disposed = true; window.removeEventListener("focus", refresh); };
-  }, [initial, request, c.homeError]);
+    return () => { revision++; window.removeEventListener("focus", refresh); };
+  }, [initial, request]);
 
   async function importBot(file: File) {
     setBusy(true);
@@ -220,7 +231,7 @@ export function BotSettings({ initial, client, request, onClose, section = "main
       onClose(saved);
     } catch (e) {
       const reason = String(e);
-      setError(/worker model or effort unavailable/i.test(reason) ? c.workerInvalid : /sensitive/i.test(reason) ? c.noSecrets : /version|conflict/i.test(reason) ? c.saveConflict : /bot busy/i.test(reason) ? c.botBusy : c.saveFailed);
+      setError(/worker model or effort unavailable/i.test(reason) ? c.workerInvalid : /sensitive/i.test(reason) ? c.noSecrets : /version|conflict/i.test(reason) ? c.saveConflict : botFailure(resolvedLanguage, e, c.saveFailed));
       setBusy(false);
     }
   }
@@ -313,7 +324,6 @@ export function BotSettings({ initial, client, request, onClose, section = "main
         </div>
         {/* A new bot only needs what has no safe default. The rest is in its settings. */}
         {!initial ? <>
-          <small>{c.createHint}</small>
           <input hidden type="file" accept="application/json,.json" ref={fileInput} onChange={event => {
             const file = event.target.files?.[0];
             event.target.value = "";
@@ -353,6 +363,7 @@ export function BotSettings({ initial, client, request, onClose, section = "main
             <span>{c.homeFolder}<small>{c.homeHint}</small></span>
             <DialogButton disabled={opening} onClick={() => void openHome()}>{c.homeOpen}</DialogButton>
           </div>
+          {libraryFailed && <small className="be-warn" role="status">{c.libraryFailed}</small>}
           {library?.limited && <small className="be-warn">{c.capacity}</small>}
           {!!library?.skills.length && <details className="be-template">
             <summary>{c.skills} · {library.skills.length}</summary>

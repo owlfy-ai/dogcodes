@@ -85,7 +85,6 @@ const zh = {
   noTakeover: "不切换",
   memory: "记忆",
   memoryHint: "记住你的偏好和项目约定，并在对话中使用。说「记住全局：…」可跨项目使用。",
-  createHint: "默认自主执行并开启记忆。执行权限可在对话框中切换，记忆可在「Bot 设置」中调整。",
   name: "名称",
   executionPermission: "执行权限",
   autonomous: "自主执行",
@@ -116,7 +115,9 @@ const zh = {
   interrupted: "上次回复中断，未自动重发。",
   addendum: "补充", ended: "原请求已结束", queuedInstruction: "已排队，等待接收",
   replying: "Bot 正在回复当前聊天，完成后再打开其他聊天。",
-  botBusy: "Bot 正在回复，请在回复结束后再试。",
+  botBusy: "Bot 正在处理其他操作，请稍后再试。",
+  botReplying: "Bot 正在回复，请在回复结束后保存。",
+  libraryFailed: "暂时无法读取技能列表，其他设置仍可编辑。",
   actionFailed: "操作未完成，请重试。",
   chatFailed: "暂时无法读取对话，正在重试。",
   actions: (name: string) => `${name} 的操作`,
@@ -255,7 +256,6 @@ const en: typeof zh = {
   noTakeover: "Don’t switch",
   memory: "Memory",
   memoryHint: "Learns your preferences and project conventions for later chats. Use “Remember global: …” to share across projects.",
-  createHint: "Runs autonomously with memory on. Change permissions in the chat box and memory in Bot settings.",
   name: "Name",
   executionPermission: "Execution permissions",
   autonomous: "Autonomous",
@@ -286,7 +286,9 @@ const en: typeof zh = {
   interrupted: "The last reply was interrupted. It was not sent again.",
   addendum: "Update", ended: "Original request finished", queuedInstruction: "Queued for delivery",
   replying: "The Bot is replying in this chat. Open another one when it finishes.",
-  botBusy: "The Bot is replying. Try again when it finishes.",
+  botBusy: "Another Bot operation is in progress. Try again shortly.",
+  botReplying: "The Bot is replying. Save your changes when it finishes.",
+  libraryFailed: "Skills couldn’t be loaded. You can still edit other settings.",
   actionFailed: "That didn’t go through. Try again.",
   chatFailed: "Couldn’t load this chat. Retrying.",
   actions: (name: string) => `Actions for ${name}`,
@@ -347,6 +349,7 @@ export const botCopy = (language: string) => (language.startsWith("zh") ? zh : e
 /** What to tell the user when a Bot request fails, never the raw reason. */
 export function botFailure(language: ResolvedLanguage, cause: unknown, fallback: string) {
   if (/bot request ended/i.test(String(cause))) return botCopy(language).ended;
+  if (/bot replying/i.test(String(cause))) return botCopy(language).botReplying;
   return /bot busy/i.test(String(cause)) ? botCopy(language).botBusy : userFacingError(cause, fallback);
 }
 
