@@ -1175,6 +1175,7 @@ export const uiPtBR: UiMessages = {
     searchProjects: "Buscar projetos",
     addFolder: "Adicionar pasta local…",
     addRemoteFolder: "Adicionar pasta em um host remoto",
+    filterProjects: "Filtrar projetos",
     filterTitle: "Mostrar conversas de",
     allProjects: "Todos os projetos",
     clearFilter: "Mostrar todos os projetos",

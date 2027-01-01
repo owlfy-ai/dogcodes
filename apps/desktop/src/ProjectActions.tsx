@@ -68,7 +68,7 @@ export function ProjectActions({ project, pinned, onPin, onEdit, onReveal, onRem
         catch (cause) { setError(userFacingError(cause, t("projectActions.revealFailed"))); }
         finally { setBusy(false); }
       }}><ActionIcon kind="folder" />{t(busy ? "openFile.opening" : "projectActions.reveal")}</button></>}
-      {onRemove && <><hr /><button type="button" role="menuitem" disabled={preferencesDisabled} onClick={() => action(onRemove)}><ActionIcon kind="remove" />{t("projectActions.remove")}</button><small>{t("projectActions.removeNote")}</small></>}
+      {onRemove && <><hr /><button type="button" role="menuitem" disabled={preferencesDisabled} onClick={() => action(onRemove)}><ActionIcon kind="remove" />{t("projectActions.remove")}</button></>}
       {error && <p role="alert">{error}</p>}
     </FloatingPopover>}
   </div>;

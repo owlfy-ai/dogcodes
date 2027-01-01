@@ -1175,6 +1175,7 @@ export const uiZhCN: UiMessages = {
     searchProjects: "搜索项目",
     addFolder: "添加本地文件夹…",
     addRemoteFolder: "添加远程主机目录",
+    filterProjects: "筛选项目",
     filterTitle: "显示哪些对话",
     allProjects: "全部项目",
     clearFilter: "显示全部项目",

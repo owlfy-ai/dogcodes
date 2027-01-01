@@ -35,7 +35,9 @@
 .sidebar-project-trigger .workspace-folder { width: calc(16px * var(--ui-scale, 1)); height: calc(16px * var(--ui-scale, 1)); stroke: currentColor; stroke-width: 1.5; stroke-linejoin: round; }
 .sidebar-project-trigger[data-active] { border-color: color-mix(in srgb, var(--accent, #2f6fed) 45%, transparent); color: var(--accent, #2f6fed); background: color-mix(in srgb, var(--accent, #2f6fed) 12%, transparent); }
 .sidebar-project-popover { min-width: calc(250px * var(--ui-scale, 1)); }
-.sidebar-project-popover .sidebar-project-add { border-top: 0; border-bottom: 1px solid var(--line); }
+.sidebar-project-popover .sidebar-project-add { border-top: 0; }
+.sidebar-project-popover .sidebar-project-add:not(:last-child) { border-bottom: 1px solid var(--line); }
+.history-section-action .workspace-folder { width: calc(18px * var(--ui-scale)); height: calc(18px * var(--ui-scale)); stroke-width: 1.5; }
 .sidebar-project-list > button { display: flex; align-items: center; }
 .sidebar-project-host { display: inline-flex; align-items: center; gap: 3px; flex: none; max-width: 40%; margin-left: auto; overflow: hidden; color: var(--muted); font-size: calc(11px * var(--ui-scale, 1)); text-overflow: ellipsis; white-space: nowrap; }
 .sidebar-project-host svg { width: 12px; height: 12px; flex: none; }

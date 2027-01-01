@@ -1175,6 +1175,7 @@ export const uiZhTW: UiMessages = {
     searchProjects: "搜尋專案",
     addFolder: "新增本機資料夾…",
     addRemoteFolder: "新增遠端主機目錄",
+    filterProjects: "篩選專案",
     filterTitle: "顯示哪些對話",
     allProjects: "全部專案",
     clearFilter: "顯示全部專案",

@@ -28,7 +28,7 @@ const Check = () => <span className="project-picker-check" aria-hidden="true">âœ
  * The sidebar's Projects menu: add a local folder or one on a remote host, and choose
  * which project's conversations the list below shows.
  */
-export function SidebarProjectMenu({ projects, filter, onFilter, onOpenFolder, onChooseHost, onNewHost, targetApi = tauriTargetApi }: {
+export interface SidebarProjectMenuProps {
   projects: ProjectSummary[];
   filter: ProjectId | null;
   onFilter: (projectId: ProjectId | null) => void;
@@ -37,12 +37,16 @@ export function SidebarProjectMenu({ projects, filter, onFilter, onOpenFolder, o
   onChooseHost?: (host: TargetEntry) => void;
   onNewHost?: () => void;
   targetApi?: Pick<TargetApi, "list">;
+}
+
+export function SidebarProjectMenu({ projects, filter, onFilter, onOpenFolder, onChooseHost, onNewHost, targetApi = tauriTargetApi, mode = "all" }: SidebarProjectMenuProps & {
+  mode?: "all" | "add" | "filter";
 }) {
   const { t } = useI18n();
   const home = useHomeDirectory();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
-  const lan = useLanItems(query);
+  const lan = useLanItems(query, open && mode !== "add");
   const [entries, setEntries] = useState<TargetEntry[]>([]);
   const [hostsOpen, setHostsOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
@@ -52,7 +56,7 @@ export function SidebarProjectMenu({ projects, filter, onFilter, onOpenFolder, o
   const hosts = useMemo(() => new Map(entries.map(({ target }) => [target.targetId, target.displayName])), [entries]);
   const search = query.trim().toLocaleLowerCase();
   // "No project" sits last; it holds the conversations started outside any project.
-  const listed = [...projects].sort((a, b) => Number(a.displayName === SCRATCH_PROJECT_NAME) - Number(b.displayName === SCRATCH_PROJECT_NAME))
+  const listed = !open || mode === "add" ? [] : [...projects].sort((a, b) => Number(a.displayName === SCRATCH_PROJECT_NAME) - Number(b.displayName === SCRATCH_PROJECT_NAME))
     .filter(project => !search || `${projectDisplayName(project.displayName)} ${project.targetId ? hosts.get(project.targetId) ?? "" : ""} ${[project.path, ...project.additionalDirectories].flatMap(path => [path, homeRelativePath(path, home)]).join(" ")}`
       .toLocaleLowerCase().includes(search));
   const filtered = projects.find(project => project.projectId === filter);
@@ -75,27 +79,30 @@ export function SidebarProjectMenu({ projects, filter, onFilter, onOpenFolder, o
   }, [open]);
   const finish = () => { setOpen(false); trigger.current?.focus(); };
   const choose = (projectId: ProjectId | null) => { finish(); onFilter(projectId); };
-  const label = filtered ? t("projectPicker.showingOnly", { name: projectDisplayName(filtered.displayName) }) : t("projectPicker.menuTitle");
+  const title = mode === "add" ? t("nav.newProject") : mode === "filter" ? t("projectPicker.filterProjects") : t("projectPicker.menuTitle");
+  const label = mode === "all" && filtered ? t("projectPicker.showingOnly", { name: projectDisplayName(filtered.displayName) }) : title;
 
   return <div className="sidebar-project-menu" ref={root}
+    onBlur={event => { if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setOpen(false); }}
     onKeyDown={event => { if (event.key === "Escape" && open) { event.preventDefault(); event.stopPropagation(); finish(); } }}>
-    <button ref={trigger} type="button" className="sidebar-project-trigger" data-active={filtered ? "" : undefined}
+    <button ref={trigger} type="button" className={mode === "all" ? "sidebar-project-trigger" : "history-section-action"} data-active={mode === "all" && filtered ? "" : undefined}
       aria-label={label} data-tooltip={label} aria-haspopup="dialog" aria-expanded={open}
       onClick={() => { setQuery(""); setOpen(!open); }}>
-      <FolderIcon open={false} />
+      {mode === "all" ? <FolderIcon open={false} /> : mode === "add" ? <PlusIcon /> :
+        <svg className="history-sort-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M2 4h16l-6.5 7v4.5l-3 1.5v-6z" /></svg>}
     </button>
-    {open && <FloatingPopover align="end" className="project-picker-menu sidebar-project-popover" role="dialog" aria-label={t("projectPicker.menuTitle")}
+    {open && <FloatingPopover align="end" placement="bottom" className="project-picker-menu sidebar-project-popover" role="dialog" aria-label={title}
       onMouseOver={event => { if (hostsOpen && !hostsMenu.current?.contains(event.target as Node)) setHostsOpen(false); }}>
-      <label className="project-picker-search">
+      {mode !== "add" && <label className="project-picker-search">
         <svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><circle cx="9" cy="9" r="5.5" /><path d="m13 13 3.5 3.5" /></svg>
         <input autoFocus aria-label={t("projectPicker.searchProjects")} placeholder={t("projectPicker.searchProjects")} value={query}
           onChange={event => setQuery(event.target.value)} onKeyDown={event => {
             if (event.key === "Enter") { event.preventDefault(); if (search && listed[0]) choose(listed[0].projectId); else if (search && lan.items[0]) { finish(); lan.open?.(lan.items[0]); } }
-            if (event.key === "ArrowDown") { event.preventDefault(); root.current?.querySelector<HTMLButtonElement>(".sidebar-project-popover .project-picker-actions button")?.focus(); }
+            if (event.key === "ArrowDown") { event.preventDefault(); root.current?.querySelector<HTMLButtonElement>(".sidebar-project-popover button")?.focus(); }
           }} />
-      </label>
-      {!search && <div className="project-picker-actions sidebar-project-add">
-        <button type="button" onClick={() => { finish(); onOpenFolder(); }}><PlusIcon />{t("projectPicker.addFolder")}</button>
+      </label>}
+      {mode !== "filter" && !search && <div className="project-picker-actions sidebar-project-add">
+        <button type="button" autoFocus={mode === "add"} onClick={() => { finish(); onOpenFolder(); }}><PlusIcon />{t("projectPicker.addFolder")}</button>
         {offersHosts && <div className="project-picker-hosts" ref={hostsMenu}>
           <button type="button" aria-haspopup="menu" aria-expanded={hostsOpen} onMouseEnter={() => setHostsOpen(true)} onClick={() => setHostsOpen(true)} onKeyDown={event => {
             if (event.key !== "ArrowRight") return;
@@ -113,7 +120,7 @@ export function SidebarProjectMenu({ projects, filter, onFilter, onOpenFolder, o
           </FloatingPopover>}
         </div>}
       </div>}
-      <div className="project-picker-list sidebar-project-list" role="group" aria-label={t("projectPicker.filterTitle")}>
+      {mode !== "add" && <div className="project-picker-list sidebar-project-list" role="group" aria-label={t("projectPicker.filterTitle")}>
         {!search && <button type="button" aria-pressed={!filtered && !lan.selected} onClick={() => choose(null)}>
           <FolderIcon /><span className="project-picker-copy">{t("projectPicker.allProjects")}</span>{!filtered && !lan.selected && <Check />}
         </button>}
@@ -127,7 +134,7 @@ export function SidebarProjectMenu({ projects, filter, onFilter, onOpenFolder, o
         </button>)}
         <LanProjectRows list={lan} finish={finish} />
         {search && listed.length === 0 && !lan.items.length && !lan.loading && <p className="project-picker-empty">{t("projectPicker.noMatches")}</p>}
-      </div>
+      </div>}
     </FloatingPopover>}
   </div>;
 }

@@ -1175,6 +1175,7 @@ export const uiKo: UiMessages = {
     searchProjects: "프로젝트 검색",
     addFolder: "로컬 폴더 추가…",
     addRemoteFolder: "원격 호스트 폴더 추가",
+    filterProjects: "프로젝트 필터링",
     filterTitle: "표시할 대화",
     allProjects: "모든 프로젝트",
     clearFilter: "모든 프로젝트 표시",

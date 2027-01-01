@@ -31,7 +31,6 @@
 .project-action-menu > button:hover, .project-action-menu > button:focus-visible { background: color-mix(in srgb, var(--muted) 14%, transparent); }
 .project-action-menu svg { width: 18px; height: 18px; flex: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
 .project-action-menu hr { margin: 5px 8px; border: 0; border-top: 1px solid var(--line); }
-.project-action-menu small { display: block; padding: 0 10px 6px; font-size: 11px; color: var(--muted); }
 .project-action-menu [role="alert"] { font-size: 12px; padding: 4px 10px; color: #d93025; }
 .project-pin-mark { width: 13px; height: 13px; flex: none; color: var(--muted); stroke: currentColor; stroke-width: 1.3; stroke-linecap: round; stroke-linejoin: round; }
 .removed-projects { margin: 8px 7px; color: var(--muted); font-size: 12px; }

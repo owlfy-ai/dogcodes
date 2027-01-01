@@ -1175,6 +1175,7 @@ export const uiJa: UiMessages = {
     searchProjects: "プロジェクトを検索",
     addFolder: "ローカルフォルダを追加…",
     addRemoteFolder: "リモートホストのフォルダを追加",
+    filterProjects: "プロジェクトを絞り込む",
     filterTitle: "表示する会話",
     allProjects: "すべてのプロジェクト",
     clearFilter: "すべてのプロジェクトを表示",

@@ -5,6 +5,7 @@ import { useSharedHistoryPreferences, retrySharedHistoryPreferences } from "./sh
 import { useEffect, useId, useMemo, useRef, useState, type DragEvent, type HTMLAttributes, type ReactElement } from "react";
 import type { ProjectId, ProjectSummary, TaskId, TaskSummary } from "@dogcodes/protocol";
 import { loadHistoryPreferences, saveHistoryPreference, type HistoryPreferences } from "./historyPreferences";
+import { SidebarProjectMenu, type SidebarProjectMenuProps } from "./SidebarProjectMenu";
 import { HistorySection } from "./HistorySection";
 import { loadSectionPreferences, saveSectionPreferences, withSharedHistory, COLLAPSED_STORAGE_KEY, SECTION_STORAGE_KEY, orderHistory, historyTime, moveHistoryItem, type HistorySectionId, type HistorySort, type SectionPreferences } from "./historySections";
 import { groupTasksByWorkspace } from "./workspaceGroups";
@@ -44,11 +45,12 @@ function HistoryStatus({ task, kind, remoteRunning }: { task: TaskSummary; kind?
   </span>;
 }
 
-export function ConversationHistory({ attention = NO_ATTENTION, projects: localProjects, tasks: localTasks, projectFilter = null, selectedTaskId: localSelection, onSelect, onRename, onDelete, onEditProject, onRevealProject, onCreateProjectConversation, createConversationDisabled, activeReviewTasks = [], selectionVisible = true }: {
+export function ConversationHistory({ attention = NO_ATTENTION, projects: localProjects, tasks: localTasks, projectFilter = null, projectMenu, selectedTaskId: localSelection, onSelect, onRename, onDelete, onEditProject, onRevealProject, onCreateProjectConversation, createConversationDisabled, activeReviewTasks = [], selectionVisible = true }: {
   projects: ProjectSummary[];
   tasks: TaskSummary[];
   /** Only this project's conversations, listed flat without its heading. */
   projectFilter?: ProjectId | null;
+  projectMenu?: SidebarProjectMenuProps;
   selectedTaskId: TaskId | null;
   onSelect: (taskId: TaskId) => void;
   onRename?: (task: TaskSummary, title: string) => Promise<void>;
@@ -310,7 +312,9 @@ export function ConversationHistory({ attention = NO_ATTENTION, projects: localP
     {pinned.length > 0 && <HistorySection className="history-pinned" label={t("nav.pinnedSection")} {...sectionProps("pinned")}>
       {pinned.flatMap(task => withForks(task, item => row(item, true)))}
     </HistorySection>}
-    <HistorySection className="history-projects" label={t("nav.projectsSection")} {...sectionProps("projects")} headless={!!projectFilter}>
+    <HistorySection className="history-projects" label={t("nav.projectsSection")} {...sectionProps("projects")}
+      beforeSort={projectMenu && <SidebarProjectMenu {...projectMenu} mode="filter" />}
+      afterSort={projectMenu && <SidebarProjectMenu {...projectMenu} mode="add" />}>
     {groups.map(group => {
       // A filtered list is that one project, all of its conversations at once.
       const isExpanded = !!projectFilter || expanded.has(group.key);

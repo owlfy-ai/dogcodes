@@ -1175,6 +1175,7 @@ export const uiEn = {
     searchProjects: "Search projects",
     addFolder: "Add local folder…",
     addRemoteFolder: "Add folder on a remote host",
+    filterProjects: "Filter projects",
     filterTitle: "Show conversations from",
     allProjects: "All projects",
     clearFilter: "Show all projects",

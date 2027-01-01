@@ -1175,6 +1175,7 @@ export const uiRu: UiMessages = {
     searchProjects: "Поиск проектов",
     addFolder: "Добавить локальную папку…",
     addRemoteFolder: "Добавить папку на удалённом хосте",
+    filterProjects: "Фильтр проектов",
     filterTitle: "Показывать беседы из",
     allProjects: "Все проекты",
     clearFilter: "Показать все проекты",

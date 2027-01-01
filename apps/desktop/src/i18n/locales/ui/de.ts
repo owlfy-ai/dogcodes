@@ -1175,6 +1175,7 @@ export const uiDe: UiMessages = {
     searchProjects: "Projekte suchen",
     addFolder: "Lokalen Ordner hinzufügen…",
     addRemoteFolder: "Ordner auf einem Remote-Host hinzufügen",
+    filterProjects: "Projekte filtern",
     filterTitle: "Gespräche anzeigen aus",
     allProjects: "Alle Projekte",
     clearFilter: "Alle Projekte anzeigen",

@@ -1311,6 +1311,14 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
     if (creatingTask || switchBusy.current) return;
     setProjectDialogOpen(true);
   }, [creatingTask]);
+  const sidebarProjectMenu = useMemo(() => ({
+    projects: snapshot?.projects ?? [],
+    filter: filteredProject?.projectId ?? null,
+    onFilter: setProjectFilter,
+    onOpenFolder: openProjectFolder,
+    onChooseHost: isTauri() ? (entry: TargetEntry) => setHostFlow({ entry }) : undefined,
+    onNewHost: isTauri() ? () => setHostFlow({ entry: null }) : undefined,
+  }), [snapshot?.projects, filteredProject?.projectId, setProjectFilter, openProjectFolder]);
   const selectHistoryTask = useCallback((taskId: TaskId) => { selectTask(taskId); setActiveView("conversation"); }, [selectTask]);
   const [searchReveal, setSearchReveal] = useState<{ taskId: TaskId; itemId: string; turnId: string | null } | null>(null);
   const openSearchResult = useCallback((taskId: TaskId, message?: { itemId: string; turnId: string | null }) => {
@@ -1675,10 +1683,9 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
             <span>{t("nav.newConversation", undefined, resolvedLang)}</span>
             <kbd aria-hidden="true">{shortcutLabel("N")}</kbd>
           </button>
-          <SidebarProjectMenu projects={snapshot.projects} filter={filteredProject?.projectId ?? null} onFilter={setProjectFilter} onOpenFolder={openProjectFolder}
-            onChooseHost={isTauri() ? entry => setHostFlow({ entry }) : undefined} onNewHost={isTauri() ? () => setHostFlow({ entry: null }) : undefined} />
+          <SidebarProjectMenu {...sidebarProjectMenu} />
         </div>
-        <MemoConversationHistory onRevealProject={revealLocalProject} onCreateProjectConversation={createProjectConversation} createConversationDisabled={sending || creatingTask}
+        <MemoConversationHistory projectMenu={sidebarProjectMenu} onRevealProject={revealLocalProject} onCreateProjectConversation={createProjectConversation} createConversationDisabled={sending || creatingTask}
           onEditProject={client.updateProject ? setEditingProject : undefined} projects={snapshot.projects} tasks={snapshot.tasks} projectFilter={filteredProject?.projectId ?? null} selectedTaskId={selectedTaskId}
           activeReviewTasks={activeReviewTasks} selectionVisible={activeView === "conversation"} onDelete={client.deleteTask ? deleteHistoryTask : undefined}
           onRename={client.renameTask ? renameHistoryTask : undefined} onSelect={selectHistoryTask} attention={attention} />

@@ -54,8 +54,57 @@ it("shows the filter as highlighted and lists only that project's conversations,
   </>));
   expect(container.querySelector(".sidebar-project-trigger")?.hasAttribute("data-active")).toBe(true);
   expect(container.querySelectorAll(".project-group")).toHaveLength(1);
-  // The project's own heading stays; the Projects section heading above it goes.
-  expect(container.querySelector(".history-projects > .history-section-header")).toBeNull();
+  expect(container.querySelector(".history-projects > .history-section-header")?.textContent).toContain("项目");
   expect(container.querySelector(".project-group")?.textContent).toContain("DogCodes");
   expect([...container.querySelectorAll(".task-title")].map(node => node.textContent)).toEqual(["a", "a-fork"]);
+});
+
+it("places filter and add on either side of project sorting and shares the menu actions", async () => {
+  const onFilter = vi.fn(), onOpenFolder = vi.fn(), onChooseHost = vi.fn();
+  const host = { target: { targetId: "devbox", displayName: "devbox", connection: { kind: "ssh", destination: "me@devbox" } } };
+  const projects = [one, two];
+  const projectMenu = { projects, filter: null, onFilter, onOpenFolder, onChooseHost, onNewHost: vi.fn(),
+    targetApi: { list: async () => [host] } as never };
+  const renderHistory = (filter: ProjectId | null) => act(async () => root.render(
+    <ConversationHistory projects={projects} tasks={[]} selectedTaskId={null} projectFilter={filter}
+      onSelect={() => {}} projectMenu={{ ...projectMenu, filter }} />));
+  await renderHistory(null);
+  const header = container.querySelector(".history-projects .history-section-header")!;
+  const [filter, sort, add] = header.querySelectorAll("button.history-section-action");
+  expect(filter.getAttribute("aria-label")).toBe("筛选项目");
+  expect(sort.getAttribute("aria-haspopup")).toBe("menu");
+  expect(add.getAttribute("aria-label")).toBe("新建项目");
+  await click(add);
+  expect(header.querySelector("input, .sidebar-project-list")).toBeNull();
+  expect([...header.querySelectorAll('[role="dialog"] button')].map(b => b.textContent))
+    .toEqual(["添加本地文件夹…", "添加远程主机目录"]);
+  await click(header.querySelector(".sidebar-project-add button")!);
+  expect(onOpenFolder).toHaveBeenCalledOnce();
+  await click(add);
+  await click(header.querySelector(".project-picker-hosts button")!);
+  await click(header.querySelector('[role="menuitem"]')!);
+  expect(onChooseHost).toHaveBeenCalledWith(host);
+
+  await click(filter);
+  expect(header.querySelector(".sidebar-project-add")).toBeNull();
+  const input = header.querySelector<HTMLInputElement>('input[aria-label="搜索项目"]')!;
+  expect(document.activeElement).toBe(input);
+  const rows = () => [...header.querySelectorAll(".sidebar-project-list button")];
+  expect(rows()[0].textContent).toContain("全部项目");
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "client");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  expect(rows()).toHaveLength(1);
+  await click(rows()[0]);
+  expect(onFilter).toHaveBeenCalledWith("two");
+  await renderHistory(two.projectId);
+  expect(container.contains(header)).toBe(true);
+  expect([...header.querySelectorAll("button.history-section-action")]).toEqual([filter, sort, add]);
+  await click(filter);
+  expect(rows().find(row => row.getAttribute("aria-pressed") === "true")?.textContent).toContain("client");
+  await click(rows()[0]);
+  expect(onFilter).toHaveBeenLastCalledWith(null);
+  await click(sort);
+  expect(header.querySelectorAll('[role="menuitemradio"]')).toHaveLength(2);
 });
