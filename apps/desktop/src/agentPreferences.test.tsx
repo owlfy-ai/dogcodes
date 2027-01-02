@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
 import { AGENT_PREFERENCES_KEY, agentDropSlot, enabledAgents, moveAgent, moveAgentToSlot, orderAgents, readAgentPreferences, setAgentEnabled, useAgentPreferences } from "./agentPreferences";
 import { AgentPickerMenu } from "./AgentPickerMenu";
+import { AgentAccountsContext } from "./agentPickerOptions";
 import { AgentManagementControls, AGENT_DRAG_TYPE } from "./AgentManagementControls";
 import { QuotaPanel } from "./App";
 import type { InstallationSummary } from "@dogcodes/protocol";
@@ -23,6 +24,22 @@ const menuNames = () => [...document.querySelectorAll('.agent-picker-option')].m
 const cardNames = () => [...host.querySelectorAll('.agent-row')].map(node => node.getAttribute('aria-label'));
 beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); localStorage.clear(); host = document.createElement("div"); document.body.append(host); root = createRoot(host); });
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); localStorage.clear(); vi.unstubAllGlobals(); });
+it("shows the default login in management and hides it when authentication fails", async () => {
+  const accounts = { revision: 1, accounts: [], defaultLogins: [
+    { providerId: "codex", email: "local@example.com", organization: null, plan: null },
+  ] };
+  const render = (diagnostic: string | null) => act(async () => root.render(
+    <AgentAccountsContext.Provider value={accounts}>
+      <QuotaPanel management installations={installations} views={[
+        { providerId: "codex", installationId: "ins_codex", quota: null, diagnostic },
+      ]} />
+    </AgentAccountsContext.Provider>
+  ));
+  await render(null);
+  expect(host.textContent).toContain("local@example.com");
+  await render("authentication_failed");
+  expect(host.textContent).not.toContain("local@example.com");
+});
 it("keeps preference order and disabled state by provider across replacement installs", () => {
   setAgentEnabled("codex", false);
   moveAgent("kimi", "codex", ["codex", "kimi", "grok"]);

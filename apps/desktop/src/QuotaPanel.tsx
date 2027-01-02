@@ -1,4 +1,6 @@
-import { useEffect, useId, useRef, useState, type DragEvent, type ReactNode } from "react";
+import { useContext, useEffect, useId, useRef, useState, type DragEvent, type ReactNode } from "react";
+import { AgentAccountsContext } from "./agentPickerOptions";
+import { defaultLoginEmail } from "./agentOptions";
 import type { InstallationSummary, QuotaSnapshot, QuotaSnapshotView } from "@dogcodes/protocol";
 import { t, useI18n, type ResolvedLanguage } from "./i18n";
 import { AgentLogin, agentAccountIssue, needsAgentLogin } from "./AgentLogin";
@@ -189,6 +191,7 @@ export function QuotaPanel({
   const { resolvedLanguage: lang } = useI18n();
   const quotaMode = useQuotaDisplay();
   const preferences = useAgentPreferences();
+  const { defaultLogins } = useContext(AgentAccountsContext);
   const [dragged, setDragged] = useState<string | null>(null);
   // The drag source is read synchronously from a ref; the state only styles the row a frame later,
   // so the drag image captured at dragstart is the row at full opacity.
@@ -282,6 +285,10 @@ export function QuotaPanel({
       const installed = !!installation;
       const loginAgent = supportedAgents.find(agent => agent.id === view.providerId);
       const accountIssue = agentAccountIssue(installation, view, lang);
+      const email = management && installation?.status === "ready" && !accountIssue?.loginRequired
+        ? defaultLoginEmail(view.providerId, quotaShowsLastReading(view.diagnostic) ? null : quota?.account?.email,
+            host ? undefined : defaultLogins)
+        : null;
       // A server's only way to sign in is its own terminal, so any missing login gets offered.
       const loginRequired = management && loginAgent && (needsAgentLogin(installation, view) || (!!host && installation?.status === "not_configured"));
       const enabled = !preferences.disabled.includes(view.providerId);
@@ -308,6 +315,7 @@ export function QuotaPanel({
             <AgentIcon providerId={view.providerId} />
             <div className="agent-card-identity">
               <h3><span className="agent-runtime-name">{name}</span><AgentRuntimeBadge installation={installation} /></h3>
+              {email && <span data-tooltip={email} data-tooltip-overflow="">{email}</span>}
               {loginRequired ? <span className="agent-card-login-status">{accountIssue!.label}{host
                 ? <button type="button" className="agent-login-button" aria-label={t("agentUi.loginAction", { name: loginAgent.name }, lang)} onClick={() => host.login(view.installationId, view.providerId)}>{t("agentUi.login", undefined, lang)}</button>
                 : <AgentLogin installationId={view.installationId} name={loginAgent.name}

@@ -143,7 +143,7 @@ import { createQuotaRefresh, type AgentRefreshProgress } from "./quotaRefresh";
 import { useLoadingVisibility } from "./useLoadingVisibility";
 import { accountQuotaReading, quotaShowsLastReading } from "./quotaFallback";
 import { currentAgentExecutor, readyAgentExecutors, readyAgentInstallations, installationsOnTarget, quotaBelongsTo, sameExecutor, executorKey as signInKey } from "./agentOptions";
-import { useAgentAccounts } from "./agentAccounts";
+import { loadAgentAccounts, useAgentAccounts } from "./agentAccounts";
 import { AgentAccountsContext, agentPickerOptions } from "./agentPickerOptions";
 import { ComposerQuotaBar } from "./ComposerQuotaBar";
 import "./appStatusBar.css";
@@ -2053,13 +2053,23 @@ export function QuotaCenter({
 }) {
   const { resolvedLanguage } = useI18n();
   const lang = language ?? resolvedLanguage;
+  useEffect(() => {
+    if (!client) return;
+    const refreshLogins = () => void loadAgentAccounts(client);
+    refreshLogins();
+    window.addEventListener("focus", refreshLogins);
+    return () => window.removeEventListener("focus", refreshLogins);
+  }, [client]);
   return (
     <I18nProvider language={lang}><section className="workspace quota-center agent-management" aria-label={t("agentManagement.title", undefined, lang)}>
 
       <div className="quota-center-content">
         <div className="quota-center-intro">
           <p className="agent-management-description">{t("agentManagement.description", undefined, lang)}</p>
-          <AgentRefreshControl progress={refreshProgress} onRefresh={onRefresh} lang={lang} />
+          <AgentRefreshControl progress={refreshProgress} onRefresh={() => {
+            if (client) void loadAgentAccounts(client);
+            onRefresh();
+          }} lang={lang} />
         </div>
         <QuotaPanel views={views} installations={installations} agentUpdates={agentUpdates} onDetect={onDetect} onRecheck={onRecheck} management
           summary={<>{t("agentManagement.quotaCalculation", undefined, lang)}<QuotaCollectedTime views={views} /></>}
