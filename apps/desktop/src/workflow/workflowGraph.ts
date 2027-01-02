@@ -103,6 +103,43 @@ export function analyzeWorkflow(workflow: Pick<Workflow, "plan" | "attempts" | "
   });
 }
 
+// A claim reserves a task ID before a workspace or conversation exists.
+export function hasConversation(attempt: WorkflowAttempt, tasks?: TaskSummary[]) {
+  return !!attempt.binding || ["created", "running", "succeeded"].includes(attempt.phase.state)
+    || !!tasks?.some((task) => task.taskId === attempt.taskId);
+}
+
+export function workspaceTask(info: NodeInfo, tasks?: TaskSummary[]) {
+  if (!info.latest) return undefined;
+  for (let i = info.attempts.length - 1; i >= 0; i--) {
+    const attempt = info.attempts[i];
+    if (hasConversation(attempt, tasks)) return attempt.taskId;
+  }
+  return undefined;
+}
+
+export function canRetryStep(flow: Workflow, info: NodeInfo) {
+  const { latest, node } = info;
+  if (!latest || (latest.phase.state !== "failed" && latest.phase.state !== "unknown")) return false;
+  if (flow.status !== "active" && flow.status !== "needs_attention") return false;
+  const offset = Math.max(flow.clock?.offsets[node.id] ?? 0, flow.continuedAfter?.[node.id] ?? 0);
+  let used = 0;
+  for (const a of [...info.attempts].reverse()) {
+    if (a.number <= offset || a.phase.state === "succeeded") break;
+    if (!!a.binding === !!latest.binding && (a.phase.state === "failed" || a.phase.state === "unknown")) used++;
+  }
+  const retryDriver = !latest.binding && latest.phase.state === "failed"
+    && latest.phase.reason === "executor_unavailable" && latest.phase.retryAt == null && latest.number < 65535;
+  if ((!retryDriver && used >= flow.plan.maxAttempts) || flow.delivery?.issue || flow.recovery?.retryAt != null) return false;
+  const desk = flow.desk;
+  if (!desk?.attention && !desk?.pending) return true;
+  const wake = desk.pending;
+  const last = desk.history.at(-1);
+  return !!desk.attention && wake?.signal.kind === "failed" && wake.signal.node === node.id
+    && wake.signal.task === latest.taskId && last?.wake.ticket === wake.ticket
+    && last.decision.action === "ask_user" && last.decision.summary === desk.attention;
+}
+
 export function pendingAction(latest: WorkflowAttempt | undefined, tasks?: TaskSummary[]): "question" | "approval" | undefined {
   if (!latest?.binding || latest.phase.state !== "running") return;
   const run = tasks?.find((t) => t.taskId === latest.taskId)?.activePrimaryRun;

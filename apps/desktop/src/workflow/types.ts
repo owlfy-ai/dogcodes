@@ -81,7 +81,7 @@ interface Wake {
   coordinator?: ExecutorRef;
   ticket:number;
   revision:number;
-  signal:{kind:string;node?:string;to?:string;purpose?:string;text?:string;review?:boolean;tasks?:Record<string,string>};
+  signal:{kind:string;task?:string;node?:string;to?:string;purpose?:string;text?:string;review?:boolean;tasks?:Record<string,string>};
 }
 export type MessageState = "queued" | "native" | "accepted" | "mailbox" | "handoff" | "expired" | "rejected" | "unconfirmed";
 export interface Workflow {

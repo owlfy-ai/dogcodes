@@ -42,7 +42,11 @@ impl Fixture {
     async fn create(core: &Arc<Core>, root: &Path, name: &str) -> Result<Self, Error> {
         let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let id = ProjectId::new();
-        let marker = format!("batch-{}", &id.as_str()[id.as_str().len() - 10..]);
+        let marker = if name == "P67" {
+            "batch-p67".to_owned()
+        } else {
+            format!("batch-{}", &id.as_str()[id.as_str().len() - 10..])
+        };
         let dir = root.join(name);
         fs::create_dir(&dir)?;
         let source = git(&repo, &["show", &format!("{SOURCE}:website/downloads.mjs")])?;
@@ -210,7 +214,9 @@ async fn main() -> Result<(), Error> {
             if flag == "--run"
                 && matches!(
                     case.as_str(),
-                    "dispatch-auto"
+                    "p67-single"
+                        | "p67-multi"
+                        | "dispatch-auto"
                         | "dispatch-custom"
                         | "p52"
                         | "p53"
@@ -246,23 +252,33 @@ async fn main() -> Result<(), Error> {
         .keep()
         .canonicalize()?;
     println!("evidence {} source {SOURCE}", root.display());
+    let store = Arc::new(if std::env::var("DC_CI_LIVE").as_deref() == Ok("1") {
+        SqliteStore::open(root.join("live.sqlite"))?
+    } else {
+        SqliteStore::open_in_memory()?
+    });
+    let core = if matches!(
+        std::env::args().nth(2).as_deref(),
+        Some("p67-single" | "p67-multi")
+    ) {
+        Core::with_workspace_context(
+            store,
+            Arc::new(agent_workspace::GitWorkspaceContextProvider::default()),
+        )
+    } else {
+        Core::new(store)
+    };
     let core = Arc::new(
-        Core::new(Arc::new(
-            if std::env::var("DC_CI_LIVE").as_deref() == Ok("1") {
-                SqliteStore::open(root.join("live.sqlite"))?
-            } else {
-                SqliteStore::open_in_memory()?
-            },
-        ))
-        .with_history_query_program(std::env::current_exe()?)
-        .with_conversation_drafts(root.join("drafts")),
+        core.with_history_query_program(std::env::current_exe()?)
+            .with_conversation_drafts(root.join("drafts")),
     );
     if std::env::args().nth(2).as_deref() == Some("interleave") {
         return tokio::time::timeout(Duration::from_mins(6), interleave::run(&core, &root)).await?;
     }
     if let Some(
-        stage @ ("dispatch-auto" | "dispatch-custom" | "p52" | "p53" | "p54" | "p55" | "p56"
-        | "p57.1" | "p57.2" | "p57.3" | "p57.4" | "p57.5" | "p57.6"),
+        stage @ ("p67-single" | "p67-multi" | "dispatch-auto" | "dispatch-custom" | "p52" | "p53"
+        | "p54" | "p55" | "p56" | "p57.1" | "p57.2" | "p57.3" | "p57.4" | "p57.5"
+        | "p57.6"),
     ) = std::env::args().nth(2).as_deref()
     {
         return tokio::time::timeout(

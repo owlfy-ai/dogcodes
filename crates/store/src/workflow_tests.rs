@@ -3419,3 +3419,48 @@ async fn workflow_dispatch_gate_and_subscriptions() {
         Status::Cancelled
     );
 }
+
+#[tokio::test]
+async fn workflow_continuation_reuses_one_task_and_keeps_both_reports() {
+    let store = Arc::new(SqliteStore::open_in_memory().unwrap());
+    let (core, driver, mut plan) = setup(&store).await;
+    plan.nodes.truncate(1);
+    plan.deliverable = "a".into();
+    let first = WorkflowId::new();
+    core.start_workflow(&first, ActorRef::LocalUser, plan.clone())
+        .await
+        .unwrap();
+    let old = finish(&core, &first).await;
+    let parent = old.current("a").unwrap();
+    let second = WorkflowId::new();
+    plan.parent_task_id = Some(parent.task_id.clone());
+    let key = format!("resume_{first}");
+    plan.nodes[0].id = key.clone();
+    plan.nodes[0].kind = NodeKind::Research;
+    plan.nodes[0].instruction = "follow up".into();
+    plan.deliverable = key.clone();
+    core.start_workflow(&second, ActorRef::LocalUser, plan.clone())
+        .await
+        .unwrap();
+    assert!(
+        core.start_workflow(&WorkflowId::new(), ActorRef::LocalUser, plan)
+            .await
+            .is_err()
+    );
+    let next = finish(&core, &second).await;
+    assert_eq!(next.status, Status::Completed, "{next:?}");
+    let current = next.current(&key).unwrap();
+    assert_eq!(current.task_id, parent.task_id);
+    assert_ne!(current.binding, parent.binding);
+    assert_eq!(driver.received_requests().await.len(), 2);
+    store.rebuild_projections().unwrap();
+    assert_eq!(core.bootstrap().await.unwrap().tasks.len(), 1);
+    assert_eq!(core.workflow(&first).await.unwrap(), old);
+    assert_eq!(core.workflow(&second).await.unwrap(), next);
+    assert!(
+        core.workflow_report(&second, &key, 1)
+            .await
+            .unwrap()
+            .contains("follow up")
+    );
+}

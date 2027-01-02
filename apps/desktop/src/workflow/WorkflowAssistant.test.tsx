@@ -107,6 +107,10 @@ it("invalidates a pending retry on a newer version and enforces the cap", async 
   await render();
   expect(document.body.textContent).not.toContain("旧进程");
   expect(retry()).toBeUndefined();
+  w.attempts.proposal[0].phase = { state: "failed", reason: "executor_unavailable", retryAt: null };
+  w.version++;
+  await render();
+  expect(retry()).toBeDefined();
 });
 
 it("presents only an approval for the currently bound run", async () => {
@@ -2913,4 +2917,40 @@ it("opens Agent management from Bot settings only after unsaved edits are discar
   await click(document.querySelector<HTMLButtonElement>(".app-dialog-button--danger")!);
   expect(manage).toHaveBeenCalledOnce();
   expect(close).toHaveBeenCalledOnce();
+});
+
+it("uses the last real workspace when recovery fails before task creation", async () => {
+  const { flow, step, add, brief, open } = inlineRun(true);
+  add("workflow.started", { workflowId: flow.id });
+  step("n1", { state: "cancelled" });
+  const old = flow.attempts.n1[0];
+  flow.attempts.n1.push({ ...old, number: 2, taskId: "missing", binding: null,
+    phase: { state: "failed", reason: "resume_conflict", retryAt: null } });
+  flow.status = "needs_attention";
+  await brief();
+  await click(host.querySelector('[data-chip="n1"]')!);
+  expect(open).toHaveBeenCalledWith("n1", flow.id);
+  await click(host.querySelector(".br-toggle")!);
+  await click(host.querySelector('[data-node="n1"] .br-workspace')!);
+  expect(open).toHaveBeenLastCalledWith("n1", flow.id);
+  expect(open).toHaveBeenCalledTimes(2);
+});
+
+it("keeps retry errors on the failed step and never opens an uncreated task", async () => {
+  const { flow, step, add, brief, api } = inlineRun(true);
+  add("workflow.started", { workflowId: flow.id });
+  step("n1", { state: "failed", reason: "dispatch_not_accepted", retryAt: null });
+  flow.attempts.n1[0].binding = null;
+  flow.status = "needs_attention";
+  await brief();
+  expect(host.querySelector('[data-chip="n1"]')?.tagName).toBe("SPAN");
+  await click(host.querySelector(".br-alerts button")!);
+  api.mockRejectedValueOnce(new Error("workflow refused"));
+  await click(document.querySelector("dialog footer button:last-child")!);
+  expect(api).toHaveBeenCalledWith({type:"control",id:flow.id,version:flow.version,control:{action:"retry",nodeId:"n1"}});
+  expect(host.querySelector('[data-alert="n1"]')?.textContent).toContain("重试未启动");
+  expect(host.querySelector(".bot-notice")).toBeNull();
+  expect(host.textContent).not.toContain("操作未完成，请重试。");
+  await click(host.querySelector(".br-toggle")!);
+  expect(host.querySelector('[data-node="n1"] .br-workspace')).toBeNull();
 });

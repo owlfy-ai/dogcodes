@@ -222,6 +222,7 @@ export function BotHome({
   const [error, setError] = useState("");
   const [profileError, setProfileError] = useState("");
   const [inboxError, setInboxError] = useState("");
+  const [controlIssue, setControlIssue] = useState<{ id: string; version: number; nodeId?: string; message: string }>();
   const notice = error || profileError || inboxError || historyError;
   const [refresh, reload] = useState(0);
   const [profileRevision, reloadProfile] = useState(0);
@@ -330,7 +331,7 @@ export function BotHome({
         setProfileError("");
       } catch (e) {
         if (!active) return;
-        setProfileError(botFailure(resolvedLanguage, e, c.actionFailed));
+        setProfileError(botFailure(resolvedLanguage, e, c.profileLoadFailed));
         timer = setTimeout(loadProfile, 5000);
       }
     }
@@ -413,7 +414,7 @@ export function BotHome({
         if (panel) panel.scrollTop += panel.scrollHeight - height;
       });
     } catch (e) {
-      setError(botFailure(resolvedLanguage, e, c.actionFailed));
+      setError(botFailure(resolvedLanguage, e, c.olderMessagesFailed));
     } finally {
       add(rows);
       setBusy(false);
@@ -428,6 +429,7 @@ export function BotHome({
       setConfirm(null);
       return;
     }
+    setControlIssue(undefined);
     applying.current = true;
     setBusy(true);
     setError("");
@@ -439,7 +441,9 @@ export function BotHome({
       );
       merge([next]);
     } catch (e) {
-      setError(control.action === "continue" ? continuationFailure(resolvedLanguage, e) : botFailure(resolvedLanguage, e, c.actionFailed));
+      const message = control.action === "continue" ? continuationFailure(resolvedLanguage, e)
+        : control.action === "retry" ? run.retryFailed : botFailure(resolvedLanguage, e, c.actionFailed);
+      setControlIssue({ id: flow.id, version: flow.version, nodeId: control.action === "retry" ? control.nodeId : undefined, message });
     } finally {
       applying.current = false;
       setBusy(false);
@@ -541,7 +545,7 @@ export function BotHome({
       reload((r) => r + 1);
       return true;
     } catch (e) {
-      setError(botFailure(resolvedLanguage, e, c.actionFailed));
+      setError(botFailure(resolvedLanguage, e, c.topicFailed));
       return false;
     } finally {
       setBusy(false);
@@ -600,7 +604,7 @@ export function BotHome({
         return setAppliedChange(sequence);
       setMemoryDialog({ sequence, change, old: old?.text });
     } catch (e) {
-      setError(botFailure(resolvedLanguage, e, c.actionFailed));
+      setError(botFailure(resolvedLanguage, e, c.memoryLoadFailed));
     } finally {
       setBusy(false);
     }
@@ -620,7 +624,7 @@ export function BotHome({
       });
       setAppliedChange(sequence);
     } catch (e) {
-      setError(botFailure(resolvedLanguage, e, c.actionFailed));
+      setError(botFailure(resolvedLanguage, e, c.memorySaveFailed));
     } finally {
       setMemoryDialog(null);
       setBusy(false);
@@ -637,7 +641,7 @@ export function BotHome({
       }
       setSavedLink(text);
     } catch (e) {
-      setError(botFailure(resolvedLanguage, e, c.actionFailed));
+      setError(botFailure(resolvedLanguage, e, c.memorySaveFailed));
     } finally {
       setBusy(false);
     }
@@ -654,7 +658,7 @@ export function BotHome({
       follow.current = true;
       reload((r) => r + 1);
     } catch (e) {
-      setError(botFailure(resolvedLanguage, e, c.actionFailed));
+      setError(botFailure(resolvedLanguage, e, c.startFailed));
     } finally {
       setBusy(false);
     }
@@ -699,6 +703,7 @@ export function BotHome({
     const target = projects.find((p) => p.projectId === plan.projectId) ?? dispatch?.directory;
     return (
       <BotRun
+        controlIssue={flow && controlIssue?.id === flow.id && controlIssue.version === flow.version ? controlIssue : undefined}
         projects={projects}
         workflows={workflows}
         openProjectRun={open}

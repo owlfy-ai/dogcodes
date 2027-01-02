@@ -15,6 +15,7 @@ const recoverable = new Set([
   "phone_unavailable",
   "explorer_needs_user",
   "baseline_failure",
+  "rework_limit",
   "browser_disabled",
   "test_timeout",
   "test_interrupted",
@@ -24,6 +25,7 @@ const recoverable = new Set([
   "review_unverified",
   "project_changed",
   "workspace_changed",
+  "workspace_permission_denied",
 ]);
 const terminal = new Set([
   "coordination_budget",
@@ -144,7 +146,7 @@ export function Respond({ flow, request }: { flow: Workflow; request: WorkflowRe
         </div>
       ) : (
         <button type="button" disabled={busy} onClick={() => void send("recheck")}>
-          {t("recheck")}
+          {t(check === "rework_limit" ? "resumeRound" : "recheck")}
         </button>
       )}
       {failed && <p role="alert">{t("failedAction")}</p>}

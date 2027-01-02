@@ -24,7 +24,7 @@ export function observedTokens(rows: MeterRow[] | undefined, unknown: string) {
 interface Usage {
   leadUsage?: MeterRow[]; workerUsage?: MeterRow[];
   attempts: number; switches: number; priced: number; workerCostUsd: number | null;
-  waitMs: number | null; timed: number; automatic: number;
+  executionMs?: number | null; waitMs: number | null; timed: number; automatic: number;
 }
 interface Storage { bytes: number; archived: boolean; kept: boolean; protected: boolean }
 
@@ -63,8 +63,9 @@ export function RunHistorySummary({ flow, request }: { flow: Workflow; request: 
   return <>
     {usage && <div>
       <span>{[
-        c.routedSteps(usage.automatic),
-        c.switches(usage.switches),
+        usage.executionMs != null && c.executionTime + " " + (usage.executionMs / 1000).toFixed(1) + " s",
+        usage.automatic > 0 && c.routedSteps(usage.automatic),
+        usage.switches > 0 && c.switches(usage.switches),
         (!!usage.leadUsage?.length || !!usage.workerUsage?.length) &&
           `${c.observedTokens} · ${c.leadUsage} ${observedTokens(usage.leadUsage, c.unknownUsage)} · Worker ${observedTokens(usage.workerUsage, c.unknownUsage)}`,
         usage.waitMs != null && c.queueTime + " " + (usage.waitMs / 1000).toFixed(1) + " s",

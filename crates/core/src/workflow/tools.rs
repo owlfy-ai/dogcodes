@@ -96,6 +96,8 @@ pub(super) enum Tool {
         key: String,
     },
     WorkerFollowUp {
+        #[serde(default)]
+        implement: bool,
         workflow: String,
         node_id: String,
         text: String,
@@ -941,6 +943,12 @@ impl Core {
             .cloned()
             .collect();
         let primary = runtime.executor.clone();
+        turn.prompt["leadAgent"] = json!(
+            turn.agents
+                .iter()
+                .find(|a| a.executor == primary)
+                .map(|a| &a.key)
+        );
         let mut draft =
             super::mcp::Draft::resume(self, profile.bot_id.as_deref(), &turn, home).await;
         let mut corrected = None;
@@ -1053,6 +1061,13 @@ impl Core {
             {
                 break json!({"text":"当前仅提供建议，未派发任务。 / Suggestions only. No tasks started."});
             }
+            let write_followup = matches!(
+                &tool,
+                Tool::WorkerFollowUp {
+                    implement: true,
+                    ..
+                }
+            );
             let result = match tool {
                 Tool::SupplementRequest { key } => {
                     if turn.paired
@@ -1249,6 +1264,33 @@ impl Core {
                     {
                         break json!({"error":"project_changed"});
                     }
+                    // Project execution is isolated from the global MCP chat. Pin
+                    // this single-owner request to the authenticated lead, never auto.
+                    let mut direct;
+                    let profile = if let [n] = intent.nodes.as_slice()
+                        && n.id == "lead"
+                        && n.kind == agent_protocol::workflow::NodeKind::Implement
+                        && turn.prompt["leadAgent"] == n.agent
+                        && n.model.is_none()
+                        && !n.user_specified
+                        && profile.assignment(n).is_none()
+                        && delivery.is_none()
+                        && schedule.is_none()
+                        && !project.remote
+                    {
+                        direct = profile.clone();
+                        direct.assignments.insert(
+                            n.kind.into(),
+                            super::WorkerChoice {
+                                executor: runtime.executor.clone(),
+                                model: runtime.model.clone(),
+                                thinking: runtime.thinking.clone(),
+                            },
+                        );
+                        &direct
+                    } else {
+                        profile
+                    };
                     let effective = profile.prepare_assessment(
                         &mut intent,
                         &primary,
@@ -1348,8 +1390,7 @@ impl Core {
                             Control::Cancel => true,
                             Control::Retry { node_id } => w.current(node_id).is_some_and(|a| {
                                 matches!(a.phase, Phase::Unknown { .. } | Phase::Failed { .. })
-                                    && a.number.saturating_sub(w.attempt_offset(node_id))
-                                        < w.plan.max_attempts
+                                    && w.retry_available(node_id)
                             }),
                         }
                     {
@@ -1372,6 +1413,7 @@ impl Core {
                     break json!({"decision":{"id":w.id,"version":w.version,"control":control}});
                 }
                 Tool::WorkerFollowUp {
+                    implement: _,
                     workflow,
                     node_id,
                     text,
@@ -1441,7 +1483,11 @@ impl Core {
                             nodes: vec![IntentNode {
                                 specialty: None,
                                 id: "followup".into(),
-                                kind: agent_protocol::workflow::NodeKind::Research,
+                                kind: if write_followup {
+                                    agent_protocol::workflow::NodeKind::Implement
+                                } else {
+                                    agent_protocol::workflow::NodeKind::Research
+                                },
                                 agent: agent.key.clone(),
                                 model,
                                 thinking: node.thinking.clone(),
@@ -1451,6 +1497,15 @@ impl Core {
                                 inputs: vec![],
                             }],
                         };
+                        if write_followup
+                            && (!allowed.contains(&w.id)
+                                || node.access != agent_protocol::workflow::Access::Write
+                                || w.plan.delivery.is_some()
+                                || super::planner::validate(intent.clone(), turn.user, true)
+                                    .is_err())
+                        {
+                            break json!({"error":"new_implementation_required"});
+                        }
                         let mut plan = match self
                             .bind_dispatch(&intent, project, &turn.agents, None, profile, false)
                             .await
@@ -1458,7 +1513,28 @@ impl Core {
                             Ok(p) => p,
                             Err(e) => break e,
                         };
-                        if profile.autonomy == super::Autonomy::Develop && plan.target_id.is_none()
+                        let eligible = super::can_continue(&w, node, attempt, &plan);
+                        if eligible
+                            && self
+                                .repository
+                                .task_events_of_types(
+                                    &attempt.task_id,
+                                    attempt.binding.as_ref().unwrap().queued_sequence,
+                                    self.repository.event_head().await?,
+                                    &["turn.queued"],
+                                    1,
+                                )
+                                .await?
+                                .is_empty()
+                        {
+                            plan.nodes[0].id = format!("resume_{}", w.id);
+                            plan.deliverable = plan.nodes[0].id.clone();
+                        } else if write_followup {
+                            break changed();
+                        }
+                        if !write_followup
+                            && profile.autonomy == super::Autonomy::Develop
+                            && plan.target_id.is_none()
                         {
                             let mut policy =
                                 DeliveryRequest::default().supervision(&primary, profile);

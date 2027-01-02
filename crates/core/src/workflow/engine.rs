@@ -482,6 +482,32 @@ impl Core {
         if let Some(binding) = &a.binding {
             return self.observe_workflow_run(w, node, a, binding).await;
         }
+        if a.phase == Phase::Claimed && w.plan.parent_task_id.as_ref() == Some(&a.task_id) {
+            if cancelled {
+                return Ok(settled(Outcome::Cancelled));
+            }
+            if w.status == Status::Paused {
+                return Ok(None);
+            }
+            let task = self.require_task(&a.task_id).await?;
+            if task.active_primary_run.is_some() || task.project_id != w.plan.project_id {
+                return Ok(settled(Outcome::Failed {
+                    reason: "child_changed".into(),
+                }));
+            }
+            let version = task.stream_version;
+            let submission = self.workflow_submission(w, node, a, version).await?;
+            return Ok(Some((
+                Change::Created {
+                    resume_tree: None,
+                    node: node.id.clone(),
+                    number,
+                    task_version: version,
+                    submit_fingerprint: command_identity::fingerprint(&submission)?,
+                },
+                None,
+            )));
+        }
         let (action, expected) = match &a.phase {
             Phase::Claimed => ("create", &a.create_fingerprint),
             Phase::Created {
@@ -568,7 +594,7 @@ impl Core {
                                                 | "git_unavailable"
                                         ) =>
                                 {
-                                    if number.saturating_sub(w.attempt_offset(&node.id)) <= 2 {
+                                    if w.failures(&node.id, false) < 2 {
                                         Outcome::Refused { reason }
                                     } else {
                                         Outcome::Failed { reason }
@@ -727,7 +753,11 @@ fn claim(w: &Workflow, node: &Node, manual: bool) -> Result<Change, CoreError> {
         .attempts
         .get(&node.id)
         .map_or(1, |h| h.last().map_or(1, |a| a.number.saturating_add(1)));
-    let task_id = TaskId::new();
+    let task_id = if number == 1 && node.id.starts_with("resume_") {
+        w.plan.parent_task_id.clone().unwrap_or_else(TaskId::new)
+    } else {
+        TaskId::new()
+    };
     let create_fingerprint = command_identity::fingerprint(&creation(w, node, number, &task_id))?;
     let inputs = scheduler::inputs(w, node)?;
     Ok(Change::Claimed {

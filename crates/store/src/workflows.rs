@@ -51,6 +51,36 @@ fn check_project(db: &Connection, plan: &Plan) -> Result<(), RepositoryError> {
     Ok(())
 }
 
+fn reusable(
+    db: &Connection,
+    plan: &Plan,
+    actor: &agent_protocol::ActorRef,
+    task: &agent_domain::TaskId,
+    node: &str,
+) -> Result<bool, RepositoryError> {
+    if plan.parent_task_id.as_ref() != Some(task) || actor != &agent_protocol::ActorRef::LocalUser {
+        return Ok(false);
+    }
+    let Some(source) = node.strip_prefix("resume_") else {
+        return Ok(false);
+    };
+    let Some(old) = load(db, source)? else {
+        return Ok(false);
+    };
+    let Some((step, a)) = old.plan.nodes.iter().find_map(|n| {
+        old.current(&n.id)
+            .filter(|a| &a.task_id == task)
+            .map(|a| (n, a))
+    }) else {
+        return Ok(false);
+    };
+    if !workflow::can_continue(&old, step, a, plan) {
+        return Ok(false);
+    }
+    check_project(db, plan)?;
+    db.query_row("SELECT EXISTS(SELECT 1 FROM workflow_children c WHERE c.task_id=?1 AND c.workflow_id=?2 AND (SELECT max(sequence) FROM events WHERE stream_type='task' AND stream_id=?1 AND event_type='turn.queued')=?3)",params![task.as_str(),source,to_i64(a.binding.as_ref().unwrap().queued_sequence)?],|r|r.get(0)).map_err(storage_error)
+}
+
 pub(super) fn admit(db: &Connection, request: &AppendRequest) -> Result<(), RepositoryError> {
     let event = &request.events[0];
     let id = &event.stream.stream_id;
@@ -62,10 +92,18 @@ pub(super) fn admit(db: &Connection, request: &AppendRequest) -> Result<(), Repo
             let change: Change =
                 serde_json::from_value(event.payload.clone()).map_err(json_error)?;
             match change {
-                Change::Started { plan, .. } => {
+                Change::Started { plan, actor } => {
                     check_project(db, &plan)?;
                     check_memories(db, &plan)?;
-                    if let Some(parent) = plan.parent_task_id {
+                    if let Some(parent) = &plan.parent_task_id {
+                        if let [n] = plan.nodes.as_slice()
+                            && n.id.starts_with("resume_")
+                        {
+                            let pending:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM workflows WHERE active=1 AND parent_task=?1 AND json_extract(state_json,'$.plan.nodes[0].id')=?2)",params![parent.as_str(),n.id],|r|r.get(0)).map_err(storage_error)?;
+                            if pending || !reusable(db, &plan, &actor, parent, &n.id)? {
+                                return Err(refuse("worker no longer available"));
+                            }
+                        }
                         let exists:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM tasks WHERE task_id=?1 AND project_id=?2)",
                             params![parent.as_str(),plan.project_id.as_str()],|r|r.get(0)).map_err(storage_error)?;
                         if !exists {
@@ -82,7 +120,12 @@ pub(super) fn admit(db: &Connection, request: &AppendRequest) -> Result<(), Repo
                     let w = load(db, id)?.ok_or_else(|| refuse("missing workflow"))?;
                     check_project(db, &w.plan)?;
                 }
-                Change::Claimed { task_id, .. } => {
+                Change::Claimed {
+                    task_id,
+                    node,
+                    number,
+                    ..
+                } => {
                     let occupied: usize = db
                         .query_row(
                             "SELECT COALESCE(SUM(occupied),0) FROM workflows WHERE active=1",
@@ -94,7 +137,10 @@ pub(super) fn admit(db: &Connection, request: &AppendRequest) -> Result<(), Repo
                         return Err(refuse("workflow capacity reached"));
                     }
                     let used:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM events WHERE stream_type='task' AND stream_id=?1)",[task_id.as_str()],|r|r.get(0)).map_err(storage_error)?;
-                    if used {
+                    let w = load(db, id)?.ok_or_else(|| refuse("missing workflow"))?;
+                    if used && !(number == 1 && reusable(db, &w.plan, &w.actor, &task_id, &node)?)
+                        || !used && w.plan.parent_task_id.as_ref() == Some(&task_id)
+                    {
                         return Err(refuse("workflow task identity was already used"));
                     }
                 }
@@ -146,7 +192,7 @@ pub(super) fn admit(db: &Connection, request: &AppendRequest) -> Result<(), Repo
                     } else {
                         // Cancellation may race the interval between a durable queue
                         // receipt and the workflow observing that receipt.
-                        let queued:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM events WHERE stream_type='task' AND stream_id=?1 AND event_type='turn.queued')",[a.task_id.as_str()],|r|r.get(0)).map_err(storage_error)?;
+                        let queued:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM events WHERE stream_type='task' AND stream_id=?1 AND event_type='turn.queued' AND sequence>(SELECT min(sequence) FROM events WHERE stream_type='workflow' AND stream_id=?2))",params![a.task_id.as_str(),id],|r|r.get(0)).map_err(storage_error)?;
                         if queued {
                             return Err(refuse("bind accepted turn before settlement"));
                         }
@@ -195,6 +241,11 @@ pub(super) fn admit(db: &Connection, request: &AppendRequest) -> Result<(), Repo
                 };
                 let w = load(db, &workflow_id)?.ok_or_else(|| refuse("missing workflow"))?;
                 if w.finished() {
+                    // A continuation may be waiting for capacity before its first claim.
+                    let reserved:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM workflows WHERE active=1 AND parent_task=?1 AND json_extract(state_json,'$.plan.nodes[0].id')=?2)",params![id,format!("resume_{workflow_id}")],|r|r.get(0)).map_err(storage_error)?;
+                    if reserved {
+                        return Err(refuse("workflow continuation pending"));
+                    }
                     if request.idempotency_key.starts_with("workflow:") {
                         return Err(refuse("workflow already finished"));
                     }
@@ -255,6 +306,13 @@ pub(super) fn project(db: &Connection, event: &EventEnvelope) -> Result<(), Repo
         ..
     } = change
     {
+        if state.plan.parent_task_id.as_ref() == Some(&task_id) {
+            let source = node
+                .strip_prefix("resume_")
+                .ok_or_else(|| refuse("invalid source"))?;
+            if db.execute("UPDATE workflow_children SET workflow_id=?1,node=?2,attempt=?3 WHERE task_id=?4 AND workflow_id=?5",params![id,node,number,task_id.as_str(),source]).map_err(storage_error)?!=1{return Err(refuse("worker no longer available"));}
+            return Ok(());
+        }
         db.execute(
             "INSERT INTO workflow_children(task_id,workflow_id,node,attempt) VALUES(?1,?2,?3,?4)",
             params![task_id.as_str(), id, node, number],

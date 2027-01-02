@@ -58,7 +58,88 @@ pub(super) fn sensitive(path: &str) -> bool {
         )
 }
 
-async fn changes(path: &Path) -> Result<BTreeSet<String>> {
+// A worker may unpack a full baseline into a scratch directory for comparison.
+// Never infer that a directory is disposable from its name. Exclude it from
+// retry only when every visible file is an exact copy of the approved baseline.
+// The old worktree stays intact, and ordinary snapshots never use this filter.
+async fn baseline_copies(path: &Path, status: &str, base: &str) -> BTreeSet<String> {
+    let mut candidates = std::collections::BTreeMap::<&str, BTreeSet<&str>>::new();
+    for row in status.split_terminator('\0') {
+        if let Some((dir, name)) = row.strip_prefix("?? ").and_then(|s| s.split_once('/'))
+            && dir.starts_with('.')
+            && !matches!(dir, "." | ".." | ".git")
+            && !dir.contains('\\')
+        {
+            candidates.entry(dir).or_default().insert(name);
+        }
+    }
+    let mut copies = BTreeSet::new();
+    if candidates.is_empty() {
+        return copies;
+    }
+    let Ok(tree) = git::run(path, &["ls-tree", "-rz", base]).await else {
+        return copies;
+    };
+    let mut entries = Vec::new();
+    for row in tree.split_terminator('\0') {
+        let Some((meta, name)) = row.split_once('\t') else {
+            return copies;
+        };
+        let Some((mode, hash)) = meta.split_once(" blob ") else {
+            return copies;
+        };
+        if !matches!(mode, "100644" | "100755")
+            || name.contains('\\')
+            || name
+                .split('/')
+                .any(|s| matches!(s, "" | "." | ".." | ".git"))
+        {
+            return copies;
+        }
+        entries.push((name, mode, hash));
+    }
+    if entries.is_empty() {
+        return copies;
+    }
+    'candidate: for (dir, files) in candidates {
+        if entries.len() != files.len() || !entries.iter().all(|(name, _, _)| files.contains(name))
+        {
+            continue;
+        }
+        for batch in entries.chunks(48) {
+            let mut paths = Vec::new();
+            for (name, _mode, _) in batch {
+                let file = format!("{dir}/{name}");
+                let Ok(meta) = tokio::fs::symlink_metadata(path.join(&file)).await else {
+                    continue 'candidate;
+                };
+                if !meta.is_file() {
+                    continue 'candidate;
+                }
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    if (meta.permissions().mode() & 0o100 != 0) != (*_mode == "100755") {
+                        continue 'candidate;
+                    }
+                }
+                paths.push(file);
+            }
+            let mut args = vec!["hash-object", "--no-filters", "--"];
+            args.extend(paths.iter().map(String::as_str));
+            let Ok(hashes) = git::run(path, &args).await else {
+                continue 'candidate;
+            };
+            if !hashes.lines().eq(batch.iter().map(|(_, _, hash)| *hash)) {
+                continue 'candidate;
+            }
+        }
+        copies.insert(dir.to_owned());
+    }
+    copies
+}
+
+async fn changes(path: &Path, resume_base: Option<&str>) -> Result<BTreeSet<String>> {
     let status = git::run(
         path,
         &[
@@ -71,6 +152,10 @@ async fn changes(path: &Path) -> Result<BTreeSet<String>> {
         ],
     )
     .await?;
+    let copies = match resume_base {
+        Some(base) => baseline_copies(path, &status, base).await,
+        None => BTreeSet::new(),
+    };
     let mut files = BTreeSet::new();
     let mut bytes = 0u64;
     for record in status.split_terminator('\0') {
@@ -84,6 +169,13 @@ async fn changes(path: &Path) -> Result<BTreeSet<String>> {
             || file.split('/').any(|s| matches!(s, "" | "." | ".."))
         {
             return Err("unsupported_filename");
+        }
+        if flags == "??"
+            && file
+                .split_once('/')
+                .is_some_and(|(dir, _)| copies.contains(dir))
+        {
+            continue;
         }
         match tokio::fs::symlink_metadata(path.join(file)).await {
             Ok(meta) => {
@@ -113,6 +205,18 @@ async fn changes(path: &Path) -> Result<BTreeSet<String>> {
 
 impl Snapshot {
     pub(in crate::workflow) async fn capture(path: &Path, db: Option<&Path>) -> Result<Self> {
+        Self::capture_inner(path, db, None).await
+    }
+
+    pub(super) async fn resume(path: &Path, db: &Path, baseline: &str) -> Result<Self> {
+        Self::capture_inner(path, Some(db), Some(baseline)).await
+    }
+
+    async fn capture_inner(
+        path: &Path,
+        db: Option<&Path>,
+        resume_base: Option<&str>,
+    ) -> Result<Self> {
         if db.is_none()
             && let Some(kind) = super::shadow::classify(path).await?
         {
@@ -129,7 +233,7 @@ impl Snapshot {
             });
         }
         let head = git::source_head(path).await?;
-        let files = changes(path).await?;
+        let files = changes(path, resume_base).await?;
         if files.is_empty() {
             return Ok(Self {
                 shadow: None,

@@ -21,6 +21,9 @@ type Result<T> = std::result::Result<T, CoreError>;
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Event {
+    Forward {
+        tasks: BTreeMap<String, agent_domain::TaskId>,
+    },
     Interrupt {
         task: agent_domain::TaskId,
     },
@@ -89,7 +92,9 @@ impl Event {
             Self::Decide { decision, .. } if decision.action == Action::AskUser => {
                 "workflow.question"
             }
-            Self::Decide { .. } | Self::ExpireWake { .. } => "workflow.coordinated",
+            Self::Forward { .. } | Self::Decide { .. } | Self::ExpireWake { .. } => {
+                "workflow.coordinated"
+            }
             Self::Escalate { .. } | Self::ConsultFailed { retry: false, .. } => {
                 "workflow.escalated"
             }
@@ -243,6 +248,39 @@ pub(super) fn can_prepare(w: &Workflow, at: i64) -> bool {
                 .is_some_and(|o| github::matches(pr, o))
         })
 }
+// A local retry answers only the question about this precise failed attempt.
+// Do not consume a different worker's question, a lease, or a policy hold.
+pub(super) fn manual_retry(w: &mut Workflow, node: &str, at: i64) {
+    let Some(a) = w.current(node) else {
+        return;
+    };
+    let Some(desk) = w.desk.as_ref() else {
+        return;
+    };
+    let answers_failure = matches!(a.phase, Phase::Failed { retry_at: None, .. })
+        && !desk.leased && desk.pending.as_ref().is_some_and(|wake|
+            wake.revision == w.plan.revision
+            && matches!(&wake.signal, Signal::Failed { node: id, task, .. } if id == node && task == &a.task_id)
+            && desk.history.last().is_some_and(|r| r.wake == *wake
+                && r.decision.action == Action::AskUser
+                && desk.attention.as_ref() == Some(&r.decision.summary)));
+    let waiting = answers_failure || (a.phase.requires_manual_retry() && !held(w));
+    if let Some(desk) = w.desk.as_mut() {
+        if answers_failure {
+            desk.pending = None;
+            desk.attention = None;
+            desk.consult_error = None;
+            desk.retry_consult_at = None;
+            desk.consult_failures = 0;
+        }
+        if waiting {
+            desk.deadline = desk
+                .deadline
+                .saturating_add(at.saturating_sub(w.updated_at).max(0));
+        }
+    }
+}
+
 pub(super) fn held(w: &Workflow) -> bool {
     w.desk.as_ref().is_some_and(|d| {
         d.pending.is_some()
@@ -535,7 +573,7 @@ fn decide(w: &mut Workflow, wake: &Wake, decision: &Directive) -> Result<()> {
                     &a.task_id == task
                         && matches!(a.phase, Phase::Failed { retry_at: None, .. })
                         && !a.phase.requires_manual_retry()
-                        && a.number.saturating_sub(w.attempt_offset(node)) < w.plan.max_attempts
+                        && w.retry_available(node)
                 })
                 .ok_or_else(bad)?;
             if w.plan.delivery.is_none() {
@@ -710,10 +748,35 @@ fn obsolete_ticket(w: &Workflow) -> Option<u64> {
         .then_some(wake.ticket)
 }
 
+fn forwardable(w: &Workflow, id: &str, task: &agent_domain::TaskId) -> bool {
+    w.status == Status::Active
+        && w.plan.delivery.is_none()
+        && w.desk
+            .as_ref()
+            .is_some_and(|d| d.pending.is_none() && d.attention.is_none() && !d.seen.contains(task))
+        && w.current(id)
+            .is_some_and(|a| &a.task_id == task && matches!(a.phase, Phase::Succeeded { .. }))
+        && w.plan
+            .nodes
+            .iter()
+            .any(|n| w.current(&n.id).is_none() && n.inputs.iter().any(|key| key == id))
+}
+
 pub(super) fn apply(w: &mut Workflow, event: Event, at: i64) -> Result<()> {
     let bad = || invalid("stale coordination event");
     if matches!(w.status, Status::Paused | Status::Cancelling) {
         return Err(bad());
+    }
+    if let Event::Forward { tasks } = event {
+        if tasks.is_empty() || tasks.iter().any(|(id, t)| !forwardable(w, id, t)) {
+            return Err(bad());
+        }
+        w.desk
+            .as_mut()
+            .ok_or_else(bad)?
+            .seen
+            .extend(tasks.into_values());
+        return Ok(());
     }
     if let Event::ExpireWake { ticket } = event {
         if obsolete_ticket(w) != Some(ticket) {
@@ -772,7 +835,8 @@ pub(super) fn apply(w: &mut Workflow, event: Event, at: i64) -> Result<()> {
             || !matches!(
                 d.issue.as_deref(),
                 Some(
-                    "computer_unavailable"
+                    "rework_limit"
+                        | "computer_unavailable"
                         | "phone_unavailable"
                         | "browser_unavailable"
                         | "explorer_needs_user"
@@ -785,6 +849,7 @@ pub(super) fn apply(w: &mut Workflow, event: Event, at: i64) -> Result<()> {
                         | "missing_test_evidence"
                         | "review_unverified"
                         | "project_changed"
+                        | "workspace_permission_denied"
                         | "workspace_changed"
                 )
             )
@@ -792,6 +857,20 @@ pub(super) fn apply(w: &mut Workflow, event: Event, at: i64) -> Result<()> {
             return Err(bad());
         }
         let reason = d.issue.take();
+        if matches!(reason.as_deref(), Some("rework_limit" | "baseline_failure")) {
+            if w.status != Status::NeedsAttention || d.ready || d.round == u16::MAX {
+                return Err(bad());
+            }
+            if reason.as_deref() == Some("rework_limit") {
+                w.extended_round = Some(d.round);
+            }
+            if let Some(desk) = w.desk.as_mut() {
+                desk.deadline = desk
+                    .deadline
+                    .saturating_add(at.saturating_sub(w.updated_at).max(0));
+                desk.resumed_round = Some(d.round);
+            }
+        }
         if d.directory.is_empty() {
             w.delivery = None;
             return Ok(());

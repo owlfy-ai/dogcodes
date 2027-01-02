@@ -8,6 +8,8 @@ use serde_json::{Value, json};
 use std::time::Instant;
 #[path = "assignments.rs"]
 mod assignments;
+#[path = "compare.rs"]
+mod compare;
 #[path = "installation.rs"]
 mod installation;
 #[path = "native.rs"]
@@ -420,6 +422,9 @@ pub(super) async fn run(core: &Arc<Core>, root: &Path) -> Result<(), Error> {
 // Run via live_p40 --run p52|p53|p54. Only the native providers explicitly
 // allowlisted by register_worker are reachable. No manual dispatch or fallback.
 pub(super) async fn joint(core: &Arc<Core>, root: &Path, stage: &str) -> Result<(), Error> {
+    if matches!(stage, "p67-single" | "p67-multi") {
+        return compare::run(core, root, stage == "p67-multi").await;
+    }
     if matches!(stage, "dispatch-auto" | "dispatch-custom") {
         return assignments::run(core, root, stage == "dispatch-custom").await;
     }

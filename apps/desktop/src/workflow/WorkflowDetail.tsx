@@ -16,7 +16,7 @@ import { permissionPresentation } from "../permissionPresentation";
 import { useLoadingVisibility } from "../useLoadingVisibility";
 import { DeliveryPanel } from "./DeliveryPanel";
 import type { Attempt, Workflow, WorkflowControl, WorkflowRequest } from "./types";
-import { analyzeWorkflow, pendingAction, stateOfPhase, type NodeInfo, type NodeState } from "./workflowGraph";
+import { analyzeWorkflow, canRetryStep, hasConversation, workspaceTask, pendingAction, stateOfPhase, type NodeInfo, type NodeState } from "./workflowGraph";
 import "./WorkflowDetail.css";
 
 export interface WorkflowDetailProps {
@@ -36,7 +36,7 @@ export interface WorkflowDetailProps {
 type Read = () => Promise<string>;
 interface Attention {
   info: NodeInfo;
-  taskId: string;
+  taskId?: string;
   action: "question" | "approval" | "retry" | null;
   text: string | null;
 }
@@ -119,7 +119,8 @@ function Result({ info, name, initiallyOpen, read }: { info: NodeInfo; name: str
   );
 }
 
-function AttemptRow({ attempt, label, onOpenTask, read }: {
+function AttemptRow({ attempt, label, onOpenTask, read, tasks }: {
+  tasks?: TaskSummary[];
   attempt: Attempt; label?: string; onOpenTask: (id: string) => void; read: Read;
 }) {
   const { resolvedLanguage: lang } = useI18n();
@@ -136,7 +137,7 @@ function AttemptRow({ attempt, label, onOpenTask, read }: {
         </>}
         {issue && <span className="wd-quiet">{stepIssue(lang, issue)}</span>}
         <span className="wd-buttons">
-          {attempt.phase.state !== "claimed" && (
+          {hasConversation(attempt, tasks) && (
             <PageButton icon="workspace" onClick={() => onOpenTask(attempt.taskId)}>
               {assistantCopy(lang).workspace}
             </PageButton>
@@ -207,6 +208,7 @@ function Step({ info, names, delivers, projectTasks, onOpenTask, readReport }: {
           <ol className="wd-attempts" aria-label={copy.attempts}>
             {[...attempts].reverse().map((attempt) => (
               <AttemptRow
+                tasks={projectTasks}
                 key={attempt.number}
                 attempt={attempt}
                 label={attempts.length > 1 ? fill(copy.attemptN, { n: attempt.number }) : undefined}
@@ -262,9 +264,8 @@ function Detail({
     const action = pendingAction(latest, tasks);
     if (action) return [{ info, taskId: latest.taskId, action, text: null }];
     if (state !== "failed" && state !== "unknown") return [];
-    const used = latest.number - Math.max(workflow.clock?.offsets[node.id] ?? 0, workflow.continuedAfter?.[node.id] ?? 0);
-    const retry = used < plan.maxAttempts && (status === "active" || status === "needs_attention");
-    return [{ info, taskId: latest.taskId, action: retry ? "retry" : null, text: stepIssue(lang, issueOf(latest) ?? "") }];
+    const retry = canRetryStep(workflow, info);
+    return [{ info, taskId: workspaceTask(info, tasks), action: retry ? "retry" : null, text: stepIssue(lang, issueOf(latest) ?? "") }];
   });
   const results = outputs.filter((info) => info.state === "succeeded");
   // Once a run stops, what came of it is what people open this page for.
@@ -366,9 +367,9 @@ function Detail({
               </div>
               <div className="page-row-actions">
                 {action === "retry" ? <>
-                  <PageButton icon="workspace" onClick={() => onOpenTask(taskId)}>{assistantCopy(lang).workspace}</PageButton>
+                  {taskId && <PageButton icon="workspace" onClick={() => onOpenTask(taskId)}>{assistantCopy(lang).workspace}</PageButton>}
                   <PageButton icon="refresh" tone="primary" disabled={busy} onClick={ask({ action: "retry", nodeId: info.node.id })}>{copy.retry}</PageButton>
-                </> : (
+                </> : taskId && (
                   <PageButton icon="workspace" tone={action ? "primary" : undefined} onClick={() => onOpenTask(taskId)}>
                     {action ? copy[action] : assistantCopy(lang).workspace}
                   </PageButton>

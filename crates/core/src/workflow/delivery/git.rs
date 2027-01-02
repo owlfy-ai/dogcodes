@@ -371,7 +371,15 @@ pub(super) async fn resume(
     node: &Node,
 ) -> Result<Option<String>> {
     let prior = old.base.as_deref().ok_or("workspace_missing")?;
-    let source = working_commit(d, &task(d, old), prior).await?;
+    let previous = task(d, old);
+    verify_tree(d, &previous, prior).await?;
+    let baseline = d
+        .revisions
+        .first()
+        .map_or(d.head.as_str(), |r| r.base.as_str());
+    let source = super::snapshot::Snapshot::resume(&previous, &db(d), baseline)
+        .await?
+        .base;
     if source == prior {
         checkout(d, path, base).await?;
         return Ok(None);
@@ -525,6 +533,7 @@ mod retry_tests {
         std::fs::create_dir_all(&private).unwrap();
         run(&source, &["init"]).await.unwrap();
         std::fs::write(source.join("old"), "v1").unwrap();
+        std::fs::write(source.join("credentials.rs"), "fixture").unwrap();
         std::fs::write(source.join("remove"), "unused").unwrap();
         run(&source, &["add", "."]).await.unwrap();
         run(&source, &["commit", "-m", "base"]).await.unwrap();
@@ -568,6 +577,19 @@ mod retry_tests {
         node.access = Access::Write;
         let prior = task(&d, &old);
         checkout(&d, &prior, &base).await.unwrap();
+        let copy = prior.join(".scratch");
+        std::fs::create_dir(&copy).unwrap();
+        for name in ["old", "remove", "credentials.rs"] {
+            std::fs::copy(prior.join(name), copy.join(name)).unwrap();
+        }
+        assert!(working_commit(&d, &prior, &base).await.is_err());
+        std::fs::write(copy.join("old"), "edited").unwrap();
+        assert!(
+            resume(&d, &old, &private.join("changed-copy"), &base, &node)
+                .await
+                .is_err()
+        );
+        std::fs::write(copy.join("old"), "v1").unwrap();
         std::fs::write(prior.join("old"), "v2").unwrap();
         std::fs::write(prior.join("new"), "created").unwrap();
         std::fs::remove_file(prior.join("remove")).unwrap();
@@ -583,6 +605,8 @@ mod retry_tests {
                 .unwrap(),
             tree
         );
+        assert!(!next.join(".scratch").exists());
+        assert!(copy.join("credentials.rs").exists());
         assert_eq!(std::fs::read_to_string(next.join("old")).unwrap(), "v2");
         assert_eq!(
             std::fs::read_to_string(next.join("new")).unwrap(),

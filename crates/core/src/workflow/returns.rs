@@ -60,7 +60,17 @@ impl Core {
                         .last()
                         .map(|r| core.redactor.redact(&r.decision.summary).text)
                 } else {
-                    core.summarize_workers(&w, &event, &preview).await.ok()
+                    if let [node] = w.plan.nodes.as_slice()
+                        && node.kind == agent_protocol::workflow::NodeKind::Implement
+                        && let Some(attempt) = w.current(&node.id)
+                    {
+                        core.workflow_report(&id, &node.id, attempt.number)
+                            .await
+                            .ok()
+                            .map(|report| core.redactor.redact(&report).text)
+                    } else {
+                        core.summarize_workers(&w, &event, &preview).await.ok()
+                    }
                 };
                 // Persist an empty receipt on refusal / quota failure too.
                 // Never spin up a paid retry loop or change workflow status.

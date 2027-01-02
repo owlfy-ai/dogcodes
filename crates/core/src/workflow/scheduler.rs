@@ -203,11 +203,7 @@ fn candidate(workflow: &Workflow, node: &Node, now: i64) -> Decision {
             Phase::Succeeded { .. } | Phase::Cancelled => return Decision::Done,
             Phase::Failed {
                 retry_at: Some(at), ..
-            } if attempt
-                .number
-                .saturating_sub(workflow.attempt_offset(&node.id))
-                < workflow.plan.max_attempts =>
-            {
+            } if workflow.retry_available(&node.id) => {
                 if at > now {
                     return Decision::Backoff(at);
                 }

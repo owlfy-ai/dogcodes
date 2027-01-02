@@ -37,6 +37,10 @@ pub enum Step {
     Checked {
         evidence: Verification,
     },
+    Compared {
+        original: Verification,
+        candidate: Verification,
+    },
     Rework {
         owners: BTreeSet<String>,
         feedback: String,
@@ -58,7 +62,7 @@ impl Step {
             Self::Prepared { .. } => "workflow.prepared",
             Self::Integrated { .. } => "workflow.integrated",
             Self::Checking => "workflow.checking",
-            Self::Checked { .. } => "workflow.checked",
+            Self::Compared { .. } | Self::Checked { .. } => "workflow.checked",
             Self::Rework { .. } => "workflow.rework",
             Self::Blocked { .. } => "workflow.blocked",
             Self::Ready { .. } => "workflow.ready",
@@ -170,36 +174,67 @@ fn integrated(w: &Workflow) -> bool {
         .all(|n| incorporated(w, &n.id))
 }
 
-fn symptom(v: &Verification) -> Option<&str> {
-    if v.exit.is_none_or(|exit| exit == 0) {
-        return None;
+// Compare individual failures: a known failure printed first must not mask
+// either a changing regression or a persistent one later in the same log.
+fn symptoms<'a>(d: &'a Delivery, v: &'a Verification) -> std::collections::BTreeSet<&'a str> {
+    if v.exit.is_none_or(|exit| exit == 0) || baseline::repeated(d, v) {
+        return Default::default();
     }
-    baseline::failed_case(&v.output).or_else(|| {
-        v.output
-            .lines()
-            .map(str::trim)
-            .find(|s| s.starts_with("DC") || s.starts_with("error:"))
-    })
+    let mut failures = baseline::failed_cases(&v.output).collect::<std::collections::BTreeSet<_>>();
+    if failures.is_empty() {
+        failures.extend(
+            v.output
+                .lines()
+                .map(str::trim)
+                .find(|s| s.starts_with("DC") || s.starts_with("error:")),
+        );
+    } else if v.check != agent_protocol::workflow::Check::Acceptance {
+        for old in d.checks.iter().filter(|c| {
+            c.round == 0
+                && c.exit == v.exit
+                && c.check == v.check
+                && c.environment == v.environment
+                && c.command == v.command
+        }) {
+            for known in baseline::failed_cases(&old.output) {
+                failures.remove(known);
+            }
+        }
+    }
+    failures
 }
 pub(super) fn recurring(d: &Delivery) -> usize {
-    let Some(v) = d
-        .checks
+    d.checks
         .iter()
-        .find(|c| c.round == d.round && symptom(c).is_some())
-    else {
-        return 0;
-    };
-    (1..=d.round)
-        .rev()
-        .take_while(|round| {
-            d.checks.iter().any(|c| {
-                c.round == *round
-                    && c.check == v.check
-                    && c.environment == v.environment
-                    && symptom(c) == symptom(v)
-            })
+        .filter(|v| v.round == d.round)
+        .map(|v| {
+            let mut common = symptoms(d, v);
+            if common.is_empty() {
+                return 0;
+            }
+            let mut rounds = 1;
+            for round in (1..d.round).rev() {
+                let prior = d
+                    .checks
+                    .iter()
+                    .filter(|c| {
+                        c.round == round
+                            && c.check == v.check
+                            && c.environment == v.environment
+                            && c.command == v.command
+                    })
+                    .flat_map(|c| symptoms(d, c))
+                    .collect::<std::collections::BTreeSet<_>>();
+                common.retain(|case| prior.contains(case));
+                if common.is_empty() {
+                    break;
+                }
+                rounds += 1;
+            }
+            rounds
         })
-        .count()
+        .max()
+        .unwrap_or(0)
 }
 
 fn valid_definition(v: &Verification, plan: &Plan) -> bool {
@@ -230,6 +265,16 @@ pub(super) fn needs_baseline(w: &Workflow) -> bool {
             .as_ref()
             .is_some_and(|d| baseline::next(&w.plan, d).is_some())
 }
+// Historical failures permit independent review only. They never count as
+// passing checks for acceptance, adoption, publication or metrics.
+pub(super) fn historical(d: &Delivery) -> bool {
+    let mut failed = d
+        .checks
+        .iter()
+        .filter(|v| v.head == d.head && v.round == d.round && v.exit != Some(0))
+        .peekable();
+    failed.peek().is_some() && failed.all(|v| baseline::repeated(d, v))
+}
 pub(super) fn held(w: &Workflow, node: &Node) -> bool {
     let Some(policy) = &w.plan.delivery else {
         return false;
@@ -237,7 +282,7 @@ pub(super) fn held(w: &Workflow, node: &Node) -> bool {
     let Some(d) = &w.delivery else { return true };
     d.issue.is_some()
         || d.checking
-        || (node.kind == NodeKind::Review && !passed(policy, d, &w.plan))
+        || (node.kind == NodeKind::Review && !passed(policy, d, &w.plan) && !historical(d))
         || node.inputs.iter().chain(&node.after).any(|dep| {
             w.plan
                 .nodes
@@ -251,9 +296,40 @@ pub(super) fn apply(w: &mut Workflow, step: Step) -> Result<(), CoreError> {
     let policy = w.plan.delivery.as_ref().ok_or_else(bad)?;
     if w.status == Status::Cancelling
         || (w.status == Status::Paused
-            && !matches!(step, Step::Checked { .. } | Step::Blocked { .. }))
+            && !matches!(
+                step,
+                Step::Checked { .. } | Step::Compared { .. } | Step::Blocked { .. }
+            ))
     {
         return Err(bad());
+    }
+    if let Step::Compared {
+        original,
+        candidate,
+    } = step
+    {
+        if original.round != 0
+            || original.head != policy.base
+            || candidate.round == 0
+            || candidate.check != original.check
+            || original.check != agent_protocol::workflow::Check::Cargo
+            || !valid_definition(&original, &w.plan)
+            || original.command != candidate.command
+            || original.environment != candidate.environment
+        {
+            return Err(bad());
+        }
+        apply(
+            w,
+            Step::Checked {
+                evidence: candidate,
+            },
+        )?;
+        let d = w.delivery.as_mut().ok_or_else(bad)?;
+        d.checks
+            .retain(|v| v.round != 0 || v.check != original.check);
+        d.checks.push(original);
+        return Ok(());
     }
     if let Step::Prepared { directory } = step {
         if w.delivery.is_some() || !Path::new(&directory).is_absolute() {
@@ -368,7 +444,7 @@ pub(super) fn apply(w: &mut Workflow, step: Step) -> Result<(), CoreError> {
                     .last()
                     .is_some_and(|a| a.phase.requires_manual_retry())
             })
-            && d.round <= policy.max_reworks
+            && (d.round <= policy.max_reworks || w.extended_round == Some(d.round))
             && !owners.is_empty()
             && w.attempts
                 .values()
@@ -391,15 +467,6 @@ pub(super) fn apply(w: &mut Workflow, step: Step) -> Result<(), CoreError> {
                 {
                     owners.insert(n.id.clone());
                 }
-            }
-            if owners.iter().any(|id| {
-                w.attempts.get(id).is_some_and(|h| {
-                    h.len().saturating_sub(usize::from(
-                        w.continued_after.get(id).copied().unwrap_or(0),
-                    )) >= usize::from(w.plan.max_attempts)
-                })
-            }) {
-                return Err(bad());
             }
             d.pending.extend(owners);
             d.round += 1;
@@ -802,6 +869,9 @@ impl Core {
         if !owners.is_empty() {
             return Ok(rework(w, d, policy, owners, notes.join("\n")));
         }
+        if historical(d) {
+            return Ok(blocked("baseline_failure"));
+        }
         if self.delivery_target(&w.plan).await.is_err() {
             return Ok(blocked("project_changed"));
         }
@@ -857,7 +927,9 @@ impl Core {
             }
             let step = match git::integrate(w, d, n, a).await {
                 Ok(revision) => Step::Integrated { revision },
-                Err("merge_conflict") if d.round <= policy.max_reworks => {
+                Err("merge_conflict")
+                    if (d.round <= policy.max_reworks || w.extended_round == Some(d.round)) =>
+                {
                     let repo = git::db(d);
                     let reference = format!("refs/dogcodes/tasks/{}", a.task_id);
                     let source = git::run(&repo, &["rev-parse", "--verify", &reference])
@@ -920,8 +992,16 @@ impl Core {
             ) {
                 return Ok(Some(blocked("dependency_setup_failed")));
             }
-            if baseline::repeated(d, result) {
-                return Ok(Some(blocked("baseline_failure")));
+            if historical(d) {
+                if !w.plan.nodes.iter().all(|n| {
+                    matches!(
+                        w.current(&n.id).map(|a| &a.phase),
+                        Some(Phase::Succeeded { .. })
+                    )
+                }) {
+                    return Ok(None);
+                }
+                return self.review_delivery(w, d, policy).await.map(Some);
             }
             let contributors = d
                 .revisions
@@ -1034,11 +1114,33 @@ impl Core {
         tokio::spawn(async move {
             let mut events = core.events.subscribe();
             let verify = async {
-                if check == agent_protocol::workflow::Check::Acceptance {
-                    acceptance::execute(&core, &d, &plan).await
+                let mut evidence = if check == agent_protocol::workflow::Check::Acceptance {
+                    acceptance::execute(&core, &d, &plan).await?
                 } else {
-                    verify::execute(&d, check).await
+                    verify::execute(&d, check).await?
+                };
+                evidence.output = core.redactor.redact(&evidence.output).text;
+                if d.round > 0
+                    && check == agent_protocol::workflow::Check::Cargo
+                    && evidence.exit == Some(101)
+                    && evidence.output.starts_with("FAILED ")
+                    && !baseline::repeated(&d, &evidence)
+                    && let Some(policy) = &plan.delivery
+                    && policy
+                        .checks
+                        .contains(&agent_protocol::workflow::Check::Acceptance)
+                {
+                    let mut base = d.clone();
+                    base.round = 0;
+                    base.head.clone_from(&policy.base);
+                    let mut original = verify::execute(&base, check).await?;
+                    original.output = core.redactor.redact(&original.output).text;
+                    return Ok::<_, &'static str>(Step::Compared {
+                        original,
+                        candidate: evidence,
+                    });
                 }
+                Ok(Step::Checked { evidence })
             };
             tokio::pin!(verify);
             let step = loop {
@@ -1053,7 +1155,7 @@ impl Core {
                 }
                 tokio::select! {
                     result=&mut verify=>break Some(match result{
-                        Ok(mut evidence)=>{evidence.output=core.redactor.redact(&evidence.output).text; Step::Checked{evidence}},
+                        Ok(step)=>step,
                         Err(reason)=>blocked(reason)
                     }),
                     _=events.recv()=>{},
@@ -1093,16 +1195,7 @@ fn rework(
     owners: BTreeSet<String>,
     feedback: String,
 ) -> Step {
-    if owners.is_empty()
-        || d.round > policy.max_reworks
-        || owners.iter().any(|id| {
-            w.attempts.get(id).is_some_and(|h| {
-                h.len()
-                    .saturating_sub(usize::from(w.continued_after.get(id).copied().unwrap_or(0)))
-                    >= usize::from(w.plan.max_attempts)
-            })
-        })
-    {
+    if owners.is_empty() || (d.round > policy.max_reworks && w.extended_round != Some(d.round)) {
         return blocked("rework_limit");
     }
     Step::Rework {

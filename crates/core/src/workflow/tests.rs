@@ -380,6 +380,46 @@ fn integration_rejects_stale_evidence_and_interrupted_checks_hold_review() {
         }),
     );
     step(&mut w, change(Step::Checking));
+    {
+        let mut copy = w.clone();
+        copy.plan.delivery.as_mut().unwrap().checks = vec![Check::Cargo];
+        let failure = |round, revision: &str| Verification {
+            screenshots: Default::default(),
+            cases: String::new(),
+            round,
+            head: revision.into(),
+            check: Check::Cargo,
+            definition: delivery::verify::definition(Check::Cargo, revision, "test"),
+            command: "cargo test --workspace --locked".into(),
+            environment: "test".into(),
+            at: 1,
+            exit: Some(101),
+            output: "FAILED example assertion".into(),
+        };
+        step(
+            &mut copy,
+            change(Step::Compared {
+                original: failure(0, &base),
+                candidate: failure(1, &head),
+            }),
+        );
+        assert!(!delivery::held(&copy, &copy.plan.nodes[1]));
+        assert!(!delivery::passed(
+            copy.plan.delivery.as_ref().unwrap(),
+            copy.delivery.as_ref().unwrap(),
+            &copy.plan
+        ));
+        copy.delivery
+            .as_mut()
+            .unwrap()
+            .checks
+            .iter_mut()
+            .find(|v| v.round == 1)
+            .unwrap()
+            .output
+            .push_str(" changed");
+        assert!(delivery::held(&copy, &copy.plan.nodes[1]));
+    }
     assert_ne!(decide(&w, 1, 3)["b"], Decision::Claim);
     for (round, revision) in [(1, base), (2, head.clone()), (1, head)] {
         let evidence = Verification {
@@ -836,6 +876,16 @@ fn unchanged_failed_commit_stops_an_automatic_repair_loop() {
     assert!(
         matches!(coordinator::intercept(&w,&rework),Some(coordinator::Event::Escalate{reason}) if reason=="no_progress")
     );
+    let d = w.delivery.as_mut().unwrap();
+    let mut baseline = d.checks[0].clone();
+    baseline.round = 0;
+    baseline.output = "not ok 1 - historical".into();
+    d.checks.push(baseline);
+    d.checks[0].output = "not ok 1 - historical\nnot ok 2 - first".into();
+    d.checks[1].output = "not ok 1 - historical\nnot ok 2 - second".into();
+    assert_eq!(delivery::recurring(d), 1);
+    d.checks[0].output.push_str("\nnot ok 3 - second");
+    assert_eq!(delivery::recurring(d), 2);
 }
 
 #[test]
@@ -1975,4 +2025,259 @@ fn continue_is_explicit_and_only_releases_cancelled_attempts() {
         Some(&w.attempts["b"][0])
     );
     assert_eq!(w.attempts["a"], done);
+}
+
+#[test]
+fn manual_retry_after_driver_discovery_failure_does_not_reset_automatic_budget() {
+    let mut p = plan();
+    p.max_attempts = 1;
+    let mut w = start(p);
+    let first = claim(&w, "a");
+    step(&mut w, first);
+    for number in 1..=2 {
+        step(
+            &mut w,
+            Change::Settled {
+                node: "a".into(),
+                number,
+                source_sequence: None,
+                outcome: Outcome::Refused {
+                    reason: "executor_unavailable".into(),
+                },
+            },
+        );
+        assert_eq!(w.status, Status::NeedsAttention);
+        let mut retry = claim(&w, "a");
+        assert!(apply(Some(w.clone()), w.id.clone(), retry.clone(), 2).is_err());
+        if number == 1 {
+            if let Change::Claimed { manual, .. } = &mut retry {
+                *manual = true;
+            }
+            step(&mut w, retry);
+            assert_eq!(w.status, Status::Active);
+        }
+    }
+}
+
+#[test]
+fn manual_retry_answers_only_its_own_failure_question() {
+    use agent_protocol::workflow::Signal;
+    use coordinator::Event;
+    let mut w = start(supervised());
+    step(
+        &mut w,
+        Change::Delivery {
+            step: delivery::Step::Prepared {
+                directory: std::env::temp_dir().to_string_lossy().into_owned(),
+            },
+        },
+    );
+    let first = claim(&w, "a");
+    step(&mut w, first);
+    let task = w.current("a").unwrap().task_id.clone();
+    let reason = "dispatch_not_accepted".to_owned();
+    step(
+        &mut w,
+        Change::Settled {
+            node: "a".into(),
+            number: 1,
+            source_sequence: None,
+            outcome: Outcome::Failed {
+                reason: reason.clone(),
+            },
+        },
+    );
+    step(
+        &mut w,
+        Change::Coordination {
+            event: Event::Wake {
+                signal: Signal::Failed {
+                    node: "a".into(),
+                    task,
+                    reason,
+                },
+            },
+        },
+    );
+    let ticket = w.version;
+    step(
+        &mut w,
+        Change::Coordination {
+            event: Event::Lease,
+        },
+    );
+    let mut retry = claim(&w, "a");
+    if let Change::Claimed { manual, .. } = &mut retry {
+        *manual = true;
+    }
+    assert!(apply(Some(w.clone()), w.id.clone(), retry.clone(), 2).is_err());
+    let decision = serde_json::from_value(
+        serde_json::json!({"action":"ask_user","summary":"Retry this worker?"}),
+    )
+    .unwrap();
+    step(
+        &mut w,
+        Change::Coordination {
+            event: Event::Decide {
+                ticket,
+                decision,
+                message_ids: Default::default(),
+            },
+        },
+    );
+    assert!(coordinator::held(&w));
+    let mut unrelated = w.clone();
+    unrelated.desk.as_mut().unwrap().attention = Some("coordination_budget".into());
+    assert!(apply(Some(unrelated), w.id.clone(), retry.clone(), 2).is_err());
+    let next = apply(Some(w.clone()), w.id.clone(), retry.clone(), 1_000_000).unwrap();
+    assert_eq!(next.status, Status::Active);
+    assert!(!coordinator::held(&next));
+    assert_eq!(next.current("a").unwrap().number, 2);
+    assert_eq!(
+        next.desk.as_ref().unwrap().history,
+        w.desk.as_ref().unwrap().history
+    );
+    assert!(next.desk.as_ref().unwrap().deadline > 1_000_000);
+    assert!(apply(Some(next), w.id, retry, 1_000_001).is_err());
+}
+
+#[test]
+fn launch_failures_do_not_exhaust_bound_worker_retries() {
+    let mut p = plan();
+    p.max_attempts = 2;
+    let mut w = start(p);
+    let first = claim(&w, "a");
+    step(&mut w, first);
+    step(
+        &mut w,
+        Change::Settled {
+            node: "a".into(),
+            number: 1,
+            source_sequence: None,
+            outcome: Outcome::Refused {
+                reason: "executor_unavailable".into(),
+            },
+        },
+    );
+    let mut retry = claim(&w, "a");
+    if let Change::Claimed { manual, .. } = &mut retry {
+        *manual = true;
+    }
+    step(&mut w, retry);
+    bind_claim(&mut w, "a");
+    let seq = w.version * 10 + 1;
+    step(
+        &mut w,
+        Change::Settled {
+            node: "a".into(),
+            number: 2,
+            source_sequence: Some(seq),
+            outcome: Outcome::Transient {
+                reason: "agent_connection_failed".into(),
+            },
+        },
+    );
+    assert_eq!(w.failures("a", true), 1);
+    assert_eq!(w.failures("a", false), 1);
+    assert!(w.retry_available("a"));
+    assert_eq!(w.starts_used(), 2);
+}
+
+#[test]
+fn recheck_preserves_integrated_work_and_only_extends_current_round() {
+    let mut w = start(supervised());
+    step(
+        &mut w,
+        Change::Delivery {
+            step: delivery::Step::Prepared {
+                directory: std::env::temp_dir().to_string_lossy().into_owned(),
+            },
+        },
+    );
+    launch(&mut w, "a");
+    let done = success(&w, "a");
+    step(&mut w, done);
+    let history = w.attempts.clone();
+    let d = w.delivery.as_mut().unwrap();
+    d.round = 2;
+    d.head = "c".repeat(40);
+    step(
+        &mut w,
+        Change::Delivery {
+            step: delivery::Step::Blocked {
+                reason: "rework_limit".into(),
+            },
+        },
+    );
+    assert_eq!(w.status, Status::NeedsAttention);
+    step(
+        &mut w,
+        Change::Coordination {
+            event: coordinator::Event::Recheck,
+        },
+    );
+    assert_eq!(w.status, Status::Active);
+    assert_eq!(w.extended_round, Some(2));
+    assert_eq!(w.attempts, history);
+    assert_eq!(w.delivery.as_ref().unwrap().head, "c".repeat(40));
+    assert!(
+        apply(
+            Some(w.clone()),
+            w.id.clone(),
+            Change::Coordination {
+                event: coordinator::Event::Recheck
+            },
+            5
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn downstream_inputs_forward_once_without_consulting_the_lead() {
+    let mut p = plan();
+    p.supervision = supervised().supervision;
+    p.supervision.as_mut().unwrap().max_starts = 6;
+    let mut w = start(p);
+    for id in ["a", "b", "c"] {
+        launch(&mut w, id);
+    }
+    let forward = |w: &Workflow, id: &str| Change::Coordination {
+        event: coordinator::Event::Forward {
+            tasks: [(id.to_owned(), w.current(id).unwrap().task_id.clone())].into(),
+        },
+    };
+    for id in ["a", "b", "c"] {
+        assert!(apply(Some(w.clone()), w.id.clone(), forward(&w, id), 1).is_err());
+        let done = success(&w, id);
+        step(&mut w, done);
+        let event = forward(&w, id);
+        step(&mut w, event);
+        assert!(apply(Some(w.clone()), w.id.clone(), forward(&w, id), 1).is_err());
+    }
+    assert!(w.desk.as_ref().unwrap().history.is_empty());
+    launch(&mut w, "judge");
+    let done = success(&w, "judge");
+    step(&mut w, done);
+    assert!(apply(Some(w.clone()), w.id.clone(), forward(&w, "judge"), 1).is_err());
+}
+#[test]
+fn continuation_requires_unchanged_identity_permissions_and_project() {
+    let mut p = plan();
+    p.nodes.truncate(1);
+    p.deliverable = "a".into();
+    let mut w = start(p.clone());
+    launch(&mut w, "a");
+    let done = success(&w, "a");
+    step(&mut w, done);
+    let eligible = |next: &Plan| can_continue(&w, &w.plan.nodes[0], w.current("a").unwrap(), next);
+    assert!(eligible(&p));
+    p.full_access = true;
+    assert!(!eligible(&p));
+    p = w.plan.clone();
+    p.project_version += 1;
+    assert!(!eligible(&p));
+    p = w.plan.clone();
+    p.nodes[0].model = Some("changed".into());
+    assert!(!eligible(&p));
 }

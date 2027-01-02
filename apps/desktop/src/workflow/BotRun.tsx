@@ -14,7 +14,7 @@ import { LoadingStatus } from "../LoadingStatus";
 import { MarkdownMessage } from "../MarkdownMessage";
 import type { Item } from "./BotHome";
 import type { Plan, Workflow, WorkflowControl, WorkflowRequest } from "./types";
-import { analyzeWorkflow, pendingAction, type NodeInfo } from "./workflowGraph";
+import { analyzeWorkflow, canRetryStep, pendingAction, workspaceTask, type NodeInfo } from "./workflowGraph";
 import { latestRework, ReworkLinks } from "./ReworkLinks";
 import { RunLinks, routeWorkflow } from "./RunLinks";
 import { RunHistorySummary } from "./RunHistorySummary";
@@ -254,6 +254,7 @@ interface RunProps {
   onOpen: () => void;
   onOpenTask: (id: string) => void;
   onControl: (action: RunAction | "continue") => void;
+  controlIssue?: { nodeId?: string; message: string };
   onRetry: (id: string) => void;
 }
 export function BotRun({
@@ -277,6 +278,7 @@ export function BotRun({
   onOpen,
   onOpenTask,
   onControl,
+  controlIssue,
   onRetry,
 }: RunProps) {
   const { resolvedLanguage: lang } = useI18n();
@@ -444,14 +446,13 @@ export function BotRun({
   }
 
   /** What a step is waiting for or failed on, shared by the brief and the full view. */
-  function troubleOf({ node, latest }: NodeInfo) {
+  function troubleOf(info: NodeInfo) {
+    const { latest } = info;
     const action = pendingAction(latest, tasks);
     const waiting = latest?.phase.state === "failed" ? latest.phase.retryAt : null;
     const error = waiting == null && (latest?.phase.state === "failed" || latest?.phase.state === "unknown")
       ? latest.phase.reason : null;
-    const canRetry = error !== null && !!latest &&
-      latest.number - Math.max(flow?.clock?.offsets[node.id] ?? 0, flow?.continuedAfter?.[node.id] ?? 0) < plan.maxAttempts &&
-      (live || flow?.status === "needs_attention");
+    const canRetry = error !== null && !!flow && canRetryStep(flow, info);
     return { action, waiting, error, canRetry };
   }
   function resumesAt({ latest }: NodeInfo, at: number) {
@@ -481,8 +482,9 @@ export function BotRun({
       {state === "succeeded" ? <Icon name="check" /> : state === "attention" || error ? <Icon name="alert" /> : <i />}
     </>;
     const shared = { className: "br-chip", "data-chip": node.id, "data-state": state, "data-tooltip": name + "\n" + instruction, "aria-label": name };
-    return latest && latest.phase.state !== "claimed"
-      ? <button type="button" key={node.id} {...shared} onClick={() => onOpenTask(latest.taskId)}>{content}</button>
+    const task = workspaceTask(info, tasks);
+    return task
+      ? <button type="button" key={node.id} {...shared} onClick={() => onOpenTask(task)}>{content}</button>
       : <span key={node.id} role="img" {...shared}>{content}</span>;
   }
 
@@ -499,6 +501,7 @@ export function BotRun({
           <strong>{providerLabel(provider, lang)} · {d.kind[node.specialty ?? node.kind]}</strong>{" "}
           {action ? d[action === "question" ? "waitingAnswer" : "waitingApproval"]
             : waiting != null ? resumesAt(info, waiting)
+            : controlIssue?.nodeId === node.id ? controlIssue.message
             : error === "user_stopped" ? c.stopNote : stepIssue(lang, error!)}
         </span>
         {action ? <button type="button" onClick={() => onOpenTask(latest.taskId)}>{d[action]}</button>
@@ -509,6 +512,7 @@ export function BotRun({
 
   function renderNode(info: NodeInfo) {
     const { node, state, latest, dependencies } = info;
+    const task = workspaceTask(info, tasks);
     const { action, waiting, error, canRetry } = troubleOf(info);
     const cancelled = !latest && flow?.status === "cancelled";
     const running = state === "running" && !action;
@@ -642,8 +646,8 @@ export function BotRun({
             </div>
           )}
         </details>
-        {latest && latest.phase.state !== "claimed" && !action && (
-          <button type="button" className="br-workspace" onClick={() => onOpenTask(latest.taskId)}>
+        {task && !action && (
+          <button type="button" className="br-workspace" onClick={() => onOpenTask(task)}>
             {assistantCopy(lang).workspace}<Icon name="next" />
           </button>
         )}
@@ -668,7 +672,7 @@ export function BotRun({
         {error !== null && (error !== "user_stopped" || canRetry) && (
           <InlineError className="br-error" role="status"
             onRetry={canRetry ? () => onRetry(node.id) : undefined} retryDisabled={busy} retryLabel={d.retry}>
-            {error === "user_stopped" ? c.stopNote : stepIssue(lang, error)}
+            {controlIssue?.nodeId === node.id ? controlIssue.message : error === "user_stopped" ? c.stopNote : stepIssue(lang, error)}
           </InlineError>
         )}
       </div>
@@ -692,7 +696,7 @@ export function BotRun({
     !["failed", "unknown"].includes(infos[0].state) ? infos[0] : undefined;
   const researcher = research && (research.latest?.executor ?? research.node.executor).providerId;
   const researcherName = researcher && providerLabel(researcher, lang);
-  const researchTask = research?.latest?.phase.state !== "claimed" && research?.latest?.taskId;
+  const researchTask = research && workspaceTask(research, tasks);
   const researchStatus = flow?.status === "completed" ? c.researched
     : recoveryStatus ? recoveryStatus
     : live ? (finished ? c.synthesizing : c.researching) : c.research + " · " + status;
@@ -748,6 +752,7 @@ export function BotRun({
           </button>
         )}
       </div>}
+      {controlIssue && !controlIssue.nodeId && <InlineError className="br-error">{controlIssue.message}</InlineError>}
       {alerts.length > 0 && <ul className="br-alerts">{alerts}</ul>}
       {outcome && flow && (
         <div className="br-brief">

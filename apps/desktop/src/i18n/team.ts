@@ -17,6 +17,7 @@ const labels: Record<string, [string, string]> = {
   dataset:["数据集","Dataset"],
   search:["搜索数字","Search digits"],
   applyFixture:["使用测试身份并继续","Continue with test identity"],
+  resumeRound: ["从当前进度继续（允许再返工一次）", "Continue from here (allow one more repair)"],
   recheck: ["重新验证", "Recheck"],
   failedAction: ["操作失败，请核对最新状态后重试", "Could not apply. Check the latest status and retry."],
   budget: ["每个项目上限", "Limits per project"],

@@ -97,7 +97,7 @@ pub(super) fn environment() -> String {
     )
 }
 
-pub(super) fn definition(check: Check, head: &str, env: &str) -> String {
+pub(in crate::workflow) fn definition(check: Check, head: &str, env: &str) -> String {
     hex::encode(Sha256::digest(format!(
         "v1 {head} {env} {}",
         argv(check).join(" ")
@@ -105,6 +105,32 @@ pub(super) fn definition(check: Check, head: &str, env: &str) -> String {
 }
 
 pub(super) async fn execute(d: &Delivery, check: Check) -> Result<Verification, &'static str> {
+    match execute_once(d, check, None).await {
+        Err("broken_cargo_cache") => {
+            // Never chmod stale project artifacts. Build once in an empty,
+            // temporary target directory with exactly the same Cargo arguments.
+            let target =
+                tempfile::tempdir().map_err(|e| super::super::recovery::workspace_io(e))?;
+            execute_once(d, check, Some(target.path())).await
+        }
+        result => result,
+    }
+}
+
+fn broken_cache(stderr: &str) -> bool {
+    let normalized = stderr.replace('\\', "/");
+    normalized.contains("could not execute process")
+        && normalized.contains("/target/debug/build/")
+        && normalized.contains("/build-script-build")
+        && normalized.contains("(never executed)")
+        && normalized.contains("Permission denied (os error 13)")
+}
+
+async fn execute_once(
+    d: &Delivery,
+    check: Check,
+    target: Option<&Path>,
+) -> Result<Verification, &'static str> {
     let args = argv(check);
     if args.is_empty() {
         return Err("missing_test_command");
@@ -156,6 +182,9 @@ pub(super) async fn execute(d: &Delivery, check: Check) -> Result<Verification, 
     if let Some(path) = agent_runtime::current_path() {
         cmd.env("PATH", path);
     }
+    if let Some(path) = target {
+        cmd.env("CARGO_TARGET_DIR", path);
+    }
     let child = process_scope::OwnedChild::spawn_without_terminal(cmd)
         .map_err(|_| "test_runner_unavailable")?;
     let output = tokio::time::timeout(
@@ -166,6 +195,13 @@ pub(super) async fn execute(d: &Delivery, check: Check) -> Result<Verification, 
     .map_err(|_| "test_timeout")?
     .map_err(|_| "test_interrupted")?;
     let exit = output.status.code().ok_or("test_interrupted")?;
+    if check == Check::Cargo
+        && target.is_none()
+        && exit == 101
+        && broken_cache(&String::from_utf8_lossy(&output.stderr))
+    {
+        return Err("broken_cargo_cache");
+    }
     let text = format!(
         "{}\n{}",
         String::from_utf8_lossy(&output.stdout),
@@ -197,7 +233,11 @@ pub(super) async fn execute(d: &Delivery, check: Check) -> Result<Verification, 
         environment: environment(),
         at: chrono::Utc::now().timestamp_millis(),
         exit: (!unverified).then_some(exit),
-        output: diagnostic(&text, exit),
+        output: if check == Check::Cargo && exit != 0 {
+            super::baseline::cargo_failures(&text).unwrap_or_else(|| diagnostic(&text, exit))
+        } else {
+            diagnostic(&text, exit)
+        },
     })
 }
 
@@ -336,6 +376,16 @@ mod tests {
         assert_eq!(results, "✔ DC01 preferences");
         assert!(has_evidence(Check::Flutter, &results));
     }
+    #[test]
+    fn cargo_build_script_cache_is_distinct_from_denied_file_access() {
+        let log = "could not execute process /temp/target/debug/build/example/build-script-build (never executed)\nPermission denied (os error 13)";
+        assert!(super::broken_cache(log));
+        assert!(!super::broken_cache("Permission denied (os error 13)"));
+        assert!(!super::broken_cache(
+            &log.replace("debug/build", "documents")
+        ));
+    }
+
     #[test]
     fn retains_an_early_failure_for_rework() {
         let text = format!(

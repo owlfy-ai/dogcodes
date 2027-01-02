@@ -16,7 +16,58 @@ pub(super) fn next(plan: &Plan, d: &Delivery) -> Option<Check> {
             && !d.checks.iter().any(|v| v.round == 0 && v.check == *c)
     })
 }
-fn failed_cases(text: &str) -> impl Iterator<Item = &str> {
+// Cargo writes test failures to stdout and build noise to stderr. Preserve
+// every failing name and assertion independently of the diagnostic tail.
+pub(super) fn cargo_failures(text: &str) -> Option<String> {
+    let mut names = text
+        .lines()
+        .filter_map(|l| l.strip_prefix("test ")?.strip_suffix(" ... FAILED"))
+        .collect::<Vec<_>>();
+    let mut targets = text
+        .lines()
+        .filter(|l| l.starts_with("error:"))
+        .collect::<Vec<_>>();
+    let count = text
+        .lines()
+        .filter(|l| l.starts_with("test result: FAILED."))
+        .map(|l| {
+            l.split_once(" passed; ")?
+                .1
+                .split_once(" failed")?
+                .0
+                .parse::<usize>()
+                .ok()
+        })
+        .collect::<Option<Vec<_>>>()?
+        .into_iter()
+        .try_fold(0usize, usize::checked_add)?;
+    if names.is_empty()
+        || count != names.len()
+        || targets.is_empty()
+        || targets
+            .iter()
+            .any(|l| !l.starts_with("error: test failed, to rerun pass "))
+    {
+        return None;
+    }
+    names.sort_unstable();
+    targets.sort_unstable();
+    let mut failures = Vec::new();
+    for name in names {
+        let (_, body) = text.split_once(&format!("---- {name} stdout ----"))?;
+        let (_, panic) = body.split_once(" panicked at ")?;
+        let assertion = panic.split("\n\n").next()?.trim();
+        if assertion.is_empty() || assertion.contains(" stdout ----") {
+            return None;
+        }
+        failures.push(format!("FAILED {name} {assertion:?}"));
+    }
+    failures.extend(targets.into_iter().map(|l| format!("FAILED {l}")));
+    let summary = failures.join("\n");
+    (summary.len() < 5000).then_some(summary)
+}
+
+pub(super) fn failed_cases(text: &str) -> impl Iterator<Item = &str> {
     text.lines()
         .map(str::trim)
         .filter_map(|line| {
@@ -29,7 +80,8 @@ fn failed_cases(text: &str) -> impl Iterator<Item = &str> {
         })
         .filter(|s| !s.trim().is_empty())
 }
-pub(super) fn failed_case(text: &str) -> Option<&str> {
+#[cfg(test)]
+fn failed_case(text: &str) -> Option<&str> {
     failed_cases(text).next()
 }
 fn only_previous(before: &str, after: &str) -> bool {
@@ -38,17 +90,41 @@ fn only_previous(before: &str, after: &str) -> bool {
     failures.peek().is_some() && failures.all(|f| known.contains(f))
 }
 pub(super) fn repeated(d: &Delivery, result: &Verification) -> bool {
+    if result.exit.is_none() || result.exit == Some(0) || result.check == Check::Acceptance {
+        return false;
+    }
     d.checks.iter().any(|v| {
         v.round == 0
             && v.check == result.check
             && v.environment == result.environment
             && v.exit == result.exit
             && v.command == result.command
-            && only_previous(&v.output, &result.output)
+            && if result.check == Check::Cargo {
+                v.output.starts_with("FAILED ") && v.output == result.output
+            } else {
+                !v.output.contains("\n...\n")
+                    && !result.output.contains("\n...\n")
+                    && only_previous(&v.output, &result.output)
+            }
     })
 }
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn cargo_compares_assertions_and_rejects_incomplete_logs() {
+        let log = "test a ... FAILED\n---- a stdout ----\nthread 'a' (1) panicked at src/x.rs:1:\nwrong\n\ntest result: FAILED. 1 passed; 1 failed;\nerror: test failed, to rerun pass `-p lib`";
+        let sig = super::cargo_failures(log).unwrap();
+        assert_eq!(
+            Some(sig.clone()),
+            super::cargo_failures(&log.replace("(1)", "(2)"))
+        );
+        assert_ne!(
+            Some(sig),
+            super::cargo_failures(&log.replace("wrong", "other"))
+        );
+        assert!(super::cargo_failures(&log.replace("1 failed", "2 failed")).is_none());
+        assert!(super::cargo_failures(&format!("{log}\nerror: build failed")).is_none());
+    }
     #[test]
     fn compare_by_name_not_order() {
         assert_eq!(

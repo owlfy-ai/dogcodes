@@ -26,6 +26,8 @@ pub(crate) mod mcp;
 mod memory;
 mod messaging;
 mod metrics;
+#[cfg(target_os = "macos")]
+mod native_probe;
 mod orchestrate;
 mod planner;
 mod profile;
@@ -233,6 +235,7 @@ pub fn apply(
         }
         return Ok(Workflow {
             continued_after: Default::default(),
+            extended_round: None,
             cancelled_by_parent: false,
             recovery: None,
             accepted_inputs: vec![],
@@ -448,6 +451,9 @@ pub fn apply(
             create_fingerprint,
             manual,
         } => {
+            if manual {
+                coordinator::manual_retry(&mut state, &node, at);
+            }
             let spec = state
                 .plan
                 .nodes
@@ -455,6 +461,15 @@ pub fn apply(
                 .find(|n| n.id == node)
                 .ok_or_else(|| invalid("unknown node"))?;
             let current = state.current(&node);
+            // A failed driver lookup never started a worker. Allow an explicit
+            // retry after a rescan, without resetting automatic or total budgets.
+            let retry_driver = manual
+                && current.is_some_and(|a| {
+                    a.binding.is_none()
+                        && a.number < number
+                        && matches!(&a.phase, Phase::Failed { reason, retry_at: None }
+                            if reason == "executor_unavailable")
+                });
             let eligible = if manual {
                 matches!(
                     current.map(|a| &a.phase),
@@ -482,15 +497,14 @@ pub fn apply(
                         .attempts
                         .get(&node)
                         .map_or(1, |h| h.last().map_or(1, |a| a.number.saturating_add(1)))
-                || number
-                    > state
-                        .plan
-                        .max_attempts
-                        .saturating_add(state.attempt_offset(&node))
+                || current.is_some_and(|a| {
+                    a.number >= number || (!retry_driver && !state.retry_available(&node))
+                })
                 || state.occupied() >= usize::from(state.plan.max_parallel)
                 || create_fingerprint.is_empty()
                 || inputs != scheduler::inputs(&state, spec)?
-                || state.plan.parent_task_id.as_ref() == Some(&task_id)
+                || (state.plan.parent_task_id.as_ref() == Some(&task_id)
+                    && !(number == 1 && node.starts_with("resume_")))
                 || state
                     .attempts
                     .values()
@@ -561,7 +575,8 @@ pub fn apply(
             source_sequence,
             outcome,
         } => {
-            let in_round = number.saturating_sub(state.attempt_offset(&node));
+            let started = state.current(&node).is_some_and(|a| a.binding.is_some());
+            let in_round = state.failures(&node, started).saturating_add(1);
             let retry = in_round < state.plan.max_attempts && !cancelling;
             let reset = match &outcome {
                 Outcome::Quota { resets_at_unix } => coordinator::reset_time(*resets_at_unix, at),
@@ -612,7 +627,7 @@ pub fn apply(
                 },
                 Outcome::Refused { reason } if attempt.binding.is_none() => Phase::Failed {
                     reason,
-                    retry_at: retry.then(|| at.saturating_add(1000_i64 << (in_round - 1))),
+                    retry_at: retry.then(|| at.saturating_add(1000_i64 << (in_round - 1).min(5))),
                 },
                 Outcome::Unknown { reason } => Phase::Unknown { reason },
                 Outcome::Cancelled if cancelling => Phase::Cancelled,
@@ -706,10 +721,10 @@ fn refresh(w: &mut Workflow) {
             || w.plan
                 .nodes
                 .iter()
-                .filter_map(|node| w.current(&node.id).map(|a|(node,a)))
-                .any(|(node,a)| {
+                .filter_map(|node| w.current(&node.id).map(|a| (node, a)))
+                .any(|(node, a)| {
                     matches!(a.phase, Phase::Failed { retry_at: None, .. }) &&
-                (a.phase.requires_manual_retry() || a.number.saturating_sub(w.attempt_offset(&node.id)) >= w.plan.max_attempts ||
+                (a.phase.requires_manual_retry() || !w.retry_available(&node.id) ||
                     w.desk.as_ref().is_none_or(|desk|desk.seen.contains(&a.task_id) ||
                         (!matches!(&a.phase,Phase::Failed{reason,..} if reason=="quota_exhausted")
                             && desk.pending.is_none())))
@@ -731,4 +746,39 @@ pub fn dispatch_key(w: &Workflow, node: &str, number: u16, action: &str) -> Stri
         "workflow:{}:{}:{node}:{number}:{action}",
         w.id, w.plan.revision
     )
+}
+
+/// A completed task can lend its original conversation to a single successor.
+/// Store admission also checks the latest turn and exclusive ownership atomically.
+pub fn can_continue(
+    old: &Workflow,
+    step: &agent_protocol::workflow::Node,
+    a: &agent_protocol::workflow::Attempt,
+    next: &agent_protocol::workflow::Plan,
+) -> bool {
+    let [n] = next.nodes.as_slice() else {
+        return false;
+    };
+    let p = &old.plan;
+    old.status == Status::Completed
+        && matches!(a.phase, Phase::Succeeded { .. })
+        && a.binding.is_some()
+        && old.actor == agent_protocol::ActorRef::LocalUser
+        && p.bot_id == next.bot_id
+        && p.project_id == next.project_id
+        && p.project_version == next.project_version
+        && p.target_id.is_none()
+        && next.target_id.is_none()
+        && p.full_access == next.full_access
+        && p.delivery.is_none()
+        && next.delivery.is_none()
+        && p.schedule.is_none()
+        && next.schedule.is_none()
+        && step.devices.is_empty()
+        && n.devices.is_empty()
+        && step.access == n.access
+        && step.permission_mode == n.permission_mode
+        && a.executor.as_ref().unwrap_or(&step.executor) == &n.executor
+        && step.model == n.model
+        && step.thinking == n.thinking
 }

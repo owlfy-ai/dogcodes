@@ -287,6 +287,9 @@ pub struct Workflow {
     /// Last interrupted attempt explicitly released by the local user, by node.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub continued_after: BTreeMap<String, u16>,
+    /// One additional repair for the exact round the user chose to resume.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extended_round: Option<u16>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub cancelled_by_parent: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -319,6 +322,30 @@ impl Workflow {
             .copied()
             .unwrap_or(0)
             .max(self.continued_after.get(node).copied().unwrap_or(0))
+    }
+
+    #[must_use]
+    pub fn failures(&self, node: &str, started: bool) -> u16 {
+        let offset = self.attempt_offset(node);
+        self.attempts
+            .get(node)
+            .into_iter()
+            .flatten()
+            .rev()
+            .take_while(|a| a.number > offset && !matches!(a.phase, Phase::Succeeded { .. }))
+            .filter(|a| {
+                a.binding.is_some() == started
+                    && matches!(a.phase, Phase::Failed { .. } | Phase::Unknown { .. })
+            })
+            .count()
+            .try_into()
+            .unwrap_or(u16::MAX)
+    }
+
+    #[must_use]
+    pub fn retry_available(&self, node: &str) -> bool {
+        self.current(node)
+            .is_some_and(|a| self.failures(node, a.binding.is_some()) < self.plan.max_attempts)
     }
 
     #[must_use]

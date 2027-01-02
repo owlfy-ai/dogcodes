@@ -16,6 +16,16 @@ pub(super) fn validate(draft: Intent, text: &str, allow_write: bool) -> Result<I
     {
         return Err(bad());
     }
+    let instructions = text.to_lowercase();
+    let scoped_review = draft.nodes.iter().any(|n| {
+        n.kind == NodeKind::Review
+            && n.inputs.iter().any(|key| {
+                draft
+                    .nodes
+                    .iter()
+                    .any(|owner| &owner.id == key && owner.kind == NodeKind::Implement)
+            })
+    });
     let mut seen = BTreeSet::new();
     let mut leaves = BTreeSet::new();
 
@@ -56,12 +66,11 @@ pub(super) fn validate(draft: Intent, text: &str, allow_write: bool) -> Result<I
                     "禁止改",
                     "禁止写",
                     "不要写",
-                    "只读",
                     "do not edit",
-                    "read-only",
                 ]
                 .iter()
-                .any(|w| text.to_lowercase().contains(w)))
+                .any(|w| instructions.contains(w))
+                || global_read_only(&instructions, scoped_review))
         {
             return Err(bad());
         }
@@ -83,8 +92,56 @@ pub(super) fn validate(draft: Intent, text: &str, allow_write: bool) -> Result<I
     Ok(draft)
 }
 
+// Read-only stays global unless explicitly scoped to a subsequent reviewer.
+fn global_read_only(text: &str, scoped_review: bool) -> bool {
+    ["只读", "read-only"].iter().any(|marker| {
+        text.match_indices(marker).any(|(pos, _)| {
+            let before = &text[..pos];
+            let after = &text[pos + marker.len()..];
+            if !scoped_review {
+                return true;
+            }
+            let Some((work, reviewer)) = before.rsplit_once(['，', ',']) else {
+                return true;
+            };
+            let reviewer = reviewer.trim();
+            let owner = work
+                .rsplit(['。', '！', '？', '!', '?', ';', '；', '\n'])
+                .next()
+                .unwrap_or_default();
+            let assigned = ["再由", "然后由", "再让", "then "]
+                .iter()
+                .any(|prefix| reviewer.starts_with(prefix))
+                && !reviewer.contains(['。', '；', ';', '\n'])
+                && reviewer.chars().count() < 64;
+            let development = ["实现", "开发", "修改", "implement ", "fix "]
+                .iter()
+                .any(|v| owner.contains(v));
+            let check = ["审查", "评审", "检查", "复核", "review"]
+                .iter()
+                .any(|v| after.trim_start().starts_with(v));
+            !(assigned && development && check)
+        })
+    })
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn review_scope_does_not_grant_a_global_write() {
+        let p = serde_json::json!({"goal":"fix","nodes":[{"id":"a","kind":"implement","agent":"a1","inputs":[],"instruction":"fix"},{"id":"b","kind":"review","agent":"a2","inputs":["a"],"instruction":"check"}]});
+        assert!(check(&p, "请实现功能，再由 ZCode 只读检查", true).is_ok());
+        for goal in [
+            "只读检查",
+            "只读，先开发，再由 ZCode 只读检查",
+            "禁止修改，再由 ZCode 只读检查",
+            "implement feature, read-only review",
+            "先开发，再由 ZCode 只读访问",
+        ] {
+            assert!(check(&p, goal, true).is_err());
+        }
+    }
+
     #[test]
     fn specialties_require_the_matching_kind() {
         let mut draft = serde_json::json!({"goal":"UI","nodes":[

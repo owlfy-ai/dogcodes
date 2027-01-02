@@ -137,7 +137,7 @@ pub(super) fn valid(p: &super::Plan, v: &Verification) -> bool {
         })
 }
 
-pub(super) fn current(d: &Delivery) -> Option<&Shots> {
+pub(in crate::workflow) fn current(d: &Delivery) -> Option<&Shots> {
     d.checks
         .iter()
         .find(|v| {

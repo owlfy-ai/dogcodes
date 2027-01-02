@@ -4,6 +4,34 @@ use crate::{Core, CoreError};
 use agent_protocol::workflow::{MailStatus, Phase, Status, Workflow};
 use serde_json::{Value, json};
 
+fn observed(rows: &[Value]) -> Value {
+    let mut out = json!({"receipts":rows.len()});
+    for field in [
+        "inputTokens",
+        "outputTokens",
+        "cacheReadTokens",
+        "cacheWriteTokens",
+        "requestCount",
+    ] {
+        let mut values = rows
+            .iter()
+            .filter_map(|r| r["usage"][field].as_u64())
+            .peekable();
+        if values.peek().is_some() {
+            out[field] = json!(values.fold(0u64, u64::saturating_add));
+        }
+    }
+    out["completeTokenReceipts"] = json!(
+        rows.iter()
+            .filter(|r| r["usage"]["inputTokens"].is_u64()
+                && r["usage"]["outputTokens"].is_u64()
+                && r["usage"]["partial"] == false
+                && r["usage"]["completeness"] == "complete")
+            .count()
+    );
+    out
+}
+
 impl Core {
     pub(super) async fn workflow_metrics(&self, w: &Workflow) -> Result<Value, CoreError> {
         let lead = self
@@ -15,6 +43,7 @@ impl Core {
         let mut priced = 0;
         let mut attempts = 0;
         let mut switches = 0;
+        let mut first: Option<i64> = None;
         let mut waits = vec![];
         let mut duplicates = 0;
         let mut approvals = 0;
@@ -63,6 +92,7 @@ impl Core {
                         let at = ev.occurred_at.timestamp_millis();
                         match ev.event_type.as_str() {
                             "turn.queued" => {
+                                first = Some(first.map_or(at, |v| v.min(at)));
                                 if queued.replace(at).is_some() {
                                     duplicates += 1;
                                 }
@@ -148,7 +178,7 @@ impl Core {
             })
             .count();
         Ok(
-            json!({"leadUsage":lead,"workerUsage":workers,"attempts":attempts,"switches":switches,"priced":priced,"workerCostUsd":(priced>0).then_some(total),
+            json!({"leadObserved":observed(&lead),"workerObserved":observed(&workers),"coordinationReceipts":lead.iter().filter(|r|r["phase"]=="coordination").count(),"executionMs":first.map(|start|(w.updated_at-start).max(0)),"leadUsage":lead,"workerUsage":workers,"attempts":attempts,"switches":switches,"priced":priced,"workerCostUsd":(priced>0).then_some(total),
            "waitMs":(!waits.is_empty()).then(||waits.iter().sum::<i64>()),"timed":waits.len(),"duplicates":duplicates,"approvals":approvals,
            "verified":verified, "coordinatorSwitches":coordinator_switches, "restoredAttempts":restored,
            "quotaFailures":quota_failures, "retriesAfterStopIncludingManual":stopped_restarts,
@@ -156,4 +186,17 @@ impl Core {
            "automatic":w.plan.nodes.iter().filter(|n|n.routing.is_some()).count()}),
         )
     }
+}
+
+#[test]
+fn missing_receipts_are_not_free_and_cache_is_separate() {
+    let out = observed(&[
+        json!({"usage":{"inputTokens":80,"cacheReadTokens":50,"outputTokens":12,"partial":false,"completeness":"complete"}}),
+        json!({"usage":null}),
+    ]);
+    assert_eq!(out["receipts"], 2);
+    assert_eq!(out["completeTokenReceipts"], 1);
+    assert_eq!(out["inputTokens"], 80);
+    assert_eq!(out["cacheReadTokens"], 50);
+    assert!(out["cacheWriteTokens"].is_null());
 }
