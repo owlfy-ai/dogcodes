@@ -808,7 +808,7 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
       const currentId = selectedTaskIdRef.current;
       if (currentId && !next.tasks.some(task => task.taskId === currentId)) {
         const deleted = priorTasks.find(task => task.taskId === currentId);
-        const available = [...next.tasks].reverse();
+        const available = next.tasks.filter(task => !task.workflowChild).reverse();
         const replacement = available.find(task => task.projectId === deleted?.projectId) ?? available[0];
         if (!replacement && deleted) { setDraftProjectId(deleted.projectId); setDraftExecutor(deleted.preferredExecutor); }
         selectTask(replacement?.taskId ?? null);
@@ -818,8 +818,8 @@ export function App({ client = defaultClient }: { client?: CoreClient } = {}) {
       if (!initialSelectionHandled.current) {
         initialSelectionHandled.current = true;
         const lastViewed = readPreference<string>(LAST_CONVERSATION_KEY, "");
-        const restoredTask = next.tasks.find(task => task.taskId === lastViewed);
-        selectTask(restoredTask?.taskId ?? next.tasks[0]?.taskId ?? null);
+        const restoredTask = next.tasks.find(task => !task.workflowChild && task.taskId === lastViewed);
+        selectTask(restoredTask?.taskId ?? next.tasks.find(task => !task.workflowChild)?.taskId ?? null);
       }
     } catch {
       setStartupError(true);

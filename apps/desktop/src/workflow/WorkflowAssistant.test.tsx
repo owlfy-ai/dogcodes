@@ -2421,9 +2421,9 @@ it("pauses new dispatches without stopping a task, then resumes at the saved ver
   await act(async () => root.render(<WorkflowAssistant client={client} projects={projects} onOpenTask={vi.fn()} />));
   await click(buttonNamed("任务中心"));
   const toggle = () => host.querySelector<HTMLButtonElement>(".bot-center header button")!;
-  expect(toggle().textContent).toBe("暂停派发");
+  expect(toggle().ariaLabel).toBe("暂停派发");
   await click(toggle());
-  expect(toggle().textContent).toBe("恢复派发");
+  expect(toggle().ariaLabel).toBe("恢复派发");
   expect(host.querySelector(".bot-gate-note")?.textContent).toContain("运行中的步骤会继续");
   await click(toggle());
   expect(gate).toEqual({paused:false, version:2});
@@ -2474,7 +2474,11 @@ it("keeps only task center and new chat in the toolbar and controls the selected
   await enterText("另一项目", ".bot-center input");
   expect(host.querySelector(".bot-center-row")).toBeNull();
   await enterText("钵钵虾", ".bot-center input");
-  await click(host.querySelector(".bot-center .br-pause")!);
+  const pauseTask = host.querySelector<HTMLButtonElement>(".bot-center .br-pause")!;
+  await click(pauseTask);
+  await click(host.querySelector(".bot-center .br-confirm button")!);
+  expect(document.activeElement).toBe(pauseTask);
+  await click(pauseTask);
   await click(host.querySelector(".bot-center .br-confirm .br-pause")!);
   expect(workflow).toHaveBeenCalledWith({
     type: "control",
@@ -2953,4 +2957,73 @@ it("keeps retry errors on the failed step and never opens an uncreated task", as
   expect(host.textContent).not.toContain("操作未完成，请重试。");
   await click(host.querySelector(".br-toggle")!);
   expect(host.querySelector('[data-node="n1"] .br-workspace')).toBeNull();
+});
+
+it("loads older Bot turns once on scroll and keeps the reading position while the composer remains usable", async () => {
+  const { client, workflow } = homeClient();
+  const api = workflow.getMockImplementation()!;
+  const said = (sequence: number, text: string) => ({ sequence, at: 1, event: "bot.user", data: { text } });
+  let release!: () => void;
+  const page = new Promise<void>(resolve => { release = resolve; });
+  const requests: number[] = [];
+  workflow.mockImplementation(async call => {
+    const req = call.request as { action: string; before?: number } | undefined;
+    if (req?.action !== "inbox") return api(call);
+    if (!req.before) return { items: [said(90, "当前消息")], more: true, pending: false, cursor: 90 };
+    requests.push(req.before);
+    await page;
+    return { items: [said(40, "历史消息")], more: false, pending: false, cursor: 40 };
+  });
+  await act(async () => root.render(<WorkflowAssistant client={client} projects={projects} onOpenTask={vi.fn()} />));
+  const log = host.querySelector<HTMLElement>('[role="log"].bot-log')!;
+  expect(log.textContent).not.toContain("更早的消息");
+  Object.defineProperties(log, {
+    clientHeight: { value: 500 },
+    scrollHeight: { get: () => log.textContent?.includes("历史消息") ? 1800 : 1200 },
+  });
+  await act(async () => {
+    log.dispatchEvent(new WheelEvent("wheel", { deltaY: -100, bubbles: true }));
+    log.scrollTop = 120;
+    log.dispatchEvent(new Event("scroll"));
+    log.dispatchEvent(new Event("scroll"));
+  });
+  expect(requests).toEqual([90]);
+  expect(host.querySelector<HTMLTextAreaElement>(".bot-dock textarea")?.disabled).toBe(false);
+  await act(async () => {
+    log.scrollTop = 50;
+    log.dispatchEvent(new Event("scroll"));
+    release();
+  });
+  expect(log.textContent).toContain("历史消息");
+  expect(log.scrollTop).toBe(650);
+  const jump = log.querySelector<HTMLButtonElement>(".conversation-latest")!;
+  await act(async () => jump.click());
+  expect(log.querySelector(".conversation-latest")).toBeNull();
+});
+
+it("fills a short Bot chat across unrelated pages and stops at its starting event", async () => {
+  const { client, workflow } = homeClient();
+  const api = workflow.getMockImplementation()!;
+  const requests: (number | undefined)[] = [];
+  workflow.mockImplementation(async call => {
+    const req = call.request as { action: string; before?: number } | undefined;
+    if (req?.action !== "inbox") return api(call);
+    requests.push(req.before);
+    const item = req.before === 90
+      ? { sequence: 70, thread: 0, event: "bot.user", data: { text: "其他对话" } }
+      : req.before === 70
+        ? { sequence: 50, thread: 50, event: "bot.reset", data: {} }
+        : { sequence: 90, thread: 50, event: "bot.user", data: { text: "本次对话" } };
+    return { items: [{ ...item, at: 1 }], more: true, pending: false, cursor: 90 };
+  });
+  const size = vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(600);
+  try {
+    await act(async () => root.render(<WorkflowAssistant client={client} projects={projects} onOpenTask={vi.fn()} />));
+    expect(requests).toEqual([undefined, 90, 70]);
+    const log = host.querySelector(".bot-log")!;
+    expect(log.textContent).toContain("本次对话");
+    expect(log.textContent).not.toContain("其他对话");
+  } finally {
+    size.mockRestore();
+  }
 });

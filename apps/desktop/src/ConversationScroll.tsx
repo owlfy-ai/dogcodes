@@ -1,15 +1,36 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useImperativeHandle, type Ref, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { translate as t } from "./i18n";
+export interface ConversationControls {
+  viewport: HTMLDivElement | null;
+  pause(): void;
+  bottom(): void;
+  beforePrepend(): void;
+}
+
 export function ConversationScroll({
   children,
   taskId,
   latestUserMessageId,
   active = true,
+  controls,
+  className = "timeline",
+  contentClassName = "conversation-flow",
+  logLabel,
+  history,
+  pauseOnClick,
+  rememberThreads = false,
 }: {
   children: ReactNode;
   taskId: string;
   latestUserMessageId?: string;
   active?: boolean;
+  controls?: Ref<ConversationControls>;
+  className?: string;
+  contentClassName?: string;
+  logLabel?: string;
+  history?: { cursor: number; load: () => void; autoFill: boolean };
+  pauseOnClick?: string;
+  rememberThreads?: boolean;
 }) {
   const bottomLabel = t("conversationScroll.toBottom");
   const viewport = useRef<HTMLDivElement>(null),
@@ -50,7 +71,48 @@ export function ConversationScroll({
     rememberPosition(node);
     setAway(!follow.current && distance > 1);
   };
+  const anchor = useRef<{ task: string; row?: HTMLElement; offset: number; height: number; top: number } | null>(null);
+  const positions = useRef(new Map<string, number>());
+  const currentTask = useRef(taskId);
+  useImperativeHandle(controls, () => ({
+    viewport: viewport.current,
+    pause: () => { follow.current = false; },
+    bottom,
+    beforePrepend() {
+      const node = viewport.current;
+      if (!node || !visible.current || follow.current) return;
+      // Measure when the page arrives. The reader may have moved during the request.
+      const edge = node.getBoundingClientRect().top;
+      const row = Array.from(node.querySelectorAll<HTMLElement>("[data-timeline-item]"))
+        .find(item => item.getBoundingClientRect().bottom > edge);
+      anchor.current = { task: taskId, row, offset: row?.getBoundingClientRect().top ?? 0,
+        height: node.scrollHeight, top: node.scrollTop };
+    },
+  }));
   useLayoutEffect(() => {
+    const saved = anchor.current;
+    anchor.current = null;
+    const node = viewport.current;
+    if (!saved || !node || !active || saved.task !== taskId || follow.current) return;
+    if (saved.row && node.contains(saved.row)) node.scrollTop += saved.row.getBoundingClientRect().top - saved.offset;
+    else node.scrollTop = saved.top + node.scrollHeight - saved.height;
+    rememberPosition(node);
+    setAway(node.scrollHeight - node.scrollTop - node.clientHeight > 1);
+  });
+  useLayoutEffect(() => {
+    if (rememberThreads && currentTask.current !== taskId) {
+      if (follow.current) positions.current.delete(currentTask.current);
+      else positions.current.set(currentTask.current, lastTop.current);
+      currentTask.current = taskId;
+      const top = positions.current.get(taskId);
+      if (top !== undefined && viewport.current) {
+        follow.current = false;
+        viewport.current.scrollTop = top;
+        rememberPosition(viewport.current);
+        setAway(true);
+        return;
+      }
+    }
     summaryPositions.current = new WeakMap();
     summaryToggle.current = null;
     touchY.current = null;
@@ -60,15 +122,26 @@ export function ConversationScroll({
   // A new prompt explicitly resumes following, even after reading older messages.
   // Use its identity rather than all timeline changes so streamed replies still
   // respect subsequent manual scrolling.
-  }, [taskId, latestUserMessageId]);
+  }, [taskId, latestUserMessageId, rememberThreads]);
   useLayoutEffect(() => {
     if (!active || !viewport.current) return;
     if (follow.current) bottom();
     else viewport.current.scrollTop = lastTop.current;
   }, [active]);
+  const nearTop = (node: HTMLDivElement) =>
+    node.clientHeight > 0 && node.scrollTop <= Math.min(320, node.clientHeight / 2);
+  const historyRef = useRef(history);
+  useLayoutEffect(() => {
+    historyRef.current = history;
+    const node = viewport.current;
+    if (active && history?.autoFill && node) {
+      if (follow.current) bottom();
+      if (nearTop(node)) history.load();
+    }
+  }, [active, taskId, history?.autoFill, history?.cursor]);
   useLayoutEffect(() => {
     const node = content.current;
-    if (!node) return;
+    if (!node || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(() => {
       if (summaryToggle.current?.open === false) return;
       if (visible.current && follow.current && !window.getSelection()?.toString()) {
@@ -76,6 +149,8 @@ export function ConversationScroll({
         if (viewport.current) trackScroll(viewport.current);
         if (follow.current) bottom();
       }
+      const panel = viewport.current;
+      if (visible.current && historyRef.current?.autoFill && panel && nearTop(panel)) historyRef.current.load();
     });
     observer.observe(node);
     const scrollport = viewport.current;
@@ -114,11 +189,16 @@ export function ConversationScroll({
   }, []);
   return (
     <div
-      className="timeline"
+      className={className}
+      role={logLabel ? "log" : undefined}
       ref={viewport}
-      aria-label={t("conversationScroll.label")}
+      aria-label={logLabel ?? t("conversationScroll.label")}
       style={{ overflowAnchor: away ? "auto" : "none", scrollBehavior: "auto" }}
-      onWheel={event => { if (event.deltaY < 0) follow.current = false; }}
+      onWheel={event => {
+        if (event.deltaY >= 0) return;
+        follow.current = false;
+        if (history && !history.autoFill && nearTop(event.currentTarget)) history.load();
+      }}
       onTouchStart={event => { touchY.current = event.touches?.[0]?.clientY ?? null; }}
       onTouchMove={event => {
         const y = event.touches?.[0]?.clientY;
@@ -131,6 +211,7 @@ export function ConversationScroll({
       onClickCapture={event => {
         const node = viewport.current;
         const target = event.target instanceof Element ? event.target : null;
+        if (pauseOnClick && target?.closest(pauseOnClick)) follow.current = false;
         const heading = target?.closest("summary.turn-summary-heading");
         const details = heading?.parentElement;
         if (!node || !(details instanceof HTMLDetailsElement) || event.defaultPrevented
@@ -160,13 +241,15 @@ export function ConversationScroll({
           restoredTop.current = null;
           if (Math.abs(node.scrollTop - restored) <= 1) { rememberPosition(node); return; }
         }
+        const movingUp = node.scrollTop < lastTop.current;
         trackScroll(node);
+        if (history && (history.autoFill || movingUp) && nearTop(node)) history.load();
         // A wheel or trackpad scroll that reaches the end may overshoot and bounce
         // back on its own; pinning scrollTop then fights that native motion.
         if (follow.current && node.scrollHeight - node.scrollTop - node.clientHeight > 1) bottom();
       }}
     >
-      <div className="conversation-flow" ref={content}>{children}</div>
+      <div className={contentClassName} ref={content}>{children}</div>
       {away && (
         <button className="conversation-latest" type="button" aria-label={bottomLabel} data-tooltip={bottomLabel} onClick={bottom}>
           <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">

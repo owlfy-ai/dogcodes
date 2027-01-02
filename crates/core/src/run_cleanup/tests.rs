@@ -226,6 +226,7 @@ async fn aborting_a_cleanup_waiter_keeps_the_run_lease_and_never_targets_registr
     let concrete = driver(false, false);
     let original: Arc<dyn AgentDriver> = concrete.clone();
     *repository.task_override.lock().await = Some(agent_protocol::TaskSummary {
+        workflow_child: false,
         task_id: task.clone(),
         project_id: project,
         title: "private original run".into(),
@@ -339,6 +340,7 @@ async fn abandoned_run_keeps_ownership_until_workspace_and_terminal_bookkeeping_
         let run = RunId::new();
         let turn = TurnId::new();
         *repository.task_override.lock().await = Some(agent_protocol::TaskSummary {
+            workflow_child: false,
             task_id: task.clone(),
             project_id: ProjectId::new(),
             title: "private storage failure".into(),

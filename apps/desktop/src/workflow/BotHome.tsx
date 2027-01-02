@@ -1,3 +1,4 @@
+import { ConversationScroll, type ConversationControls } from "../ConversationScroll";
 import { SelectField } from "../ChoiceControls";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { isTauri } from "@tauri-apps/api/core";
@@ -236,8 +237,10 @@ export function BotHome({
 
   const [loading, setLoading] = useState(true);
   const spinner = useLoadingVisibility(loading);
-  const list = useRef<HTMLDivElement>(null);
-  const follow = useRef(true);
+  const list = useRef<ConversationControls>(null);
+  const pagingRef = useRef(false);
+  const [paging, setPaging] = useState(false);
+  const [pageError, setPageError] = useState("");
   const cursor = useRef(0);
   const oldest = useRef<number | undefined>(undefined);
   const workflow = workflows.find((w) => w.id === linked);
@@ -389,35 +392,35 @@ export function BotHome({
       clearTimeout(timer);
     };
   }, [request, refresh, home]);
-  useEffect(() => {
-    if (follow.current && list.current) list.current.scrollTop = list.current.scrollHeight;
-  }, [items, pending, streams, editing, workflows, mentions]);
   async function older(until?: number) {
-    const panel = list.current;
-    const height = panel?.scrollHeight ?? 0;
-    setError("");
-    setBusy(true);
+    if (pagingRef.current || !more || oldest.current === undefined) return;
+    pagingRef.current = true;
+    setPaging(true);
+    setPageError("");
     const rows: Item[] = [];
     try {
-      let page: Page;
       do {
-        page = await request<Page>({
-          type: "bot",
-          request: { action: "inbox", before: oldest.current },
-        });
-        oldest.current = page.items.at(-1)?.sequence;
+        const before: number = oldest.current;
+        const page = await request<Page>({ type: "bot", request: { action: "inbox", before } });
+        const next = page.items.at(-1)?.sequence;
+        if (next === undefined || next >= before) {
+          setMore(false);
+          break;
+        }
+        oldest.current = next;
         rows.push(...page.items);
-      } while (until !== undefined && page.more && oldest.current !== undefined && oldest.current > until);
-      follow.current = false;
-      setMore(page.more);
-      requestAnimationFrame(() => {
-        if (panel) panel.scrollTop += panel.scrollHeight - height;
-      });
+        setMore(page.more);
+        if (!page.more || until === undefined || next <= until) break;
+      } while (true);
     } catch (e) {
-      setError(botFailure(resolvedLanguage, e, c.olderMessagesFailed));
+      setPageError(botFailure(resolvedLanguage, e, c.olderMessagesFailed));
     } finally {
-      add(rows);
-      setBusy(false);
+      if (rows.length) {
+        list.current?.beforePrepend();
+        add(rows);
+      }
+      pagingRef.current = false;
+      setPaging(false);
     }
   }
   const applying = useRef(false);
@@ -511,7 +514,7 @@ export function BotHome({
       setText("");
       attachments.consume(files);
       setPending(true);
-      follow.current = true;
+      list.current?.bottom();
       reload((r) => r + 1);
     } catch (e) {
       setError([c.notSent, botFailure(resolvedLanguage, e, "")].filter(Boolean).join(" "));
@@ -541,7 +544,6 @@ export function BotHome({
       attachments.replace(draft?.files ?? []);
       setError("");
       input.current?.focus();
-      follow.current = true;
       reload((r) => r + 1);
       return true;
     } catch (e) {
@@ -555,7 +557,7 @@ export function BotHome({
   const loadedFor = useRef<typeof reveal>(undefined);
   const resumedFor = useRef<typeof reveal>(undefined);
   useEffect(() => {
-    if (!reveal || !home || loading || inboxError || busy) return;
+    if (!reveal || !home || loading || inboxError || busy || paging) return;
     const finish = () => onRevealed?.();
     if (!feed.some((row) => row.sequence === reveal.sequence)) {
       if (!more || loadedFor.current === reveal) return finish();
@@ -576,9 +578,9 @@ export function BotHome({
       });
       return;
     }
-    follow.current = false;
+    list.current?.pause();
     return revealTimelineItem(botItemId(reveal.sequence), null, finish);
-  }, [reveal, home, loading, inboxError, busy, feed, more, thread, pending]);
+  }, [reveal, home, loading, inboxError, busy, paging, feed, more, thread, pending]);
   const startedFor = useRef<typeof newChat>(undefined);
   useEffect(() => {
     if (!newChat || !home || loading || busy || startedFor.current === newChat) return;
@@ -655,7 +657,7 @@ export function BotHome({
         ? { type: "bot", request: { action: "start_directory", requestId } }
         : { type: "start", ...dispatch });
       merge([started]);
-      follow.current = true;
+      list.current?.bottom();
       reload((r) => r + 1);
     } catch (e) {
       setError(botFailure(resolvedLanguage, e, c.startFailed));
@@ -679,11 +681,11 @@ export function BotHome({
   }
   const byId = new Map(workflows.map((row) => [row.id, row]));
   function locate(id: string) {
-    const card = Array.from(list.current?.querySelectorAll<HTMLElement>("[data-bot-run]") ?? []).find(
+    const card = Array.from(list.current?.viewport?.querySelectorAll<HTMLElement>("[data-bot-run]") ?? []).find(
       (el) => el.dataset.botRun === id
     );
     if (!card) return open(id);
-    follow.current = false;
+    list.current?.pause();
     card.scrollIntoView({
       block: "start",
       behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth",
@@ -941,27 +943,22 @@ export function BotHome({
           <BotIcon name="edit" />
         </button>
       </BotTools>
-      <div
-        role="log"
-        aria-label={c.chat}
+      <ConversationScroll
+        taskId={mentionScope}
+        active={home}
+        controls={list}
+        rememberThreads
         className="bot-log"
-        ref={list}
-        onClickCapture={(e) => {
-          // The next background change must not scroll past a report the user just opened.
-          if (e.target instanceof Element && e.target.closest(".bot-dispatch summary, .br-toggle, .br-report-trigger")) {
-            follow.current = false;
-          }
-        }}
-        onScroll={(e) => {
-          const el = e.currentTarget;
-          follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
-        }}
+        contentClassName="bot-log-content"
+        logLabel={c.chat}
+        pauseOnClick=".bot-dispatch summary, .br-toggle, .br-report-trigger"
+        latestUserMessageId={mentions.at(-1)?.operation}
+        history={home && more && !loading && !paging && !reveal && !inboxError
+          && oldest.current !== undefined && oldest.current > thread
+          ? { cursor: oldest.current, load: () => void older(), autoFill: !pageError } : undefined}
       >
-        {more && (items.length>0 || !feed.some(row=>row.sequence===thread)) && (
-          <button disabled={busy} onClick={() => void older()}>
-            {c.more}
-          </button>
-        )}
+        {paging && <div className="bot-history-status"><LoadingStatus>{a.loading}</LoadingStatus></div>}
+        {pageError && more && (oldest.current ?? 0) > thread && <InlineError>{pageError}</InlineError>}
         {spinner.visible && <LoadingStatus layout="panel">{a.loading}</LoadingStatus>}
         {!spinner.pending && !items.length && !mentions.length && !pending && (
           <div className="bot-empty welcome-stage">
@@ -971,8 +968,7 @@ export function BotHome({
           </div>
         )}
         {conversation.map(item => {
-          if ("operation" in item) return <MentionReply key={item.operation} job={item} client={client} origin={mentionScope}
-            onChange={() => { if (follow.current && list.current) list.current.scrollTop = list.current.scrollHeight; }} />;
+          if ("operation" in item) return <MentionReply key={item.operation} job={item} client={client} origin={mentionScope} />;
           const id = item.data.requestId;
           if (!id || !questions.has(id)) return render(item);
           if (item.event === "bot.reply") return null;
@@ -987,7 +983,7 @@ export function BotHome({
         })}
         {pending && !waiting.size && lastTurn?.event !== "bot.reply" && renderProgress()}
         {!pending && lastTurn?.event === "bot.user" && items.includes(lastTurn) && <p>{c.interrupted}</p>}
-      </div>
+      </ConversationScroll>
       {notice && <InlineError className="bot-notice">{notice}</InlineError>}
       <div className="bot-dock">
         <div className="welcome-composer">

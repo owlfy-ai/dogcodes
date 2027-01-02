@@ -676,6 +676,9 @@ pub struct ActiveRunSummary {
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskSummary {
+    /// Owned by a workflow. Accessible from the workflow, omitted from project history.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub workflow_child: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub updated_at: Option<DateTime<Utc>>,
     pub task_id: TaskId,

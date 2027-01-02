@@ -24,6 +24,18 @@ afterEach(async () => { await act(async () => root.unmount()); container.remove(
 const render = async (items = tasks, selectedTaskId: TaskId | null = null) => {
   await act(async () => root.render(<ConversationHistory projects={[project]} tasks={items} selectedTaskId={selectedTaskId} onSelect={select} />));
 };
+it("omits workflow sessions before preview and selection without guessing from the title", async () => {
+  const user = { ...tasks[0], title: "目标 调研" };
+  const worker = { ...tasks[1], workflowChild: true };
+  await render([user, ...tasks.slice(2, 6), worker], worker.taskId);
+  expect(container.querySelectorAll(".task")).toHaveLength(5);
+  expect(container.querySelector(".history-show-more")).toBeNull();
+  expect(container.textContent).toContain(user.title);
+  expect(container.textContent).not.toContain(worker.title);
+  await render([worker], worker.taskId);
+  expect(container.querySelector(".history-empty")).not.toBeNull();
+});
+
 it("expands history and keeps selection functional", async () => {
   await render();
   expect(container.querySelectorAll(".task")).toHaveLength(5);

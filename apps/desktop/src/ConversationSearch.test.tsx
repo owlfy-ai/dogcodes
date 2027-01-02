@@ -175,3 +175,10 @@ it("gives up on a message that never appears, and can be cancelled", async () =>
   await vi.advanceTimersByTimeAsync(2100);
   expect(cancelled).not.toHaveBeenCalled();
 });
+
+it("omits workflow titles and message matches from conversation search", () => {
+  const worker = { ...task("worker", "login"), workflowChild: true };
+  const user = task("user", "login");
+  const results = mergeSearchResults([worker, user], "login", [match("worker")]);
+  expect(results).toEqual([{ task: user, message: undefined }]);
+});

@@ -24,10 +24,11 @@ export function mergeSearchResults(tasks: TaskSummary[], query: string, messages
   const needle = query.trim().toLowerCase();
   if (!needle) return [];
   const byTask = new Map(messages.map(message => [message.taskId as string, message]));
-  const titled = tasks.filter(task => taskDisplayTitle(task.title).toLowerCase().includes(needle))
+  const visible = tasks.filter(task => !task.workflowChild);
+  const titled = visible.filter(task => taskDisplayTitle(task.title).toLowerCase().includes(needle))
     .sort((a, b) => (b.updatedAt ?? "").localeCompare(a.updatedAt ?? ""));
   const seen = new Set<string>(titled.map(task => task.taskId));
-  const known = new Map(tasks.map(task => [task.taskId as string, task]));
+  const known = new Map(visible.map(task => [task.taskId as string, task]));
   const written: { at: number; result: SearchResult }[] = [
     ...messages.flatMap(message => {
       const task = known.get(message.taskId);

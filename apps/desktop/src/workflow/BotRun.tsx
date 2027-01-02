@@ -1,6 +1,6 @@
 import { useEffortLabel } from "../ComposerModelPicker";
 import { InlineError } from "../InlineError";
-import { Fragment, useEffect, useId, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ProjectSummary, TaskSummary } from "@dogcodes/protocol";
 import { permissionKind } from "../permissionPresentation";
 import { executorKey } from "../agentOptions";
@@ -28,6 +28,7 @@ const paths = {
   branch: "M12 3v8M5 17v-3a3 3 0 0 1 3-3h8a3 3 0 0 1 3 3v3M2 17h6v5H2zM16 17h6v5h-6zM9 2h6v5H9z",
   inbox: "M3 13l3-9h12l3 9v6H3zM3 13h5l2 3h4l2-3h5",
   check: "m5 12 4 4 10-10",
+  dismiss: "M6 6l12 12M18 6 6 18",
   down: "m6 9 6 6 6-6",
   next: "m9 6 6 6-6 6",
   alert: "M12 6v7m0 4v.5",
@@ -53,6 +54,8 @@ function Icon({ name }: { name: keyof typeof paths }) {
     </svg>
   );
 }
+
+export { Icon as RunIcon };
 
 function Report({
   info,
@@ -146,12 +149,10 @@ type RunAction = Exclude<WorkflowControl["action"], "retry" | "continue">;
 export function RunControls({
   status,
   busy,
-  iconOnly,
   onAdjust,
   onControl,
 }: {
   onAdjust?: () => void;
-  iconOnly?: boolean;
   status: Workflow["status"];
   busy: boolean;
   onControl: (action: RunAction) => void;
@@ -161,19 +162,28 @@ export function RunControls({
   const d = pickCopy(lang);
   const [action, setAction] = useState<RunAction | null>(null);
   const trigger = useRef<HTMLButtonElement | null>(null);
+  // The task center hides the controls until the confirmation has unmounted.
+  useLayoutEffect(() => {
+    if (!action) {
+      trigger.current?.focus({ preventScroll: true });
+      trigger.current = null;
+    }
+  }, [action]);
   const toggle = status === "active" ? "pause" : status === "paused" ? "resume" : null;
   if (!toggle && status !== "needs_attention") return null;
   const dismiss = () => {
     setAction(null);
-    trigger.current?.focus({ preventScroll: true });
   };
   const name = (kind: RunAction) => (kind === "cancel" ? c.stop : d[kind]);
+  const confirmLabel = action === "cancel" ? c.confirmStop : action === "pause" ? c.confirmPause : c.confirmResume;
+  const dismissLabel = assistantCopy(lang).dismiss;
+  const adjustLabel = botCopy(lang).adjust;
   const button = (kind: RunAction) => (
     <button
       type="button"
       className={"br-" + kind}
       aria-label={name(kind)}
-      data-tooltip={iconOnly ? name(kind) : undefined}
+      data-tooltip={name(kind)}
       disabled={busy}
       aria-expanded={action === kind}
       onClick={(event) => {
@@ -182,15 +192,15 @@ export function RunControls({
       }}
     >
       <Icon name={kind} />
-      {!iconOnly && name(kind)}
     </button>
   );
   return (
     <>
       <div className="br-controls" role="group" aria-label={botCopy(lang).control}>
         {onAdjust && status === "active" && (
-          <button type="button" className="br-adjust" disabled={busy} onClick={onAdjust}>
-            <Icon name="chat" />{botCopy(lang).adjust}
+          <button type="button" className="br-adjust" disabled={busy} onClick={onAdjust}
+            aria-label={adjustLabel} data-tooltip={adjustLabel}>
+            <Icon name="chat" />
           </button>
         )}
         {toggle && button(toggle)}
@@ -207,19 +217,23 @@ export function RunControls({
           }}
         >
           <span role="status">{d[`${action}Body`]}</span>
-          <button type="button" autoFocus disabled={busy} onClick={dismiss}>
-            {assistantCopy(lang).dismiss}
+          <button type="button" autoFocus disabled={busy} onClick={dismiss}
+            aria-label={dismissLabel} data-tooltip={dismissLabel}>
+            <Icon name="dismiss" />
           </button>
           <button
             type="button"
             className={"br-" + action}
+            aria-label={confirmLabel}
+            data-tooltip={confirmLabel}
             disabled={busy}
             onClick={() => {
+              trigger.current = null;
               setAction(null);
               onControl(action);
             }}
           >
-            {action === "cancel" ? c.confirmStop : action === "pause" ? c.confirmPause : c.confirmResume}
+            <Icon name="check" />
           </button>
         </div>
       )}
@@ -736,7 +750,7 @@ export function BotRun({
           <span className="br-count" aria-label={c.progress(finished, infos.length)}>{finished}/{infos.length}</span>
         )}
         {/* Discard an open confirmation if a newer snapshot arrives. */}
-        {flow && <RunControls key={flow.version} iconOnly status={flow.status} busy={busy || !ready} onControl={onControl} />}
+        {flow && <RunControls key={flow.version} status={flow.status} busy={busy || !ready} onControl={onControl} />}
         <Icon name="down" />
       </header>
       {!open && !research && <div className="br-strip" role="group" aria-label={d.steps}>

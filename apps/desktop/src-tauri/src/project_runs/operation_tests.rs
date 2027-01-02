@@ -808,6 +808,7 @@ async fn project_runs_bind_checkout_without_overwriting_main_catalog() {
     std::fs::create_dir(&dir).unwrap();
     project.additional_directories.push("/other".into());
     let mut task = agent_protocol::TaskSummary {
+        workflow_child: false,
         task_id: agent_domain::TaskId::new(),
         project_id: project.project_id.clone(),
         title: "child".into(),

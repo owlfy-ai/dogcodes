@@ -1051,7 +1051,7 @@ impl CoreRepository for SqliteStore {
             project.task_count = u32::try_from(
                 tasks
                     .iter()
-                    .filter(|task| task.project_id == project.project_id)
+                    .filter(|task| !task.workflow_child && task.project_id == project.project_id)
                     .count(),
             )
             .unwrap_or(u32::MAX);
@@ -1200,6 +1200,7 @@ impl CoreRepository for SqliteStore {
                  )
                  SELECT task_id, item_id, turn_id, kind, body, occurred_at, MAX(sequence)
                  FROM messages WHERE instr(lower(body), lower(?1)) > 0
+                   AND NOT EXISTS(SELECT 1 FROM workflow_children c WHERE c.task_id=messages.task_id)
                  GROUP BY task_id ORDER BY occurred_at DESC LIMIT ?2",
             )
             .map_err(storage_error)?;
@@ -3295,7 +3296,8 @@ fn load_tasks(
                        SELECT json_extract(payload_json,'$.permissionMode') FROM events
                        WHERE stream_type='task' AND stream_id=tasks.task_id AND event_type='turn.queued'
                        AND json_extract(payload_json,'$.runId')=tasks.active_run_id
-                       ORDER BY sequence DESC LIMIT 1) END
+                       ORDER BY sequence DESC LIMIT 1) END,
+                    EXISTS(SELECT 1 FROM workflow_children c WHERE c.task_id=tasks.task_id)
              FROM tasks WHERE (?1 IS NULL OR task_id = ?1) ORDER BY rowid",
         )
         .map_err(storage_error)?;
@@ -3317,6 +3319,7 @@ fn load_tasks(
                 None
             };
             Ok(TaskSummary {
+                workflow_child: row.get(17)?,
                 updated_at: row
                     .get::<_, Option<i64>>(11)?
                     .map(from_millis)

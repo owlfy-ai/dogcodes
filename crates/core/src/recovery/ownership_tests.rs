@@ -133,6 +133,7 @@ async fn cancellation_and_approval_use_original_runtime_handles_not_database_rec
     let task = TaskId::new();
     let turn = TurnId::new();
     *repository.task_override.lock().await = Some(agent_protocol::TaskSummary {
+        workflow_child: false,
         last_turn_executor: None,
         forked_from: None,
         working_directory: None,

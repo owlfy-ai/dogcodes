@@ -140,6 +140,7 @@ async fn fixture(mode: Mode, close_error: bool) -> Fixture {
     .await
     .unwrap();
     *repository.task_override.lock().await = Some(agent_protocol::TaskSummary {
+        workflow_child: false,
         task_id: task.clone(),
         project_id: project,
         title: "private startup".into(),

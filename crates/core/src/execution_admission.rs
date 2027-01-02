@@ -155,6 +155,7 @@ mod tests {
                 account_id: None,
             };
             *repository.task_override.lock().await = Some(TaskSummary {
+                workflow_child: false,
                 task_id: task_id.clone(),
                 project_id: ProjectId::new(),
                 title: "test".into(),

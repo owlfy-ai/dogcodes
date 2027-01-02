@@ -212,7 +212,9 @@
   display: flex;
   gap: 2px;
 }
-.bot-dispatch .br-controls button {
+.bot-dispatch :is(.br-controls, .br-confirm) button {
+  display: grid;
+  place-items: center;
   width: 26px;
   height: 26px;
   padding: 0;

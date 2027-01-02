@@ -9,7 +9,7 @@ import { pickCopy } from "../i18n/workflowDetail";
 import { useLoadingVisibility } from "../useLoadingVisibility";
 import { LoadingStatus } from "../LoadingStatus";
 import { WorkerQuestions } from "./WorkerQuestions";
-import { RunControls } from "./BotRun";
+import { RunControls, RunIcon } from "./BotRun";
 import { BotIcon } from "./BotNavigation";
 import { analyzeWorkflow, pendingAction } from "./workflowGraph";
 import type { Workflow, WorkflowRequest } from "./types";
@@ -101,6 +101,7 @@ export function TaskCenter({
   const [open, setOpen] = useState(false);
   type Gate = { paused: boolean; version: number };
   const [gate, setGate] = useState<Gate>();
+  const dispatchLabel = gate?.paused ? a.resumeDispatch : a.pauseDispatch;
   useEffect(() => setGate(undefined), [request]);
   useEffect(() => {
     if (!open) return;
@@ -241,19 +242,22 @@ export function TaskCenter({
           <aside ref={panel} aria-label={a.history} className="bot-center">
             <header>
               <strong>{a.history}</strong>
-              {gate && (
-                <button
-                  className="bot-plain"
-                  disabled={busy}
-                  onClick={toggleDispatch}
-                  data-tooltip={a.dispatchHint}
-                >
-                  {gate.paused ? a.resumeDispatch : a.pauseDispatch}
+              <div className="bot-center-actions">
+                {gate && (
+                  <button
+                    className="bot-plain bot-dispatch-toggle"
+                    disabled={busy}
+                    onClick={toggleDispatch}
+                    aria-label={dispatchLabel}
+                    data-tooltip={dispatchLabel + "\n" + a.dispatchHint}
+                  >
+                    <RunIcon name={gate.paused ? "resume" : "pause"} />
+                  </button>
+                )}
+                <button className="bot-plain" aria-label={a.dismiss} data-tooltip={a.dismiss} onClick={close}>
+                  <BotIcon name="close" />
                 </button>
-              )}
-              <button className="bot-plain" aria-label={a.dismiss} onClick={close}>
-                <BotIcon name="close" />
-              </button>
+              </div>
             </header>
             {gate?.paused && (
               <small className="bot-gate-note" role="status">

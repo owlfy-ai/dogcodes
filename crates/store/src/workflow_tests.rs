@@ -162,7 +162,11 @@ async fn workflow_three_reports_one_judge_and_projection_rebuild() {
     assert_eq!(w.status, Status::Completed, "{w:?}");
     assert_eq!(w.attempts.len(), 4);
     assert_eq!(driver.received_requests().await.len(), 4);
-    assert_eq!(core.bootstrap().await.unwrap().tasks.len(), 4);
+    let snapshot = core.bootstrap().await.unwrap();
+    assert_eq!(snapshot.tasks.len(), 4);
+    assert!(snapshot.tasks.iter().all(|task| task.workflow_child));
+    assert_eq!(snapshot.projects[0].task_count, 0);
+    assert!(core.search_conversations("内容-a").await.unwrap().is_empty());
     let report = core.workflow_report(&id, "judge", 1).await.unwrap();
     for node in ["a", "b", "c"] {
         assert_eq!(report.matches(&format!("内容-{node}")).count(), 1);
@@ -3455,6 +3459,7 @@ async fn workflow_continuation_reuses_one_task_and_keeps_both_reports() {
     assert_eq!(driver.received_requests().await.len(), 2);
     store.rebuild_projections().unwrap();
     assert_eq!(core.bootstrap().await.unwrap().tasks.len(), 1);
+    assert!(core.bootstrap().await.unwrap().tasks[0].workflow_child);
     assert_eq!(core.workflow(&first).await.unwrap(), old);
     assert_eq!(core.workflow(&second).await.unwrap(), next);
     assert!(

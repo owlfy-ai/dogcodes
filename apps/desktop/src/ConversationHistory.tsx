@@ -67,7 +67,8 @@ export function ConversationHistory({ hidden, attention = NO_ATTENTION, projects
   const lan = useLanHistory();
   const { t, resolvedLanguage } = useI18n();
   const projects = projectFilter ? localProjects : [...localProjects, ...lan.summaries];
-  const tasks = projectFilter ? tasksInProject(localTasks, projectFilter) : [...localTasks, ...lan.tasks];
+  const tasks = (projectFilter ? tasksInProject(localTasks, projectFilter) : [...localTasks, ...lan.tasks])
+    .filter(task => !task.workflowChild);
   const selectedTaskId = lan.selected ?? (selectionVisible ? localSelection : null);
   const select = (id: TaskId) => {
     const remote = lan.chats.get(id);

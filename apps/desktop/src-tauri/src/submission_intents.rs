@@ -702,6 +702,7 @@ async fn freeze(
     let task = existing
         .clone()
         .unwrap_or_else(|| agent_protocol::TaskSummary {
+            workflow_child: false,
             updated_at: None,
             task_id: TaskId::new(),
             project_id,
@@ -925,6 +926,7 @@ mod tests {
             scope: "draft:original".into(),
             requested_at: "2026-10-16T10:00:00.000Z".into(),
             task: TaskSummary {
+                workflow_child: false,
                 updated_at: None,
                 task_id: TaskId::new(),
                 project_id,

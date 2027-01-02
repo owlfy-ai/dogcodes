@@ -126,7 +126,7 @@ pub(super) async fn history(core: &Core, grant: &Grant, offset: usize) -> Result
         .iter()
         .filter_map(|t| {
             let p = visible.get(t.project_id.as_str())?;
-            if t.working_directory.is_some() {
+            if t.workflow_child || t.working_directory.is_some() {
                 return None;
             }
             Some((t, p))
@@ -157,6 +157,7 @@ pub(super) async fn history(core: &Core, grant: &Grant, offset: usize) -> Result
                     snapshot.tasks.iter().any(|parent| {
                         parent.task_id == **id
                             && parent.project_id == t.project_id
+                            && !parent.workflow_child
                             && parent.working_directory.is_none()
                     })
                 })

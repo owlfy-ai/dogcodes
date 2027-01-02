@@ -351,3 +351,30 @@ it("does not treat a message button's keyboard activation as scrolling history",
     await act(async () => root.unmount()); heights.mockRestore(); sizes.mockRestore(); vi.unstubAllGlobals();
   }
 });
+
+it("restores a paused thread when switching back and follows a new prompt", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const host = document.createElement("div"), root = createRoot(host);
+  const show = (id: string, prompt = "a") => act(async () => root.render(
+    <ConversationScroll rememberThreads taskId={id} latestUserMessageId={prompt}>{id}</ConversationScroll>
+  ));
+  try {
+    await show("one");
+    const log = host.querySelector<HTMLElement>(".timeline")!;
+    Object.defineProperties(log, { scrollHeight: { value: 1000 }, clientHeight: { value: 400 } });
+    await act(async () => {
+      log.dispatchEvent(new WheelEvent("wheel", { deltaY: -10, bubbles: true }));
+      log.scrollTop = 235;
+      log.dispatchEvent(new Event("scroll"));
+    });
+    await show("two");
+    expect(log.scrollTop).toBe(1000);
+    await show("one");
+    expect(log.scrollTop).toBe(235);
+    await show("one", "b");
+    expect(log.scrollTop).toBe(1000);
+  } finally {
+    await act(async () => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});

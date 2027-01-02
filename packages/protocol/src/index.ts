@@ -120,6 +120,8 @@ export interface ProjectSummary {
 }
 
 export interface TaskSummary {
+  /** Managed by a workflow, outside the project conversation list. */
+  workflowChild?: boolean;
   updatedAt?: string | null;
   taskId: TaskId;
   projectId: ProjectId;

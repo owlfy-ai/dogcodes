@@ -99,11 +99,26 @@
 }
 .bot-center > header {
   display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
   align-items: center;
   justify-content: space-between;
   padding-left: 6px;
 }
-.bot-center > header strong { margin-right: auto; }
+.bot-center-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-inline-start: auto;
+}
+.bot-center .bot-dispatch-toggle .br-icon {
+  width: calc(16px * var(--ui-scale));
+  height: calc(16px * var(--ui-scale));
+  stroke-width: 2.5;
+}
+.bot-center > header .bot-plain {
+  flex: none;
+}
 .bot-center .bot-gate-note { margin: -4px 6px 0; color: var(--muted); font-size: .75rem; line-height: 1.5; }
 .bot-center > input {
   min-width: 0;
@@ -168,6 +183,7 @@
 .bot-center-row {
   width: 100%;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 4px;
   text-align: left;
 }
@@ -187,22 +203,49 @@
   justify-content: flex-end;
   font-size: 0.86em;
 }
+.bot-center article :is(.br-controls, .br-confirm) button {
+  display: grid;
+  place-items: center;
+  width: var(--titlebar-button-size);
+  height: var(--titlebar-button-size);
+  padding: 0;
+}
 .bot-center .br-controls button {
-  display: flex;
-  align-items: center;
-  gap: 5px;
   color: var(--muted);
 }
-.bot-center .br-controls svg {
-  width: 14px;
-  height: 14px;
+.bot-center :is(.br-controls, .br-confirm) svg {
+  width: calc(16px * var(--ui-scale));
+  height: calc(16px * var(--ui-scale));
+}
+.bot-center article .br-controls:has(+ .br-confirm) {
+  display: none;
+}
+.bot-center .br-confirm {
+  margin: 3px 5px 5px;
+  border-top: 1px solid var(--line);
+  padding: 9px 3px 0;
+  gap: 8px;
 }
 .bot-center .br-confirm span {
-  width: 100%;
-  padding: 6px;
+  flex: 0 0 100%;
+  font-size: inherit;
+  color: inherit;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.bot-center .br-confirm button {
+  border: 1px solid var(--line);
 }
 .bot-center .br-confirm button:last-child {
+  border-color: transparent;
   background: #8882;
+}
+.bot-center .br-confirm button.br-cancel {
+  background: #b94436;
+  color: white;
+}
+.bot-center .br-confirm button:last-child:hover:not(:disabled) {
+  filter: brightness(1.08);
 }
 .task-header:has(.bot-return) {
   grid-template-columns: auto minmax(0, 1fr) max-content;

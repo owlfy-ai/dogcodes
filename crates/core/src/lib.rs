@@ -5939,6 +5939,7 @@ mod tests {
         let run_id = RunId::new();
         let primary = executor("kimi");
         *repository.task_override.lock().await = Some(TaskSummary {
+            workflow_child: false,
             task_id: task_id.clone(),
             project_id: ProjectId::new(),
             title: "repair fixture".into(),
@@ -6267,6 +6268,7 @@ mod tests {
         let task_id = TaskId::new();
         let ex = executor("fixture");
         *repository.task_override.lock().await = Some(TaskSummary {
+            workflow_child: false,
             last_turn_executor: None,
             forked_from: None,
             working_directory: None,
@@ -6309,6 +6311,7 @@ mod tests {
         let run = RunId::new();
         let ex = executor("fixture");
         *repository.task_override.lock().await = Some(TaskSummary {
+            workflow_child: false,
             last_turn_executor: None,
             forked_from: None,
             working_directory: None,
@@ -6368,6 +6371,7 @@ mod tests {
             Arc::new(driver_api::FakeDriver::new("late-fixture").unwrap());
         let executor = driver.executor().clone();
         let mut task = TaskSummary {
+            workflow_child: false,
             last_turn_executor: None,
             forked_from: None,
             working_directory: None,
@@ -6624,6 +6628,7 @@ mod tests {
                         let command: CreateTask =
                             serde_json::from_value(event.payload.clone()).unwrap();
                         tasks.push(TaskSummary {
+                            workflow_child: false,
                             last_turn_executor: None,
                             forked_from: None,
                             working_directory: None,
