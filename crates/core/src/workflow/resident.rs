@@ -49,6 +49,7 @@ pub(super) fn binding(turn: &Turn<'_>, runtime: &OrchestratorRuntime, system: &s
         runtime.executor,
         runtime.model,
         runtime.thinking,
+        runtime.project_session,
         projects,
         turn.scope,
         turn.returns,

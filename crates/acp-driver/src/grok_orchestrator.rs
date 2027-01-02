@@ -58,6 +58,18 @@ async fn read_answer(stdout: impl AsyncRead + Unpin, tx: &Events) -> Result<(), 
                 .await
                 .map_err(|_| unavailable())?;
             }
+            Some("tool_call")
+                if event["toolName"]
+                    .as_str()
+                    .is_some_and(driver_api::native_search) =>
+            {
+                tx.send(Ok(DriverEvent::Presentation {
+                    item_id: "search".into(),
+                    data: serde_json::json!({"type":"tool","name":"web_search"}),
+                }))
+                .await
+                .map_err(|_| unavailable())?;
+            }
             // Grok can inspect a supplied directory with a native file
             // read, without going through the planner's inspect_project.
             Some("tool_call")
@@ -230,6 +242,7 @@ impl AgentDriver for GrokText {
         if !self.supports_orchestrator() || *self.cancel.borrow() {
             return Err(unavailable());
         }
+        let search = server.is_some_and(driver_api::AppMcp::lead_search);
         let path = driver_api::orchestrator_instructions(directory, system)?;
         let mut command = self.executable.command();
         for variable in ENV_ALLOWLIST {
@@ -258,19 +271,25 @@ impl AgentDriver for GrokText {
                 "--permission-mode",
                 "dontAsk",
                 "--allow",
-                "mcp__dogcodes_orchestrator__*",
+                if search {
+                    "mcp__dogcodes_orchestrator__*,web_search,web_fetch"
+                } else {
+                    "mcp__dogcodes_orchestrator__*"
+                },
             ]);
         } else {
             command.args(["--deny", "*", "--max-turns", "1"]);
+        }
+        if !search {
+            command.arg("--disable-web-search");
         }
         command
             .current_dir(agent_runtime::external_path(directory))
             .args([
                 "--tools",
-                "",
+                if search { "web_search,web_fetch" } else { "" },
                 "--no-memory",
                 "--no-subagents",
-                "--disable-web-search",
                 "--output-format",
                 "streaming-json",
                 "--system-prompt-file",

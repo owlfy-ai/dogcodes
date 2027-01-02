@@ -556,6 +556,7 @@ export const uiDe: UiMessages = {
     label: "Gespräch wird geladen…",
   },
   conversationScroll: {
+    turns: "Gesprächsverlauf",
     label: "Gespräch",
     toBottom: "Zurück nach unten",
   },

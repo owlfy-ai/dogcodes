@@ -78,6 +78,7 @@ pub(super) struct OrchestratorRuntime {
     remaining: Option<VecDeque<ExecutorRef>>,
     pub(super) model: Option<String>,
     pub(super) thinking: Option<String>,
+    pub(super) project_session: Option<driver_api::SessionRequest>,
     pub(super) server: Option<driver_api::AppMcp>,
     /// Shown to the model with every prompt of this turn.
     pub(super) images: Vec<agent_domain::PromptAttachment>,
@@ -222,6 +223,7 @@ impl OrchestratorRuntime {
             remaining: None,
             executor,
             driver,
+            project_session: None,
             server: None,
             images: vec![],
             model: profile.model.clone(),
@@ -303,6 +305,7 @@ impl OrchestratorRuntime {
             self.model.as_deref(),
             Some(execution.auxiliary_activity.lease(None)),
             TextPurpose::Bot {
+                project: self.project_session.clone(),
                 server: self.server.clone(),
                 system,
                 thinking: self.thinking.clone(),

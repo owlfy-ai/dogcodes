@@ -777,3 +777,12 @@
 @keyframes plan-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .agent-plan [data-status="running"] .plan-mark { animation: none; } }
 .turn-process-heading > svg { flex: none; }
+
+/* A row is a whole completed turn or one group of live entries. */
+.bot-scroll-row { display: flow-root; }
+.conversation-flow > [data-scroll-row]:has(> [data-live-tools]) { order: 1; }
+.timeline > .conversation-flow:has(> [data-scroll-row] > [data-live-tools])::after { display: none; }
+/* The shared scroller compensates measured height changes in virtual mode. */
+:is(.timeline, .bot-log):has([data-virtual]) { --conversation-anchor: none; }
+:is(.timeline, .bot-log) { overflow-anchor: none; }
+:is(.timeline, .bot-log)[data-reading-history] { overflow-anchor: var(--conversation-anchor, auto); }

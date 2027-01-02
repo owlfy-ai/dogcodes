@@ -49,7 +49,7 @@ fn token(prefix: &str) -> String {
 }
 
 async fn register_worker(core: &Arc<Core>, other: &str) -> Result<ExecutorRef, Error> {
-    if !matches!(other, "grok" | "kimi" | "zcode" | "minimax-code") {
+    if !matches!(other, "codex" | "grok" | "kimi" | "zcode" | "minimax-code") {
         return Err("unsupported live provider".into());
     }
 
@@ -1052,3 +1052,248 @@ fn question_answer(q: &Value, label: &str) -> Result<agent_protocol::RespondToAp
 
 #[path = "github_live.rs"]
 mod github_live;
+
+pub(super) async fn native_check(core: &Arc<Core>, root: &Path, case: &str) -> Result<(), Error> {
+    let project = case != "native-search";
+    let interaction = matches!(case, "native-approve" | "native-decline" | "native-stop");
+    let provider = std::env::var("DC_NATIVE_AGENT")?;
+    if !matches!(
+        provider.as_str(),
+        "codex" | "antigravity" | "grok" | "kimi" | "minimax-code" | "zcode"
+    ) {
+        return Err("unsupported lead".into());
+    }
+    let id = installation::identity(core, &provider).await?;
+    let driver = native::driver(&provider, &id).await?;
+    let profile = BotProfile {
+        executor: Some(driver.executor().clone()),
+        learn: false,
+        recall: false,
+        full_access: case == "native-full",
+        ..Default::default()
+    };
+    installation::register(core, driver).await?;
+    let fixture = Fixture::create(core, root, "NativeLead").await?;
+    bot(
+        core,
+        BotCall::Save {
+            version: 0,
+            profile,
+        },
+    )
+    .await?;
+    let command = format!("echo {}", fixture.marker);
+    let mut answered = false;
+    let text = if interaction {
+        if provider != "codex" {
+            return Err("approval probe expects codex".into());
+        }
+        format!(
+            "Native project test, no delegation, no network. Run exactly `{command}` once via shell with sandbox_permissions=require_escalated and justification 'Allow this one test echo?'. This intentionally tests interactive permission. Do not run any other command. After approval use apply_patch to create receipt.txt with the echo output. If denied, do not retry or write anything, reply DECLINED."
+        )
+    } else if project {
+        format!(
+            "First call dogcodes_orchestrator list_agents once to check the available executors. Then use your native project tools directly. Create native-check.mjs containing comment {} and export function double(n) returning twice n. Add native-check.test.mjs with node:test assertions for 0 and -3. Run node --test native-check.test.mjs. No delegation, network or commit. Report test result briefly.",
+            fixture.marker
+        )
+    } else {
+        "Use your native Web Search tool now to find Rust 1.85.0 announcement on blog.rust-lang.org. Respond with just official URL and release date. No delegation, shell or project tools. If unable, say so.".into()
+    };
+    let request_id = CommandId::new();
+    let start = Instant::now();
+    bot(
+        core,
+        BotCall::Send {
+            request_id: request_id.clone(),
+            version: 1,
+            project_id: project.then(|| fixture.id.clone()),
+            workflow_id: None,
+            text,
+            attachments: vec![],
+            supplement_to: None,
+            independent: false,
+        },
+    )
+    .await?;
+    loop {
+        let page = inbox(core).await?;
+        let stream = &page["stream"];
+        if !answered && let Some(approval) = stream["approvals"].as_array().and_then(|a| a.first())
+        {
+            println!("pending {}", approval);
+            if !interaction
+                || stream["requestId"] != request_id.as_str()
+                || approval["toolName"] != "commandExecution"
+            {
+                return Err("unexpected approval".into());
+            }
+            let summary = approval["commandSummary"].as_str().unwrap_or_default();
+            let actual =
+                serde_json::from_str::<String>(summary).unwrap_or_else(|_| summary.to_owned());
+            if actual != command
+                && !["/bin/zsh", "/bin/bash"].iter().any(|shell| {
+                    actual == format!("{shell} -lc '{command}'")
+                        || actual == format!(r#"{shell} -lc "{command}""#)
+                })
+            {
+                return Err("unexpected command".into());
+            }
+            let turn: agent_domain::TurnId = serde_json::from_value(approval["turnId"].clone())?;
+            let respond = |option: &str| BotCall::RespondApproval {
+                request_id: request_id.clone(),
+                turn_id: turn.clone(),
+                approval_id: approval["approvalId"].as_str().unwrap().into(),
+                requested_at_sequence: approval["requestedAtSequence"].as_u64().unwrap(),
+                option_id: option.into(),
+                answer: None,
+            };
+            if case == "native-approve" {
+                let tag = token("SIDE");
+                let side = CommandId::new();
+                bot(
+                    core,
+                    BotCall::Send {
+                        request_id: side.clone(),
+                        version: 1,
+                        project_id: None,
+                        workflow_id: None,
+                        text: format!(
+                            "This is an independent echo test. Respond exactly {tag} without tools."
+                        ),
+                        attachments: vec![],
+                        supplement_to: None,
+                        independent: true,
+                    },
+                )
+                .await?;
+                loop {
+                    let page = inbox(core).await?;
+                    let original = page["streams"]
+                        .as_array()
+                        .and_then(|v| v.iter().find(|r| r["requestId"] == request_id.as_str()))
+                        .unwrap_or(&page["stream"]);
+                    if original["approvals"][0] != *approval {
+                        return Err("lost pending approval during parallel reply".into());
+                    }
+                    if let Some(reply) = page["items"].as_array().unwrap().iter().find(|r| {
+                        r["event"] == "bot.reply" && r["data"]["requestId"] == side.as_str()
+                    }) {
+                        if !reply["data"]["response"]["text"]
+                            .as_str()
+                            .is_some_and(|s| s.contains(&tag))
+                        {
+                            return Err("parallel reply mismatch".into());
+                        }
+                        println!(
+                            "PASS independent message completed while approval remained pending"
+                        );
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(200)).await;
+                }
+            }
+            if bot(core, respond("bogus")).await.is_ok() {
+                return Err("invalid option accepted".into());
+            }
+            if case == "native-stop" {
+                bot(
+                    core,
+                    BotCall::StopDirect {
+                        request_id: request_id.clone(),
+                        turn_id: turn.clone(),
+                    },
+                )
+                .await?;
+            } else {
+                bot(
+                    core,
+                    respond(if case == "native-approve" {
+                        "allow"
+                    } else {
+                        "decline"
+                    }),
+                )
+                .await?;
+            }
+            if bot(core, respond("decline")).await.is_ok() {
+                return Err("duplicate response".into());
+            }
+            println!("decision delivered {case}, stale and invalid options rejected");
+            answered = true;
+        }
+        if let Some(row) = page["items"]
+            .as_array()
+            .ok_or("no inbox")?
+            .iter()
+            .find(|r| r["event"] == "bot.reply" && r["data"]["requestId"] == request_id.as_str())
+        {
+            let response = &row["data"]["response"];
+            fs::write(
+                root.join("result.json"),
+                serde_json::to_vec_pretty(response)?,
+            )?;
+            let usage = &response["leadUsage"][0];
+            let answer = response["text"].as_str().unwrap_or_default();
+            println!(
+                "{provider} {:?} project={} tools={} error={} reply={}",
+                start.elapsed(),
+                usage["projectSession"],
+                usage["nativeTools"],
+                response["error"],
+                answer.chars().take(350).collect::<String>()
+            );
+            println!("mode={}", usage["permissionMode"]);
+            if interaction {
+                let path = fixture.dir.join("receipt.txt");
+                if !answered
+                    || !response["dispatch"].is_null()
+                    || match case {
+                        "native-stop" => response["stopped"] != true || path.exists(),
+                        "native-decline" => !answer.contains("DECLINED") || path.exists(),
+                        _ => {
+                            answer.is_empty() || fs::read_to_string(path)?.trim() != fixture.marker
+                        }
+                    }
+                {
+                    return Err("approval evidence mismatch".into());
+                }
+                println!("PASS {case}");
+                return Ok(());
+            }
+            if case == "native-full"
+                && provider == "codex"
+                && usage["permissionMode"] != "full-access"
+            {
+                return Err("missing full access".into());
+            }
+            if answer.is_empty()
+                || !response["dispatch"].is_null()
+                || usage["projectSession"] != project
+            {
+                return Err("no direct reply".into());
+            }
+            if project {
+                if !response["planningTools"]
+                    .as_array()
+                    .is_some_and(|a| a.contains(&json!("list_agents")))
+                {
+                    return Err("planner MCP not verified".into());
+                }
+                if !fs::read_to_string(fixture.dir.join("native-check.mjs"))?
+                    .contains(&fixture.marker)
+                    || !fixture.dir.join("native-check.test.mjs").is_file()
+                {
+                    return Err("missing edits".into());
+                }
+            } else if !usage["nativeTools"]
+                .as_array()
+                .is_some_and(|a| a.contains(&json!("web_search")))
+                || !answer.contains("blog.rust-lang.org/2025/02/20/")
+            {
+                return Err("search not verified".into());
+            }
+            return Ok(());
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+}

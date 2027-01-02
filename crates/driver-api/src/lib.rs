@@ -126,16 +126,45 @@ pub struct AppMcp {
     pub args: Vec<String>,
     pub directory: String,
 }
+/// Native public search events only. Never infer authority from tool arguments.
+#[must_use]
+pub fn native_search(name: &str) -> bool {
+    matches!(
+        name,
+        "web_search"
+            | "webSearch"
+            | "WebSearch"
+            | "search_web"
+            | "SearchWeb"
+            | "websearch"
+            | "web_search_tool"
+            | "Web Search"
+            | "Search Web"
+    )
+}
+#[must_use]
+pub fn native_fetch(name: &str) -> bool {
+    matches!(
+        name,
+        "WebFetch" | "FetchURL" | "webfetch" | "web_fetch" | "webFetch"
+    )
+}
 impl AppMcp {
     #[must_use]
     pub fn is_planner(&self) -> bool {
         self.name == "dogcodes_orchestrator"
-            && self.args.len() == 3
+            && (self.args.len() == 3 || (self.args.len() == 4 && self.args[3] == "--lead-search"))
             && self.args[0] == "--orchestrator-mcp"
             && self.args[1]
                 .parse::<std::net::SocketAddr>()
                 .is_ok_and(|a| a.ip().is_loopback() && a.port() != 0)
             && !self.args[2].is_empty()
+    }
+
+    /// Set by Core only for an interactive local lead, never an internal decision.
+    #[must_use]
+    pub fn lead_search(&self) -> bool {
+        self.is_planner() && self.args.len() == 4
     }
 
     // Only the host-managed desktop tool honors the global switch, Stop and audit.

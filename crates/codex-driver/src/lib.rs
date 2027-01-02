@@ -556,7 +556,14 @@ impl CodexDriver {
             config["features.shell_tool"] = json!(system.is_none());
             config["features.multi_agent"] = json!(false);
             config["apps._default.enabled"] = json!(false);
-            config["web_search"] = json!("disabled");
+            config["web_search"] =
+                json!(
+                    if request.app_mcps.iter().any(driver_api::AppMcp::lead_search) {
+                        "live"
+                    } else {
+                        "disabled"
+                    }
+                );
         }
         let mut params = json!({
             "cwd": request.working_directory,

@@ -556,6 +556,7 @@ export const uiZhTW: UiMessages = {
     label: "正在載入對話…",
   },
   conversationScroll: {
+    turns: "歷史輪次",
     label: "對話正文",
     toBottom: "回到底部",
   },

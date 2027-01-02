@@ -355,3 +355,24 @@ it("loads a collapsed turn summary and opens frozen history instead of the live 
   expect(container.querySelector(".inline-edit-line.deletion")?.textContent).toContain("before");
   expect(container.querySelector(".inline-edit-line.addition")?.textContent).toContain("after");
 });
+
+it("waits for scrolling to stop before drawing a diagram in a virtual row", async () => {
+  const mermaid = (await import("mermaid")).default;
+  vi.mocked(mermaid.render).mockClear();
+  vi.useFakeTimers();
+  try {
+    await act(async () => root.render(
+      <div className="timeline"><div data-virtual="true">
+        <MarkdownMessage text={"```mermaid\ngraph TD\nA --> B\n```"} />
+      </div></div>
+    ));
+    await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+    container.querySelector(".timeline")!.dispatchEvent(new Event("scroll"));
+    await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+    expect(mermaid.render).not.toHaveBeenCalled();
+    await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+    expect(mermaid.render).toHaveBeenCalledTimes(1);
+  } finally {
+    vi.useRealTimers();
+  }
+});

@@ -556,6 +556,7 @@ export const uiJa: UiMessages = {
     label: "会話を読み込み中…",
   },
   conversationScroll: {
+    turns: "会話の履歴",
     label: "会話",
     toBottom: "最下部へ戻る",
   },

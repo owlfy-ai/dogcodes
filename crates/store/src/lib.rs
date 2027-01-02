@@ -526,6 +526,57 @@ impl CoreRepository for SqliteStore {
         );
         bot_segments(&db, &stream).map_err(storage_error)
     }
+    async fn bot_turn_index(
+        &self,
+        owner: Option<&str>,
+        thread: u64,
+    ) -> Result<Vec<Value>, RepositoryError> {
+        let db = self.connection.lock().map_err(poison_error)?;
+        let stream = owner.map_or_else(
+            || "global-bot-chat".to_owned(),
+            |id| format!("global-bot-chat:{id}"),
+        );
+        let segments = bot_segments(&db, &stream).map_err(storage_error)?;
+        // A resumed chat can span disjoint event ranges. Read only those
+        // ranges and never hydrate workflow reports or attachment contents.
+        let mut stmt = db.prepare_cached(
+            "SELECT sequence, event_type, json_extract(payload_json,'$.requestId'),
+             substr(CASE event_type WHEN 'bot.user' THEN coalesce(nullif(json_extract(payload_json,'$.text'),''),
+             json_extract(payload_json,'$.attachments[0].name')) ELSE json_extract(payload_json,'$.response.text') END,1,240)
+             FROM events WHERE stream_type='system' AND stream_id=?1 AND sequence>?2 AND sequence<?3
+             AND event_type IN ('bot.user','bot.reply') ORDER BY sequence"
+        ).map_err(storage_error)?;
+        let mut turns: Vec<Value> = Vec::new();
+        let mut questions = std::collections::HashMap::<String, usize>::new();
+        let mut start = 0;
+        let mut current = 0;
+        for (end, next) in segments.into_iter().rev().chain([(i64::MAX as u64, 0)]) {
+            if current == thread {
+                let mut rows = stmt
+                    .query(params![stream, start, end])
+                    .map_err(storage_error)?;
+                while let Some(row) = rows.next().map_err(storage_error)? {
+                    let id: Option<String> = row.get(2).map_err(storage_error)?;
+                    let text = row
+                        .get::<_, Option<String>>(3)
+                        .map_err(storage_error)?
+                        .unwrap_or_default();
+                    if row.get::<_, String>(1).map_err(storage_error)? == "bot.user" {
+                        let sequence: u64 = row.get(0).map_err(storage_error)?;
+                        if let Some(id) = id {
+                            questions.insert(id, turns.len());
+                        }
+                        turns.push(json!({"sequence": sequence, "question": text}));
+                    } else if let Some(index) = id.and_then(|id| questions.get(&id).copied()) {
+                        turns[index]["answer"] = Value::String(text);
+                    }
+                }
+            }
+            start = end;
+            current = next;
+        }
+        Ok(turns)
+    }
     async fn search_bot_chats(
         &self,
         text: &str,

@@ -969,3 +969,22 @@
 .br-rework[open] summary span { display: none; }
 .br-permission .br-full { color: var(--br-warn); }
 .br-storage { align-items: center; flex-wrap: wrap; }
+
+.bot-reply .bot-live-title {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.bot-live-title button {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+}
+.bot-live-title button:hover {
+  background: color-mix(in srgb, currentColor 10%, transparent);
+}

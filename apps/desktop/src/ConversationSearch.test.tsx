@@ -182,3 +182,21 @@ it("omits workflow titles and message matches from conversation search", () => {
   const results = mergeSearchResults([worker, user], "login", [match("worker")]);
   expect(results).toEqual([{ task: user, message: undefined }]);
 });
+
+it("keeps a rail jump aligned through virtual reflow until manual scrolling", () => {
+  let paint!: FrameRequestCallback;
+  const cancel = vi.fn();
+  vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => { paint = callback; return 1; });
+  vi.stubGlobal("cancelAnimationFrame", cancel);
+  const panel = document.createElement("div");
+  Object.defineProperty(panel, "clientHeight", { value: 600 });
+  panel.innerHTML = '<div><div data-scroll-row="turn"><div data-timeline-item="question"></div></div></div>';
+  const question = panel.querySelector<HTMLElement>("[data-timeline-item]")!;
+  question.getBoundingClientRect = () => new DOMRect(0, 880 - panel.scrollTop, 500, 80);
+  revealTimelineItem("question", null, vi.fn(), panel);
+  paint(16);
+  expect(panel.scrollTop).toBe(880);
+  panel.dispatchEvent(new WheelEvent("wheel"));
+  expect(cancel).toHaveBeenCalledOnce();
+  expect(panel.querySelector("[data-reveal-anchor]")).toBeNull();
+});

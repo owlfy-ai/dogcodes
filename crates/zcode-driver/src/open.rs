@@ -261,9 +261,10 @@ fn session_params(request: &SessionRequest, orchestrator: bool) -> serde_json::V
         "toolDenylist":["mcp__node_repl__js"]
     });
     if orchestrator {
-        // ZCode treats a missing list as unrestricted. No native tool
-        // matches this allowlist, including newly added tools.
-        params["toolAllowlist"] = if matches!(request.app_mcps.as_slice(),[s] if s.is_planner()) {
+        // A missing list is unrestricted. Only local interactive leads may search.
+        params["toolAllowlist"] = if matches!(request.app_mcps.as_slice(),[s] if s.lead_search()) {
+            json!(["mcp__dogcodes_orchestrator__*", "WebSearch", "WebFetch"])
+        } else if matches!(request.app_mcps.as_slice(),[s] if s.is_planner()) {
             json!(["mcp__dogcodes_orchestrator__*"])
         } else {
             json!(["dogcodes-no-native-tools"])
@@ -320,6 +321,11 @@ mod tests {
             json!(["mcp__dogcodes_orchestrator__*"])
         );
         assert_eq!(scoped["mcpServers"][0]["name"], "dogcodes_orchestrator");
+        request.app_mcps[0].args.push("--lead-search".into());
+        assert_eq!(
+            session_params(&request, true)["toolAllowlist"],
+            json!(["mcp__dogcodes_orchestrator__*", "WebSearch", "WebFetch"])
+        );
         assert!(
             session_params(&request, false)
                 .get("toolAllowlist")

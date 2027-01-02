@@ -3469,3 +3469,56 @@ async fn workflow_continuation_reuses_one_task_and_keeps_both_reports() {
             .contains("follow up")
     );
 }
+
+#[tokio::test]
+async fn bot_turn_index_pairs_parallel_replies_across_resumes() {
+    use agent_core::CoreRepository;
+    use serde_json::json;
+    let store = SqliteStore::open_in_memory().unwrap();
+    let stream = agent_protocol::StreamRef {
+        stream_type: agent_protocol::StreamType::System,
+        stream_id: "global-bot-chat".into(),
+    };
+    let events = [
+        ("bot.user", json!({"requestId":"a","text":"one"})),
+        ("bot.user", json!({"requestId":"b","text":"two"})),
+        (
+            "bot.reply",
+            json!({"requestId":"b","response":{"text":"second"}}),
+        ),
+        ("bot.reset", json!({})),
+        ("bot.user", json!({"requestId":"c","text":"other"})),
+        ("bot.reset", json!({"resume":0})),
+        (
+            "bot.reply",
+            json!({"requestId":"a","response":{"text":"first"}}),
+        ),
+        ("bot.user", json!({"requestId":"d","text":"x".repeat(300)})),
+    ];
+    store
+        .append(agent_core::AppendRequest {
+            request_fingerprint: None,
+            command_id: agent_domain::CommandId::new(),
+            idempotency_key: "turn-index".into(),
+            expected_stream_version: None,
+            artifacts: vec![],
+            events: events
+                .into_iter()
+                .map(|(name, data)| agent_protocol::NewEvent::hub(stream.clone(), name, data))
+                .collect(),
+        })
+        .await
+        .unwrap();
+    let turns = store.bot_turn_index(None, 0).await.unwrap();
+    assert_eq!(turns.len(), 3);
+    assert_eq!(turns[0]["answer"], "first");
+    assert_eq!(turns[1]["answer"], "second");
+    assert_eq!(turns[2]["question"].as_str().unwrap().len(), 240);
+    assert!(
+        store
+            .bot_turn_index(Some("other"), 0)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+}

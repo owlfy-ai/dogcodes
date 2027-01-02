@@ -1,3 +1,5 @@
+import { TurnRail, type TurnLink } from "./TurnRail";
+import { ScrollContext } from "./ConversationRows";
 import { useImperativeHandle, type Ref, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { translate as t } from "./i18n";
 export interface ConversationControls {
@@ -19,6 +21,8 @@ export function ConversationScroll({
   history,
   pauseOnClick,
   rememberThreads = false,
+  turns,
+  onTurn,
 }: {
   children: ReactNode;
   taskId: string;
@@ -31,11 +35,14 @@ export function ConversationScroll({
   history?: { cursor: number; load: () => void; autoFill: boolean };
   pauseOnClick?: string;
   rememberThreads?: boolean;
+  turns?: TurnLink[];
+  onTurn?: (turn: TurnLink) => void;
 }) {
   const bottomLabel = t("conversationScroll.toBottom");
   const viewport = useRef<HTMLDivElement>(null),
     content = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
+  const scrollContext = useRef({ viewport, follow }).current;
   const lastTop = useRef(0);
   const lastSize = useRef({ height: 0, viewport: 0 });
   const touchY = useRef<number | null>(null);
@@ -83,7 +90,7 @@ export function ConversationScroll({
       if (!node || !visible.current || follow.current) return;
       // Measure when the page arrives. The reader may have moved during the request.
       const edge = node.getBoundingClientRect().top;
-      const row = Array.from(node.querySelectorAll<HTMLElement>("[data-timeline-item]"))
+      const row = Array.from(node.querySelectorAll<HTMLElement>("[data-timeline-item], [data-scroll-row]:not(:has([data-timeline-item]))"))
         .find(item => item.getBoundingClientRect().bottom > edge);
       anchor.current = { task: taskId, row, offset: row?.getBoundingClientRect().top ?? 0,
         height: node.scrollHeight, top: node.scrollTop };
@@ -193,7 +200,8 @@ export function ConversationScroll({
       role={logLabel ? "log" : undefined}
       ref={viewport}
       aria-label={logLabel ?? t("conversationScroll.label")}
-      style={{ overflowAnchor: away ? "auto" : "none", scrollBehavior: "auto" }}
+      style={{ scrollBehavior: "auto" }}
+      data-reading-history={away || undefined}
       onWheel={event => {
         if (event.deltaY >= 0) return;
         follow.current = false;
@@ -249,7 +257,10 @@ export function ConversationScroll({
         if (follow.current && node.scrollHeight - node.scrollTop - node.clientHeight > 1) bottom();
       }}
     >
-      <div className={contentClassName} ref={content}>{children}</div>
+      <ScrollContext.Provider value={scrollContext}>
+        {active && turns && turns.length > 1 && <TurnRail key={taskId} turns={turns} onTurn={onTurn} />}
+        <div className={contentClassName} ref={content}>{children}</div>
+      </ScrollContext.Provider>
       {away && (
         <button className="conversation-latest" type="button" aria-label={bottomLabel} data-tooltip={bottomLabel} onClick={bottom}>
           <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">

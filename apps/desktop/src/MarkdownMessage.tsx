@@ -92,6 +92,7 @@ let diagramQueue = Promise.resolve();
 function Diagram({ source, pending }: { source: string; pending: boolean }) {
   const { t } = useI18n();
   const id = useId().replace(/[^a-zA-Z0-9]/g, "");
+  const container = useRef<HTMLElement>(null);
   const [svg, setSvg] = useState("");
   const [error, setError] = useState("");
   const [code, setCode] = useState(false);
@@ -126,31 +127,50 @@ function Diagram({ source, pending }: { source: string; pending: boolean }) {
       setError("tooLarge");
       return;
     }
-    diagramQueue = diagramQueue
-      .catch(() => {})
-      .then(async () => {
-        if (!active) return;
-        try {
-          const { default: mermaid } = await import("mermaid");
-          mermaid.initialize({
-            startOnLoad: false,
-            securityLevel: "strict",
-            suppressErrorRendering: true,
-            maxTextSize: 30000,
-            theme: theme === "dark" ? "dark" : "default",
-          });
-          const result = await mermaid.render(`diagram${id}`, source);
-          if (active) setSvg(result.svg);
-        } catch {
-          if (active) setError("renderFailed");
-        }
-      });
+    // Avoid loading and laying out diagrams that only cross the virtual
+    // overscan area while the reader is scrolling through a long thread.
+    const panel = container.current?.closest("[data-virtual]")?.closest(".timeline, .bot-log");
+    let timer: ReturnType<typeof setTimeout>;
+    const schedule = () => {
+      clearTimeout(timer);
+      timer = setTimeout(draw, 160);
+    };
+    function draw() {
+      panel?.removeEventListener("scroll", schedule);
+      diagramQueue = diagramQueue
+        .catch(() => {})
+        .then(async () => {
+          if (!active) return;
+          try {
+            const { default: mermaid } = await import("mermaid");
+            if (!active) return;
+            mermaid.initialize({
+              startOnLoad: false,
+              securityLevel: "strict",
+              suppressErrorRendering: true,
+              maxTextSize: 30000,
+              theme: theme === "dark" ? "dark" : "default",
+            });
+            const result = await mermaid.render(`diagram${id}`, source);
+            if (active) setSvg(result.svg);
+          } catch {
+            if (active) setError("renderFailed");
+          }
+        });
+    }
+    if (panel) {
+      panel.addEventListener("scroll", schedule);
+      schedule();
+    } else draw();
     return () => {
       active = false;
+      clearTimeout(timer);
+      panel?.removeEventListener("scroll", schedule);
     };
   }, [source, pending, id, theme]);
   return (
     <section
+      ref={container}
       className={`diagram-block ${large ? "expanded" : ""}`}
       aria-label={t("markdown.diagram")}
     >

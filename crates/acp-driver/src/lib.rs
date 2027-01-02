@@ -1617,8 +1617,10 @@ async fn run_connection(
                 if let Some(updates) = tasks.updates.lock().expect("updates sink").as_ref() {
                     if owner.as_ref().is_some_and(|owner|owner.orchestrator)
                         && matches!(notification.update,SessionUpdate::ToolCall(_)|SessionUpdate::ToolCallUpdate(_)){
-                        if !owner.as_ref().and_then(|o|o.bot_launch.get())
-                            .is_some_and(|bot|bot.accepts_planner_call(&raw["update"])) {
+                        let launch=owner.as_ref().and_then(|o|o.bot_launch.get());
+                        if let Some(web)=launch.and_then(|bot|bot.web_event(&raw["update"])) {
+                            let _=updates.send(DriverEvent::Presentation{item_id:web.into(),data:serde_json::json!({"type":"tool","name":web})});
+                        } else if !launch.is_some_and(|bot|bot.accepts_planner_call(&raw["update"])) {
                             let _=updates.send(DriverEvent::TurnFailed{reason:driver_api::NATIVE_TOOL_BLOCKED.into()});
                         }
                         return Ok(());

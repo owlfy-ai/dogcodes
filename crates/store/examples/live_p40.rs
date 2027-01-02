@@ -230,6 +230,12 @@ async fn main() -> Result<(), Error> {
                         | "p57.5"
                         | "p57.6"
                         | "linked"
+                        | "native-full"
+                        | "native-approve"
+                        | "native-decline"
+                        | "native-stop"
+                        | "native-search"
+                        | "native-project"
                         | "interleave"
                         | "concurrent"
                         | "session"
@@ -241,7 +247,7 @@ async fn main() -> Result<(), Error> {
         }
         _ => {
             return Err(
-                "pass --run dispatch-auto, dispatch-custom, p52, p53, p54, linked, concurrent, interleave, worker, lead or session to spend real model quota"
+                "pass --run native-search, native-project, native-full, native-approve, native-decline, native-stop, dispatch-auto, dispatch-custom, p52, p53, p54, linked, concurrent, interleave, worker, lead or session to spend real model quota"
                     .into(),
             );
         }
@@ -272,6 +278,17 @@ async fn main() -> Result<(), Error> {
         core.with_history_query_program(std::env::current_exe()?)
             .with_conversation_drafts(root.join("drafts")),
     );
+    if let Some(
+        case @ ("native-full" | "native-approve" | "native-decline" | "native-stop"
+        | "native-project" | "native-search"),
+    ) = std::env::args().nth(2).as_deref()
+    {
+        return tokio::time::timeout(
+            Duration::from_secs(155),
+            interleave::native_check(&core, &root, case),
+        )
+        .await?;
+    }
     if std::env::args().nth(2).as_deref() == Some("interleave") {
         return tokio::time::timeout(Duration::from_mins(6), interleave::run(&core, &root)).await?;
     }

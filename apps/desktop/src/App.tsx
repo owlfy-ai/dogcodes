@@ -1,3 +1,4 @@
+import { projectTurns } from "./TurnRail";
 import { PageButton } from "./PageButton";
 import { SelectField } from "./ChoiceControls";
 import { MentionReply } from "./composer/BotCall";
@@ -2131,7 +2132,8 @@ function ConversationTranscript({ taskId, revision, status, latestUserMessageId,
   { earlier?: ReactNode } &
   Omit<ComponentProps<typeof ConversationPages>, "children"> & Omit<ComponentProps<typeof ConversationContent>, "renderEntry" | "renderAgent">) {
   const renderResponseAgent = (providerId: string) => <span role="img" aria-label={t("app.agentResponse", { agent: providerLabel(providerId) })} data-tooltip={providerLabel(providerId)}><AgentIcon providerId={providerId} size="small" /></span>;
-  return <ConversationPages taskId={taskId} revision={revision} status={status} latestUserMessageId={latestUserMessageId} transient={transient}>
+  const turns = useMemo(() => projectTurns(content.items), [content.items]);
+  return <ConversationPages turns={turns} taskId={taskId} revision={revision} status={status} latestUserMessageId={latestUserMessageId} transient={transient}>
     {earlier}
     <ConversationContent {...content} renderAgent={renderResponseAgent}
       renderEntry={item => item.kind === "lan_mention" && "job" in item

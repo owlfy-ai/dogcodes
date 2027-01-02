@@ -1,3 +1,4 @@
+import { ConversationRows } from "./ConversationRows";
 import { TurnChangeScope } from "./TurnChangeScope";
 import { InlineError } from "./InlineError";
 import { LoadingStatus } from "./LoadingStatus";
@@ -708,7 +709,7 @@ export function ConversationContent({
         working={group === liveGroup}
         status={group === liveGroup ? status : undefined}
       />
-    ) : group.map(render);
+    ) : group.map(item => <Fragment key={item.itemId}>{render(item)}</Fragment>);
     return (
       <div className={showAgent ? "response-agent-anchor" : "conversation-entry"} key={first.itemId} data-timeline-item={first.itemId}
         data-live-tools={group === liveGroup || undefined}>
@@ -737,7 +738,7 @@ export function ConversationContent({
     const live = active && (plan.partial || plan.steps.some(s => s.status !== "completed"));
     return <AgentPlan key={id + (live ? "-live" : "-done")} plan={plan} active={active}/>;
   };
-  return <>{groups.map(group => {
+  const entries = groups.map(group => {
     const turnId = group[0].turnId;
     const completion = turnId && completions.get(turnId);
     if (!turnId || turnId === activeTurnId) return renderGroup(group);
@@ -770,7 +771,16 @@ export function ConversationContent({
       {turnGroups.slice(finalIndex).filter(entry => entry[0].kind !== "turn_files" && entry[0].kind !== "user_message").map(entry => renderGroup(entry, true))}
       {turnGroups.filter(entry => entry[0].kind === "turn_files").map(entry => renderGroup(entry))}
     </TurnChangeScope>;
-  })}
+  });
+  const rows = entries.flatMap((content, i) => {
+    if (!content) return [];
+    const first = groups[i][0];
+    const completed = first.turnId && first.turnId !== activeTurnId && completions.has(first.turnId);
+    const targets = completed ? groupsByTurn.get(first.turnId!)!.flat() : groups[i];
+    return [{ id: String(content.key), content, targets: targets.map(item => item.itemId),
+      keep: targets.some(item => item.kind === "lan_mention") }];
+  });
+  return <><ConversationRows rows={rows} />
     {planFirst && renderAgent && <span className="response-agent-badge">{renderAgent(pendingAgent.providerId)}</span>}
     {activeTurnId && planFor(activeTurnId)}
     {!awaitingResponse && !liveGroup && !standaloneActivity && !lastOutput?.turnCompletion && (status || replyText) && (

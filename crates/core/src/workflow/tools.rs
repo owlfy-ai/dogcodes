@@ -827,6 +827,22 @@ impl Core {
             reads.remember(call, &result);
             return Ok(result);
         };
+        // Deny cross-project reads without poisoning the rest of the turn.
+        // The original project remains pinned for every subsequent read and dispatch.
+        if !turn.paired
+            && failure["error"] == "scope_conflict"
+            && matches!(
+                call["tool"].as_str(),
+                Some("inspect_project" | "list_workflows")
+            )
+            && let Some(project) = turn
+                .projects
+                .iter()
+                .find(|p| Some(&p.id) == reads.read_project)
+        {
+            return Ok(json!({"error":"scope_conflict","projectKey":project.key,
+                "hint":"Access denied. Stay in the pinned project. If the request targets a different project, ask for clarification."}));
+        }
         reads.failed.get_or_insert(failure.clone());
         Ok(failure)
     }
@@ -878,6 +894,7 @@ impl Core {
                 (profile.bot_id.as_deref(), turn.request),
                 runtime.executor.provider_id.as_str(),
                 &context,
+                false,
             )
             .await;
         preview.progress("summarize_project");
@@ -898,6 +915,83 @@ impl Core {
             }
             _ => interrupted,
         }
+    }
+
+    // Only the desktop project picker can grant a native working directory.
+    // Concurrent turns for the same root retain the isolated dispatch path.
+    async fn native_lead(
+        &self,
+        profile: &BotProfile,
+        turn: &Turn<'_>,
+        runtime: &super::runtime::OrchestratorRuntime,
+    ) -> Option<(driver_api::SessionRequest, std::sync::Arc<()>)> {
+        if turn.paired
+            || turn.selected.is_some()
+            || profile.autonomy != super::Autonomy::Develop
+            || !profile.assignments.is_empty()
+            || !turn.attachments.is_empty()
+            || turn.prompt.get("untrustedGitHubData").is_some()
+            || turn.prompt.get("pendingRequests").is_some()
+            || turn
+                .projects
+                .iter()
+                .any(|p| p.supplied.is_some() || p.temporary)
+        {
+            return None;
+        }
+        let id = turn.scope?;
+        let project = turn
+            .projects
+            .iter()
+            .find(|p| p.selected && &p.id == id && !p.remote && p.target.is_none())?;
+        if !turn
+            .agents
+            .iter()
+            .any(|a| a.executor == runtime.executor && a.projects.contains(&project.key))
+        {
+            return None;
+        }
+        let root = project.root.canonicalize().ok()?;
+        if !root.is_dir() || root != project.root || root.parent().is_none() {
+            return None;
+        }
+        if self
+            .workflows(true)
+            .await
+            .ok()?
+            .iter()
+            .any(|w| &w.plan.project_id == id)
+        {
+            return None;
+        }
+        let cwd = root.to_str()?.to_owned();
+        let permissions = runtime.driver.permission_catalog(Some(&cwd)).await.ok()?;
+        let mode = super::orchestrate::worker_mode(
+            runtime.executor.provider_id.as_str(),
+            &permissions,
+            true,
+            false,
+            profile.full_access,
+        )?;
+        let mut active = self.native_leads.lock().ok()?;
+        active.retain(|_, v| v.strong_count() != 0);
+        if active
+            .keys()
+            .any(|p| p.starts_with(&root) || root.starts_with(p))
+        {
+            return None;
+        }
+        let lease = std::sync::Arc::new(());
+        active.insert(root, std::sync::Arc::downgrade(&lease));
+        Some((
+            driver_api::SessionRequest {
+                working_directory: cwd,
+                permission_mode: Some(mode),
+                additional_directories: vec![],
+                app_mcps: vec![],
+            },
+            lease,
+        ))
     }
 
     pub(super) async fn run_bot_tools(
@@ -936,6 +1030,13 @@ impl Core {
         else {
             return Ok(json!({"error":"runtime_unavailable"}));
         };
+        let _lease = self
+            .native_lead(profile, &turn, &runtime)
+            .await
+            .map(|(session, lease)| {
+                runtime.project_session = Some(session);
+                lease
+            });
         runtime.images = turn
             .attachments
             .iter()
@@ -978,13 +1079,18 @@ impl Core {
                 Err(CoreError::Driver(driver_api::DriverError::QuotaExhausted { .. })) => {
                     break json!({"error":"quota_exhausted"});
                 }
+                Err(CoreError::CapabilityUnavailable(reason))
+                    if reason == crate::interaction::STOPPED =>
+                {
+                    break json!({"stopped":true});
+                }
                 Err(CoreError::Driver(driver_api::DriverError::Disconnected(_))) => {
                     // The stream already ran. Never replay the turn, invoke a
                     // tool again or interpret the partial text as an action.
                     if let Some(error) = reads.failed.take() {
                         break error;
                     }
-                    if prior == 0 && corrected.is_none() {
+                    if runtime.project_session.is_none() && prior == 0 && corrected.is_none() {
                         break self
                             .finish_project_reply(
                                 profile, &turn, &reads, &mut draft, &runtime, false,
@@ -994,7 +1100,8 @@ impl Core {
                     break json!({"error":"stream_interrupted"});
                 }
                 Err(CoreError::CapabilityUnavailable(reason))
-                    if reason == driver_api::NATIVE_TOOL_BLOCKED
+                    if runtime.project_session.is_none()
+                        && reason == driver_api::NATIVE_TOOL_BLOCKED
                         && runtime.executor.provider_id.as_str() == "antigravity"
                         && prior == 0
                         && corrected.is_none()
@@ -1005,6 +1112,12 @@ impl Core {
                         .finish_project_reply(profile, &turn, &reads, &mut draft, &runtime, true)
                         .await;
                 }
+                Err(CoreError::CapabilityUnavailable(reason))
+                    if runtime.project_session.is_some()
+                        && reason == driver_api::NATIVE_TOOL_BLOCKED =>
+                {
+                    break json!({"error":"native_tool_blocked"});
+                }
                 Err(_) => break json!({"error":"unavailable"}),
             };
             if let Some(error) = reads.failed.take() {
@@ -1012,7 +1125,11 @@ impl Core {
             }
             let (tool, call) = match reply {
                 // Some agents close a turn immediately after a tool result.
-                Outcome::Chat(text) if text.trim().is_empty() && reads.trace.len() > prior => {
+                Outcome::Chat(text)
+                    if runtime.project_session.is_none()
+                        && text.trim().is_empty()
+                        && reads.trace.len() > prior =>
+                {
                     continue;
                 }
                 Outcome::Chat(text) => {

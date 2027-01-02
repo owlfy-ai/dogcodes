@@ -229,7 +229,9 @@ impl PiDriver {
             .iter()
             .any(|server| !match server.name.as_str() {
                 "dogcodes_orchestrator" => {
-                    system.is_some() && server.is_planner() && self.supports_planning_mcp()
+                    (system.is_some() || server.lead_search())
+                        && server.is_planner()
+                        && self.supports_planning_mcp()
                 }
                 "dogcodes_phone" | "dogcodes_browser" => system.is_none(),
                 name => {

@@ -556,6 +556,7 @@ export const uiEn = {
     label: "Loading conversation…",
   },
   conversationScroll: {
+    turns: "Conversation turns",
     label: "Conversation",
     toBottom: "Back to bottom",
   },

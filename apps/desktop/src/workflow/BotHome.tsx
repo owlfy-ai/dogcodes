@@ -1,3 +1,8 @@
+import { ApprovalCard } from "../ApprovalCard";
+import type { PendingApproval, QuestionAnswer } from "@dogcodes/protocol";
+import type { TurnLink } from "../TurnRail";
+import { ConversationRows, revealRow, type ConversationRow } from "../ConversationRows";
+import { flushSync } from "react-dom";
 import { ConversationScroll, type ConversationControls } from "../ConversationScroll";
 import { SelectField } from "../ChoiceControls";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
@@ -81,6 +86,7 @@ export type Item = {
     projectId?: string;
     workflowId?: string;
     response?: {
+      stopped?: boolean;
       text?: string;
       remoteTask?: RemoteProposal;
       routed?: { action: "instruct" | "pause" | "resume" | "supplement"; workflowId?: string; nodeId?: string; requestId?: string; queued?: boolean };
@@ -105,7 +111,7 @@ export type Item = {
     };
   };
 };
-type ReplyStream = { revision?: number; requestId: string; orchestrator: string; text: string; tool?: string | null };
+type ReplyStream = { approvals?: PendingApproval[]; turnId?: string; revision?: number; requestId: string; orchestrator: string; text: string; tool?: string | null };
 type Page = { activeRequests?: string[]; streams?: ReplyStream[]; stream?: ReplyStream; context?:Item[]; cursor: number; pending: boolean; items: Item[]; more: boolean };
 type Decision = {
   flow: Workflow;
@@ -113,6 +119,42 @@ type Decision = {
 };
 const commandId = () => "cmd_" + ulid();
 const botItemId = (sequence: number) => "bot:" + sequence;
+
+function DirectReply({ live, request, name, stop, fallback, status }: {
+  live: ReplyStream; request: WorkflowRequest; name: string; stop: string; fallback: string; status: string;
+}) {
+  const [sending, setSending] = useState<string>();
+  const [error, setError] = useState(false);
+  const approvals = live.approvals ?? [];
+  async function respond(approval?: PendingApproval, optionId?: string, answer?: QuestionAnswer) {
+    if (sending) return;
+    setSending(approval?.approvalId ?? "stop");
+    setError(false);
+    try {
+      await request({ type: "bot", request: {
+        requestId: live.requestId, turnId: live.turnId,
+        ...(approval ? { action: "respond_approval", approvalId: approval.approvalId,
+          requestedAtSequence: approval.requestedAtSequence, optionId, answer } : { action: "stop_direct" }),
+      } });
+    } catch {
+      setError(true);
+    } finally {
+      setSending(undefined);
+    }
+  }
+  return <article className="bot-reply">
+    <small className="bot-live-title">{name} · {providerLabel(live.orchestrator)}
+      {!approvals.length && <> · <LoadingStatus>{status}</LoadingStatus></>}
+      <button type="button" aria-label={stop} data-tooltip={stop} disabled={!!sending} onClick={() => void respond()}>
+        <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="3" width="10" height="10" rx="2" fill="currentColor" /></svg>
+      </button>
+    </small>
+    {live.text && <MarkdownMessage text={live.text} streaming />}
+    {approvals.map(a => <ApprovalCard key={a.requestedAtSequence} approval={a} busy={sending === a.approvalId}
+      disabled={!!sending} onRespond={(option, answer) => void respond(a, option, answer)} />)}
+    {error && <InlineError>{fallback}</InlineError>}
+  </article>;
+}
 
 export function BotHome({
   botId,
@@ -135,7 +177,7 @@ export function BotHome({
   onName,
   onOpenFolder,
   page,
-  reveal,
+  reveal: searchReveal,
   onRevealed,
   newChat,
   onNewChat,
@@ -269,6 +311,13 @@ export function BotHome({
     }
     return rows.concat(items.slice(i));
   }, [items, mentions]);
+  const botMessages = useMemo(() => items
+    .filter(item => item.event === "bot.user" || item.event === "bot.reply")
+    .map(item => ({
+      id: String(item.sequence), projectId: item.data.projectId,
+      role: item.event === "bot.user" ? "user" : item.data.name,
+      text: item.data.response?.text ?? item.data.text ?? "",
+    })), [items]);
   const shownProject = projects.find((p) => p.projectId === projectId);
   const profile = settings?.profile;
   const runtimes = useBotRuntimes(request, client);
@@ -371,7 +420,9 @@ export function BotHome({
         setStreams(prev => prev.length === previews.length && prev.every((value, i) => {
           const current = previews[i];
           return value.requestId === current.requestId && value.orchestrator === current.orchestrator
-            && value.tool === current.tool && value.text === current.text;
+            && value.tool === current.tool && value.text === current.text && value.turnId === current.turnId
+            && value.approvals?.length === current.approvals?.length
+            && !value.approvals?.some((a, j) => a.requestedAtSequence !== current.approvals?.[j]?.requestedAtSequence);
         }) ? prev : previews);
         if (delay && home && next?.revision != null && ids.length < 2 && previews.length < 2) {
           setLoading(false);
@@ -553,12 +604,15 @@ export function BotHome({
       setBusy(false);
     }
   }
+  const [railTarget, setRailTarget] = useState<typeof searchReveal>();
+  const reveal = searchReveal ?? (railTarget?.thread === thread ? railTarget : undefined);
+  useEffect(() => { setRailTarget(undefined); }, [thread, searchReveal]);
   // One step per render: load back to the message, return to its chat, then mark it.
   const loadedFor = useRef<typeof reveal>(undefined);
   const resumedFor = useRef<typeof reveal>(undefined);
   useEffect(() => {
     if (!reveal || !home || loading || inboxError || busy || paging) return;
-    const finish = () => onRevealed?.();
+    const finish = () => searchReveal ? onRevealed?.() : setRailTarget(undefined);
     if (!feed.some((row) => row.sequence === reveal.sequence)) {
       if (!more || loadedFor.current === reveal) return finish();
       loadedFor.current = reveal;
@@ -579,7 +633,7 @@ export function BotHome({
       return;
     }
     list.current?.pause();
-    return revealTimelineItem(botItemId(reveal.sequence), null, finish);
+    return revealTimelineItem(botItemId(reveal.sequence), null, finish, searchReveal ? undefined : list.current?.viewport ?? undefined);
   }, [reveal, home, loading, inboxError, busy, paging, feed, more, thread, pending]);
   const startedFor = useRef<typeof newChat>(undefined);
   useEffect(() => {
@@ -681,6 +735,7 @@ export function BotHome({
   }
   const byId = new Map(workflows.map((row) => [row.id, row]));
   function locate(id: string) {
+    flushSync(() => revealRow("run:" + id));
     const card = Array.from(list.current?.viewport?.querySelectorAll<HTMLElement>("[data-bot-run]") ?? []).find(
       (el) => el.dataset.botRun === id
     );
@@ -747,7 +802,6 @@ export function BotHome({
   }
   function render(item: Item) {
     const { event, data, sequence } = item;
-    if (event === "bot.plan") return null;
     const flow = data.workflowId ? byId.get(data.workflowId) : undefined;
     const runId = data.response?.dispatch?.id ?? data.response?.started;
     const targetId =
@@ -825,6 +879,7 @@ export function BotHome({
             </>
           )}
           {reply?.remoteTask && <RemoteTask key={reply.remoteTask.operation} task={reply.remoteTask} language={resolvedLanguage} current={item === lastTurn && !busy && !pending} />}
+          {reply?.stopped && <small>{run.stopped}</small>}
           {reply?.text && <MarkdownMessage text={reply.text} />}
           {runId && renderRun(item, runId)}
           {reply?.error && (
@@ -844,7 +899,7 @@ export function BotHome({
           )}
         </article>
       );
-    if (!data.workflowId || anchors.get(data.workflowId) !== item) return null;
+    if (!data.workflowId) return null;
     return (
       <article className="bot-event" key={data.workflowId}>
         <small>
@@ -856,15 +911,49 @@ export function BotHome({
   }
   // Keep progress and completed replies next to their own question, even
   // when a later request finishes first. Event cursors stay chronological.
-  const questions = new Map(items.filter(row => row.event === "bot.user").map(row => [row.data.requestId, row]));
-  const replies = new Map(items.filter(row => row.event === "bot.reply").map(row => [row.data.requestId, row]));
+  const questions = useMemo(() => new Map(items.filter(row => row.event === "bot.user").map(row => [row.data.requestId, row])), [items]);
+  const replies = useMemo(() => new Map(items.filter(row => row.event === "bot.reply").map(row => [row.data.requestId, row])), [items]);
+  type Preview = { sequence: number; question: string; answer?: string };
+  const [index, setIndex] = useState<{ scope: string; turns: Preview[] }>();
+  const hasOlderTurns = more && (oldest.current ?? 0) > thread;
+  useEffect(() => {
+    if (!home || !hasOlderTurns || searchReveal || index?.scope === mentionScope) return;
+    let alive = true;
+    void request<Preview[]>({ type: "bot", request: { action: "turn_index", thread } })
+      .then(turns => { if (alive && Array.isArray(turns)) setIndex({ scope: mentionScope, turns }); })
+      .catch(() => { /* Loaded messages remain navigable on older hosts. */ });
+    return () => { alive = false; };
+  }, [request, home, hasOlderTurns, thread, mentionScope, searchReveal, index?.scope]);
+  const turns = useMemo(() => {
+    const result = new Map<number, TurnLink>();
+    if (hasOlderTurns && index?.scope === mentionScope) {
+      for (const entry of index.turns) result.set(entry.sequence, {
+        ...entry, id: botItemId(entry.sequence), question: entry.question || "…",
+      });
+    }
+    for (const item of items) {
+      if (item.event !== "bot.user") continue;
+      const { sequence, data } = item;
+      const answer = data.requestId ? replies.get(data.requestId)?.data.response : undefined;
+      result.set(sequence, {
+        sequence, id: botItemId(sequence), row: data.requestId ? "request:" + data.requestId : undefined,
+        question: data.text?.trim().slice(0, 240) || data.attachments?.[0]?.name || "…",
+        answer: answer?.text?.slice(0, 240) || answer?.dispatch?.plan.goal || result.get(sequence)?.answer,
+      });
+    }
+    return Array.from(result.values()).sort((a, b) => a.sequence! - b.sequence!);
+  }, [items, index, mentionScope, hasOlderTurns, replies]);
   const waiting = new Set([...activeRequests, ...streams.map(stream => stream.requestId)]
     .filter(id => questions.has(id) && !replies.has(id)));
   if (pending && !waiting.size && lastTurn?.event === "bot.user" && lastTurn.data.requestId)
     waiting.add(lastTurn.data.requestId);
   function renderProgress(id?: string) {
     const draft = id && items.slice().reverse().find(row => row.event === "bot.plan" && row.data.requestId === id);
-    const live = !draft ? streams.find(stream => stream.requestId === id) : undefined;
+    const stream = streams.find(stream => stream.requestId === id);
+    if (stream?.turnId) return <DirectReply key={stream.turnId} live={stream} request={request}
+      name={profile?.name ?? "DogCodes"} stop={run.stop} fallback={c.changed}
+      status={stream.tool ? toolNames[stream.tool] ?? c.sending : c.sending} />;
+    const live = !draft ? stream : undefined;
     const activeProvider = live?.orchestrator ?? profile?.executor?.providerId;
     const toolStatus = live?.tool ? toolNames[live.tool] ?? c.sending : undefined;
     const stages = draftStages(draft ? draft.data.nodes ?? [] : []);
@@ -945,6 +1034,8 @@ export function BotHome({
       </BotTools>
       <ConversationScroll
         taskId={mentionScope}
+        turns={turns}
+        onTurn={turn => setRailTarget({ thread, sequence: turn.sequence! })}
         active={home}
         controls={list}
         rememberThreads
@@ -967,20 +1058,29 @@ export function BotHome({
             <p>{c.hint}</p>
           </div>
         )}
-        {conversation.map(item => {
-          if ("operation" in item) return <MentionReply key={item.operation} job={item} client={client} origin={mentionScope} />;
-          const id = item.data.requestId;
-          if (!id || !questions.has(id)) return render(item);
-          if (item.event === "bot.reply") return null;
-          if (item.event !== "bot.user") return render(item);
-          const reply = replies.get(id);
-          return (
-            <Fragment key={item.sequence}>
-              {render(item)}
-              {reply ? render(reply) : waiting.has(id) && renderProgress(id)}
-            </Fragment>
-          );
-        })}
+        <ConversationRows bot rows={conversation.flatMap((item): ConversationRow[] => {
+          if ("operation" in item) return [{ id: item.operation, keep: true,
+            content: <MentionReply key={item.operation} job={item} client={client} origin={mentionScope} /> }];
+          const requestId = item.data.requestId;
+          const paired = requestId && questions.has(requestId);
+          if (paired && item.event === "bot.reply") return [];
+          if (item.event === "bot.plan") return [];
+          if (item.event !== "bot.user" && item.event !== "bot.reply"
+            && (!item.data.workflowId || anchors.get(item.data.workflowId) !== item)) return [];
+          const reply = paired && item.event === "bot.user" ? replies.get(requestId) : undefined;
+          const live = !!requestId && item.event === "bot.user" && waiting.has(requestId);
+          const data = (reply ?? item).data;
+          const run = data.response?.dispatch?.id ?? data.response?.started ?? data.workflowId;
+          // A page can start with a reply. Keep its row and DOM identity when
+          // the preceding question arrives so the scroll anchor survives.
+          const id = requestId && (questions.get(requestId) === item || replies.get(requestId) === item)
+            ? "request:" + requestId : botItemId(item.sequence);
+          const targets = [botItemId(item.sequence)];
+          if (reply) targets.push(botItemId(reply.sequence));
+          if (run && anchors.get(run) === (reply ?? item)) targets.push("run:" + run);
+          return [{ id, targets, keep: live || !!data.response?.remoteTask || (!!run && byId.get(run)?.status === "active"),
+            content: () => <Fragment key={id}>{render(item)}{reply ? render(reply) : live && renderProgress(requestId)}</Fragment> }];
+        })} />
         {pending && !waiting.size && lastTurn?.event !== "bot.reply" && renderProgress()}
         {!pending && lastTurn?.event === "bot.user" && items.includes(lastTurn) && <p>{c.interrupted}</p>}
       </ConversationScroll>
@@ -1028,8 +1128,7 @@ export function BotHome({
           </div>
           <ComposerForm context={{
               scope: mentionScope, bot: true, botId: botId ?? null, botName: profile?.name, botAfter: items.at(-1)?.sequence ?? 0, hasAttachments: attachments.items.length > 0, project: shownProject, projects, tasks, timeline: [], client,
-              botMessages: items.filter(item=>item.event==="bot.user" || item.event==="bot.reply")
-                .map(item=>({id:String(item.sequence),projectId:item.data.projectId,role:item.event === "bot.user" ? "user" : item.data.name, text:item.data.response?.text ?? item.data.text ?? ""})),
+              botMessages,
               agents: runtimes.options, current: profile?.executor ?? runtimes.automatic, start: () => void startTopic(),
               memory: () => setEditing("memory"),
             }}

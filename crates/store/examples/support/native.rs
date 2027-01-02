@@ -5,7 +5,13 @@ pub async fn driver(name: &str, installation: &str) -> Result<Arc<dyn AgentDrive
     let home = std::env::var("HOME")?;
     Ok(match name {
         "codex" => {
-            let path = PathBuf::from("/Applications/ChatGPT.app/Contents/Resources/codex");
+            let path = [
+                PathBuf::from("/Applications/ChatGPT.app/Contents/Resources/codex"),
+                PathBuf::from(&home).join(".local/bin/codex"),
+            ]
+            .into_iter()
+            .find(|p| p.is_file())
+            .ok_or("no codex")?;
             let out = std::process::Command::new(&path)
                 .arg("--version")
                 .output()?;
@@ -56,13 +62,21 @@ pub async fn driver(name: &str, installation: &str) -> Result<Arc<dyn AgentDrive
             None,
             SessionResumeCapability::Supported,
         )?),
-        "antigravity" => Arc::new(antigravity_driver::AntigravityDriver::new(
-            name,
-            installation,
-            PathBuf::from(&home).join(".local/bin/agy"),
-            None,
-            SessionResumeCapability::Supported,
-        )?),
+        "antigravity" => {
+            let path = PathBuf::from(&home).join(".local/bin/agy");
+            let version = std::process::Command::new(&path)
+                .arg("--version")
+                .output()?;
+            Arc::new(
+                antigravity_driver::AntigravityDriver::connect_ready(
+                    name,
+                    installation,
+                    path.into(),
+                    Some(String::from_utf8(version.stdout)?.trim().to_owned()),
+                )
+                .await?,
+            )
+        }
         "zcode" => Arc::new(zcode_driver::ZcodeDriver::new(
             name,
             installation,

@@ -556,6 +556,7 @@ export const uiIt: UiMessages = {
     label: "Caricamento della conversazione…",
   },
   conversationScroll: {
+    turns: "Turni della conversazione",
     label: "Conversazione",
     toBottom: "Torna in fondo",
   },

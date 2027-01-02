@@ -556,6 +556,7 @@ export const uiPtBR: UiMessages = {
     label: "Carregando conversa…",
   },
   conversationScroll: {
+    turns: "Turnos da conversa",
     label: "Conversa",
     toBottom: "Voltar ao final",
   },

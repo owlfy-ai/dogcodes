@@ -41,6 +41,7 @@ pub(super) fn prepare_scoped(
         return Err(unavailable());
     }
     let scoped = server.is_some();
+    let search = server.is_some_and(driver_api::AppMcp::lead_search);
     let request = SessionRequest {
         working_directory: directory.into(),
         app_mcps: server.cloned().into_iter().collect(),
@@ -58,12 +59,15 @@ pub(super) fn prepare_scoped(
         "kiro" => (
             ".kiro/agents/dogcodes-orchestrator.json",
             serde_json::json!({
-                "name":NAME, "tools":if scoped {vec!["@dogcodes_orchestrator"]}else{vec![]}, "allowedTools":if scoped {vec!["@dogcodes_orchestrator"]}else{vec![]}, "includeMcpJson":false,
+                "name":NAME,
+                "tools":if search {vec!["@dogcodes_orchestrator","web_search"]} else if scoped {vec!["@dogcodes_orchestrator"]}else{vec![]},
+                "allowedTools":if scoped {vec!["@dogcodes_orchestrator"]}else{vec![]},
+                "includeMcpJson":false,
                 "resources":[], "prompt":system
             })
             .to_string(),
         ),
-        "deepseek-harness" => ("orchestrator.yml", deepseek_overlay(system)),
+        "deepseek-harness" => ("orchestrator.yml", deepseek_overlay(system, search)),
         "codebuddy" | "workbuddy" | "minimax-code" => {
             driver_api::orchestrator_instructions(directory, system)?;
             return Ok(request);
@@ -74,9 +78,9 @@ pub(super) fn prepare_scoped(
         "antigravity" => (
             ".agents/agents/dogcodes-orchestrator.md",
             format!(
-                "---\nname: {NAME}\ndescription: Private text only\ntools: []\n\
+                "---\nname: {NAME}\ndescription: DogCodes assistant\ntools: [{web}]\n\
                  excludeDefaultComponents: true\nmainAgent: true\nsubagent: false\n\
-                 commandExecutionPolicy: off\n---\n{system}"
+                 commandExecutionPolicy: off\n---\n{system}",web=if search {"search_web"} else {""}
             ),
         ),
         // An empty allow list means all tools in Kimi. Name a nonexistent
@@ -84,21 +88,27 @@ pub(super) fn prepare_scoped(
         "kimi" => (
             ".kimi-code/agents/agent.md",
             format!(
-                "---\nname: agent\ndescription: Private text only\noverride: true\n\
-                 tools: [\"{tool}\"]\n---\n{system}",tool=if scoped {"mcp__dogcodes_orchestrator__*"}else{"dogcodes-no-tools"}
+                "---\nname: agent\ndescription: DogCodes assistant\noverride: true\n\
+                 tools: [\"{tool}\"]\n---\n{system}",tool=if search {r#"mcp__dogcodes_orchestrator__*","WebSearch","FetchURL"#}else if scoped {"mcp__dogcodes_orchestrator__*"}else{"dogcodes-no-tools"}
             ),
         ),
         "opencode" => {
             let mut config = serde_json::json!({
                 "agent": {(NAME): {
                     "mode": "primary",
-                    "description": "Private text only",
+                    "description": "DogCodes assistant",
                     "prompt": system,
                     "permission": {"*": "deny"}
                 }},
                 "default_agent": NAME,
                 "permission": {"*": "deny"}
             });
+            if search {
+                for key in ["websearch","webfetch"] {
+                    config["permission"][key]="allow".into();
+                    config["agent"][NAME]["permission"][key]="allow".into();
+                }
+            }
             if scoped {
                 for key in ["dogcodes_orchestrator_*","mcp__dogcodes_orchestrator__*"] {
                     config["permission"][key]="allow".into();
@@ -131,7 +141,7 @@ pub(super) fn prepare_scoped(
 
 // JSON values are a YAML subset. Never interpolate the Bot's persona into
 // the profile syntax. This is a last-layer overlay, not a user setting.
-fn deepseek_overlay(system: &str) -> String {
+fn deepseek_overlay(system: &str, search: bool) -> String {
     let mut patches: Vec<_> = [
         "tool-bash",
         "tool-pwsh",
@@ -151,6 +161,7 @@ fn deepseek_overlay(system: &str) -> String {
         "plan-mode",
     ]
     .into_iter()
+    .filter(|id| !search || *id != "tool-web")
     .map(|id| serde_json::json!({"id":id,"disabled":true}))
     .collect();
     patches.push(serde_json::json!({"id":"system-prompt","config":{"personaPrefix":system}}));
@@ -161,9 +172,33 @@ pub(super) struct Launch {
     pub args: Vec<String>,
     pub preamble: Option<String>,
     antigravity_planner: bool,
+    search: bool,
+    web_calls: std::sync::Mutex<std::collections::HashMap<String, &'static str>>,
 }
 
 impl Launch {
+    // Notifications only. Never use a display title as permission to execute.
+    pub(super) fn web_event(&self, call: &serde_json::Value) -> Option<&'static str> {
+        if !self.search {
+            return None;
+        }
+        let id = call["toolCallId"].as_str()?;
+        let mut ids = self.web_calls.lock().expect("web calls");
+        if call["sessionUpdate"] == "tool_call" {
+            ids.remove(id);
+            let name = call["title"].as_str().unwrap_or_default();
+            if driver_api::native_fetch(name) {
+                ids.insert(id.to_owned(), "web_fetch");
+            } else if call["kind"] == "search" || driver_api::native_search(name) {
+                ids.insert(id.to_owned(), "web_search");
+            }
+        }
+        if matches!(call["status"].as_str(), Some("failed" | "completed")) {
+            ids.remove(id)
+        } else {
+            ids.get(id).copied()
+        }
+    }
     // agy reports MCP calls as native execute events and asks permission
     // separately. Require the full server-qualified input on both paths.
     pub(super) fn accepts_planner_call(&self, call: &serde_json::Value) -> bool {
@@ -190,6 +225,7 @@ impl Launch {
         mcp: &driver_api::AppMcp,
         directory: &str,
     ) -> Result<(), DriverError> {
+        self.search = mcp.lead_search();
         match provider {
             "antigravity" => self.antigravity_planner = mcp.is_planner(),
             // This directory belongs to the auxiliary session, never the user's project.
@@ -206,7 +242,14 @@ impl Launch {
                 self.args[pos + 1] = agent_runtime::external_path(path)
                     .to_string_lossy()
                     .into_owned();
-                if let Some(i) = self.args.iter().position(|s| s == "--system-prompt") {
+                if self.search {
+                    if let Some(i) = self.args.iter().position(|s| s == "--system-prompt") {
+                        self.args[i+1]="Use DogCodes MCP and public web tools only. Follow the supplied system instructions.".into();
+                    }
+                    if let Some(i) = self.args.iter().position(|s| s == "--tools") {
+                        self.args[i + 1] = "WebSearch,WebFetch".into();
+                    }
+                } else if let Some(i) = self.args.iter().position(|s| s == "--system-prompt") {
                     self.args[i+1]="Only the DogCodes orchestrator MCP is available. Follow the supplied system instructions.".into();
                 }
             }
@@ -308,6 +351,8 @@ impl Launch {
             args,
             preamble,
             antigravity_planner: false,
+            search: false,
+            web_calls: Default::default(),
         })
     }
 }
@@ -330,6 +375,48 @@ pub(super) fn configure_opencode(command: &mut agent_runtime::TargetCommand, cwd
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_local_lead_profiles_expose_search() {
+        let mut server = driver_api::AppMcp {
+            name: "dogcodes_orchestrator".into(),
+            command: "dogcodes".into(),
+            args: vec![
+                "--orchestrator-mcp".into(),
+                "127.0.0.1:1".into(),
+                "token".into(),
+            ],
+            directory: "/tmp".into(),
+        };
+        for local in [false, true] {
+            if local {
+                server.args.push("--lead-search".into());
+            }
+            assert_eq!(server.lead_search(), local);
+            for (provider, path, tool) in [
+                ("kimi", ".kimi-code/agents/agent.md", "WebSearch"),
+                (
+                    "antigravity",
+                    ".agents/agents/dogcodes-orchestrator.md",
+                    "search_web",
+                ),
+                ("opencode", "orchestrator.json", "websearch"),
+            ] {
+                let dir = tempfile::tempdir().unwrap();
+                prepare_scoped(
+                    provider,
+                    dir.path().to_str().unwrap(),
+                    "hello",
+                    Some(&server),
+                )
+                .unwrap();
+                let profile = fs::read_to_string(dir.path().join(path)).unwrap();
+                assert_eq!(profile.contains(tool), local);
+                assert!(!profile.contains("Bash"));
+            }
+        }
+        server.args[3] = "--anything".into();
+        assert!(!server.is_planner());
+    }
     #[test]
     fn local_profiles_are_private_and_never_overwrite_files() {
         for provider in ["kimi", "antigravity", "opencode"] {

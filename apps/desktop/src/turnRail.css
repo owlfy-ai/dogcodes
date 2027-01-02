@@ -1,0 +1,18 @@
+.turn-rail { position: sticky; top: 0; z-index: 4; width: 0; height: 0; }
+.turn-rail-inner { position: absolute; left: 0; width: 24px; }
+.turn-rail-list { height: 100%; overflow: hidden auto; scrollbar-width: none; overscroll-behavior: contain; border-radius: 5px; }
+.turn-rail-list::-webkit-scrollbar { display: none; }
+.turn-rail-list [role=option] { display: flex; align-items: center; padding-left: 7px; cursor: pointer; }
+.turn-rail-list [role=option]::after { content: ""; background: currentColor; width: 7px; height: 2px; opacity: .22; border-radius: 1px; transition: width .12s, opacity .12s; }
+.turn-rail-list [data-current]::after { width: 12px; opacity: .75; }
+.turn-rail-list [role=option]:has(+ [aria-selected=true])::after,
+.turn-rail-list [aria-selected=true] + [role=option]::after { width: 10px; opacity: .4; }
+.turn-rail-list [aria-selected=true]::after { width: 16px; opacity: 1; }
+.turn-rail-preview { position: absolute; left: 24px; z-index: 1; box-sizing: border-box; background: var(--conversation-surface, Canvas);
+  color: inherit; font-size: calc(13px * var(--ui-scale, 1)); line-height: 1.5; padding: 10px 13px;
+  border: 1px solid color-mix(in srgb, currentColor 15%, transparent); border-radius: 12px;
+  box-shadow: 0 4px 18px #0001; cursor: pointer; overflow-wrap: anywhere; }
+.turn-rail-preview strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.turn-rail-preview span { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; opacity: .68; margin-top: 4px; }
+.bot-log:has(> .turn-rail) { padding-left: max(28px, calc((100% - var(--conversation-content-width, 860px)) / 2)); }
+.workspace .timeline:has(> .turn-rail) { --conversation-inline-padding: clamp(28px, 4cqw, 48px); }

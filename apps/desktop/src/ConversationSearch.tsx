@@ -1,3 +1,4 @@
+export { revealTimelineItem } from "./revealTimelineItem";
 import { useLanHistory } from "./LanProjects";
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import type { BotChatMatch, ConversationMatch, CoreClient, ProjectSummary, TaskId, TaskSummary } from "@dogcodes/protocol";
@@ -10,9 +11,6 @@ import { translate as t } from "./i18n";
 import "./conversationSearch.css";
 
 const DEBOUNCE_MS = 200;
-const REVEAL_TIMEOUT_MS = 2000;
-const REVEAL_STEP_MS = 50;
-const HIGHLIGHT_MS = 2200;
 
 export interface ConversationSearchResult { task: TaskSummary; message?: ConversationMatch }
 /** A chat with a bot. Bots belong to no project, so their name takes that place. */
@@ -57,32 +55,6 @@ function Highlighted({ text, query }: { text: string; query: string }) {
   if (!needle) return <>{text}</>;
   const pattern = new RegExp(`(${needle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")})`, "iu");
   return <>{text.split(pattern).map((part, index) => index % 2 ? <mark key={index}>{part}</mark> : part)}</>;
-}
-
-/** Scrolls to a message once it's on the page and marks it briefly. A message in a turn's
- * collapsed steps isn't rendered until that turn is open. Returns a way to cancel. */
-export function revealTimelineItem(itemId: string, turnId: string | null, done: () => void): () => void {
-  const started = Date.now();
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const find = (attribute: string, value: string) =>
-    [...document.querySelectorAll<HTMLElement>(`[${attribute}]`)].find(element => element.getAttribute(attribute) === value);
-  const step = () => {
-    const element = find("data-timeline-item", itemId);
-    if (element) {
-      element.scrollIntoView?.({ block: "center" });
-      element.classList.add("timeline-item-revealed");
-      setTimeout(() => element.classList.remove("timeline-item-revealed"), HIGHLIGHT_MS);
-      done();
-      return;
-    }
-    const steps = turnId ? find("data-turn-process", turnId) : undefined;
-    if (steps instanceof HTMLDetailsElement && !steps.open) steps.open = true;
-    // The conversation is open either way; a message that never renders just isn't shown.
-    if (Date.now() - started >= REVEAL_TIMEOUT_MS) { done(); return; }
-    timer = setTimeout(step, REVEAL_STEP_MS);
-  };
-  step();
-  return () => clearTimeout(timer);
 }
 
 export function ConversationSearch({ includeLan = true, client, tasks, projects, shortcutKey, onOpen, onOpenBot, onReveal, children }: {

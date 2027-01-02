@@ -49,7 +49,7 @@ def answer(text):
   assert permission=='denyUnmatched' and 'SECRET_PERSONA' in text and os.getenv('MUSE_NO_AUTO_UPDATE')=='1'
   text=text.split('DogCodes request JSON:\n',1)[1]
  elif agent.startswith('qoder'):
-  assert arg('--tools')=='' and '--strict-mcp-config' in args
+  assert arg('--tools')==('WebSearch,WebFetch' if probe else '') and '--strict-mcp-config' in args
   assert json.loads(arg('--settings'))['disableAllHooks']
   assert 'SECRET_PERSONA' in text
   text=text.split('DogCodes request JSON:\n',1)[1]
@@ -57,7 +57,7 @@ def answer(text):
   assert arg('--agent-engine')=='v2' and arg('--agent')==name
   assert arg('--model')=='chosen' and arg('--effort')=='low'
   cfg=json.loads(Path('.kiro/agents/'+name+'.json').read_text())
-  assert 'SECRET_PERSONA' in cfg['prompt'] and cfg['tools']==(['@dogcodes_orchestrator'] if probe else []) and not cfg['includeMcpJson']
+  assert 'SECRET_PERSONA' in cfg['prompt'] and cfg['tools']==(['@dogcodes_orchestrator','web_search'] if probe else []) and not cfg['includeMcpJson']
  elif agent=='deepseek-harness':
   plugins={entry['id']:entry for entry in json.loads(Path(arg('--patch')).read_text())}
   assert 'SECRET_PERSONA' in plugins['system-prompt']['config']['personaPrefix']
@@ -70,11 +70,11 @@ def answer(text):
  elif agent=='antigravity':
   profile=Path('.agents/agents/'+name+'.md').read_text()
   assert '--sandbox' in args and 'SECRET_PERSONA' in profile
-  assert 'tools: []\nexcludeDefaultComponents: true' in profile and ('call_mcp_tool' in profile or 'No tools' in profile)
+  assert ('tools: [search_web]\nexcludeDefaultComponents: true' if 'endpoint' in globals() else 'tools: []\nexcludeDefaultComponents: true') in profile and ('call_mcp_tool' in profile or 'No tools' in profile)
   assert '--dangerously-skip-permissions' not in args
  else:
   if agent=='minimax-code':assert permission=='default' and '--no-ptc' in args
-  if agent=='codebuddy':assert '--no-session-persistence' in args and arg('--tools')==''
+  if agent=='codebuddy':assert '--no-session-persistence' in args and arg('--tools')==('WebSearch,WebFetch' if probe else '')
   assert 'SECRET_PERSONA' in Path(arg('--system-prompt-file')).read_text()
  data=json.loads(text)
  if agent=='grok':
@@ -146,7 +146,7 @@ if agent=='grok' and '-p' in args:
   out(dict(type='end',stopReason='end_turn'))
   sys.exit(0)
  if probe:
-  assert arg('--tools')=='' and arg('--permission-mode')=='dontAsk' and arg('--allow')=='mcp__dogcodes_orchestrator__*'
+  assert arg('--tools')=='web_search,web_fetch' and arg('--permission-mode')=='dontAsk' and arg('--allow')=='mcp__dogcodes_orchestrator__*,web_search,web_fetch'
   home=Path(os.environ['GROK_HOME'])
   assert home.name.startswith('dogcodes-grok-') and home.stat().st_mode & 0o077 == 0
   assert '--trust' not in args and not Path('.grok/config.toml').exists()

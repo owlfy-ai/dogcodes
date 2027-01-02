@@ -12,6 +12,7 @@ mod autonomous_turns;
 mod auxiliary_session;
 pub mod execution_targets;
 pub mod history_preferences;
+mod interaction;
 mod turn_usage;
 pub use turn_usage::summarize_recorded_requests;
 mod background_events;
@@ -296,6 +297,14 @@ pub trait CoreRepository: Send + Sync {
         &self,
         _owner: Option<&str>,
     ) -> Result<Vec<(u64, u64)>, RepositoryError> {
+        Ok(Vec::new())
+    }
+    /// Compact previews for one Bot conversation, including resumed segments.
+    async fn bot_turn_index(
+        &self,
+        _owner: Option<&str>,
+        _thread: u64,
+    ) -> Result<Vec<Value>, RepositoryError> {
         Ok(Vec::new())
     }
     /// The latest message containing `text` in each bot chat, newest first.
@@ -893,6 +902,8 @@ pub struct Core {
     // Orders availability changes with new work admission, not live execution.
     agent_admission: tokio::sync::RwLock<()>,
     lead_sessions: workflow::WorkflowSessions,
+    native_leads:
+        std::sync::Mutex<std::collections::HashMap<std::path::PathBuf, std::sync::Weak<()>>>,
     bot_returns: std::sync::atomic::AtomicBool,
     bot_turn: tokio::sync::Mutex<std::collections::BTreeMap<Option<String>, workflow::BotTurn>>,
     workflow_resources: workflow::recovery::Resources,
@@ -1172,6 +1183,7 @@ impl Core {
             active_reviews: tokio::sync::Mutex::default(),
             agent_admission: tokio::sync::RwLock::default(),
             lead_sessions: workflow::WorkflowSessions::default(),
+            native_leads: Default::default(),
             bot_returns: std::sync::atomic::AtomicBool::new(true),
             bot_turn: tokio::sync::Mutex::default(),
             workflow_resources: Default::default(),
@@ -1836,24 +1848,7 @@ impl Core {
                         "approval no longer belongs to a managed running turn".into(),
                     ));
                 }
-                if let Some(form) = &approval.question {
-                    let answer = command.answer.as_ref().ok_or_else(|| {
-                        CoreError::InvalidArgument("question answer is required".into())
-                    })?;
-                    form.validate(answer).map_err(CoreError::InvalidArgument)?;
-                } else if command.answer.is_some() {
-                    return Err(CoreError::InvalidArgument(
-                        "an approval cannot accept a question answer".into(),
-                    ));
-                } else if !approval
-                    .options
-                    .iter()
-                    .any(|option| option.option_id == command.option_id)
-                {
-                    return Err(CoreError::InvalidArgument(
-                        "optionId must be one of the vendor-provided options".into(),
-                    ));
-                }
+                interaction::validate(approval, &command.option_id, command.answer.as_ref())?;
             }
             CoreCommand::SteerTurn(command) => {
                 return self
@@ -3553,15 +3548,14 @@ impl Core {
                 .await;
             return;
         };
-        let result = if let Some(answer) = command.answer.clone() {
-            driver
-                .respond_to_question(&handle, &command.approval_id, answer)
-                .await
-        } else {
-            driver
-                .respond_to_interaction(&handle, &command.approval_id, &command.option_id)
-                .await
-        };
+        let result = interaction::deliver(
+            driver.as_ref(),
+            &handle,
+            &command.approval_id,
+            &command.option_id,
+            command.answer.clone(),
+        )
+        .await;
         self.record_approval_delivery(
             &command,
             &accepted_command,

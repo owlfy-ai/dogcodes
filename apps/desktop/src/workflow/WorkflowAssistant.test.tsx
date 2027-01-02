@@ -2561,7 +2561,7 @@ it("opens a found message from an older chat that is not loaded yet, and marks i
   }
   await act(async () => root.render(<Page />));
   await act(async () => {});
-  expect(calls.filter(call => call !== "inbox")).toEqual([90, 60, "resume_chat"]);
+  expect(calls.filter(call => call !== "inbox")).toEqual([90, 60, "resume_chat", "turn_index"]);
   expect(host.querySelector(".timeline-item-revealed")?.textContent).toContain("要找的消息");
   expect(host.querySelector(".bot-log")?.textContent).not.toContain("当前需求");
   expect(onRevealed).toHaveBeenCalledTimes(1);
@@ -3026,4 +3026,88 @@ it("fills a short Bot chat across unrelated pages and stops at its starting even
   } finally {
     size.mockRestore();
   }
+});
+
+it("retains the visible Bot reply when an earlier page supplies its question", async () => {
+  const { client, workflow } = homeClient();
+  const api = workflow.getMockImplementation()!;
+  workflow.mockImplementation(async call => {
+    const req = call.request as { action: string; before?: number } | undefined;
+    if (req?.action !== "inbox") return api(call);
+    const item = req.before
+      ? { sequence: 10, event: "bot.user", data: { requestId: "pair", text: "上一页的问题" } }
+      : { sequence: 11, event: "bot.reply", data: { requestId: "pair", response: { text: "正在阅读的回复" } } };
+    return { items: [{ ...item, at: 1 }], more: !req.before, pending: false, cursor: 11 };
+  });
+  await act(async () => root.render(<WorkflowAssistant client={client} projects={projects} onOpenTask={vi.fn()} />));
+  const log = host.querySelector<HTMLElement>(".bot-log")!;
+  const reply = log.querySelector<HTMLElement>(".bot-reply")!;
+  Object.defineProperties(log, { clientHeight: { value: 400 }, scrollHeight: { value: 1400 } });
+  reply.getBoundingClientRect = () => new DOMRect(0, log.querySelector(".bot-user") ? 175 : 25, 300, 200);
+  await act(async () => {
+    log.dispatchEvent(new WheelEvent("wheel", { deltaY: -100, bubbles: true }));
+    log.scrollTop = 45;
+    log.dispatchEvent(new Event("scroll"));
+  });
+  expect(log.textContent).toContain("上一页的问题");
+  expect(log.querySelector(".bot-reply")).toBe(reply);
+  expect(log.scrollTop).toBe(195);
+});
+
+it("previews a previous Bot turn without paging until it is selected", async () => {
+  const { client, workflow } = homeClient();
+  const api = workflow.getMockImplementation()!;
+  const page = vi.fn();
+  workflow.mockImplementation(async call => {
+    const req = call.request as { action: string; before?: number } | undefined;
+    if (req?.action === "turn_index") return [{ sequence: 1, question: "最早的需求", answer: "最早的回答" }];
+    if (req?.action === "inbox") {
+      if (req.before) page(req.before);
+      const sequence = req.before ? 1 : 90;
+      return { items: [{ event: "bot.user", thread: 0, sequence, at: 1,
+        data: { text: req.before ? "最早的需求" : "现在的需求" } }],
+        more: !req.before, pending: false, cursor: sequence };
+    }
+    return api(call);
+  });
+  await act(async () => root.render(<WorkflowAssistant client={client} projects={projects} onOpenTask={vi.fn()} />));
+  const first = host.querySelector<HTMLElement>('.turn-rail [aria-posinset="1"]')!;
+  await act(async () => { first.dispatchEvent(new MouseEvent("mouseover", { bubbles: true })); });
+  expect(host.querySelector(".turn-rail-preview")?.textContent).toContain("最早的回答");
+  expect(page).not.toHaveBeenCalled();
+  await click(first);
+  expect(page).toHaveBeenCalledWith(90);
+  expect(host.querySelector(".timeline-item-revealed")?.textContent).toContain("最早的需求");
+});
+
+it("routes an inline Bot approval and stop to their originating native turn", async () => {
+  const { client, workflow } = homeClient();
+  const api = workflow.getMockImplementation()!;
+  const ids = ["alpha", "beta"];
+  const items = ids.map((requestId, index) => ({
+    sequence: index + 1, at: 10, event: "bot.user", data: { requestId, text: "ask " + requestId },
+  }));
+  workflow.mockImplementation(async call => {
+    const action = (call.request as { action: string } | undefined)?.action;
+    if (action === "respond_approval" || action === "stop_direct") return null;
+    if (action !== "inbox") return api(call);
+    return { items, more: false, cursor: 2, pending: true, activeRequests: ids,
+      streams: ids.map(requestId => ({ requestId, turnId: "turn-" + requestId, text: "", orchestrator: "codex",
+        approvals: [{ turnId: "turn-" + requestId, approvalId: "shared-id", toolName: "commandExecution",
+          commandSummary: "echo " + requestId, requestedAtSequence: 3, options: [
+            {optionId:"decline",label:"Decline",semanticRole:"reject"},
+            {optionId:"allow",label:"Allow",semanticRole:"approve_once"},
+          ] }],
+      })) };
+  });
+  await act(async () => root.render(<WorkflowAssistant client={client} projects={projects} onOpenTask={vi.fn()} />));
+  const rows = host.querySelectorAll(".bot-reply");
+  expect(rows).toHaveLength(2);
+  expect(rows[1].querySelector(".approval-card")?.textContent).toContain("echo beta");
+  await click(rows[1].querySelector(".approval-secondary")!);
+  expect(workflow).toHaveBeenCalledWith({ type:"bot", request: expect.objectContaining({
+    action:"respond_approval", requestId:"beta", turnId:"turn-beta", approvalId:"shared-id", requestedAtSequence:3, optionId:"decline",
+  }) });
+  await click(rows[0].querySelector(".bot-live-title button")!);
+  expect(workflow).toHaveBeenCalledWith({type:"bot", request:{action:"stop_direct", requestId:"alpha", turnId:"turn-alpha"}});
 });

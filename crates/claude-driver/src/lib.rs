@@ -970,7 +970,13 @@ async fn spawn_selected(
         }
         command.args([
             "--tools",
-            if tool_free { "" } else { "Read,Glob,Grep,Bash" },
+            if tool_free && app_mcps.iter().any(driver_api::AppMcp::lead_search) {
+                "WebSearch,WebFetch"
+            } else if tool_free {
+                ""
+            } else {
+                "Read,Glob,Grep,Bash"
+            },
             // Preserve account/model routing in user settings. Project/local
             // settings remain excluded; hooks and MCP stay disabled.
             "--setting-sources",
@@ -990,7 +996,11 @@ async fn spawn_selected(
         command.args([
             "--strict-mcp-config",
             "--allowedTools",
-            "mcp__dogcodes_orchestrator__*",
+            if app_mcps.iter().any(driver_api::AppMcp::lead_search) {
+                "mcp__dogcodes_orchestrator__*,WebSearch"
+            } else {
+                "mcp__dogcodes_orchestrator__*"
+            },
         ]);
     }
     if let Some(mcp) = app_mcps.first() {

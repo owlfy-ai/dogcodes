@@ -779,7 +779,8 @@ pub fn run_query_if_requested() -> bool {
         return false;
     }
     let notes = args.len() == 5 && args[4] == "--project-notes";
-    if args.len() != 4 && !notes {
+    if args.len() != 4 && !notes && !(orchestrator && args.len() == 5 && args[4] == "--lead-search")
+    {
         eprintln!("history MCP expects endpoint and token");
         return true;
     }

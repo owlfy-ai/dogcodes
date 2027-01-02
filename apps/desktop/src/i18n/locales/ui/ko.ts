@@ -556,6 +556,7 @@ export const uiKo: UiMessages = {
     label: "대화 불러오는 중…",
   },
   conversationScroll: {
+    turns: "대화 기록",
     label: "대화",
     toBottom: "맨 아래로",
   },

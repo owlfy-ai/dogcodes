@@ -556,6 +556,7 @@ export const uiRu: UiMessages = {
     label: "Загрузка разговора…",
   },
   conversationScroll: {
+    turns: "История диалога",
     label: "Разговор",
     toBottom: "Вернуться вниз",
   },

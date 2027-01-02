@@ -45,6 +45,8 @@ struct Active {
     id: CommandId,
     local: bool,
     sealed: bool,
+    // Once a native session starts, even a disconnected turn must not be replayed.
+    direct: bool,
     project: Option<ProjectId>,
     workflow: Option<WorkflowId>,
     text: String,
@@ -56,7 +58,7 @@ struct Active {
 }
 
 impl Active {
-    fn stream(&self, core: &Core) -> Option<Value> {
+    fn stream(&self, core: &Core, local: bool) -> Option<Value> {
         let preview = self.preview.upgrade()?;
         let handoff = preview.handoff.get();
         let active_tool = preview.tool.lock().expect("tool");
@@ -71,10 +73,16 @@ impl Active {
             };
             (buffer.snapshot(), tool)
         };
-        Some(
-            json!({"requestId":preview.request_id,"revision":buffer.revision(),
-              "orchestrator":preview.provider,"tool":tool,"text":core.redactor.redact(text.trim()).text}),
-        )
+        let mut stream = json!({"requestId":preview.request_id,"revision":buffer.revision(),
+              "orchestrator":preview.provider,"tool":tool,"text":core.redactor.redact(text.trim()).text});
+        if local
+            && self.local
+            && let Some(live) = &buffer.live
+        {
+            stream["turnId"] = json!(live.turn);
+            stream["approvals"] = json!(live.pending);
+        }
+        Some(stream)
     }
 }
 
@@ -138,6 +146,7 @@ impl Core {
         (owner, id): (Option<&str>, &CommandId),
         provider: &str,
         context: &Value,
+        direct: bool,
     ) -> Arc<ReplyPreview> {
         let preview = Arc::new(ReplyPreview {
             request_id: id.to_string(),
@@ -160,6 +169,7 @@ impl Core {
                 .iter_mut()
                 .find(|a| &a.id == id)
         {
+            active.direct |= direct;
             active.preview = Arc::downgrade(&preview);
         }
         preview
@@ -298,9 +308,24 @@ pub enum BotCall {
     MentionResult {
         request_id: CommandId,
     },
+    RespondApproval {
+        request_id: CommandId,
+        turn_id: agent_domain::TurnId,
+        approval_id: String,
+        requested_at_sequence: u64,
+        option_id: String,
+        answer: Option<agent_domain::QuestionAnswer>,
+    },
+    StopDirect {
+        request_id: CommandId,
+        turn_id: agent_domain::TurnId,
+    },
     WaitReply {
         request_id: CommandId,
         revision: u64,
+    },
+    TurnIndex {
+        thread: u64,
     },
     Inbox {
         before: Option<u64>,
@@ -1016,7 +1041,7 @@ impl Core {
                 let (pending, stream) = {
                     let requests = state.requests.lock().await;
                     let active = requests.live.iter().find(|a| a.local && a.id == request_id);
-                    (active.is_some(), active.and_then(|a| a.stream(self)))
+                    (active.is_some(), active.and_then(|a| a.stream(self, false)))
                 };
                 let reply = self
                     .bot_request_event(owner, actor, &request_id, "reply")
@@ -1040,6 +1065,64 @@ impl Core {
                     }))
                 }))
             }
+            BotCall::RespondApproval {
+                ref request_id,
+                ref turn_id,
+                ..
+            }
+            | BotCall::StopDirect {
+                ref request_id,
+                ref turn_id,
+            } => {
+                if origin.lan || actor != &ActorRef::LocalUser {
+                    return Err(invalid("local interaction required"));
+                }
+                let ended = || invalid("bot interaction expired");
+                let tx = {
+                    let requests = state.requests.lock().await;
+                    let preview = requests
+                        .live
+                        .iter()
+                        .find(|a| a.local && !a.sealed && a.id == *request_id)
+                        .and_then(|a| a.preview.upgrade())
+                        .ok_or_else(ended)?;
+                    let buffer = preview.text.lock().expect("reply preview");
+                    buffer
+                        .live
+                        .as_ref()
+                        .filter(|live| live.turn == *turn_id)
+                        .ok_or_else(ended)?
+                        .tx
+                        .clone()
+                };
+                let turn = turn_id.clone();
+                let decision = match request {
+                    BotCall::RespondApproval {
+                        approval_id,
+                        requested_at_sequence,
+                        option_id,
+                        answer,
+                        ..
+                    } => Some(crate::interaction::Decision {
+                        id: approval_id,
+                        sequence: requested_at_sequence,
+                        option: option_id,
+                        answer,
+                    }),
+                    _ => None,
+                };
+                let (receipt, response) = tokio::sync::oneshot::channel();
+                tx.try_send(crate::interaction::Control {
+                    turn,
+                    decision,
+                    receipt,
+                })
+                .map_err(|_| ended())?;
+                if !response.await.unwrap_or(false) {
+                    return Err(ended());
+                }
+                Ok(Value::Null)
+            }
             BotCall::WaitReply {
                 request_id,
                 revision,
@@ -1062,6 +1145,14 @@ impl Core {
                 }
                 Ok(Value::Null)
             }
+            BotCall::TurnIndex { thread } => {
+                if actor != &ActorRef::LocalUser || origin.lan {
+                    return Err(invalid("local bot history required"));
+                }
+                Ok(Value::Array(
+                    self.repository.bot_turn_index(owner, thread).await?,
+                ))
+            }
             BotCall::Inbox { before, after } => {
                 // First load and scrollback read newest first. Incremental reads
                 // take the oldest unseen page to avoid gaps during a burst.
@@ -1079,7 +1170,9 @@ impl Core {
                         requests
                             .live
                             .iter()
-                            .filter_map(|a| a.stream(self))
+                            .filter_map(|a| {
+                                a.stream(self, !origin.lan && actor == &ActorRef::LocalUser)
+                            })
                             .collect()
                     } else {
                         Vec::<Value>::new()
@@ -1278,6 +1371,7 @@ impl Core {
                         .iter()
                         .find(|a| {
                             a.id == *target
+                                && !a.direct
                                 && !a.sealed
                                 && a.project == project_id
                                 && a.workflow == workflow_id
@@ -1339,6 +1433,7 @@ impl Core {
                         id: request_id.clone(),
                         local,
                         sealed: false,
+                        direct: false,
                         project: project_id.clone(),
                         workflow: workflow.as_ref().map(|w| w.id.clone()),
                         text: text.clone(),
@@ -1606,6 +1701,9 @@ impl Core {
             if !requests.live.iter().any(valid) {
                 return Err(ended());
             }
+        }
+        if requests.live.iter().any(|a| a.id == *target && a.direct) {
+            return Err(ended());
         }
         let current = requests
             .live
@@ -1982,7 +2080,7 @@ impl Core {
             independent,
             resident,
             returns,
-            paired: actor != &ActorRef::LocalUser,
+            paired: origin.lan || actor != &ActorRef::LocalUser,
             previous_folder,
             request,
             notes: selected,
